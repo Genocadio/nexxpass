@@ -1,0 +1,195 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import '../../../core/rust/api/core.dart' as rust;
+import '../../../services/vault_service.dart';
+import '../../../services/clipboard_service.dart';
+import '../providers/vault_provider.dart';
+
+class RecordDetailScreen extends ConsumerStatefulWidget {
+  final String uuid;
+  const RecordDetailScreen({super.key, required this.uuid});
+
+  @override
+  ConsumerState<RecordDetailScreen> createState() => _RecordDetailScreenState();
+}
+
+class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
+  rust.Record? _record;
+  bool _loading = true;
+  bool _passwordVisible = false;
+  String? _copyConfirmation;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRecord();
+  }
+
+  Future<void> _loadRecord() async {
+    try {
+      final rec = await VaultService.instance.getRecord(widget.uuid);
+      if (mounted) setState(() { _record = rec; _loading = false; });
+    } catch (e) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _copyToClipboard(String label, String value) {
+    final timeout = ClipboardService.instance.copyWithAutoClear(value);
+    setState(() => _copyConfirmation = '$label copied. Clears in ${timeout.inSeconds}s.');
+    Future.delayed(const Duration(seconds: 4),
+        () { if (mounted) setState(() => _copyConfirmation = null); });
+  }
+
+  Future<void> _deleteRecord() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete record?'),
+        content: Text('Delete "${_record?.title}"? This cannot be undone.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await VaultService.instance.deleteRecord(widget.uuid);
+    if (!mounted) return;
+    final records = await VaultService.instance.listRecords();
+    if (!mounted) return;
+    ref.read(recordsProvider.notifier).state = records;
+    context.pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    if (_record == null) {
+      return Scaffold(
+        appBar: AppBar(),
+        body: const Center(child: Text('Record not found.')),
+      );
+    }
+    final rec = _record!;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(rec.title),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.edit_outlined),
+            tooltip: 'Edit',
+            onPressed: () => context.push('/vault/record/${widget.uuid}/edit')
+                .then((_) => _loadRecord()),
+          ),
+          IconButton(
+            icon: const Icon(Icons.delete_outline),
+            tooltip: 'Delete',
+            onPressed: _deleteRecord,
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          if (_copyConfirmation != null)
+            Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.secondaryContainer,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(_copyConfirmation!),
+            ),
+          _FieldTile(
+            label: 'Username',
+            value: rec.username,
+            onCopy: () => _copyToClipboard('Username', rec.username),
+          ),
+          _PasswordTile(
+            password: rec.password,
+            visible: _passwordVisible,
+            onToggleVisibility: () =>
+                setState(() => _passwordVisible = !_passwordVisible),
+            onCopy: () => _copyToClipboard('Password', rec.password),
+          ),
+          if (rec.url != null && rec.url!.isNotEmpty)
+            _FieldTile(label: 'URL', value: rec.url!),
+          if (rec.notes != null && rec.notes!.isNotEmpty)
+            _FieldTile(label: 'Notes', value: rec.notes!),
+          if (rec.tags.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Wrap(
+                spacing: 8,
+                children: rec.tags
+                    .map((t) => Chip(label: Text(t)))
+                    .toList(),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FieldTile extends StatelessWidget {
+  final String label;
+  final String value;
+  final VoidCallback? onCopy;
+  const _FieldTile({required this.label, required this.value, this.onCopy});
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      child: ListTile(
+        title: Text(label, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+        subtitle: Text(value),
+        trailing: onCopy != null
+            ? IconButton(icon: const Icon(Icons.copy_outlined), onPressed: onCopy)
+            : null,
+      ),
+    );
+  }
+}
+
+class _PasswordTile extends StatelessWidget {
+  final String password;
+  final bool visible;
+  final VoidCallback onToggleVisibility;
+  final VoidCallback onCopy;
+  const _PasswordTile({
+    required this.password,
+    required this.visible,
+    required this.onToggleVisibility,
+    required this.onCopy,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      child: ListTile(
+        title: const Text('Password', style: TextStyle(fontSize: 12, color: Colors.grey)),
+        subtitle: Text(visible ? password : '••••••••••••'),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              icon: Icon(visible ? Icons.visibility_off : Icons.visibility),
+              onPressed: onToggleVisibility,
+            ),
+            IconButton(icon: const Icon(Icons.copy_outlined), onPressed: onCopy),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,126 @@
+//! Vault create/unlock roundtrip tests and record CRUD tests.
+
+#[cfg(test)]
+mod tests {
+    use crate::api::core::*;
+    use tempfile::NamedTempFile;
+
+    fn temp_db_path() -> (NamedTempFile, String) {
+        let f = NamedTempFile::new().expect("tmp file");
+        let path = f.path().to_str().unwrap().to_string();
+        // Remove the file so create_vault can create it fresh.
+        std::fs::remove_file(&path).ok();
+        (f, path)
+    }
+
+    #[test]
+    fn test_vault_create_and_unlock() {
+        let (_tmp, path) = temp_db_path();
+        let pw = b"CorrectHorseBatteryStaple".to_vec();
+
+        assert!(!vault_exists(path.clone()));
+        create_vault(path.clone(), pw.clone()).expect("create_vault");
+        assert!(vault_exists(path.clone()));
+
+        assert!(!is_unlocked());
+        unlock_vault(path.clone(), pw).expect("unlock_vault");
+        assert!(is_unlocked());
+
+        lock_vault().expect("lock_vault");
+        assert!(!is_unlocked());
+    }
+
+    #[test]
+    fn test_unlock_wrong_password_fails() {
+        let (_tmp, path) = temp_db_path();
+        create_vault(path.clone(), b"correctpassword".to_vec()).expect("create");
+        let result = unlock_vault(path.clone(), b"wrongpassword".to_vec());
+        assert!(
+            matches!(result, Err(crate::errors::NexxError::InvalidMasterPassword)),
+            "Wrong password must return InvalidMasterPassword, got: {:?}",
+            result
+        );
+    }
+
+    #[test]
+    fn test_record_add_get_update_delete() {
+        let (_tmp, path) = temp_db_path();
+        create_vault(path.clone(), b"pw1234567890".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"pw1234567890".to_vec()).expect("unlock");
+
+        // Add
+        let uuid = add_record(NewRecord {
+            title: "GitHub".to_string(),
+            username: "user@example.com".to_string(),
+            password: "s3cret!".to_string(),
+            url: Some("https://github.com".to_string()),
+            notes: None,
+            tags: vec!["dev".to_string()],
+        })
+        .expect("add_record");
+
+        // List
+        let list = list_records().expect("list_records");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].uuid, uuid);
+        assert_eq!(list[0].title, "GitHub");
+
+        // Get
+        let rec = get_record(uuid.clone()).expect("get_record");
+        assert_eq!(rec.password, "s3cret!");
+        assert_eq!(rec.url, Some("https://github.com".to_string()));
+
+        // Update
+        let mut updated = rec.clone();
+        updated.password = "n3wS3cret!".to_string();
+        update_record(updated).expect("update_record");
+
+        let updated_rec = get_record(uuid.clone()).expect("get after update");
+        assert_eq!(updated_rec.password, "n3wS3cret!");
+
+        // Delete
+        delete_record(uuid.clone()).expect("delete_record");
+        let list_after = list_records().expect("list after delete");
+        assert_eq!(list_after.len(), 0);
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_records_persist_across_restart() {
+        let (_tmp, path) = temp_db_path();
+        create_vault(path.clone(), b"persistpw".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"persistpw".to_vec()).expect("unlock");
+
+        let uuid = add_record(NewRecord {
+            title: "Persisted".to_string(),
+            username: "persisted@example.com".to_string(),
+            password: "persisted_password".to_string(),
+            url: None,
+            notes: Some("test note".to_string()),
+            tags: vec![],
+        })
+        .expect("add");
+
+        lock_vault().expect("lock");
+
+        // Re-unlock (simulates app restart)
+        unlock_vault(path.clone(), b"persistpw".to_vec()).expect("re-unlock");
+        let rec = get_record(uuid).expect("get after restart");
+        assert_eq!(rec.title, "Persisted");
+        assert_eq!(rec.notes, Some("test note".to_string()));
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_vault_already_exists_error() {
+        let (_tmp, path) = temp_db_path();
+        create_vault(path.clone(), b"pw".to_vec()).expect("first create");
+        let result = create_vault(path.clone(), b"pw".to_vec());
+        assert!(matches!(
+            result,
+            Err(crate::errors::NexxError::VaultAlreadyExists)
+        ));
+    }
+}

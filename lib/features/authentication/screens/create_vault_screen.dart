@@ -1,0 +1,272 @@
+import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import '../../../services/vault_service.dart';
+import '../../../core/errors/vault_errors.dart';
+import '../providers/auth_provider.dart';
+
+class CreateVaultScreen extends ConsumerStatefulWidget {
+  const CreateVaultScreen({super.key});
+
+  @override
+  ConsumerState<CreateVaultScreen> createState() => _CreateVaultScreenState();
+}
+
+class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
+  final _passwordController = TextEditingController();
+  final _confirmController = TextEditingController();
+  bool _obscurePassword = true;
+  bool _obscureConfirm = true;
+  bool _warningAcknowledged = false;
+  String? _errorMessage;
+  int _strengthScore = -1;
+
+  @override
+  void dispose() {
+    _passwordController.dispose();
+    _confirmController.dispose();
+    super.dispose();
+  }
+
+  void _onPasswordChanged(String value) {
+    setState(() {
+      _errorMessage = null;
+      // Simple local strength check (full check done by Rust on submit)
+      if (value.length >= 12 && value.contains(RegExp(r'[A-Z]')) &&
+          value.contains(RegExp(r'[0-9]'))) {
+        _strengthScore = 3;
+      } else if (value.length >= 8) {
+        _strengthScore = 1;
+      } else {
+        _strengthScore = 0;
+      }
+    });
+  }
+
+  Future<void> _createVault() async {
+    final password = _passwordController.text;
+    final confirm = _confirmController.text;
+
+    if (password.isEmpty) {
+      setState(() => _errorMessage = 'Please enter a master password.');
+      return;
+    }
+    if (password != confirm) {
+      setState(() => _errorMessage = 'Passwords do not match.');
+      return;
+    }
+    if (password.length < 8) {
+      setState(() => _errorMessage = 'Password must be at least 8 characters.');
+      return;
+    }
+    if (!_warningAcknowledged) {
+      setState(() => _errorMessage = 'Please acknowledge the warning above.');
+      return;
+    }
+
+    ref.read(authLoadingProvider.notifier).state = true;
+    setState(() => _errorMessage = null);
+
+    try {
+      // Convert password to bytes — NOT a Dart String passed to Rust.
+      final passwordBytes = Uint8List.fromList(password.codeUnits);
+      await VaultService.instance.createVault(passwordBytes);
+      // passwordBytes is zeroed inside createVault after the call.
+
+      if (!mounted) return;
+      // Unlock immediately after creation.
+      final unlockBytes = Uint8List.fromList(password.codeUnits);
+      await VaultService.instance.unlockVault(unlockBytes);
+      if (!mounted) return;
+      ref.read(isUnlockedProvider.notifier).state = true;
+      context.go('/vault');
+    } on VaultError catch (e) {
+      setState(() => _errorMessage = e.userMessage);
+    } finally {
+      ref.read(authLoadingProvider.notifier).state = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isLoading = ref.watch(authLoadingProvider);
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Create Vault')),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Choose a master password', style: theme.textTheme.titleLarge),
+            const SizedBox(height: 8),
+            Text(
+              'This password protects your entire vault. Choose something strong and memorable.',
+              style: theme.textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 24),
+
+            // ── Warning ──────────────────────────────────────────────────────
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.errorContainer,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.warning_amber_rounded,
+                          color: theme.colorScheme.error),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Important',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          color: theme.colorScheme.onErrorContainer,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'If you forget this password, your data cannot be recovered. '
+                    'There is no reset, no backup, and no way to regain access. '
+                    'Write it down and store it in a safe place.',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onErrorContainer,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Material(
+                    type: MaterialType.transparency,
+                    child: CheckboxListTile(
+                      value: _warningAcknowledged,
+                      onChanged: (v) =>
+                          setState(() => _warningAcknowledged = v ?? false),
+                      title: Text(
+                        'I understand: a forgotten password means permanent data loss.',
+                        style: TextStyle(
+                          color: theme.colorScheme.onErrorContainer,
+                          fontSize: 13,
+                        ),
+                      ),
+                      controlAffinity: ListTileControlAffinity.leading,
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 24),
+
+            // ── Password field ────────────────────────────────────────────────
+            TextField(
+              controller: _passwordController,
+              obscureText: _obscurePassword,
+              onChanged: _onPasswordChanged,
+              decoration: InputDecoration(
+                labelText: 'Master password',
+                border: const OutlineInputBorder(),
+                suffixIcon: IconButton(
+                  icon: Icon(_obscurePassword
+                      ? Icons.visibility_off
+                      : Icons.visibility),
+                  onPressed: () =>
+                      setState(() => _obscurePassword = !_obscurePassword),
+                ),
+              ),
+            ),
+
+            if (_strengthScore >= 0) ...[
+              const SizedBox(height: 8),
+              _StrengthIndicator(score: _strengthScore),
+            ],
+
+            const SizedBox(height: 16),
+
+            // ── Confirm field ─────────────────────────────────────────────────
+            TextField(
+              controller: _confirmController,
+              obscureText: _obscureConfirm,
+              decoration: InputDecoration(
+                labelText: 'Confirm master password',
+                border: const OutlineInputBorder(),
+                suffixIcon: IconButton(
+                  icon: Icon(_obscureConfirm
+                      ? Icons.visibility_off
+                      : Icons.visibility),
+                  onPressed: () =>
+                      setState(() => _obscureConfirm = !_obscureConfirm),
+                ),
+              ),
+            ),
+
+            if (_errorMessage != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                _errorMessage!,
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
+            ],
+
+            const SizedBox(height: 32),
+
+            FilledButton(
+              onPressed: isLoading ? null : _createVault,
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(double.infinity, 52),
+              ),
+              child: isLoading
+                  ? const SizedBox(
+                      height: 20,
+                      width: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Create Vault'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StrengthIndicator extends StatelessWidget {
+  final int score;
+  const _StrengthIndicator({required this.score});
+
+  @override
+  Widget build(BuildContext context) {
+    final labels = ['Very weak', 'Weak', 'Fair', 'Strong', 'Very strong'];
+    final colors = [
+      Colors.red,
+      Colors.orange,
+      Colors.yellow.shade700,
+      Colors.lightGreen,
+      Colors.green,
+    ];
+    final idx = score.clamp(0, 4);
+    return Row(
+      children: [
+        Expanded(
+          child: LinearProgressIndicator(
+            value: (idx + 1) / 5,
+            color: colors[idx],
+            backgroundColor: Colors.grey.shade200,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          labels[idx],
+          style: TextStyle(fontSize: 12, color: colors[idx]),
+        ),
+      ],
+    );
+  }
+}

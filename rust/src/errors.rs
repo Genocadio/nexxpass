@@ -1,0 +1,80 @@
+//! NexxPass error types.
+//!
+//! All errors that cross the Rust API boundary are variants of [`NexxError`].
+//! Sensitive information (keys, plaintext, passwords) MUST NEVER appear in
+//! error messages.
+
+use std::fmt;
+
+/// Top-level error type for the NexxPass core library.
+#[derive(Debug)]
+pub enum NexxError {
+    /// No vault database was found at the expected path.
+    VaultNotFound,
+    /// Attempted to create a vault when one already exists.
+    VaultAlreadyExists,
+    /// The supplied master password was incorrect, or AEAD authentication
+    /// failed. These are intentionally indistinguishable.
+    InvalidMasterPassword,
+    /// A vault operation was attempted while the vault is locked.
+    VaultLocked,
+    /// Vault integrity check failed (manifest mismatch, deleted/rollback record, etc.).
+    VaultIntegrityError { kind: IntegrityFailureKind },
+    /// The requested record UUID was not found.
+    RecordNotFound,
+    /// An underlying SQLite storage error occurred.
+    StorageError(String),
+    /// An underlying cryptographic error occurred.
+    CryptoError(String),
+    /// The vault file uses a format version this build does not support.
+    UnsupportedFormatVersion { found: u16, supported: u16 },
+}
+
+/// Describes the specific class of integrity failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IntegrityFailureKind {
+    /// A UUID present in the manifest is absent from the records table.
+    MissingRecord,
+    /// A UUID present in the records table is absent from the manifest.
+    UnexpectedRecord,
+    /// A record's version counter does not match the manifest entry.
+    VersionMismatch,
+    /// A record's ciphertext hash does not match the manifest entry.
+    CiphertextHashMismatch,
+}
+
+impl fmt::Display for NexxError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            NexxError::VaultNotFound => write!(f, "Vault not found"),
+            NexxError::VaultAlreadyExists => write!(f, "Vault already exists"),
+            NexxError::InvalidMasterPassword => write!(f, "Invalid master password"),
+            NexxError::VaultLocked => write!(f, "Vault is locked"),
+            NexxError::VaultIntegrityError { kind } => {
+                write!(f, "Vault integrity error: {:?}", kind)
+            }
+            NexxError::RecordNotFound => write!(f, "Record not found"),
+            NexxError::StorageError(msg) => write!(f, "Storage error: {}", msg),
+            NexxError::CryptoError(msg) => write!(f, "Crypto error: {}", msg),
+            NexxError::UnsupportedFormatVersion { found, supported } => write!(
+                f,
+                "Unsupported format version {} (supported: {})",
+                found, supported
+            ),
+        }
+    }
+}
+
+impl std::error::Error for NexxError {}
+
+impl From<rusqlite::Error> for NexxError {
+    fn from(e: rusqlite::Error) -> Self {
+        NexxError::StorageError(e.to_string())
+    }
+}
+
+impl From<serde_json::Error> for NexxError {
+    fn from(e: serde_json::Error) -> Self {
+        NexxError::StorageError(e.to_string())
+    }
+}

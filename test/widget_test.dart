@@ -1,11 +1,19 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nexxpass/features/onboarding/screens/onboarding_screen.dart';
+import 'package:nexxpass/app/app.dart';
+import 'package:nexxpass/core/rust/api/core.dart' as rust;
 import 'package:nexxpass/features/authentication/screens/create_vault_screen.dart';
 import 'package:nexxpass/features/authentication/screens/unlock_screen.dart';
+import 'package:nexxpass/features/onboarding/screens/onboarding_screen.dart';
 import 'package:nexxpass/features/password_generator/screens/password_generator_screen.dart';
 import 'package:nexxpass/features/settings/screens/settings_screen.dart';
+import 'package:nexxpass/features/vault/screens/vault_home_screen.dart';
+import 'package:nexxpass/services/clipboard_service.dart';
+import 'package:nexxpass/services/vault_service.dart';
+
+import 'helpers/vault_service_fake.dart';
 
 void main() {
   group('NexxPass UI & Navigation Tests', () {
@@ -25,7 +33,8 @@ void main() {
       expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
     });
 
-    testWidgets('CreateVaultScreen displays master password fields and data loss warning',
+    testWidgets(
+        'CreateVaultScreen displays master password fields and data loss warning',
         (WidgetTester tester) async {
       await tester.pumpWidget(
         const ProviderScope(
@@ -59,7 +68,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('NexxPass'), findsOneWidget);
-      expect(find.text('Enter your master password to unlock your vault.'), findsOneWidget);
+      expect(
+          find.text('Enter your master password to unlock your vault.'),
+          findsOneWidget);
       expect(find.byType(TextField), findsOneWidget);
       expect(find.text('Unlock'), findsOneWidget);
     });
@@ -82,7 +93,8 @@ void main() {
       expect(find.text('Symbols (!@#…)'), findsOneWidget);
     });
 
-    testWidgets('SettingsScreen displays security settings, auto-lock and about info',
+    testWidgets(
+        'SettingsScreen displays security settings, auto-lock and about info',
         (WidgetTester tester) async {
       await tester.pumpWidget(
         const ProviderScope(
@@ -107,6 +119,302 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       expect(find.text('Lock Vault Now'), findsOneWidget);
+    });
+  });
+
+  group('Vault flow tests (with FakeVaultService)', () {
+    tearDown(() {
+      // Restore the real service so later tests never use the fake.
+      VaultService.instance = RustVaultService();
+    });
+
+    testWidgets('Create vault flow navigates from onboarding to vault home',
+        (WidgetTester tester) async {
+      VaultService.instance = FakeVaultService();
+      await tester.pumpWidget(
+        const ProviderScope(child: NexxPassApp()),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Get Started'), findsOneWidget);
+
+      await tester.tap(find.text('Get Started'));
+      await tester.pumpAndSettle();
+      expect(find.text('Choose a master password'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField).at(0), 'testpassword123');
+      await tester.enterText(find.byType(TextField).at(1), 'testpassword123');
+      await tester.ensureVisible(find.byType(CheckboxListTile));
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.byType(FilledButton));
+      await tester.tap(find.byType(FilledButton));
+      await tester.pumpAndSettle();
+
+      // Landed on the vault home screen, empty vault.
+      expect(find.text('NexxPass'), findsOneWidget);
+      expect(find.text('No passwords yet.'), findsOneWidget);
+    });
+
+    testWidgets('Unlock with wrong password shows a generic error',
+        (WidgetTester tester) async {
+      final fake = FakeVaultService(hasVault: true);
+      VaultService.instance = fake;
+      await tester.pumpWidget(
+        const ProviderScope(child: NexxPassApp()),
+      );
+      await tester.pumpAndSettle();
+
+      // Vault exists, so onboarding redirects to the unlock screen.
+      expect(find.text('Enter your master password to unlock your vault.'),
+          findsOneWidget);
+
+      await tester.enterText(find.byType(TextField).at(0), 'wrongpassword');
+      await tester.tap(find.byType(FilledButton));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Incorrect password. Please try again.'), findsOneWidget);
+      // Vault must not be unlocked.
+      expect(VaultService.instance.isUnlocked(), isFalse);
+    });
+
+    testWidgets('Add record from vault home and it appears in the list',
+        (WidgetTester tester) async {
+      VaultService.instance = FakeVaultService();
+      await tester.pumpWidget(
+        const ProviderScope(child: NexxPassApp()),
+      );
+      await tester.pumpAndSettle();
+
+      // Reach the vault home through the create-vault flow.
+      await tester.tap(find.text('Get Started'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).at(0), 'testpassword123');
+      await tester.enterText(find.byType(TextField).at(1), 'testpassword123');
+      await tester.ensureVisible(find.byType(CheckboxListTile));
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byType(FilledButton));
+      await tester.tap(find.byType(FilledButton));
+      await tester.pumpAndSettle();
+      expect(find.text('No passwords yet.'), findsOneWidget);
+
+      // Open the new-record editor.
+      await tester.tap(find.text('Add password'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsNWidgets(5));
+
+      await tester.enterText(find.byType(TextField).at(0), 'GitHub');
+      await tester.enterText(find.byType(TextField).at(1), 'user@example.com');
+      await tester.enterText(find.byType(TextField).at(2), 's3cret-password');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      // Back on the vault home with the new record listed.
+      expect(find.text('GitHub'), findsOneWidget);
+      expect(find.text('user@example.com'), findsOneWidget);
+    });
+
+    testWidgets('Search field filters the vault record list',
+        (WidgetTester tester) async {
+      final fake = FakeVaultService();
+      await fake.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
+      await fake.addRecord(const rust.NewRecord(
+        title: 'GitHub',
+        username: 'gh@example.com',
+        password: 'pw-gh',
+        tags: [],
+      ));
+      await fake.addRecord(const rust.NewRecord(
+        title: 'GitLab',
+        username: 'gl@example.com',
+        password: 'pw-gl',
+        tags: [],
+      ));
+      await fake.addRecord(const rust.NewRecord(
+        title: 'StackOverflow',
+        username: 'so@example.com',
+        password: 'pw-so',
+        tags: [],
+      ));
+      VaultService.instance = fake;
+
+      // Pump the vault home screen directly; records load from the fake.
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(home: VaultHomeScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('GitHub'), findsOneWidget);
+      expect(find.text('GitLab'), findsOneWidget);
+      expect(find.text('StackOverflow'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField).at(0), 'git');
+      await tester.pumpAndSettle();
+
+      expect(find.text('GitHub'), findsOneWidget);
+      expect(find.text('GitLab'), findsOneWidget);
+      expect(find.text('StackOverflow'), findsNothing);
+    });
+
+    testWidgets('Auto-lock on background navigates to unlock, re-unlock works',
+        (WidgetTester tester) async {
+      VaultService.instance = FakeVaultService();
+      await tester.pumpWidget(
+        const ProviderScope(child: NexxPassApp()),
+      );
+      await tester.pumpAndSettle();
+
+      // Reach the vault home.
+      await tester.tap(find.text('Get Started'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).at(0), 'testpassword123');
+      await tester.enterText(find.byType(TextField).at(1), 'testpassword123');
+      await tester.ensureVisible(find.byType(CheckboxListTile));
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byType(FilledButton));
+      await tester.tap(find.byType(FilledButton));
+      await tester.pumpAndSettle();
+      expect(find.text('No passwords yet.'), findsOneWidget);
+
+      // Background the app. Use the explicit state chain the framework expects;
+// the observer locks and redirects to /unlock.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pumpAndSettle();
+
+      // Locked immediately even though the widget tree updates on resume.
+      expect(VaultService.instance.isUnlocked(), isFalse);
+
+      // Foreground — the redirect target (/unlock) is now rendered.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Enter your master password to unlock your vault.'),
+          findsOneWidget);
+
+      // Re-unlock and return to the vault home.
+      await tester.enterText(find.byType(TextField).at(0), 'testpassword123');
+      await tester.tap(find.byType(FilledButton));
+      await tester.pumpAndSettle();
+
+      expect(VaultService.instance.isUnlocked(), isTrue);
+      expect(find.text('NexxPass'), findsOneWidget);
+      expect(find.text('No passwords yet.'), findsOneWidget);
+    });
+  });
+
+  group('Clipboard auto-clear', () {
+    // A tiny mock clipboard driven via the same platform channel the app uses.
+    late String? clipboardText;
+
+    void installClipboardMock() {
+      clipboardText = null;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboardText = (call.arguments as Map)['text'] as String?;
+          return null;
+        }
+        if (call.method == 'Clipboard.getData') {
+          return clipboardText == null
+              ? null
+              : <String, dynamic>{'text': clipboardText};
+        }
+        return null;
+      });
+      // The custom sensitive-clipboard channel also writes the clipboard.
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('com.nexxserve.nexxpass/platform'),
+        (call) async {
+          if (call.method == 'setSensitiveClip') {
+            clipboardText = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+    }
+
+    tearDown(() {
+      ClipboardService.instance.cancelPendingClear();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('com.nexxserve.nexxpass/platform'),
+        null,
+      );
+    });
+
+    testWidgets('timer clears clipboard after the configured timeout',
+        (WidgetTester tester) async {
+      installClipboardMock();
+
+      final timeout = ClipboardService.instance.copyWithAutoClear(
+        'secret-password',
+        clearAfter: const Duration(seconds: 10),
+      );
+      await tester.pump(Duration.zero);
+      expect(timeout, const Duration(seconds: 10));
+      expect(clipboardText, 'secret-password');
+
+      // Not yet cleared.
+      await tester.pump(const Duration(seconds: 9));
+      expect(clipboardText, 'secret-password');
+
+      // Timer fires and clears because the clipboard still holds our value.
+      await tester.pump(const Duration(seconds: 2));
+      expect(clipboardText, '');
+    });
+
+    testWidgets('a new copy cancels the previous clear timer',
+        (WidgetTester tester) async {
+      installClipboardMock();
+
+      ClipboardService.instance.copyWithAutoClear(
+        'first-copy',
+        clearAfter: const Duration(seconds: 10),
+      );
+      ClipboardService.instance.copyWithAutoClear(
+        'second-copy',
+        clearAfter: const Duration(seconds: 10),
+      );
+      await tester.pump(Duration.zero);
+      expect(clipboardText, 'second-copy');
+
+      // If the first timer were still alive it would clear at 10s; only the
+      // second timer is active, so the clipboard is cleared once.
+      await tester.pump(const Duration(seconds: 11));
+      expect(clipboardText, '');
+    });
+
+    testWidgets('external clipboard overwrite is not cleared',
+        (WidgetTester tester) async {
+      installClipboardMock();
+
+      ClipboardService.instance.copyWithAutoClear(
+        'my-secret',
+        clearAfter: const Duration(seconds: 10),
+      );
+      await tester.pump(Duration.zero);
+
+      // Simulate the user copying something else in another app.
+      await Clipboard.setData(const ClipboardData(text: 'user-external-copy'));
+      await tester.pump(Duration.zero);
+      expect(clipboardText, 'user-external-copy');
+
+      // The timer fires, but the clipboard no longer holds our value, so it
+      // must NOT be wiped.
+      await tester.pump(const Duration(seconds: 11));
+      expect(clipboardText, 'user-external-copy');
     });
   });
 }

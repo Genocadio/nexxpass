@@ -1,42 +1,63 @@
 # NexxPass Architectural Overview
 
 ```text
-┌────────────────────────────────────────────────────────┐
-│                   Flutter / Dart UI                    │
-│   (Screens, GoRouter, Riverpod State, Presentation)    │
-└───────────────────────────┬────────────────────────────┘
-                            │ FFI (flutter_rust_bridge)
-┌───────────────────────────▼────────────────────────────┐
-│                    Rust Core Layer                     │
-│  ┌──────────────────────────────────────────────────┐  │
-│  │                    API Core                      │  │
-│  │   (create_vault, unlock_vault, lock_vault,       │  │
-│  │    add_record, update_record, delete_record)     │  │
-│  └────────┬──────────────────────┬──────────────────┘  │
-│           │                      │                     │
-│  ┌────────▼──────────┐  ┌────────▼──────────────────┐  │
-│  │   Crypto Engine   │  │       Storage Engine      │  │
-│  │  - Argon2id       │  │  - SQLite (WAL Mode)      │  │
-│  │  - XChaCha20-P1305│  │  - vault_meta table       │  │
-│  │  - BLAKE3 / RNG   │  │  - manifest table         │  │
-│  │  - Zeroize Drop   │  │  - records table          │  │
-│  └───────────────────┘  └───────────────────────────┘  │
-└────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────────────┐
+│                       Flutter / Dart UI Layer                       │
+│  Screens (onboarding, auth, vault, generator, settings) + GoRouter  │
+│  Riverpod providers (feature-scoped) + Material 3 theme            │
+│  Lifecycle observer (auto-lock)         AppLifecycleObserver        │
+└───────────────┬──────────────────────────────────────────────┬──────┘
+                │ FFI (flutter_rust_bridge)                     │ platform channels
+┌───────────────▼──────────────────────────────────────────────▼──────┐
+│                          Rust Core Layer                           │
+│   ┌────────────────────────────────────────────────────────────┐   │
+│   │  api::core  (create/unlock/lock vault, record CRUD,        │   │
+│   │             change_master_password, generate/estimate,     │   │
+│   │             core_version)  — small, intentional API        │   │
+│   └───┬─────────────┬────────────────┬─────────────────────────┘   │
+│   ┌───▼─────────┐ ┌─▼──────────────┐ ┌─▼───────────────────────┐   │
+│   │ vault       │ │ database       │ │ generator               │   │
+│   │  header.rs  │ │  SQLite (WAL)  │ │  password gen + zxcvbn  │   │
+│   │  crypto.rs  │ │  vault_meta    │ │  strength estimates     │   │
+│   │  records.rs │ │  records       │ │                         │   │
+│   │  manifest.rs│ │  manifest      │ │                         │   │
+│   └─────────────┘ └────────────────┘ └─────────────────────────┘   │
+│   Crypto: Argon2id, XChaCha20-Poly1305, BLAKE3, OsRng, Zeroizing  │
+└────────────────────────────────────────────────────────────────────┘
 ```
+
+Flutter talks to Rust exclusively through `flutter_rust_bridge`; no hand-written
+FFI. Android-only platform behavior (FLAG_SECURE, sensitive clipboard) uses two
+small `MethodChannel`s on `com.nexxserve.nexxpass/platform`.
 
 ## Layer Separation
 
-### Flutter / Dart Responsibilities:
-- Presentation and Material 3 UI widgets
-- Routing (`go_router`) and application lifecycle
-- Clipboard management with auto-clearing timers
-- Platform window protection (`FLAG_SECURE`)
-- Zeroizing user input byte arrays immediately after FFI invocation
+### Flutter / Dart Responsibilities
+- Presentation and Material 3 UI widgets; navigation via `go_router`.
+- Feature-scoped Riverpod state (auth, vault, search, settings, generator).
+- Lifecycle handling: auto-lock on background/inactivity (`AppLifecycleObserver`).
+- Clipboard management with auto-clearing timers (sensitive-marked on Android).
+- Window protection (`FLAG_SECURE`) toggling via platform channel.
+- Calling Rust APIs and mapping errors to user-presentable messages
+  (`VaultService` abstraction).
+- **VaultService** abstracts Rust/vault operations so widget tests can inject a
+  fake; production uses `RustVaultService`.
 
-### Rust Core Responsibilities:
-- Argon2id key derivation from user password and stored header params
-- XChaCha20-Poly1305 AEAD authenticated encryption and decryption
-- Secure in-memory session management (`VaultSession` with `Zeroizing` DEK)
-- SQLite database interaction, WAL journal mode, and schema migrations
-- Manifest encryption and integrity validation
-- Cryptographically secure password generation (`rand::rngs::OsRng`)
+### Rust Core Responsibilities
+- Argon2id key derivation; XChaCha20-Poly1305 AEAD encryption/decryption.
+- Vault header format, key slots, and associated-data binding.
+- Encrypted manifest integrity verification (rollback/deletion protection).
+- SQLite storage (WAL), schema, and the change-master-password re-encryption flow.
+- Secure session state (`VaultSession` with `Zeroizing` DEK), auto-cleared on lock.
+- CSPRNG password generation and zxcvbn strength estimation.
+- **None of the security-sensitive logic is reachable from Dart.**
+
+## Data Flow
+1. User enters a master password → bytes → `VaultService.createVault/unlockVault` → FFI → Rust derives KEK (Argon2id), unwraps DEK, verifies manifest.
+2. List/add/edit/delete records → FFI → Rust authenticates, encrypts/decrypts, updates manifest atomically.
+3. Only non-sensitive metadata (title, username, uuid, updated-at) crosses the FFI boundary for the list view; full secrets are fetched on demand and never logged.
+
+## Testability
+- Widget/unit tests use `FakeVaultService` (no FFI, no plugins); Rust logic is
+  verified with `cargo test` (KATs + tamper/round-trip coverage); the real
+  bridge is exercised by `integration_test` on a device.

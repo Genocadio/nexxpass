@@ -123,4 +123,50 @@ mod tests {
             Err(crate::errors::NexxError::VaultAlreadyExists)
         ));
     }
+
+    #[test]
+    fn test_change_master_password_roundtrip() {
+        let (_tmp, path) = temp_db_path();
+        let old_pw = b"oldpassword123".to_vec();
+        let new_pw = b"newpassword456".to_vec();
+
+        create_vault(path.clone(), old_pw.clone()).expect("create");
+        unlock_vault(path.clone(), old_pw.clone()).expect("unlock");
+
+        let uuid = add_record(NewRecord {
+            title: "RotateMe".to_string(),
+            username: "user@example.com".to_string(),
+            password: "super-secret-value".to_string(),
+            url: None,
+            notes: None,
+            tags: vec![],
+        })
+        .expect("add");
+
+        lock_vault().expect("lock");
+
+        // Change the master password.
+        change_master_password(path.clone(), old_pw.clone(), new_pw.clone())
+            .expect("change master password");
+
+        // The old password must no longer unlock the vault.
+        let old_result = unlock_vault(path.clone(), old_pw.clone());
+        assert!(
+            matches!(
+                old_result,
+                Err(crate::errors::NexxError::InvalidMasterPassword)
+            ),
+            "Old password must be rejected after rotation, got: {:?}",
+            old_result
+        );
+
+        // The new password unlocks, and existing records still decrypt.
+        unlock_vault(path.clone(), new_pw.clone()).expect("new password unlocks");
+        assert!(is_unlocked());
+        let rec = get_record(uuid).expect("get after rotation");
+        assert_eq!(rec.title, "RotateMe");
+        assert_eq!(rec.password, "super-secret-value");
+
+        lock_vault().expect("lock");
+    }
 }

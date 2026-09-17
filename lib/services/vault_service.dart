@@ -1,38 +1,79 @@
-import 'package:path_provider/path_provider.dart';
 import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
 import '../core/errors/vault_errors.dart';
 import '../core/rust/api/core.dart' as rust;
 
 /// The filename used for the vault SQLite database inside internal storage.
 const _kVaultFileName = 'nexxpass.vault.db';
 
-/// Service that wraps Rust bridge calls for vault operations.
+/// Abstract vault service interface.
 ///
-/// All master-password bytes are zeroed immediately after crossing the bridge.
-/// Key material NEVER passes through this class — only through Rust.
-class VaultService {
-  VaultService._();
+/// Production uses [RustVaultService]; tests substitute a fake via the
+/// `@visibleForTesting` setter so widget tests never touch the Rust bridge
+/// or platform plugins.
+abstract class VaultService {
+  static VaultService _service = RustVaultService();
 
-  static VaultService? _instance;
-  static VaultService get instance => _instance ??= VaultService._();
+  /// The active vault service.
+  static VaultService get instance => _service;
 
+  /// Replace the vault service instance.
+  ///
+  /// **Always** reset in `tearDown` / `addTearDown`:
+  /// ```dart
+  /// VaultService.instance = FakeVaultService();
+  /// addTearDown(() => VaultService.instance = RustVaultService());
+  /// ```
+  @visibleForTesting
+  static set instance(VaultService service) => _service = service;
+
+  bool isUnlocked();
+  Future<bool> isUnlockedAsync();
+  Future<bool> vaultExists();
+  Future<void> createVault(Uint8List password);
+  Future<void> unlockVault(Uint8List password);
+  Future<void> lockVault();
+  Future<List<rust.RecordListItem>> listRecords();
+  Future<rust.Record> getRecord(String uuid);
+  Future<String> addRecord(rust.NewRecord record);
+  Future<void> updateRecord(rust.Record record);
+  Future<void> deleteRecord(String uuid);
+  Future<String> generatePassword(rust.PasswordGeneratorOptions opts);
+  Future<rust.PasswordStrengthReport> estimateStrength(String password);
+  Future<void> changeMasterPassword({
+    required Uint8List oldPassword,
+    required Uint8List newPassword,
+  });
+  Future<String> coreVersion();
+}
+
+// ── Production implementation ───────────────────────────────────────────────
+
+/// Production vault service backed by the Rust core via flutter_rust_bridge.
+class RustVaultService extends VaultService {
   bool _isUnlocked = false;
 
-  /// Resolves the internal storage path for the vault database.
   Future<String> get _dbPath async {
     final dir = await getApplicationDocumentsDirectory();
     return '${dir.path}/$_kVaultFileName';
   }
 
-  /// Returns true if a vault database exists on disk.
+  @override
+  bool isUnlocked() => _isUnlocked;
+
+  @override
+  Future<bool> isUnlockedAsync() async {
+    _isUnlocked = await rust.isUnlocked();
+    return _isUnlocked;
+  }
+
+  @override
   Future<bool> vaultExists() async {
     final path = await _dbPath;
     return rust.vaultExists(dbPath: path);
   }
 
-  /// Creates a new vault protected by [password].
-  ///
-  /// [password] is zeroed after the Rust call returns.
+  @override
   Future<void> createVault(Uint8List password) async {
     final path = await _dbPath;
     try {
@@ -44,9 +85,7 @@ class VaultService {
     }
   }
 
-  /// Unlocks the vault with [password].
-  ///
-  /// [password] is zeroed after the Rust call returns.
+  @override
   Future<void> unlockVault(Uint8List password) async {
     final path = await _dbPath;
     try {
@@ -60,7 +99,7 @@ class VaultService {
     }
   }
 
-  /// Locks the vault and zeroizes the DEK in Rust memory.
+  @override
   Future<void> lockVault() async {
     try {
       await rust.lockVault();
@@ -71,19 +110,7 @@ class VaultService {
     }
   }
 
-  /// Returns true if the vault is currently unlocked (in-memory cached state).
-  bool isUnlocked() => _isUnlocked;
-
-  /// Queries the Rust state directly to check if unlocked.
-  Future<bool> isUnlockedAsync() async {
-    final state = await rust.isUnlocked();
-    _isUnlocked = state;
-    return state;
-  }
-
-  // ── Record CRUD ─────────────────────────────────────────────────────────────
-
-  /// Returns a summary list of all records (title + username only).
+  @override
   Future<List<rust.RecordListItem>> listRecords() async {
     try {
       return await rust.listRecords();
@@ -92,7 +119,7 @@ class VaultService {
     }
   }
 
-  /// Returns the full record for the given [uuid].
+  @override
   Future<rust.Record> getRecord(String uuid) async {
     try {
       return await rust.getRecord(uuid: uuid);
@@ -101,7 +128,7 @@ class VaultService {
     }
   }
 
-  /// Adds a new record. Returns the new record's UUID.
+  @override
   Future<String> addRecord(rust.NewRecord record) async {
     try {
       return await rust.addRecord(record: record);
@@ -110,7 +137,7 @@ class VaultService {
     }
   }
 
-  /// Updates an existing record.
+  @override
   Future<void> updateRecord(rust.Record record) async {
     try {
       await rust.updateRecord(record: record);
@@ -119,7 +146,7 @@ class VaultService {
     }
   }
 
-  /// Deletes the record with the given [uuid].
+  @override
   Future<void> deleteRecord(String uuid) async {
     try {
       await rust.deleteRecord(uuid: uuid);
@@ -128,9 +155,7 @@ class VaultService {
     }
   }
 
-  // ── Password utilities ──────────────────────────────────────────────────────
-
-  /// Generates a random password with the given options.
+  @override
   Future<String> generatePassword(rust.PasswordGeneratorOptions opts) async {
     try {
       return await rust.generatePassword(opts: opts);
@@ -139,7 +164,7 @@ class VaultService {
     }
   }
 
-  /// Estimates the strength of a password. Advisory only.
+  @override
   Future<rust.PasswordStrengthReport> estimateStrength(String password) async {
     try {
       return await rust.estimateStrength(password: password);
@@ -148,11 +173,7 @@ class VaultService {
     }
   }
 
-  // ── Master password change ──────────────────────────────────────────────────
-
-  /// Changes the master password.
-  ///
-  /// Both [oldPassword] and [newPassword] are zeroed after the call returns.
+  @override
   Future<void> changeMasterPassword({
     required Uint8List oldPassword,
     required Uint8List newPassword,
@@ -172,26 +193,25 @@ class VaultService {
     }
   }
 
-  /// Returns the Rust core version string.
+  @override
   Future<String> coreVersion() => rust.coreVersion();
-
-  // ── Error mapping ───────────────────────────────────────────────────────────
 
   VaultError _mapError(Object e) {
     final msg = e.toString();
     if (msg.contains('VaultNotFound')) return const VaultNotFoundError();
-    if (msg.contains('VaultAlreadyExists')) return const VaultAlreadyExistsError();
-    if (msg.contains('InvalidMasterPassword')) return const InvalidMasterPasswordError();
+    if (msg.contains('VaultAlreadyExists')) {
+      return const VaultAlreadyExistsError();
+    }
+    if (msg.contains('InvalidMasterPassword')) {
+      return const InvalidMasterPasswordError();
+    }
     if (msg.contains('VaultLocked')) return const VaultLockedError();
     if (msg.contains('RecordNotFound')) return const RecordNotFoundError();
-    if (msg.contains('VaultIntegrityError')) {
-      return VaultIntegrityError(msg);
-    }
+    if (msg.contains('VaultIntegrityError')) return VaultIntegrityError(msg);
     if (msg.contains('UnsupportedFormatVersion')) {
       return UnsupportedFormatVersionError(found: 0, supported: 1);
     }
     if (kDebugMode) {
-      // Only log error type in debug — never the content.
       debugPrint('[VaultService] Error type: ${e.runtimeType}');
     }
     return UnknownVaultError(e.runtimeType.toString());

@@ -21,6 +21,8 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
   bool _warningAcknowledged = false;
   String? _errorMessage;
   int _strengthScore = -1;
+  String? _strengthCrackTime;
+  String? _strengthFeedback;
 
   @override
   void dispose() {
@@ -32,16 +34,26 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
   void _onPasswordChanged(String value) {
     setState(() {
       _errorMessage = null;
-      // Simple local strength check (full check done by Rust on submit)
-      if (value.length >= 12 && value.contains(RegExp(r'[A-Z]')) &&
-          value.contains(RegExp(r'[0-9]'))) {
-        _strengthScore = 3;
-      } else if (value.length >= 8) {
-        _strengthScore = 1;
-      } else {
-        _strengthScore = 0;
-      }
+      _strengthScore = -1;
+      _strengthCrackTime = null;
+      _strengthFeedback = null;
     });
+    _updateStrength(value);
+  }
+
+  Future<void> _updateStrength(String value) async {
+    if (value.isEmpty) return;
+    try {
+      final report = await VaultService.instance.estimateStrength(value);
+      if (!mounted) return;
+      setState(() {
+        _strengthScore = report.score;
+        _strengthCrackTime = report.crackTimeDisplay;
+        _strengthFeedback = report.feedback;
+      });
+    } on VaultError {
+      // Strength estimation is advisory; a failure must not block the flow.
+    }
   }
 
   Future<void> _createVault() async {
@@ -186,6 +198,20 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
             if (_strengthScore >= 0) ...[
               const SizedBox(height: 8),
               _StrengthIndicator(score: _strengthScore),
+              if (_strengthCrackTime != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  'Estimated crack time: $_strengthCrackTime',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+              if (_strengthFeedback != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  _strengthFeedback!,
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
             ],
 
             const SizedBox(height: 16),

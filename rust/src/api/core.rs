@@ -450,8 +450,15 @@ pub fn change_master_password(
     old_password: Vec<u8>,
     new_password: Vec<u8>,
 ) -> Result<(), NexxError> {
-    let conn = database::open_db(&vault_db_path(&db_path))?;
-    let header_bytes = database::load_header(&conn)?;
+    // Perform the rotation atomically. Record ciphertexts are authenticated
+    // against blake3(header_bytes); because the header changes on rotation
+    // (new nonce + re-wrapped DEK), every record must be decrypted and
+    // re-encrypted under the new header. If any record fails, the whole
+    // rotation rolls back and the vault is left unchanged.
+    let mut conn = database::open_db(&vault_db_path(&db_path))?;
+    let tx = conn.transaction()?;
+
+    let header_bytes = database::load_header(&tx)?;
     let old_header = VaultHeader::from_bytes(&header_bytes)?;
 
     // Verify old password and unwrap the DEK.
@@ -482,24 +489,68 @@ pub fn change_master_password(
 
     new_header.slots[old_slot_idx].wrapped_dek = new_wrapped_dek;
     let new_header_bytes = new_header.to_bytes();
-    database::save_header(&conn, &new_header_bytes)?;
+    // The DEK is unchanged by rotation, so an open session stays valid.
 
-    // Re-encrypt manifest with new header bytes as AAD.
-    let (_, m_nonce_bytes, m_ct) = database::load_manifest(&conn)?;
+    // Re-encrypt every record under the new header bytes.
+    let db_records = database::load_all_records(&tx)?;
+    let mut rewritten: Vec<RawRecord> = Vec::with_capacity(db_records.len());
+    for raw in &db_records {
+        let nonce: [u8; 24] = raw
+            .nonce
+            .clone()
+            .try_into()
+            .map_err(|_| NexxError::CryptoError("Record nonce size".into()))?;
+        let plaintext = decrypt_record(
+            &dek,
+            &header_bytes,
+            &raw.uuid,
+            raw.record_version as u32,
+            &nonce,
+            &raw.ciphertext,
+        )?;
+        let (new_nonce, new_ct, _) = encrypt_record(
+            &dek,
+            &new_header_bytes,
+            &plaintext,
+            raw.record_version as u32,
+        )?;
+        rewritten.push(RawRecord {
+            uuid: raw.uuid.clone(),
+            nonce: new_nonce.to_vec(),
+            ciphertext: new_ct,
+            record_version: raw.record_version,
+            updated_at: raw.updated_at,
+        });
+    }
+
+    // Decrypt the manifest, bump its version, and refresh the per-record
+    // ciphertext hashes to match the re-encrypted records.
+    let (_, m_nonce_bytes, m_ct) = database::load_manifest(&tx)?;
     let m_nonce: [u8; 24] = m_nonce_bytes
         .try_into()
         .map_err(|_| NexxError::CryptoError("Manifest nonce size".into()))?;
     let mut manifest = decrypt_manifest(&dek, &header_bytes, &m_nonce, &m_ct)?;
     manifest.increment_version();
+    for entry in &mut manifest.entries {
+        if let Some(rec) = rewritten.iter().find(|r| r.uuid == entry.uuid) {
+            entry.ciphertext_hash = blake3::hash(&rec.ciphertext).to_hex().to_string();
+        }
+    }
 
+    // Persist everything inside the transaction, then commit.
+    database::save_header(&tx, &new_header_bytes)?;
+    for rec in &rewritten {
+        database::upsert_record(&tx, rec)?;
+    }
     let (new_m_nonce, new_m_ct) = encrypt_manifest(&dek, &new_header_bytes, &manifest)?;
     database::save_manifest(
-        &conn,
+        &tx,
         manifest.manifest_version as i64,
         &new_m_nonce,
         &new_m_ct,
     )?;
-    // dek zeroized on drop.
+    tx.commit()?;
+    // dek, old_kek, new_kek zeroized on drop.
 
     Ok(())
 }

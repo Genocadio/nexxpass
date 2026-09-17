@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../../services/platform_service.dart';
 import '../../../services/vault_service.dart';
 import '../../../core/errors/vault_errors.dart';
 import '../../authentication/providers/auth_provider.dart';
@@ -99,6 +101,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             value: flagSecure,
             onChanged: (val) {
               ref.read(flagSecureEnabledProvider.notifier).state = val;
+              unawaited(PlatformService.setSecureFlag(val));
             },
           ),
           const Divider(),

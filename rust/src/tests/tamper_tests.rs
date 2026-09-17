@@ -205,6 +205,63 @@ mod tests {
     }
 
     #[test]
+    fn test_record_ciphertext_copied_onto_different_uuid_fails() {
+        // Directly exercise the record encryption layer: ciphertext produced
+        // for one UUID must refuse to decrypt under any other UUID/identity,
+        // because the UUID is bound into the AEAD additional data
+        // (build_record_aad = blake3(header) || uuid || version).
+        use crate::vault::records::{decrypt_record, encrypt_record, RecordPlaintext};
+
+        let dek = [0x42u8; 32];
+        let header_bytes = b"NexxPass test header bytes for tamper test";
+        let version = 1u32;
+
+        let plaintext = RecordPlaintext {
+            uuid: "record-uuid-a".to_string(),
+            title: "Original".to_string(),
+            username: "user".to_string(),
+            password: "hunter123".to_string(),
+            url: None,
+            notes: None,
+            totp_secret: None,
+            tags: vec![],
+            created_at: 42,
+            updated_at: 42,
+        };
+
+        let (nonce, ciphertext, _) =
+            encrypt_record(&dek, header_bytes, &plaintext, version).expect("encrypt");
+
+        // Decrypt under its own UUID — must succeed (sanity).
+        let decrypted = decrypt_record(
+            &dek,
+            header_bytes,
+            "record-uuid-a",
+            version,
+            &nonce,
+            &ciphertext,
+        )
+        .expect("own uuid decrypts");
+        assert_eq!(decrypted.password, "hunter123");
+
+        // "Copy" the ciphertext onto a different record uuid — must fail
+        // authentication because the AAD no longer matches.
+        let stolen = decrypt_record(
+            &dek,
+            header_bytes,
+            "record-uuid-b",
+            version,
+            &nonce,
+            &ciphertext,
+        );
+        assert!(
+            matches!(stolen, Err(NexxError::CryptoError(_))),
+            "Ciphertext copied onto a different uuid must fail to decrypt, got: {:?}",
+            stolen
+        );
+    }
+
+    #[test]
     fn test_unsupported_format_version_rejected() {
         let (_tmp, path) = temp_db_path();
         create_vault(path.clone(), b"vertest".to_vec()).expect("create");

@@ -41,7 +41,7 @@ factors, exporting vaults.
   (AAD = full header) and every record (AAD = `blake3(header)||uuid||version`).
 - **Header (v1):** `magic=NEXXVLT\0`, `format_version=1`, `kdf_id=1`,
   `kdf_memory_kib=65536`, `kdf_iterations=3`, `kdf_parallelism=4`,
-  `kdf_salt[16]`, `aead_id=1`, `slot_count`, slots of 73 B
+  `kdf_salt[16]`, `aead_id=1`, `slot_count`, slots of 74 B
   (`slot_id, slot_type, nonce[24], wrapped_dek[48]`).
 - **Slots:** `slot_type` 1 master-password (used), 2 Android Keystore and
   3 recovery (reserved, unused).
@@ -97,7 +97,7 @@ reading v1), and v1 vaults get migrated (§6) rather than patched in place.
 
 ### 2.1 Unified model
 Every credential factor (master password, device key, recovery code) results in a
-**wrapped copy of the same DEK**, stored in one 73-B slot:
+**wrapped copy of the same DEK**, stored in one 74-B slot:
 
 ```
 DEK (32 B, generated once per vault)
@@ -296,7 +296,7 @@ minimal, cheap unlock bootstrap.
 7    kdf_salt       [16 B]
 23   reserved       [1 B]      (future proofing; zero-fill validated)
 24   slot_count     u8
-25   slots          (73 B × N)  unchanged layout; AAD per §2.2
+25   slots          (74 B × N)  unchanged layout; AAD per §2.2
 ```
 - Parametric downgrade remains impossible: the profile is inside `slot_aad(i)`.
 - Migration of params later = register new profile + re-wrap all slots (§6.5).

@@ -1,17 +1,171 @@
-# nexxpass
+# NexxPass
 
-A new Flutter project.
+A cross-platform password manager built with Flutter/Dart UI and a Rust security core.
+
+**Package:** `com.nexxserve.nexxpass`
+**Target platform:** Android (iOS/desktop out of scope for now)
+
+> ⚠️ **NexxPass is not yet audited or production-ready.** It is a development
+> prototype. Do not use it to store real passwords until a security audit is
+> completed.
+
+## Architecture
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                    Flutter / Dart UI Layer                       │
+│  Screens + GoRouter + Riverpod + Material 3 + Lifecycle Observer│
+└───────────────┬─────────────────────────────────────┬───────────┘
+                │ FFI (flutter_rust_bridge)            │ MethodChannel
+                │                                     │  /platform, /biometric
+┌───────────────▼──────────────┐  ┌───────────────────▼─────────┐
+│       Rust Core Layer        │  │    Kotlin Platform Layer     │
+│  Vault, Crypto, Database,    │  │  MainActivity.kt             │
+│  Generator, Biometric slot,  │  │  AutofillService.kt          │
+│  Autofill domain matching    │  │  BiometricPrompt + Keystore  │
+│  Argon2id + XChaCha20-Poly1305│  │  FLAG_SECURE + Clipboard    │
+└──────────────────────────────┘  └─────────────────────────────┘
+```
+
+## Current Status
+
+See [`docs/status.md`](docs/status.md) for a detailed matrix of what works,
+what's supported, and what's not yet implemented.
+
+| Feature | Status |
+|---|---|
+| Vault creation with master password | ✅ Working |
+| Vault unlock with master password | ✅ Working |
+| Record CRUD (add/edit/delete) | ✅ Working |
+| Password generator | ✅ Working |
+| Password strength estimation | ✅ Working |
+| Auto-lock on background/inactivity | ✅ Working |
+| Clipboard auto-clear | ✅ Working |
+| FLAG_SECURE (screenshot blocking) | ✅ Working |
+| Biometric unlock (Keystore) | ✅ Working |
+| Master password re-verification | ✅ Working |
+| Change master password | ✅ Working |
+| Android Autofill Service | ⚠️ Partial (placeholder) |
+| Vault sync | ❌ Not implemented |
+| Recovery codes | ❌ Not implemented |
+| iOS / Desktop | ❌ Not implemented |
+| Autofill browser integration | ❌ Not implemented |
 
 ## Getting Started
 
-This project is a starting point for a Flutter application.
+### Prerequisites
 
-A few resources to get you started if this is your first Flutter project:
+- Flutter 3.47+ with Android SDK
+- Rust toolchain (stable)
+- Android emulator or device (API 26+)
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+### Setup
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+```bash
+# Install Flutter dependencies
+flutter pub get
+
+# Build the Rust core
+cd rust && cargo build && cd ..
+
+# Generate the Flutter-Rust bridge
+flutter_rust_bridge_codegen generate
+
+# Run tests
+flutter test
+cd rust && cargo test && cd ..
+
+# Build APK
+flutter build apk --debug
+```
+
+### Project Structure
+
+```
+lib/
+├── main.dart                          # Entry point
+├── app/
+│   ├── app.dart                       # Root widget + lifecycle
+│   ├── router.dart                    # GoRouter configuration
+│   ├── theme.dart                     # Material 3 theme
+│   └── lifecycle_observer.dart        # Auto-lock on background
+├── core/
+│   ├── constants/                     # App-wide constants
+│   ├── errors/                        # Vault error types
+│   └── rust/                          # FRB-generated bridge
+├── features/
+│   ├── authentication/                # Create vault + unlock screens
+│   ├── biometric/                     # Biometric unlock service + providers
+│   ├── onboarding/                    # Welcome screen
+│   ├── password_generator/            # Password generator screen
+│   ├── settings/                      # Settings screen
+│   └── vault/                         # Vault home, record detail/edit
+├── services/
+│   ├── vault_service.dart             # Abstract vault service (Rust bridge)
+│   ├── clipboard_service.dart         # Auto-clearing clipboard
+│   └── platform_service.dart          # FLAG_SECURE + sensitive clipboard
+└── widgets/                           # Shared widgets
+
+rust/src/
+├── api/core.rs                        # Public API (FFI boundary)
+├── vault/                             # Header, crypto, records, manifest
+├── database/                          # SQLite storage layer
+├── generator/                         # Password generation + strength
+├── errors.rs                          # Error types
+└── tests/                             # 48 tests (crypto KATs, tamper, biometric, autofill)
+
+android/app/src/main/kotlin/.../
+├── MainActivity.kt                    # Platform channels + BiometricPrompt
+└── autofill/
+    └── NexxPassAutofillService.kt     # Android AutofillService
+```
+
+## Security
+
+See [`docs/security.md`](docs/security.md) for full security principles.
+
+**Key properties:**
+- All cryptography runs in Rust (Argon2id, XChaCha20-Poly1305, BLAKE3)
+- Master password is never stored; DEK never leaves Rust
+- Biometric unlock uses a separate Keystore-wrapped secret (not the DEK)
+- All records are encrypted at rest (including titles and URLs)
+- Manifest detects deletion, rollback, and tampering
+- Auto-lock clears the DEK from memory on background
+
+**Not yet:**
+- Not audited by a third party
+- No recovery mechanism (forgotten password = permanent data loss)
+- No sync across devices
+- No iOS or desktop support
+
+## Testing
+
+| Layer | Count | Command |
+|---|---|---|
+| Rust unit + integration | 48 | `cd rust && cargo test` |
+| Flutter widget | 18 | `flutter test` |
+| Integration (device) | 1 | `flutter test integration_test` |
+
+Run all:
+```bash
+flutter test && cd rust && cargo test
+```
+
+## Documentation
+
+| Document | Description |
+|---|---|
+| [`docs/architecture.md`](docs/architecture.md) | System architecture and layer separation |
+| [`docs/security.md`](docs/security.md) | Security principles and implementation |
+| [`docs/vault-format.md`](docs/vault-format.md) | Vault binary format specification |
+| [`docs/threat-model.md`](docs/threat-model.md) | Threat model and mitigations |
+| [`docs/vault-architecture-design.md`](docs/vault-architecture-design.md) | Future v2 format design |
+| [`docs/status.md`](docs/status.md) | Current feature status matrix |
+| `AGENTS.md` | Task 1: Architecture setup |
+| `AGENTS2.md` | Task 2: Vault format + cryptographic core |
+| `AGENTS-task3-biometric.md` | Task 3: Biometric unlock |
+| `AGENTS-task4-autofill.md` | Task 4: Android Autofill Service |
+
+## License
+
+Proprietary. All rights reserved.

@@ -7,6 +7,8 @@ import '../../../services/platform_service.dart';
 import '../../../services/vault_service.dart';
 import '../../../core/errors/vault_errors.dart';
 import '../../authentication/providers/auth_provider.dart';
+import '../../biometric/biometric_unlock_service.dart';
+import '../../biometric/providers/biometric_providers.dart';
 import '../providers/settings_provider.dart';
 import '../../vault/providers/vault_provider.dart';
 
@@ -35,12 +37,118 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
+  Future<void> _setBiometricEnabled(bool enabled) async {
+    final service = ref.read(biometricUnlockServiceProvider);
+    if (!enabled) {
+      // Disable: destroy the Keystore key, drop the Rust slot, clear meta.
+      try {
+        try {
+          await service.destroy();
+        } catch (_) {
+          // Keystore destroy is best-effort.
+        }
+        await VaultService.instance.removeBiometricSlot();
+        await VaultService.instance.clearBiometricMeta();
+        await refreshBiometricState(ref);
+      } on BiometricException catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(e.message)),
+          );
+        }
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Failed to disable biometrics.')),
+          );
+        }
+      }
+      return;
+    }
+
+    if (!ref.read(biometricAvailableProvider)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('This device has no biometrics available.')),
+        );
+      }
+      return;
+    }
+
+    // Enabling re-verifies the master password, per the security policy.
+    if (!mounted) return;
+    final masterPassword = await showDialog<String>(
+      context: context,
+      builder: (ctx) => const _MasterPasswordReentryDialog(),
+    );
+    if (masterPassword == null || !mounted) return;
+
+    try {
+      await _enrollBiometric(masterPassword);
+      await refreshBiometricState(ref);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Quick unlock enabled.')),
+        );
+      }
+    } on BiometricException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } on VaultError catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.userMessage)));
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Quick unlock setup failed.')),
+        );
+      }
+    }
+  }
+
+  Future<void> _enrollBiometric(String masterPassword) async {
+    // The re-entry dialog already verified the password; the Rust core
+    // re-checks it anyway and returns the one-time secret S.
+    final masterBytes = Uint8List.fromList(masterPassword.codeUnits);
+    List<int> s = const [];
+    try {
+      s = await VaultService.instance.enrollBiometricSlot(masterBytes);
+    } finally {
+      masterBytes.fillRange(0, masterBytes.length, 0);
+    }
+
+    final pinFallback = ref.read(pinFallbackEnabledProvider);
+    final service = ref.read(biometricUnlockServiceProvider);
+    final secret = Uint8List.fromList(s);
+    try {
+      final seal = await service.enroll(
+        secret: secret,
+        allowDeviceCredential: pinFallback,
+      );
+      await VaultService.instance.saveBiometricMeta(
+        keyAlias: seal.keyAlias,
+        gcmIv: seal.iv,
+        wrappedSecret: seal.wrappedSecret,
+        enrolledAt: seal.enrolledAt,
+        backing: seal.backing,
+      );
+    } finally {
+      secret.fillRange(0, secret.length, 0);
+      s.fillRange(0, s.length, 0);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final clipTimeout = ref.watch(clipboardTimeoutProvider);
     final autoLockTimeout = ref.watch(autoLockTimeoutProvider);
     final flagSecure = ref.watch(flagSecureEnabledProvider);
+    final quickUnlock = ref.watch(biometricEnrolledProvider);
+    final reverifyDays = ref.watch(reverifyIntervalDaysProvider);
+    final pinFallback = ref.watch(pinFallbackEnabledProvider);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
@@ -101,9 +209,65 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             value: flagSecure,
             onChanged: (val) {
               ref.read(flagSecureEnabledProvider.notifier).state = val;
-              unawaited(PlatformService.setSecureFlag(val));
+              unawaited(() async {
+                try {
+                  await PlatformService.setSecureFlag(val);
+                } catch (_) {}
+              }());
             },
           ),
+          const Divider(),
+          _SectionHeader(title: 'Quick unlock (biometric)'),
+          SwitchListTile(
+            secondary: const Icon(Icons.fingerprint),
+            title: const Text('Use biometrics to unlock'),
+            subtitle: quickUnlock
+                ? const Text('Unlock with a fingerprint or face match')
+                : const Text('Your secret stays sealed in device hardware'),
+            value: quickUnlock,
+            onChanged: (val) => _setBiometricEnabled(val),
+          ),
+          if (quickUnlock) ...[
+            ListTile(
+              leading: const Icon(Icons.timer_outlined),
+              title: const Text('Require master password'),
+              subtitle: Text('Re-verify after $reverifyDays days of quick unlock'),
+              trailing: DropdownButton<int>(
+                value: reverifyDays,
+                underline: const SizedBox(),
+                items: const [
+                  DropdownMenuItem(value: 7, child: Text('7 days')),
+                  DropdownMenuItem(value: 14, child: Text('14 days')),
+                  DropdownMenuItem(value: 30, child: Text('30 days')),
+                ],
+                onChanged: (val) {
+                  if (val != null) {
+                    ref.read(reverifyIntervalDaysProvider.notifier).state = val;
+                    unawaited(() async {
+                      try {
+                        await VaultService.instance.setReverificationIntervalDays(val);
+                      } catch (_) {}
+                    }());
+                  }
+                },
+              ),
+            ),
+            SwitchListTile(
+              secondary: const Icon(Icons.pin_outlined),
+              title: const Text('Allow device PIN/password fallback'),
+              subtitle: const Text(
+                  'Authenticate with phone unlock method as a fallback. Takes effect at the next enrolment.'),
+              value: pinFallback,
+              onChanged: (val) {
+                ref.read(pinFallbackEnabledProvider.notifier).state = val;
+                unawaited(() async {
+                  try {
+                    await VaultService.instance.setPinFallbackEnabled(val);
+                  } catch (_) {}
+                }());
+              },
+            ),
+          ],
           const Divider(),
           _SectionHeader(title: 'Tools'),
           ListTile(
@@ -138,11 +302,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 padding: const EdgeInsets.symmetric(vertical: 14),
               ),
               onPressed: () async {
-                await VaultService.instance.lockVault();
+                try {
+                  await VaultService.instance.lockVault();
+                } catch (_) {}
                 if (!context.mounted) return;
                 ref.read(isUnlockedProvider.notifier).state = false;
                 ref.read(recordsProvider.notifier).state = [];
-                context.go('/unlock');
+                try {
+                  context.go('/unlock');
+                } catch (_) {}
               },
             ),
           ),
@@ -176,6 +344,69 @@ class _SectionHeader extends StatelessWidget {
           color: Theme.of(context).colorScheme.primary,
         ),
       ),
+    );
+  }
+}
+
+class _MasterPasswordReentryDialog extends ConsumerStatefulWidget {
+  const _MasterPasswordReentryDialog();
+
+  @override
+  ConsumerState<_MasterPasswordReentryDialog> createState() =>
+      _MasterPasswordReentryDialogState();
+}
+
+class _MasterPasswordReentryDialogState
+    extends ConsumerState<_MasterPasswordReentryDialog> {
+  final _passwordCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _passwordCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final password = _passwordCtrl.text;
+    if (password.isNotEmpty) {
+      // Re-verification is enforced by the Rust core: the enrolment re-derives
+      // and checks the master password before returning S. A wrong password
+      // surfaces as an error from the enrolment step.
+      Navigator.of(context).pop(password);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Confirm Master Password'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text(
+            'Enter your master password to set up quick unlock.',
+            style: TextStyle(fontSize: 14),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _passwordCtrl,
+            obscureText: true,
+            autofocus: true,
+            onSubmitted: (_) => _submit(),
+            decoration: const InputDecoration(labelText: 'Master password'),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('Confirm'),
+        ),
+      ],
     );
   }
 }
@@ -232,6 +463,14 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
         oldPassword: oldBytes,
         newPassword: newBytes,
       );
+      // Changing the master password drops the biometric slot and clears its
+      // meta in Rust; also destroy the Keystore key so nothing on-device
+      // references the stale enrolment.
+      final biometric = ref.read(biometricUnlockServiceProvider);
+      try {
+        await biometric.destroy();
+      } catch (_) {}
+      await refreshBiometricState(ref);
       if (!mounted) return;
       Navigator.of(context).pop();
       ScaffoldMessenger.of(context).showSnackBar(

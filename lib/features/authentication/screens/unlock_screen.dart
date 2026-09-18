@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,6 +7,8 @@ import '../../../services/vault_service.dart';
 import '../../../core/errors/vault_errors.dart';
 import '../providers/auth_provider.dart';
 import '../../vault/providers/vault_provider.dart';
+import '../../biometric/biometric_unlock_service.dart';
+import '../../biometric/providers/biometric_providers.dart';
 
 class UnlockScreen extends ConsumerStatefulWidget {
   const UnlockScreen({super.key});
@@ -18,11 +21,113 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
   String? _errorMessage;
+  bool _biometricAttempted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Biometric quick-unlock is offered when enrolled, available, and the
+    // re-verification policy does not demand the master password.
+    unawaited(_maybeAutoPromptBiometric());
+  }
 
   @override
   void dispose() {
     _passwordController.dispose();
     super.dispose();
+  }
+
+  Future<void> _maybeAutoPromptBiometric() async {
+    await Future<void>.delayed(Duration.zero);
+    if (!mounted) return;
+    final available = ref.read(biometricAvailableProvider);
+    final enrolled = ref.read(biometricEnrolledProvider);
+    if (!available || !enrolled || _biometricAttempted) return;
+    final requiresMaster = await VaultService.instance.requiresMasterPassword();
+    if (requiresMaster) return;
+    if (!mounted) return;
+    _biometricAttempted = true;
+    await _attemptBiometricUnlock();
+  }
+
+  bool get _canUseBiometrics {
+    final available = ref.read(biometricAvailableProvider);
+    final enrolled = ref.read(biometricEnrolledProvider);
+    return available && enrolled;
+  }
+
+  Future<void> _attemptBiometricUnlock() async {
+    ref.read(authLoadingProvider.notifier).state = true;
+    setState(() => _errorMessage = null);
+
+    final service = ref.read(biometricUnlockServiceProvider);
+    try {
+      // 1) Unseal S from the Keystore (no plaintext leaves native auth).
+      final meta = await VaultService.instance.loadBiometricMeta();
+      if (meta == null) {
+        throw const BiometricInvalidatedException(
+            'No stored quick-unlock enrolment.');
+      }
+      final secret = await service.unlock(
+        iv: meta.gcmIv,
+        wrappedSecret: meta.wrappedSecret,
+      );
+      // 2) Hand S to the Rust core which opens the session and zeroizes S.
+      try {
+        await VaultService.instance.unlockWithBiometricSecret(secret);
+      } finally {
+        secret.fillRange(0, secret.length, 0);
+      }
+      await _onUnlocked();
+    } on BiometricInvalidatedException catch (e) {
+      // Keystore key is dead — tear the enrolment down cleanly.
+      await _teardownInvalidated();
+      setState(() => _errorMessage = e.message);
+    } on BiometricCancelledException {
+      // User dismissed — leave the master-password path available.
+      if (mounted) {
+        setState(() => _errorMessage = null);
+      }
+    } on BiometricLockoutException {
+      if (mounted) {
+        setState(() => _errorMessage =
+            'Too many attempts. Enter your master password to unlock.');
+      }
+    } on BiometricException catch (e) {
+      if (mounted) setState(() => _errorMessage = e.message);
+    } on VaultError catch (e) {
+      if (mounted) setState(() => _errorMessage = e.userMessage);
+    } finally {
+      ref.read(authLoadingProvider.notifier).state = false;
+    }
+  }
+
+  Future<void> _onUnlocked() async {
+    if (!mounted) return;
+    ref.read(isUnlockedProvider.notifier).state = true;
+    try {
+      final records = await VaultService.instance.listRecords();
+      if (!mounted) return;
+      ref.read(recordsProvider.notifier).state = records;
+    } catch (_) {
+      // Record listing failed — vault is still unlocked, show empty list.
+      if (!mounted) return;
+      ref.read(recordsProvider.notifier).state = [];
+    }
+    if (!mounted) return;
+    context.go('/vault');
+  }
+
+  Future<void> _teardownInvalidated() async {
+    final service = ref.read(biometricUnlockServiceProvider);
+    try {
+      await service.destroy();
+    } catch (_) {}
+    try {
+      await VaultService.instance.clearBiometricMeta();
+      await VaultService.instance.removeBiometricSlot();
+    } catch (_) {}
+    await refreshBiometricState(ref);
   }
 
   Future<void> _unlock() async {
@@ -39,15 +144,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
       final passwordBytes = Uint8List.fromList(password.codeUnits);
       await VaultService.instance.unlockVault(passwordBytes);
       // passwordBytes zeroed inside unlockVault.
-
-      if (!mounted) return;
-      ref.read(isUnlockedProvider.notifier).state = true;
-
-      // Load records into memory.
-      final records = await VaultService.instance.listRecords();
-      if (!mounted) return;
-      ref.read(recordsProvider.notifier).state = records;
-      context.go('/vault');
+      await _onUnlocked();
     } on InvalidMasterPasswordError {
       // Generic message — no hint about which check failed.
       setState(() => _errorMessage = 'Incorrect password. Please try again.');
@@ -133,6 +230,17 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                       )
                     : const Text('Unlock'),
               ),
+              if (_canUseBiometrics) ...[
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: isLoading ? null : _attemptBiometricUnlock,
+                  icon: const Icon(Icons.fingerprint),
+                  label: const Text('Unlock with biometrics'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(double.infinity, 52),
+                  ),
+                ),
+              ],
             ],
           ),
         ),

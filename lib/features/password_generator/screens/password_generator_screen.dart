@@ -40,7 +40,10 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
       if (mounted) setState(() { _generated = pw; _loading = false; });
     } catch (e) {
       if (mounted) {
-        setState(() { _generated = 'Error generating password'; _loading = false; });
+        final msg = e.toString().contains('character class')
+            ? 'Enable at least one character class.'
+            : 'Error generating password';
+        setState(() { _generated = msg; _loading = false; });
       }
     }
   }

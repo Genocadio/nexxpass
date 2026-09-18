@@ -59,12 +59,19 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
       ),
     );
     if (confirmed != true) return;
-    await VaultService.instance.deleteRecord(widget.uuid);
-    if (!mounted) return;
-    final records = await VaultService.instance.listRecords();
-    if (!mounted) return;
-    ref.read(recordsProvider.notifier).state = records;
-    context.pop();
+    try {
+      await VaultService.instance.deleteRecord(widget.uuid);
+      if (!mounted) return;
+      final records = await VaultService.instance.listRecords();
+      if (!mounted) return;
+      ref.read(recordsProvider.notifier).state = records;
+      context.pop();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Failed to delete record.')),
+      );
+    }
   }
 
   @override

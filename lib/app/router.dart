@@ -15,12 +15,27 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   return GoRouter(
     initialLocation: '/onboarding',
     redirect: (context, state) async {
-      // Allow onboarding and auth routes through unconditionally.
       final loc = state.matchedLocation;
+
+      // Allow onboarding and auth routes through unconditionally.
       if (loc == '/onboarding' || loc == '/create-vault' || loc == '/unlock') {
         return null;
       }
-      // Any vault route requires unlocked state.
+
+      // For any vault/settings/other route, check if a vault exists.
+      // If no vault exists, send to onboarding (not unlock).
+      try {
+        final exists = await VaultService.instance
+            .vaultExists()
+            .timeout(const Duration(seconds: 1));
+        if (!exists) {
+          return '/onboarding';
+        }
+      } catch (_) {
+        // If the check fails, allow through — the screen will handle errors.
+      }
+
+      // Vault exists but is locked — redirect to unlock.
       if (!VaultService.instance.isUnlocked()) {
         return '/unlock';
       }

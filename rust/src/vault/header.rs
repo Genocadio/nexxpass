@@ -13,13 +13,27 @@
 //!   42       1    slot_count (u8)
 //!   43     ...    key slots (73 bytes each)
 //!
-//! Key slot (73 bytes):
+//! Key slot (74 bytes):
 //!   0       1    slot_id (u8)
-//!   1       1    slot_type (u8): 1=master-pw, 2=keystore(reserved), 3=recovery(reserved)
+//!   1       1    slot_type (u8): 1=master-pw, 2=keystore, 3=recovery(reserved)
 //!   2      24    nonce
 //!  26      48    wrapped_dek (32-byte ciphertext + 16-byte tag)
 //!
-//! The ENTIRE header bytes are used as AAD for every AEAD operation.
+//! The 74-byte slot size matters as soon as more than one slot exists: the
+//! parser offsets each additional slot by KEY_SLOT_SIZE from the base.
+//!
+//! AAD rules (Task 3 finalisation):
+//!   - Slot wrappings use [`crate::api::core::header_aad_for_slot`]: the header
+//!     truncated to the slots below and including the wrapping slot, with that
+//!     slot's `wrapped_dek` zeroed. Higher slots are dropped entirely so adding
+//!     or removing a slot never invalidates an existing slot's wrapping, and
+//!     slot 0 of a freshly-created vault serialises byte-identically to the
+//!     Task 2 format.
+//!   - Record and manifest AEAD operations are bound to the *config bytes*
+//!     (offsets 0..42, i.e. everything before `slot_count`), which are
+//!     invariant across slot add/remove and master-password rewraps. This keeps
+//!     records and the manifest decrypting after enrolling or removing a
+//!     biometric slot without any record re-encryption.
 
 use crate::errors::NexxError;
 
@@ -28,15 +42,31 @@ pub const FORMAT_VERSION: u16 = 1;
 pub const KDF_ID_ARGON2ID: u16 = 1;
 pub const AEAD_ID_XCHACHA20_POLY1305: u16 = 1;
 
-/// Slot types. Slots 2 and 3 are reserved for Task 3 / future.
+/// Slot types. Slot 3 is reserved for a future recovery code.
 pub const SLOT_TYPE_MASTER_PASSWORD: u8 = 1;
-#[allow(dead_code)]
 pub const SLOT_TYPE_ANDROID_KEYSTORE: u8 = 2;
 #[allow(dead_code)]
 pub const SLOT_TYPE_RECOVERY_CODE: u8 = 3;
 
-pub const KEY_SLOT_SIZE: usize = 73;
+pub const KEY_SLOT_SIZE: usize = 74; // slot_id + slot_type + nonce(24) + wrapped_dek(48)
 pub const HEADER_BASE_SIZE: usize = 43; // before slots
+
+/// Number of header bytes that are invariant across slot management:
+/// magic(8) + format_version(2) + kdf_id(2) + kdf_memory_kib(4) +
+/// kdf_iterations(4) + kdf_parallelism(4) + kdf_salt(16) + aead_id(2) = 42.
+/// `slot_count` (offset 42) and every key slot are excluded.
+pub const HEADER_CONFIG_SIZE: usize = 42;
+
+/// The invariant "config bytes" of a serialised header used as the stable
+/// binding for record and manifest AEAD operations.
+///
+/// These bytes must not change when slots are added, removed, or re-wrapped,
+/// otherwise records and the manifest would need re-encryption. They DO change
+/// if the KDF parameters or salt change, which is exactly the downgrade an
+/// attacker must not be able to slip past.
+pub fn header_config_bytes(header_bytes: &[u8]) -> &[u8] {
+    &header_bytes[..HEADER_CONFIG_SIZE.min(header_bytes.len())]
+}
 
 /// Default Argon2id parameters (AGENTS2 §3).
 pub const DEFAULT_KDF_MEMORY_KIB: u32 = 65_536; // 64 MiB

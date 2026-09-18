@@ -2,8 +2,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/constants/app_constants.dart';
+import '../features/biometric/providers/biometric_providers.dart';
 import '../features/settings/providers/settings_provider.dart';
 import '../services/platform_service.dart';
+import '../services/vault_service.dart';
 import 'lifecycle_observer.dart';
 import 'router.dart';
 import 'theme.dart';
@@ -25,6 +27,16 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
     _lifecycleObserver = AppLifecycleObserver(ref);
     // Apply the persisted FLAG_SECURE setting on launch (Android only).
     unawaited(PlatformService.setSecureFlag(ref.read(flagSecureEnabledProvider)));
+    // Register the vault path with the Rust core (locked-state biometric
+    // queries run before any session) and probe biometric availability.
+    unawaited(() async {
+      try {
+        await VaultService.instance.registerDbPath();
+        await refreshBiometricState(ref);
+      } catch (_) {
+        // Non-fatal: biometric state will be probed again on next interaction.
+      }
+    }());
   }
 
   @override

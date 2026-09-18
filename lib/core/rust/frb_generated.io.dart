@@ -26,7 +26,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  AutofillRecord dco_decode_autofill_record(dynamic raw);
+
+  @protected
+  BiometricMeta dco_decode_biometric_meta(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
+
+  @protected
+  BiometricMeta dco_decode_box_autoadd_biometric_meta(dynamic raw);
 
   @protected
   NewRecord dco_decode_box_autoadd_new_record(dynamic raw);
@@ -52,6 +61,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<AutofillRecord> dco_decode_list_autofill_record(dynamic raw);
+
+  @protected
   List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
 
   @protected
@@ -68,6 +80,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  BiometricMeta? dco_decode_opt_box_autoadd_biometric_meta(dynamic raw);
 
   @protected
   PasswordGeneratorOptions dco_decode_password_generator_options(dynamic raw);
@@ -94,7 +109,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AutofillRecord sse_decode_autofill_record(SseDeserializer deserializer);
+
+  @protected
+  BiometricMeta sse_decode_biometric_meta(SseDeserializer deserializer);
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  BiometricMeta sse_decode_box_autoadd_biometric_meta(
+    SseDeserializer deserializer,
+  );
 
   @protected
   NewRecord sse_decode_box_autoadd_new_record(SseDeserializer deserializer);
@@ -122,6 +148,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
+  List<AutofillRecord> sse_decode_list_autofill_record(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
 
   @protected
@@ -140,6 +171,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  BiometricMeta? sse_decode_opt_box_autoadd_biometric_meta(
+    SseDeserializer deserializer,
+  );
 
   @protected
   PasswordGeneratorOptions sse_decode_password_generator_options(
@@ -170,7 +206,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_autofill_record(
+    AutofillRecord self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_biometric_meta(BiometricMeta self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_biometric_meta(
+    BiometricMeta self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_new_record(
@@ -203,6 +254,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_autofill_record(
+    List<AutofillRecord> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
 
   @protected
@@ -225,6 +282,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_biometric_meta(
+    BiometricMeta? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_password_generator_options(

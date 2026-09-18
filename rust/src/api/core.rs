@@ -8,25 +8,34 @@
 //!   - Any nonce
 //!   - Any raw pointer
 //!   - Any "debug" or "dump" function
+//!
+//! [`enroll_biometric_slot`] is the ONLY function in the codebase that returns
+//! key-adjacent material (the biometric secret S) across the bridge. It does so
+//! exactly once; Kotlin wraps S and never returns it.
 
 use rand::rngs::OsRng;
 use rand::RngCore;
+use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
-use crate::database::{self, RawRecord};
+use crate::database::{self, BiometricMetaRow, RawRecord};
 use crate::errors::NexxError;
 use crate::generator::{self, PasswordOptions as GenOpts};
-use crate::vault::crypto::{derive_kek, generate_dek, wrap_dek_with_nonce};
+use crate::vault::crypto::{
+    derive_kek, generate_dek, generate_nonce_into, unwrap_dek, wrap_dek_with_nonce,
+};
 use crate::vault::header::{
     VaultHeader, AEAD_ID_XCHACHA20_POLY1305, DEFAULT_KDF_ITERATIONS, DEFAULT_KDF_MEMORY_KIB,
-    DEFAULT_KDF_PARALLELISM, FORMAT_VERSION, KDF_ID_ARGON2ID, SLOT_TYPE_MASTER_PASSWORD,
+    DEFAULT_KDF_PARALLELISM, FORMAT_VERSION, KDF_ID_ARGON2ID, SLOT_TYPE_ANDROID_KEYSTORE,
+    SLOT_TYPE_MASTER_PASSWORD,
 };
 use crate::vault::manifest::{
     decrypt_manifest, encrypt_manifest, verify_manifest, Manifest, ManifestEntry,
 };
 use crate::vault::records::{decrypt_record, encrypt_record, RecordPlaintext};
-use crate::vault::state::{self, VaultSession};
+use crate::vault::state::{self, SessionOrigin, VaultSession};
 
 // ── Shared data types exposed to Dart ────────────────────────────────────────
 
@@ -86,6 +95,33 @@ pub struct PasswordStrengthReport {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
+/// Global path of the active vault database, registered by the Flutter layer
+/// once at startup via [`set_db_path`].
+///
+/// Locked-state queries (biometric enrolment state, re-verification policy,
+/// biometric unlock) need the database path *before* any session exists. The
+/// value is mutable (last write wins) so the test suite can exercise these
+/// paths against per-test databases; the Flutter layer sets it once.
+static VAULT_DB_PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Test-only serialization lock so the suite's `set_db_path` writer and the
+/// locked-state readers never interleave across threads.
+#[cfg(test)]
+pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+/// Register (or update) the vault database path.
+pub fn set_db_path(path: String) {
+    if let Ok(mut guard) = VAULT_DB_PATH.lock() {
+        *guard = Some(PathBuf::from(path));
+    }
+}
+
+/// The currently registered vault database path.
+fn db_path() -> Result<PathBuf, NexxError> {
+    let guard = VAULT_DB_PATH.lock().map_err(|_| NexxError::VaultNotFound)?;
+    guard.clone().ok_or(NexxError::VaultNotFound)
+}
+
 fn vault_db_path(db_path: &str) -> String {
     db_path.to_string()
 }
@@ -99,23 +135,78 @@ fn now_unix() -> i64 {
 
 /// Build the stable AAD bytes for key slot `slot_idx`.
 ///
-/// The AAD is the header serialised with slot `slot_idx`'s `wrapped_dek`
-/// field zeroed out. This is computable at both vault creation and unlock
-/// time before the DEK is known, and binds the wrapped key to all header
+/// The AAD is the header serialised with:
+///   - every slot at an index *higher* than `slot_idx` dropped, and
+///   - `slot_idx`'s own `wrapped_dek` field zeroed.
+///
+/// This is computable both at vault creation / enrolment and at (re-)unlock
+/// time before the DEK is known, and it binds the wrapped key to all header
 /// parameters (KDF type, memory, iterations, parallelism, salt, AEAD type).
+/// Because higher-numbered slots are DROPPED rather than just zeroed, adding
+/// slot 2 (biometric) or removing it never changes the master slot's AAD, and
+/// the master slot of a freshly created vault serialises byte-identically to
+/// the Task 2 format. Lower-numbered slots' wrapped DEKs remain live, so slot
+/// ordering is still bound into the AAD.
 fn header_aad_for_slot(header: &VaultHeader, slot_idx: usize) -> Vec<u8> {
     let mut h = header.clone();
-    if slot_idx < h.slots.len() {
-        h.slots[slot_idx].wrapped_dek = [0u8; 48];
+    h.slots.truncate(slot_idx + 1);
+    if let Some(slot) = h.slots.last_mut() {
+        slot.wrapped_dek = [0u8; 48];
     }
     h.to_bytes()
 }
 
+/// Number of milliseconds the OS has been booted, or 0 when unavailable.
+///
+/// On Linux/Android this is read from the `btime` line of `/proc/stat` (kernel
+/// boot time in Unix seconds, as reported since Linux 2.6). On other platforms
+/// (e.g. macOS where the test suite runs) 0 is returned, meaning "no reboot
+/// constraint can be enforced".
+fn boot_time_ms() -> i64 {
+    let btime = std::fs::read_to_string("/proc/stat").ok().and_then(|stat| {
+        stat.lines()
+            .find(|l| l.starts_with("btime"))
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|v| v.parse::<i64>().ok())
+    });
+    btime.map(|secs| secs.saturating_mul(1000)).unwrap_or(0)
+}
+
+/// The raw 32-byte biometric secret as a zeroizing wrapper.
+#[derive(Debug)]
+struct BiometricSecret(Zeroizing<[u8; 32]>);
+
+impl BiometricSecret {
+    /// Generate a fresh biometric secret from `OsRng`.
+    fn generate() -> Self {
+        let mut secret = Zeroizing::new([0u8; 32]);
+        OsRng.fill_bytes(secret.as_mut());
+        BiometricSecret(secret)
+    }
+
+    fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
+impl zeroize::ZeroizeOnDrop for BiometricSecret {}
+
 // ── Vault lifecycle ───────────────────────────────────────────────────────────
 
-/// Returns true if a vault database exists at `db_path`.
+/// Returns true if a valid vault (with a saved header) exists at `db_path`.
+///
+/// The check verifies both that the file exists AND that it contains a
+/// vault header in `vault_meta`.  This prevents a stale or empty SQLite
+/// file (e.g. created as a side-effect of opening the DB) from being
+/// mistaken for a real vault.
 pub fn vault_exists(db_path: String) -> bool {
-    std::path::Path::new(&db_path).exists()
+    if !std::path::Path::new(&db_path).exists() {
+        return false;
+    }
+    match database::open_db(&db_path) {
+        Ok(conn) => database::load_header(&conn).is_ok(),
+        Err(_) => false,
+    }
 }
 
 /// Create a new vault at `db_path` protected by `master_password`.
@@ -127,7 +218,10 @@ pub fn vault_exists(db_path: String) -> bool {
 /// DEK to the KDF parameters and salt (defeating parameter-downgrade attacks)
 /// while remaining computable at unlock time before the DEK is known.
 pub fn create_vault(db_path: String, master_password: Vec<u8>) -> Result<(), NexxError> {
-    if std::path::Path::new(&db_path).exists() {
+    // Use vault_exists (header check) instead of Path::exists so that an
+    // orphaned empty SQLite file left by a side-effect does not block vault
+    // creation.
+    if vault_exists(db_path.clone()) {
         return Err(NexxError::VaultAlreadyExists);
     }
 
@@ -178,18 +272,22 @@ pub fn create_vault(db_path: String, master_password: Vec<u8>) -> Result<(), Nex
     database::save_header(&conn, &header_bytes)?;
 
     // Create an empty manifest encrypted with the DEK.
-    // Manifest AAD = full header bytes (with real wrapped_dek).
+    // Manifest AAD = stable config bytes (header without slot structure).
     let manifest = Manifest::new();
     let (m_nonce, m_ct) = encrypt_manifest(&dek, &header_bytes, &manifest)?;
     database::save_manifest(&conn, manifest.manifest_version as i64, &m_nonce, &m_ct)?;
+
+    // Initialise the single app_meta row (defaults: 14-day re-verify interval).
+    database::ensure_app_meta(&conn)?;
 
     Ok(())
 }
 
 /// Unlock the vault at `db_path` with `master_password`.
 ///
-/// On success, the DEK is stored in `VAULT_STATE`. The caller MUST zero
-/// `master_password` after this call returns.
+/// On success, the DEK is stored in `VAULT_STATE` and the master-password
+/// unlock timestamp is recorded for the re-verification policy. The caller
+/// MUST zero `master_password` after this call returns.
 pub fn unlock_vault(db_path: String, master_password: Vec<u8>) -> Result<(), NexxError> {
     let conn = database::open_db(&vault_db_path(&db_path))?;
     let header_bytes = database::load_header(&conn)?;
@@ -206,16 +304,16 @@ pub fn unlock_vault(db_path: String, master_password: Vec<u8>) -> Result<(), Nex
         .ok_or(NexxError::InvalidMasterPassword)?;
     let slot = &header.slots[slot_idx];
 
-    // Build the stable AAD: header bytes with this slot's wrapped_dek zeroed.
-    // This matches the AAD computed in create_vault.
+    // Build the stable AAD: header truncated to this slot, wrapped_dek zeroed.
+    // This matches the AAD computed in create_vault and is unaffected by the
+    // presence of higher-numbered slots such as biometric slot 2.
     let aad_bytes = header_aad_for_slot(&header, slot_idx);
 
     // Unwrap DEK. Errors are InvalidMasterPassword — indistinguishable from wrong password.
-    let dek = crate::vault::crypto::unwrap_dek(&kek, slot, &aad_bytes)?;
+    let dek = unwrap_dek(&kek, slot, &aad_bytes)?;
     // KEK zeroized on drop.
 
     // Decrypt and verify manifest.
-    // Manifest AAD = full header bytes (as stored, with real wrapped_dek).
     let (_, m_nonce_bytes, m_ct) = database::load_manifest(&conn)?;
     let m_nonce: [u8; 24] = m_nonce_bytes
         .try_into()
@@ -224,10 +322,16 @@ pub fn unlock_vault(db_path: String, master_password: Vec<u8>) -> Result<(), Nex
     let db_records = database::load_all_records(&conn)?;
     verify_manifest(&manifest, &db_records)?;
 
+    // Record the master-password unlock time (re-verification policy).
+    let mut meta = database::load_app_meta(&conn)?;
+    meta.last_master_unlock_at = now_unix();
+    database::save_app_meta(&conn, &meta)?;
+
     // Store session.
     state::set_session(VaultSession {
         dek,
         db_path: std::path::PathBuf::from(&db_path),
+        origin: SessionOrigin::MasterPassword,
     });
 
     Ok(())
@@ -443,18 +547,23 @@ pub fn delete_record(uuid: String) -> Result<(), NexxError> {
 // ── Master password change ────────────────────────────────────────────────────
 
 /// Change the master password. The old password must be correct.
-/// On success, the vault's key slot is re-wrapped with the new KEK.
-/// The DEK does not change — no record re-encryption needed.
+/// On success, the vault's master-password key slot is re-wrapped with the new
+/// KEK. The DEK does not change — no record re-encryption needed.
+///
+/// Because the biometric slot's AAD includes the master slot's wrapped DEK (the
+/// master slot has the lower index), re-wrapping the master slot would render
+/// biometric slot 2 un-verifiable. Accordingly, changing the master password
+/// removes biometric slot 2 and the stale `biometric_meta` blob; the user must
+/// re-enrol. Records and the manifest are unaffected (both are bound to the
+/// header config bytes, which do not change).
 pub fn change_master_password(
     db_path: String,
     old_password: Vec<u8>,
     new_password: Vec<u8>,
 ) -> Result<(), NexxError> {
     // Perform the rotation atomically. Record ciphertexts are authenticated
-    // against blake3(header_bytes); because the header changes on rotation
-    // (new nonce + re-wrapped DEK), every record must be decrypted and
-    // re-encrypted under the new header. If any record fails, the whole
-    // rotation rolls back and the vault is left unchanged.
+    // against blake3(header config bytes), which is unchanged by this
+    // operation, so records are not rewritten.
     let mut conn = database::open_db(&vault_db_path(&db_path))?;
     let tx = conn.transaction()?;
 
@@ -469,89 +578,372 @@ pub fn change_master_password(
         .position(|s| s.slot_type == SLOT_TYPE_MASTER_PASSWORD)
         .ok_or(NexxError::InvalidMasterPassword)?;
     let old_aad = header_aad_for_slot(&old_header, old_slot_idx);
-    let dek =
-        crate::vault::crypto::unwrap_dek(&old_kek, &old_header.slots[old_slot_idx], &old_aad)?;
+    let dek = unwrap_dek(&old_kek, &old_header.slots[old_slot_idx], &old_aad)?;
     // old_kek zeroized on drop.
 
-    // Build new header with a placeholder (zeroed) slot to compute new AAD.
-    let mut new_nonce = [0u8; 24];
-    crate::vault::crypto::generate_nonce_into(&mut new_nonce);
-
+    // Build the new header: the master slot is re-wrapped with a fresh nonce,
+    // and any biometric slot is dropped (see function docs).
     let mut new_header = old_header.clone();
-    new_header.slots[old_slot_idx].nonce = new_nonce;
-    new_header.slots[old_slot_idx].wrapped_dek = [0u8; 48];
-    let new_aad = new_header.to_bytes();
+    new_header
+        .slots
+        .retain(|s| s.slot_type != SLOT_TYPE_ANDROID_KEYSTORE);
+    let new_slot_idx = new_header
+        .slots
+        .iter()
+        .position(|s| s.slot_type == SLOT_TYPE_MASTER_PASSWORD)
+        .ok_or(NexxError::InvalidMasterPassword)?;
+
+    let mut new_nonce = [0u8; 24];
+    generate_nonce_into(&mut new_nonce);
+    new_header.slots[new_slot_idx].nonce = new_nonce;
+    let new_aad = header_aad_for_slot(&new_header, new_slot_idx);
 
     // Derive new KEK and re-wrap DEK.
     let new_kek = derive_kek(&new_password, &new_header)?;
     let new_wrapped_dek = wrap_dek_with_nonce(&new_kek, &dek, &new_aad, new_nonce)?;
     // new_kek zeroized on drop.
-
-    new_header.slots[old_slot_idx].wrapped_dek = new_wrapped_dek;
+    new_header.slots[new_slot_idx].wrapped_dek = new_wrapped_dek;
     let new_header_bytes = new_header.to_bytes();
     // The DEK is unchanged by rotation, so an open session stays valid.
 
-    // Re-encrypt every record under the new header bytes.
-    let db_records = database::load_all_records(&tx)?;
-    let mut rewritten: Vec<RawRecord> = Vec::with_capacity(db_records.len());
-    for raw in &db_records {
-        let nonce: [u8; 24] = raw
-            .nonce
-            .clone()
-            .try_into()
-            .map_err(|_| NexxError::CryptoError("Record nonce size".into()))?;
-        let plaintext = decrypt_record(
-            &dek,
-            &header_bytes,
-            &raw.uuid,
-            raw.record_version as u32,
-            &nonce,
-            &raw.ciphertext,
-        )?;
-        let (new_nonce, new_ct, _) = encrypt_record(
-            &dek,
-            &new_header_bytes,
-            &plaintext,
-            raw.record_version as u32,
-        )?;
-        rewritten.push(RawRecord {
-            uuid: raw.uuid.clone(),
-            nonce: new_nonce.to_vec(),
-            ciphertext: new_ct,
-            record_version: raw.record_version,
-            updated_at: raw.updated_at,
-        });
-    }
-
-    // Decrypt the manifest, bump its version, and refresh the per-record
-    // ciphertext hashes to match the re-encrypted records.
-    let (_, m_nonce_bytes, m_ct) = database::load_manifest(&tx)?;
-    let m_nonce: [u8; 24] = m_nonce_bytes
-        .try_into()
-        .map_err(|_| NexxError::CryptoError("Manifest nonce size".into()))?;
-    let mut manifest = decrypt_manifest(&dek, &header_bytes, &m_nonce, &m_ct)?;
-    manifest.increment_version();
-    for entry in &mut manifest.entries {
-        if let Some(rec) = rewritten.iter().find(|r| r.uuid == entry.uuid) {
-            entry.ciphertext_hash = blake3::hash(&rec.ciphertext).to_hex().to_string();
-        }
-    }
-
-    // Persist everything inside the transaction, then commit.
+    // Persist the new header; drop the stale biometric blob if biometric slot 2
+    // was removed (the Keystore key is deleted by the Flutter layer via the
+    // platform channel).
     database::save_header(&tx, &new_header_bytes)?;
-    for rec in &rewritten {
-        database::upsert_record(&tx, rec)?;
+    if old_header
+        .slots
+        .iter()
+        .any(|s| s.slot_type == SLOT_TYPE_ANDROID_KEYSTORE)
+    {
+        database::clear_biometric_meta(&tx)?;
     }
-    let (new_m_nonce, new_m_ct) = encrypt_manifest(&dek, &new_header_bytes, &manifest)?;
-    database::save_manifest(
-        &tx,
-        manifest.manifest_version as i64,
-        &new_m_nonce,
-        &new_m_ct,
-    )?;
     tx.commit()?;
     // dek, old_kek, new_kek zeroized on drop.
 
+    Ok(())
+}
+
+// ── Biometric unlock (Task 3) ────────────────────────────────────────────────
+
+/// Non-secret biometric enrolment metadata, as stored in `biometric_meta`.
+///
+/// `gcm_iv` and `wrapped_secret` are the Android Keystore AES-256-GCM seal of
+/// the biometric secret S. They are useless without the (non-exportable)
+/// Keystore key, so crossing the bridge is safe. S itself NEVER crosses this
+/// struct — it is returned by [`enroll_biometric_slot`] exactly once.
+#[derive(Debug, Clone)]
+pub struct BiometricMeta {
+    pub key_alias: String,
+    pub gcm_iv: Vec<u8>,
+    pub wrapped_secret: Vec<u8>,
+    pub enrolled_at: i64,
+    pub backing: String,
+}
+
+/// Returns true if biometric slot 2 is present in the vault header.
+///
+/// This is a locked-state query (no session required), so the DB path must
+/// have been registered via [`set_db_path`].
+pub fn biometric_slot_exists() -> Result<bool, NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    let header_bytes = database::load_header(&conn)?;
+    let header = VaultHeader::from_bytes(&header_bytes)?;
+    Ok(header
+        .slots
+        .iter()
+        .any(|s| s.slot_type == SLOT_TYPE_ANDROID_KEYSTORE))
+}
+
+/// Enrol biometric unlock.
+///
+/// Verifies `master_password`, generates a fresh biometric secret S, wraps the
+/// DEK with S into key slot 2, and returns S **exactly once**. The caller
+/// (Kotlin via the channel) wraps S in the Android Keystore and never returns
+/// it. If any step fails the header is restored, leaving no half-enrolled
+/// state.
+///
+/// This is the ONLY function in the codebase that returns key-adjacent
+/// material across the bridge.
+///
+/// The caller MUST zero the returned bytes after use.
+pub fn enroll_biometric_slot(master_password: Vec<u8>) -> Result<Vec<u8>, NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+
+    let original_header_bytes = database::load_header(&conn)?;
+    let header = VaultHeader::from_bytes(&original_header_bytes)?;
+
+    // Verify the master password and unwrap the DEK.
+    let kek: Zeroizing<[u8; 32]> = derive_kek(&master_password, &header)?;
+    let slot0_idx = header
+        .slots
+        .iter()
+        .position(|s| s.slot_type == SLOT_TYPE_MASTER_PASSWORD)
+        .ok_or(NexxError::InvalidMasterPassword)?;
+    let aad0 = header_aad_for_slot(&header, slot0_idx);
+    let dek = unwrap_dek(&kek, &header.slots[slot0_idx], &aad0)?;
+    // kek zeroized on drop.
+
+    // Generate the biometric secret.
+    let secret = BiometricSecret::generate();
+
+    // Build the header with slot 2 (replace any existing slot 2 in place so a
+    // second enrolment does not append a third slot).
+    let mut new_header = header.clone();
+    let slot2_idx = match new_header
+        .slots
+        .iter()
+        .position(|s| s.slot_type == SLOT_TYPE_ANDROID_KEYSTORE)
+    {
+        Some(i) => i,
+        None => {
+            new_header.slots.push(crate::vault::header::KeySlot {
+                slot_id: 2,
+                slot_type: SLOT_TYPE_ANDROID_KEYSTORE,
+                nonce: [0u8; 24],
+                wrapped_dek: [0u8; 48],
+            });
+            new_header.slots.len() - 1
+        }
+    };
+
+    // Wrap the DEK with S under the stable slot AAD (higher slots dropped,
+    // this slot's wrapped_dek zeroed). The real nonce must be in place BEFORE
+    // the AAD is computed, or the unlock-time AAD will differ.
+    let mut nonce = [0u8; 24];
+    generate_nonce_into(&mut nonce);
+    new_header.slots[slot2_idx].slot_id = 2;
+    new_header.slots[slot2_idx].nonce = nonce;
+    let aad2 = header_aad_for_slot(&new_header, slot2_idx);
+    let wrapped = wrap_dek_with_nonce(secret.as_bytes(), &dek, &aad2, nonce)?;
+
+    new_header.slots[slot2_idx].wrapped_dek = wrapped;
+    let new_header_bytes = new_header.to_bytes();
+
+    // Write-or-rollback: on any error restore the original header so the vault
+    // never holds a partially enrolled slot 2.
+    let result = database::save_header(&conn, &new_header_bytes);
+    if let Err(e) = result {
+        let _ = database::save_header(&conn, &original_header_bytes);
+        return Err(e);
+    }
+
+    let out = secret.as_bytes().to_vec();
+    // `secret` is zeroized when it drops here.
+    Ok(out)
+}
+
+/// Unlock the vault using the biometric secret S returned by the Keystore.
+///
+/// Unwraps the DEK from key slot 2 with S (used as the KEK) and opens a session
+/// identical to the master-password path. S is zeroized afterwards. The caller
+/// (Kotlin/Dart) must also overwrite its own copy.
+///
+/// Auth failures — wrong S, or no slot 2 present — surface as
+/// `InvalidMasterPassword`, indistinguishable from the master-password path.
+pub fn unlock_with_biometric_secret(secret: Vec<u8>) -> Result<(), NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    let header_bytes = database::load_header(&conn)?;
+    let header = VaultHeader::from_bytes(&header_bytes)?;
+
+    let slot_idx = header
+        .slots
+        .iter()
+        .position(|s| s.slot_type == SLOT_TYPE_ANDROID_KEYSTORE)
+        .ok_or(NexxError::InvalidMasterPassword)?;
+    let slot = &header.slots[slot_idx];
+    let aad = header_aad_for_slot(&header, slot_idx);
+
+    if secret.len() != 32 {
+        return Err(NexxError::InvalidMasterPassword);
+    }
+    let mut s_bytes = Zeroizing::new([0u8; 32]);
+    s_bytes.copy_from_slice(&secret);
+
+    let dek = unwrap_dek(&s_bytes, slot, &aad)?;
+    // s_bytes zeroized on drop.
+
+    // Decrypt and verify manifest.
+    let (_, m_nonce_bytes, m_ct) = database::load_manifest(&conn)?;
+    let m_nonce: [u8; 24] = m_nonce_bytes
+        .try_into()
+        .map_err(|_| NexxError::CryptoError("Manifest nonce size".into()))?;
+    let manifest = decrypt_manifest(&dek, &header_bytes, &m_nonce, &m_ct)?;
+    let db_records = database::load_all_records(&conn)?;
+    verify_manifest(&manifest, &db_records)?;
+
+    state::set_session(VaultSession {
+        dek,
+        db_path: path,
+        origin: SessionOrigin::BiometricSecret,
+    });
+
+    Ok(())
+}
+
+/// Disable biometric unlock: zero and remove key slot 2 from the header and
+/// clear the `biometric_meta` blob.
+///
+/// Does NOT require the master password — turning a convenience off is never
+/// gated. The Keystore key itself is deleted by the Flutter layer via the
+/// platform channel.
+pub fn remove_biometric_slot() -> Result<(), NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+
+    let header_bytes = database::load_header(&conn)?;
+    let header = VaultHeader::from_bytes(&header_bytes)?;
+    if !header
+        .slots
+        .iter()
+        .any(|s| s.slot_type == SLOT_TYPE_ANDROID_KEYSTORE)
+    {
+        return Ok(()); // Nothing to remove — idempotent.
+    }
+
+    let mut new_header = header.clone();
+    new_header
+        .slots
+        .retain(|s| s.slot_type != SLOT_TYPE_ANDROID_KEYSTORE);
+    // Slot content is ciphertext, not key material, so no explicit wipe is
+    // required for the dropped slot.
+    let new_header_bytes = new_header.to_bytes();
+    database::save_header(&conn, &new_header_bytes)?;
+    database::clear_biometric_meta(&conn)?;
+
+    Ok(())
+}
+
+/// Unix seconds of the last successful master-password unlock, or 0 if the
+/// vault has never been unlocked by master password on this install.
+///
+/// Only this timestamp is stored for the re-verification policy — never the
+/// password or anything derived from it.
+pub fn last_master_unlock_timestamp() -> Result<i64, NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    let meta = database::load_app_meta(&conn)?;
+    Ok(meta.last_master_unlock_at)
+}
+
+/// True if the master password — not a biometric — must be used for this unlock.
+///
+/// Required when (re-verification policy, Task 3 §6):
+///   - the vault has never been unlocked by master password on this install
+///   - the device has rebooted since the last master-password unlock
+///   - the configured interval (7/14/30 days) has elapsed since the last
+///     master-password unlock
+///
+/// On platforms where boot time cannot be determined (non-Linux, such as the
+/// macOS test host), the reboot clause simply does not apply.
+pub fn requires_master_password() -> Result<bool, NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    let meta = database::load_app_meta(&conn)?;
+
+    if meta.last_master_unlock_at <= 0 {
+        return Ok(true); // Never unlocked by master password.
+    }
+
+    let boot = boot_time_ms() / 1000; // seconds
+    if boot > 0 && meta.last_master_unlock_at < boot {
+        return Ok(true); // Device rebooted since the last master unlock.
+    }
+
+    let interval_secs = meta.reverify_interval_days.saturating_mul(86_400);
+    if meta.last_master_unlock_at.saturating_add(interval_secs) < now_unix() {
+        return Ok(true); // Interval elapsed.
+    }
+
+    Ok(false)
+}
+
+/// Persist the non-secret Keystore blob (IV + wrapped S + backing) for a new
+/// enrolment. Called by the Flutter layer after the Kotlin side seals S.
+pub fn save_biometric_meta(
+    key_alias: String,
+    gcm_iv: Vec<u8>,
+    wrapped_secret: Vec<u8>,
+    enrolled_at: i64,
+    backing: String,
+) -> Result<(), NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    database::save_biometric_meta(
+        &conn,
+        &BiometricMetaRow {
+            key_alias,
+            gcm_iv,
+            wrapped_secret,
+            enrolled_at,
+            backing,
+        },
+    )?;
+    Ok(())
+}
+
+/// Load the stored non-secret Keystore blob for biometric unlock, if any.
+pub fn load_biometric_meta() -> Result<Option<BiometricMeta>, NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    match database::load_biometric_meta(&conn)? {
+        Some(row) => Ok(Some(BiometricMeta {
+            key_alias: row.key_alias,
+            gcm_iv: row.gcm_iv,
+            wrapped_secret: row.wrapped_secret,
+            enrolled_at: row.enrolled_at,
+            backing: row.backing,
+        })),
+        None => Ok(None),
+    }
+}
+
+/// Clear the stored non-secret Keystore blob (used during invalidation /
+/// teardown alongside Kotlin-side `destroy()`).
+pub fn clear_biometric_meta() -> Result<(), NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    database::clear_biometric_meta(&conn)?;
+    Ok(())
+}
+
+/// The configured master-password re-verification interval in days (7/14/30).
+pub fn reverification_interval_days() -> Result<i32, NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    let meta = database::load_app_meta(&conn)?;
+    Ok(meta.reverify_interval_days as i32)
+}
+
+/// Set the master-password re-verification interval in days.
+pub fn set_reverification_interval_days(days: i32) -> Result<(), NexxError> {
+    let days = days.clamp(7, 30) as i64;
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    let mut meta = database::load_app_meta(&conn)?;
+    meta.reverify_interval_days = days;
+    database::save_app_meta(&conn, &meta)?;
+    Ok(())
+}
+
+/// Whether the device credential (PIN/pattern) may gate the Keystore key in
+/// place of a biometric. Default: false.
+pub fn pin_fallback_enabled() -> Result<bool, NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    let meta = database::load_app_meta(&conn)?;
+    Ok(meta.pin_fallback_enabled != 0)
+}
+
+/// Enable or disable device-PIN fallback for future biometric enrolments.
+pub fn set_pin_fallback_enabled(enabled: bool) -> Result<(), NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    let mut meta = database::load_app_meta(&conn)?;
+    meta.pin_fallback_enabled = i64::from(enabled);
+    database::save_app_meta(&conn, &meta)?;
     Ok(())
 }
 
@@ -579,6 +971,128 @@ pub fn estimate_strength(password: String) -> Result<PasswordStrengthReport, Nex
         crack_time_display: report.crack_time_display,
         feedback: report.feedback,
     })
+}
+
+// ── Autofill (Task 4) ───────────────────────────────────────────────────────
+
+/// A record summary suitable for autofill (no password — fetched separately).
+#[derive(Debug, Clone)]
+pub struct AutofillRecord {
+    pub uuid: String,
+    pub title: String,
+    pub username: String,
+    pub url: Option<String>,
+}
+
+/// Return records whose URL domain matches `domain`.
+///
+/// Requires an unlocked session. Returns only non-sensitive summary fields;
+/// the password is fetched separately via [`fill_record_password`] after the
+/// user explicitly selects a dataset.
+///
+/// Domain matching is case-insensitive and strips the scheme (http/https).
+/// Subdomain matching: `"github.com"` matches `"https://www.github.com/login"`.
+pub fn fill_records_for_domain(domain: String) -> Result<Vec<AutofillRecord>, NexxError> {
+    let normalised = normalise_domain(&domain);
+    state::with_session(|session| {
+        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let raw_records = database::load_all_records(&conn)?;
+
+        let mut matches = Vec::new();
+        for raw in &raw_records {
+            let nonce: [u8; 24] = raw
+                .nonce
+                .as_slice()
+                .try_into()
+                .map_err(|_| NexxError::CryptoError("Record nonce size".into()))?;
+            let pt = decrypt_record(
+                &session.dek,
+                &header_bytes,
+                &raw.uuid,
+                raw.record_version as u32,
+                &nonce,
+                &raw.ciphertext,
+            )?;
+
+            if let Some(ref url) = pt.url {
+                let record_domain = normalise_domain(url);
+                if domain_matches(&record_domain, &normalised) {
+                    matches.push(AutofillRecord {
+                        uuid: pt.uuid.clone(),
+                        title: pt.title.clone(),
+                        username: pt.username.clone(),
+                        url: pt.url.clone(),
+                    });
+                }
+            }
+        }
+        Ok(matches)
+    })
+}
+
+/// Fetch the decrypted password for a single record.
+///
+/// Requires an unlocked session. The caller (Kotlin autofill service) MUST
+/// zero the returned bytes after use.
+///
+/// This is only called from the Kotlin autofill service after the user
+/// explicitly selects a dataset — never proactively.
+pub fn fill_record_password(uuid: String) -> Result<Vec<u8>, NexxError> {
+    state::with_session(|session| {
+        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let raw_records = database::load_all_records(&conn)?;
+
+        let raw = raw_records
+            .iter()
+            .find(|r| r.uuid == uuid)
+            .ok_or(NexxError::RecordNotFound)?;
+
+        let nonce: [u8; 24] = raw
+            .nonce
+            .as_slice()
+            .try_into()
+            .map_err(|_| NexxError::CryptoError("Record nonce size".into()))?;
+        let pt = decrypt_record(
+            &session.dek,
+            &header_bytes,
+            &raw.uuid,
+            raw.record_version as u32,
+            &nonce,
+            &raw.ciphertext,
+        )?;
+
+        Ok(pt.password.as_bytes().to_vec())
+    })
+}
+
+/// Strip scheme, path, and query from a URL or domain string, returning
+/// a lowercased domain suitable for matching.
+fn normalise_domain(input: &str) -> String {
+    let s = input.trim().to_lowercase();
+    let s = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"))
+        .unwrap_or(&s);
+    let s = s.strip_prefix("www.").unwrap_or(s);
+    // Take up to the first '/' or end of string.
+    match s.find('/') {
+        Some(pos) => s[..pos].to_string(),
+        None => s.to_string(),
+    }
+}
+
+/// Check if `record_domain` matches `query_domain`.
+///
+/// An exact match passes. A subdomain match also passes: if the query is
+/// `"github.com"`, then `"www.github.com"` and `"api.github.com"` match.
+fn domain_matches(record_domain: &str, query_domain: &str) -> bool {
+    if record_domain == query_domain {
+        return true;
+    }
+    // Subdomain match: record_domain ends with ".query_domain"
+    record_domain.ends_with(&format!(".{}", query_domain))
 }
 
 // ── Initialisation ────────────────────────────────────────────────────────────

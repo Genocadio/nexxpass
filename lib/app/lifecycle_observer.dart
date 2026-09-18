@@ -16,6 +16,7 @@ import '../services/vault_service.dart';
 class AppLifecycleObserver with WidgetsBindingObserver {
   final WidgetRef ref;
   Timer? _inactivityTimer;
+  bool _locking = false;
 
   AppLifecycleObserver(this.ref) {
     WidgetsBinding.instance.addObserver(this);
@@ -46,13 +47,22 @@ class AppLifecycleObserver with WidgetsBindingObserver {
   }
 
   Future<void> _lockVault() async {
-    if (VaultService.instance.isUnlocked()) {
+    if (!VaultService.instance.isUnlocked() || _locking) return;
+    _locking = true;
+    try {
       await VaultService.instance.lockVault();
-      ref.read(isUnlockedProvider.notifier).state = false;
-      ref.read(recordsProvider.notifier).state = [];
-      ref.read(searchQueryProvider.notifier).state = '';
-      // Navigate to unlock and clear the back stack.
+    } catch (_) {
+      // Lock must not crash the app even if Rust throws.
+    }
+    ref.read(isUnlockedProvider.notifier).state = false;
+    ref.read(recordsProvider.notifier).state = [];
+    ref.read(searchQueryProvider.notifier).state = '';
+    try {
       ref.read(appRouterProvider).go('/unlock');
+    } catch (_) {
+      // Navigation may fail if the widget tree is disposed.
+    } finally {
+      _locking = false;
     }
   }
 }

@@ -37,12 +37,18 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   }
 
   Future<void> _lock() async {
-    await VaultService.instance.lockVault();
+    try {
+      await VaultService.instance.lockVault();
+    } catch (_) {
+      // Lock must not crash even if Rust throws.
+    }
     if (!mounted) return;
     ref.read(isUnlockedProvider.notifier).state = false;
     ref.read(recordsProvider.notifier).state = [];
     ref.read(searchQueryProvider.notifier).state = '';
-    context.go('/unlock');
+    try {
+      context.go('/unlock');
+    } catch (_) {}
   }
 
   @override

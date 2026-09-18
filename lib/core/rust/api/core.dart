@@ -8,8 +8,13 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `header_aad_for_slot`, `now_unix`, `update_manifest_after_write`, `vault_db_path`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `as_bytes`, `boot_time_ms`, `db_path`, `domain_matches`, `generate`, `header_aad_for_slot`, `normalise_domain`, `now_unix`, `update_manifest_after_write`, `vault_db_path`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BiometricSecret`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+
+/// Register (or update) the vault database path.
+Future<void> setDbPath({required String path}) =>
+    RustLib.instance.api.crateApiCoreSetDbPath(path: path);
 
 /// Returns true if a vault database exists at `db_path`.
 Future<bool> vaultExists({required String dbPath}) =>
@@ -33,8 +38,9 @@ Future<void> createVault({
 
 /// Unlock the vault at `db_path` with `master_password`.
 ///
-/// On success, the DEK is stored in `VAULT_STATE`. The caller MUST zero
-/// `master_password` after this call returns.
+/// On success, the DEK is stored in `VAULT_STATE` and the master-password
+/// unlock timestamp is recorded for the re-verification policy. The caller
+/// MUST zero `master_password` after this call returns.
 Future<void> unlockVault({
   required String dbPath,
   required List<int> masterPassword,
@@ -70,8 +76,15 @@ Future<void> deleteRecord({required String uuid}) =>
     RustLib.instance.api.crateApiCoreDeleteRecord(uuid: uuid);
 
 /// Change the master password. The old password must be correct.
-/// On success, the vault's key slot is re-wrapped with the new KEK.
-/// The DEK does not change — no record re-encryption needed.
+/// On success, the vault's master-password key slot is re-wrapped with the new
+/// KEK. The DEK does not change — no record re-encryption needed.
+///
+/// Because the biometric slot's AAD includes the master slot's wrapped DEK (the
+/// master slot has the lower index), re-wrapping the master slot would render
+/// biometric slot 2 un-verifiable. Accordingly, changing the master password
+/// removes biometric slot 2 and the stale `biometric_meta` blob; the user must
+/// re-enrol. Records and the manifest are unaffected (both are bound to the
+/// header config bytes, which do not change).
 Future<void> changeMasterPassword({
   required String dbPath,
   required List<int> oldPassword,
@@ -82,6 +95,113 @@ Future<void> changeMasterPassword({
   newPassword: newPassword,
 );
 
+/// Returns true if biometric slot 2 is present in the vault header.
+///
+/// This is a locked-state query (no session required), so the DB path must
+/// have been registered via [`set_db_path`].
+Future<bool> biometricSlotExists() =>
+    RustLib.instance.api.crateApiCoreBiometricSlotExists();
+
+/// Enrol biometric unlock.
+///
+/// Verifies `master_password`, generates a fresh biometric secret S, wraps the
+/// DEK with S into key slot 2, and returns S **exactly once**. The caller
+/// (Kotlin via the channel) wraps S in the Android Keystore and never returns
+/// it. If any step fails the header is restored, leaving no half-enrolled
+/// state.
+///
+/// This is the ONLY function in the codebase that returns key-adjacent
+/// material across the bridge.
+///
+/// The caller MUST zero the returned bytes after use.
+Future<Uint8List> enrollBiometricSlot({required List<int> masterPassword}) =>
+    RustLib.instance.api.crateApiCoreEnrollBiometricSlot(
+      masterPassword: masterPassword,
+    );
+
+/// Unlock the vault using the biometric secret S returned by the Keystore.
+///
+/// Unwraps the DEK from key slot 2 with S (used as the KEK) and opens a session
+/// identical to the master-password path. S is zeroized afterwards. The caller
+/// (Kotlin/Dart) must also overwrite its own copy.
+///
+/// Auth failures — wrong S, or no slot 2 present — surface as
+/// `InvalidMasterPassword`, indistinguishable from the master-password path.
+Future<void> unlockWithBiometricSecret({required List<int> secret}) =>
+    RustLib.instance.api.crateApiCoreUnlockWithBiometricSecret(secret: secret);
+
+/// Disable biometric unlock: zero and remove key slot 2 from the header and
+/// clear the `biometric_meta` blob.
+///
+/// Does NOT require the master password — turning a convenience off is never
+/// gated. The Keystore key itself is deleted by the Flutter layer via the
+/// platform channel.
+Future<void> removeBiometricSlot() =>
+    RustLib.instance.api.crateApiCoreRemoveBiometricSlot();
+
+/// Unix seconds of the last successful master-password unlock, or 0 if the
+/// vault has never been unlocked by master password on this install.
+///
+/// Only this timestamp is stored for the re-verification policy — never the
+/// password or anything derived from it.
+Future<PlatformInt64> lastMasterUnlockTimestamp() =>
+    RustLib.instance.api.crateApiCoreLastMasterUnlockTimestamp();
+
+/// True if the master password — not a biometric — must be used for this unlock.
+///
+/// Required when (re-verification policy, Task 3 §6):
+///   - the vault has never been unlocked by master password on this install
+///   - the device has rebooted since the last master-password unlock
+///   - the configured interval (7/14/30 days) has elapsed since the last
+///     master-password unlock
+///
+/// On platforms where boot time cannot be determined (non-Linux, such as the
+/// macOS test host), the reboot clause simply does not apply.
+Future<bool> requiresMasterPassword() =>
+    RustLib.instance.api.crateApiCoreRequiresMasterPassword();
+
+/// Persist the non-secret Keystore blob (IV + wrapped S + backing) for a new
+/// enrolment. Called by the Flutter layer after the Kotlin side seals S.
+Future<void> saveBiometricMeta({
+  required String keyAlias,
+  required List<int> gcmIv,
+  required List<int> wrappedSecret,
+  required PlatformInt64 enrolledAt,
+  required String backing,
+}) => RustLib.instance.api.crateApiCoreSaveBiometricMeta(
+  keyAlias: keyAlias,
+  gcmIv: gcmIv,
+  wrappedSecret: wrappedSecret,
+  enrolledAt: enrolledAt,
+  backing: backing,
+);
+
+/// Load the stored non-secret Keystore blob for biometric unlock, if any.
+Future<BiometricMeta?> loadBiometricMeta() =>
+    RustLib.instance.api.crateApiCoreLoadBiometricMeta();
+
+/// Clear the stored non-secret Keystore blob (used during invalidation /
+/// teardown alongside Kotlin-side `destroy()`).
+Future<void> clearBiometricMeta() =>
+    RustLib.instance.api.crateApiCoreClearBiometricMeta();
+
+/// The configured master-password re-verification interval in days (7/14/30).
+Future<int> reverificationIntervalDays() =>
+    RustLib.instance.api.crateApiCoreReverificationIntervalDays();
+
+/// Set the master-password re-verification interval in days.
+Future<void> setReverificationIntervalDays({required int days}) =>
+    RustLib.instance.api.crateApiCoreSetReverificationIntervalDays(days: days);
+
+/// Whether the device credential (PIN/pattern) may gate the Keystore key in
+/// place of a biometric. Default: false.
+Future<bool> pinFallbackEnabled() =>
+    RustLib.instance.api.crateApiCorePinFallbackEnabled();
+
+/// Enable or disable device-PIN fallback for future biometric enrolments.
+Future<void> setPinFallbackEnabled({required bool enabled}) =>
+    RustLib.instance.api.crateApiCoreSetPinFallbackEnabled(enabled: enabled);
+
 /// Generate a random password.
 Future<String> generatePassword({required PasswordGeneratorOptions opts}) =>
     RustLib.instance.api.crateApiCoreGeneratePassword(opts: opts);
@@ -90,12 +210,103 @@ Future<String> generatePassword({required PasswordGeneratorOptions opts}) =>
 Future<PasswordStrengthReport> estimateStrength({required String password}) =>
     RustLib.instance.api.crateApiCoreEstimateStrength(password: password);
 
+/// Return records whose URL domain matches `domain`.
+///
+/// Requires an unlocked session. Returns only non-sensitive summary fields;
+/// the password is fetched separately via [`fill_record_password`] after the
+/// user explicitly selects a dataset.
+///
+/// Domain matching is case-insensitive and strips the scheme (http/https).
+/// Subdomain matching: `"github.com"` matches `"https://www.github.com/login"`.
+Future<List<AutofillRecord>> fillRecordsForDomain({required String domain}) =>
+    RustLib.instance.api.crateApiCoreFillRecordsForDomain(domain: domain);
+
+/// Fetch the decrypted password for a single record.
+///
+/// Requires an unlocked session. The caller (Kotlin autofill service) MUST
+/// zero the returned bytes after use.
+///
+/// This is only called from the Kotlin autofill service after the user
+/// explicitly selects a dataset — never proactively.
+Future<Uint8List> fillRecordPassword({required String uuid}) =>
+    RustLib.instance.api.crateApiCoreFillRecordPassword(uuid: uuid);
+
 /// Called once by the Flutter layer to initialise the Rust bridge.
 /// No sensitive state is set up here. Vault state is managed separately.
 Future<void> initApp() => RustLib.instance.api.crateApiCoreInitApp();
 
 /// Returns the core library version string.
 Future<String> coreVersion() => RustLib.instance.api.crateApiCoreCoreVersion();
+
+/// A record summary suitable for autofill (no password — fetched separately).
+class AutofillRecord {
+  final String uuid;
+  final String title;
+  final String username;
+  final String? url;
+
+  const AutofillRecord({
+    required this.uuid,
+    required this.title,
+    required this.username,
+    this.url,
+  });
+
+  @override
+  int get hashCode =>
+      uuid.hashCode ^ title.hashCode ^ username.hashCode ^ url.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AutofillRecord &&
+          runtimeType == other.runtimeType &&
+          uuid == other.uuid &&
+          title == other.title &&
+          username == other.username &&
+          url == other.url;
+}
+
+/// Non-secret biometric enrolment metadata, as stored in `biometric_meta`.
+///
+/// `gcm_iv` and `wrapped_secret` are the Android Keystore AES-256-GCM seal of
+/// the biometric secret S. They are useless without the (non-exportable)
+/// Keystore key, so crossing the bridge is safe. S itself NEVER crosses this
+/// struct — it is returned by [`enroll_biometric_slot`] exactly once.
+class BiometricMeta {
+  final String keyAlias;
+  final Uint8List gcmIv;
+  final Uint8List wrappedSecret;
+  final PlatformInt64 enrolledAt;
+  final String backing;
+
+  const BiometricMeta({
+    required this.keyAlias,
+    required this.gcmIv,
+    required this.wrappedSecret,
+    required this.enrolledAt,
+    required this.backing,
+  });
+
+  @override
+  int get hashCode =>
+      keyAlias.hashCode ^
+      gcmIv.hashCode ^
+      wrappedSecret.hashCode ^
+      enrolledAt.hashCode ^
+      backing.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BiometricMeta &&
+          runtimeType == other.runtimeType &&
+          keyAlias == other.keyAlias &&
+          gcmIv == other.gcmIv &&
+          wrappedSecret == other.wrappedSecret &&
+          enrolledAt == other.enrolledAt &&
+          backing == other.backing;
+}
 
 /// Data required to create a new record.
 class NewRecord {

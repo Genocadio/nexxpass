@@ -111,7 +111,21 @@ void main() {
       expect(find.text('Clipboard auto-clear'), findsOneWidget);
       expect(find.text('Auto-lock inactivity'), findsOneWidget);
       expect(find.text('Screen capture protection'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('About'),
+        100.0,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('About'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('NexxPass'),
+        100.0,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('About'), findsOneWidget);
+      expect(find.text('NexxPass'), findsOneWidget);
 
       await tester.scrollUntilVisible(
         find.text('Lock Vault Now'),

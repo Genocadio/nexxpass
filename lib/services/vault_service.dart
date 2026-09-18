@@ -45,6 +45,47 @@ abstract class VaultService {
     required Uint8List newPassword,
   });
   Future<String> coreVersion();
+
+  // ── Biometric unlock (Task 3) ────────────────────────────────────────────
+
+  /// Registers the vault database path with the Rust core. Locked-state
+  /// queries (biometric enrolment, re-verification policy) need it before any
+  /// session exists. Idempotent and safe to call repeatedly.
+  Future<void> registerDbPath();
+
+  Future<bool> biometricSlotExists();
+  Future<List<int>> enrollBiometricSlot(Uint8List masterPassword);
+  Future<void> unlockWithBiometricSecret(Uint8List secret);
+  Future<void> removeBiometricSlot();
+  Future<int> lastMasterUnlockTimestamp();
+  Future<bool> requiresMasterPassword();
+  Future<void> saveBiometricMeta({
+    required String keyAlias,
+    required Uint8List gcmIv,
+    required Uint8List wrappedSecret,
+    required int enrolledAt,
+    required String backing,
+  });
+  Future<rust.BiometricMeta?> loadBiometricMeta();
+  Future<void> clearBiometricMeta();
+  Future<int> reverificationIntervalDays();
+  Future<void> setReverificationIntervalDays(int days);
+  Future<bool> pinFallbackEnabled();
+  Future<void> setPinFallbackEnabled(bool enabled);
+
+  // ── Autofill (Task 4) ─────────────────────────────────────────────────────
+
+  /// Return records whose URL domain matches [domain].
+  ///
+  /// Only non-sensitive fields are returned (no passwords). Requires an
+  /// unlocked session.
+  Future<List<rust.AutofillRecord>> fillRecordsForDomain(String domain);
+
+  /// Fetch the decrypted password for a single record.
+  ///
+  /// The caller MUST zero the returned bytes after use. Requires an
+  /// unlocked session.
+  Future<List<int>> fillRecordPassword(String uuid);
 }
 
 // ── Production implementation ───────────────────────────────────────────────
@@ -52,10 +93,21 @@ abstract class VaultService {
 /// Production vault service backed by the Rust core via flutter_rust_bridge.
 class RustVaultService extends VaultService {
   bool _isUnlocked = false;
+  bool _dbPathRegistered = false;
 
   Future<String> get _dbPath async {
     final dir = await getApplicationDocumentsDirectory();
     return '${dir.path}/$_kVaultFileName';
+  }
+
+  /// Registers the vault path with the Rust core exactly once. All locked-state
+  /// biometric/meta calls go through this first.
+  @override
+  Future<void> registerDbPath() async {
+    if (_dbPathRegistered) return;
+    final path = await _dbPath;
+    await rust.setDbPath(path: path);
+    _dbPathRegistered = true;
   }
 
   @override
@@ -196,23 +248,171 @@ class RustVaultService extends VaultService {
   @override
   Future<String> coreVersion() => rust.coreVersion();
 
+  // ── Biometric unlock (Task 3) ────────────────────────────────────────────
+
+  @override
+  Future<bool> biometricSlotExists() async {
+    await registerDbPath();
+    return rust.biometricSlotExists();
+  }
+
+  @override
+  Future<List<int>> enrollBiometricSlot(Uint8List masterPassword) async {
+    await registerDbPath();
+    try {
+      return await rust.enrollBiometricSlot(masterPassword: masterPassword);
+    } catch (e) {
+      throw _mapError(e);
+    } finally {
+      masterPassword.fillRange(0, masterPassword.length, 0);
+    }
+  }
+
+  @override
+  Future<void> unlockWithBiometricSecret(Uint8List secret) async {
+    await registerDbPath();
+    try {
+      await rust.unlockWithBiometricSecret(secret: secret);
+      _isUnlocked = true;
+    } catch (e) {
+      _isUnlocked = false;
+      throw _mapError(e);
+    } finally {
+      secret.fillRange(0, secret.length, 0);
+    }
+  }
+
+  @override
+  Future<void> removeBiometricSlot() async {
+    await registerDbPath();
+    await rust.removeBiometricSlot();
+  }
+
+  @override
+  Future<int> lastMasterUnlockTimestamp() async {
+    await registerDbPath();
+    try {
+      return (await rust.lastMasterUnlockTimestamp()).toInt();
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<bool> requiresMasterPassword() async {
+    await registerDbPath();
+    try {
+      return await rust.requiresMasterPassword();
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<void> saveBiometricMeta({
+    required String keyAlias,
+    required Uint8List gcmIv,
+    required Uint8List wrappedSecret,
+    required int enrolledAt,
+    required String backing,
+  }) async {
+    await registerDbPath();
+    await rust.saveBiometricMeta(
+      keyAlias: keyAlias,
+      gcmIv: gcmIv,
+      wrappedSecret: wrappedSecret,
+      enrolledAt: enrolledAt,
+      backing: backing,
+    );
+  }
+
+  @override
+  Future<rust.BiometricMeta?> loadBiometricMeta() async {
+    await registerDbPath();
+    try {
+      return await rust.loadBiometricMeta();
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<void> clearBiometricMeta() async {
+    await registerDbPath();
+    await rust.clearBiometricMeta();
+  }
+
+  @override
+  Future<int> reverificationIntervalDays() async {
+    await registerDbPath();
+    return rust.reverificationIntervalDays();
+  }
+
+  @override
+  Future<void> setReverificationIntervalDays(int days) async {
+    await registerDbPath();
+    await rust.setReverificationIntervalDays(days: days);
+  }
+
+  @override
+  Future<bool> pinFallbackEnabled() async {
+    await registerDbPath();
+    return rust.pinFallbackEnabled();
+  }
+
+  @override
+  Future<void> setPinFallbackEnabled(bool enabled) async {
+    await registerDbPath();
+    await rust.setPinFallbackEnabled(enabled: enabled);
+  }
+
+  // ── Autofill (Task 4) ─────────────────────────────────────────────────────
+
+  @override
+  Future<List<rust.AutofillRecord>> fillRecordsForDomain(String domain) async {
+    try {
+      return await rust.fillRecordsForDomain(domain: domain);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<List<int>> fillRecordPassword(String uuid) async {
+    try {
+      final result = await rust.fillRecordPassword(uuid: uuid);
+      return result;
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
   VaultError _mapError(Object e) {
-    final msg = e.toString();
-    if (msg.contains('VaultNotFound')) return const VaultNotFoundError();
-    if (msg.contains('VaultAlreadyExists')) {
+    // FRB freezed errors produce camelCase toString() (e.g.
+    // "NexxError.vaultNotFound()"), while runtimeType uses PascalCase
+    // ("NexxError_VaultNotFound"). Match against both for robustness.
+    final msg = e.toString().toLowerCase();
+    final typeName = e.runtimeType.toString().toLowerCase();
+    final combined = '$msg $typeName';
+    if (combined.contains('vaultnotfound')) return const VaultNotFoundError();
+    if (combined.contains('vaultalreadyexists')) {
       return const VaultAlreadyExistsError();
     }
-    if (msg.contains('InvalidMasterPassword')) {
+    if (combined.contains('invalidmasterpassword')) {
       return const InvalidMasterPasswordError();
     }
-    if (msg.contains('VaultLocked')) return const VaultLockedError();
-    if (msg.contains('RecordNotFound')) return const RecordNotFoundError();
-    if (msg.contains('VaultIntegrityError')) return VaultIntegrityError(msg);
-    if (msg.contains('UnsupportedFormatVersion')) {
+    if (combined.contains('vaultlocked')) return const VaultLockedError();
+    if (combined.contains('recordnotfound')) return const RecordNotFoundError();
+    if (combined.contains('vaultintegrityerror')) {
+      return VaultIntegrityError(e.toString());
+    }
+    if (combined.contains('unsupportedformatversion')) {
       return UnsupportedFormatVersionError(found: 0, supported: 1);
     }
+    if (combined.contains('storageerror')) return StorageError(e.toString());
+    if (combined.contains('cryptoerror')) return CryptoError(e.toString());
     if (kDebugMode) {
-      debugPrint('[VaultService] Error type: ${e.runtimeType}');
+      debugPrint('[VaultService] Unmapped error type: ${e.runtimeType}');
     }
     return UnknownVaultError(e.runtimeType.toString());
   }

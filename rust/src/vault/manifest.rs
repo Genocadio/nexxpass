@@ -3,12 +3,18 @@
 //! The manifest is an encrypted, authenticated list of every record's
 //! UUID, version, and ciphertext hash. It is the authoritative truth;
 //! mismatches between it and the `records` table cause unlock to fail.
+//!
+//! The manifest is sealed with the header *config bytes* as AAD (see
+//! `vault::header::header_config_bytes`): a representation that is invariant
+//! across slot add/remove and master-password rewraps, so enrolling or
+//! removing a biometric slot never invalidates the manifest.
 
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::errors::{IntegrityFailureKind, NexxError};
 use crate::vault::crypto::{decrypt_with_dek, encrypt_with_dek};
+use crate::vault::header::header_config_bytes;
 
 /// One entry in the manifest — corresponds to one row in `records`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -46,9 +52,10 @@ impl Default for Manifest {
     }
 }
 
-/// Build the AAD used for manifest encryption (same as header bytes).
+/// Build the AAD used for manifest encryption: the invariant header config
+/// bytes (offsets 0..42). Stable across slot and key-rotation operations.
 fn manifest_aad(header_bytes: &[u8]) -> Vec<u8> {
-    header_bytes.to_vec()
+    header_config_bytes(header_bytes).to_vec()
 }
 
 /// Encrypt the manifest and return (nonce, ciphertext).

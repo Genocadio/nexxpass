@@ -56,15 +56,35 @@ The header is serialized little-endian:
 | `24` | 16 | KDF Salt | 16-byte CSPRNG salt |
 | `40` | 2 | AEAD Identifier (u16) | `0x0001` = XChaCha20-Poly1305 |
 | `42` | 1 | Slot Count (u8) | Number of key slots |
-| `43` | 73·N | Key Slots | `73` bytes each |
+| `43` | 74·N | Key Slots | `74` bytes each |
 
-### Key Slot (73 bytes)
+### Key Slot (74 bytes)
 | Offset | Size | Field | Description |
 |---|---|---|---|
-| `0` | 1 | Slot ID (u8) | Current master-password slot uses `1` |
-| `1` | 1 | Slot Type (u8) | `0x01`=master-pw, `0x02`=Android Keystore (reserved), `0x03`=recovery (reserved) |
+| `0` | 1 | Slot ID (u8) | Master-password slot uses `1`; biometric quick-unlock slot uses `2` |
+| `1` | 1 | Slot Type (u8) | `0x01`=master-pw, `0x02`=Android Keystore (in use), `0x03`=recovery (reserved) |
 | `2` | 24 | Nonce | 24-byte XChaCha20-Poly1305 nonce |
 | `26` | 48 | Wrapped DEK | 32-byte DEK ciphertext + 16-byte Poly1305 tag |
+
+> **Biometric quick-unlock slot (slot type `0x02`, in use since Task 3).**
+>
+> Wrapping scheme — *identical byte layout and AAD rule to the master-password
+> slot* (plain 74-byte `wrapped_dek` field), so:
+> 1. `S` = 32-byte biometric secret (already reserved, non-reserved slot) is
+>    sealed inside a **non-exportable, user-auth-gated** Android Keystore
+>    AES-256-GCM key (`nexxpass_biometric`, StrongBox/TEE/software per device);
+>    enrollment records the Keystore wrapping + backing in `biometric_meta`.
+> 2. The Rust header therefore stores the *plain* 74-byte slot-2 row exactly as
+>    it stores the slot-1 row — the Keystore seals `S`, and `S` is what makes
+>    the wrapped-DEK field decryptable, with the identical AAD rule of §4.1
+>    (full header with the target slot's wrapped-DEK zeroed).
+> 3. Unlock = `loadBiometricKey().init(cipher)` → prompt → Rust `CryptoObject`
+>    unwrap with `S` → same AEAD unwrap as a master-password unlock.
+>
+> **Format version stays at `1`** — slot type `0x02` was already reserved by
+> the v1 byte layout, so activating it does not change the header layout or
+> the format version. This is a deliberate **backwards-compatible activation
+> of a reserved value**, not a format bump.
 
 ---
 
@@ -111,6 +131,21 @@ CREATE TABLE manifest (
     manifest_version  INTEGER NOT NULL,   -- monotonic; increments on every write
     nonce             BLOB NOT NULL,
     ciphertext        BLOB NOT NULL       -- encrypted manifest JSON
+);
+
+-- Single-row (id = 1) quick-unlock metadata. Holds the Android Keystore
+-- wrapping of the biometric secret S (Task 3). Only ever stores non-secret
+-- material: the Keystore alias (no key material), the 24-byte GCM nonce,
+-- and the wrapped-secret BLOB. The wrapped secret is useless without the
+-- non-exportable Keystore key sealed behind user-auth (StrongBox/TEE or
+-- software, reported via keyBacking()).
+CREATE TABLE biometric_meta (
+    id             INTEGER PRIMARY KEY CHECK (id = 1),
+    key_alias      TEXT NOT NULL,        -- Android Keystore alias ("com.nexxserve.nexxpass.biometric_v1")
+    gcm_iv         BLOB NOT NULL,        -- 12-byte AES-GCM IV used to seal S
+    wrapped_secret BLOB NOT NULL,        -- AES-GCM(AES-256-Keystore-key).seal(S): ct + 16-byte tag
+    enrolled_at    INTEGER NOT NULL,     -- unix seconds
+    backing        TEXT NOT NULL         -- "software" | "hardware" | "strongbox" | "unknown"
 );
 ```
 

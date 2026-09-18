@@ -4,6 +4,10 @@
 //! Mutex for the duration of an unlocked session. It never crosses the bridge.
 //!
 //! On lock, the DEK is explicitly zeroized before being dropped.
+//!
+//! A session opened by biometric secret is byte-for-byte identical to one
+//! opened by master password — same DEK, same guarantees. [`SessionOrigin`] is
+//! recorded only so the API boundary can reason about how the session began.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -11,12 +15,23 @@ use zeroize::Zeroizing;
 
 use crate::errors::NexxError;
 
+/// How the current session was unlocked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionOrigin {
+    /// Unlocked by verifying the master password (Argon2id → KEK).
+    MasterPassword,
+    /// Unlocked by unwrapping key slot 2 with the biometric secret.
+    BiometricSecret,
+}
+
 /// An active unlocked vault session.
 pub struct VaultSession {
     /// The 32-byte Data Encryption Key, zeroized on drop.
     pub dek: Zeroizing<[u8; 32]>,
     /// Path to the SQLite vault database.
     pub db_path: PathBuf,
+    /// How this session was opened. Does not affect security semantics.
+    pub origin: SessionOrigin,
 }
 
 /// The single global vault session. `None` means the vault is locked.

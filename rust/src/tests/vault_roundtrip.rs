@@ -13,9 +13,24 @@ mod tests {
         (f, path)
     }
 
+    /// Serialize access to the global vault session (the singleton behind
+    /// `unlock_vault` → `add_record`/`get_record`/`update_record`). The
+    /// biometric tests already serialise on the same lock; tests here must
+    /// do the same, otherwise a parallel biometric test can clobber our
+    /// session's db_path mid-roundtrip (showing up as a spurious
+    /// `VaultNotFound`). The returned guard must outlive the test body.
+    fn lock_and_set_path(path: String) -> std::sync::MutexGuard<'static, ()> {
+        let guard = crate::api::core::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        set_db_path(path);
+        guard
+    }
+
     #[test]
     fn test_vault_create_and_unlock() {
         let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(path.clone());
         let pw = b"CorrectHorseBatteryStaple".to_vec();
 
         assert!(!vault_exists(path.clone()));
@@ -33,6 +48,7 @@ mod tests {
     #[test]
     fn test_unlock_wrong_password_fails() {
         let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(path.clone());
         create_vault(path.clone(), b"correctpassword".to_vec()).expect("create");
         let result = unlock_vault(path.clone(), b"wrongpassword".to_vec());
         assert!(
@@ -45,6 +61,7 @@ mod tests {
     #[test]
     fn test_record_add_get_update_delete() {
         let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(path.clone());
         create_vault(path.clone(), b"pw1234567890".to_vec()).expect("create");
         unlock_vault(path.clone(), b"pw1234567890".to_vec()).expect("unlock");
 
@@ -89,6 +106,7 @@ mod tests {
     #[test]
     fn test_records_persist_across_restart() {
         let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(path.clone());
         create_vault(path.clone(), b"persistpw".to_vec()).expect("create");
         unlock_vault(path.clone(), b"persistpw".to_vec()).expect("unlock");
 
@@ -116,6 +134,7 @@ mod tests {
     #[test]
     fn test_vault_already_exists_error() {
         let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(path.clone());
         create_vault(path.clone(), b"pw".to_vec()).expect("first create");
         let result = create_vault(path.clone(), b"pw".to_vec());
         assert!(matches!(
@@ -127,6 +146,7 @@ mod tests {
     #[test]
     fn test_change_master_password_roundtrip() {
         let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(path.clone());
         let old_pw = b"oldpassword123".to_vec();
         let new_pw = b"newpassword456".to_vec();
 

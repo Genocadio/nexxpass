@@ -1,0 +1,211 @@
+import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nexxpass/app/app.dart';
+import 'package:nexxpass/features/biometric/providers/biometric_providers.dart';
+import 'package:nexxpass/features/settings/screens/settings_screen.dart';
+import 'package:nexxpass/services/vault_service.dart';
+
+import 'helpers/biometric_unlock_service_fake.dart';
+import 'helpers/vault_service_fake.dart';
+
+const _pw = 'testpassword123';
+
+/// Populates the fake vault with an enrolled biometric slot + meta and a fresh
+/// master-password unlock timestamp, then locks it. `forceRequireMaster` can
+/// override the re-verification policy for the "requires master password"
+/// scenario.
+Future<FakeVaultService> _prepEnrolledVault({
+  bool forceRequireMaster = false,
+}) async {
+  final vault = FakeVaultService(hasVault: true);
+  vault.forceRequireMaster = forceRequireMaster;
+  await vault.unlockVault(Uint8List.fromList(_pw.codeUnits));
+  final s = await vault.enrollBiometricSlot(Uint8List.fromList(_pw.codeUnits));
+  await vault.saveBiometricMeta(
+    keyAlias: 'fake-key',
+    gcmIv: Uint8List.fromList([7, 7, 7, 7]),
+    wrappedSecret: Uint8List.fromList(s),
+    enrolledAt: 0,
+    backing: 'software',
+  );
+  await vault.lockVault();
+  return vault;
+}
+
+ProviderScope _app(FakeBiometricUnlockService bio) {
+  return ProviderScope(
+    overrides: [
+      biometricUnlockServiceProvider.overrideWithValue(bio),
+    ],
+    child: const NexxPassApp(),
+  );
+}
+
+void main() {
+  tearDown(() {
+    VaultService.instance = RustVaultService();
+  });
+
+  group('Biometric unlock (unlock screen)', () {
+    testWidgets('auto-unlocks when enrolled and policy allows quick unlock',
+        (tester) async {
+      final vault = await _prepEnrolledVault();
+      VaultService.instance = vault;
+
+      final bio = FakeBiometricUnlockService(available: true, enrolled: true);
+      await bio.enroll(
+        secret: Uint8List.fromList(List<int>.generate(32, (i) => 0x40 + i)),
+        allowDeviceCredential: false,
+      );
+
+      await tester.pumpWidget(_app(bio));
+      await tester.pumpAndSettle();
+
+      // Biometric path ran and the vault opened without typing a password.
+      expect(bio.unlockCalls, 1);
+      expect(vault.isUnlocked(), isTrue);
+      expect(find.text('No passwords yet.'), findsOneWidget);
+    });
+
+    testWidgets('does not auto-unlock when re-verification is required',
+        (tester) async {
+      final vault = await _prepEnrolledVault(forceRequireMaster: true);
+      VaultService.instance = vault;
+
+      final bio = FakeBiometricUnlockService(available: true, enrolled: true);
+
+      await tester.pumpWidget(_app(bio));
+      await tester.pumpAndSettle();
+
+      expect(bio.unlockCalls, 0);
+      expect(vault.isUnlocked(), isFalse);
+      expect(
+        find.text('Enter your master password to unlock your vault.'),
+        findsOneWidget,
+      );
+      // A manual quick-unlock button is still available.
+      expect(find.text('Unlock with biometrics'), findsOneWidget);
+    });
+
+    testWidgets('handles Keystore invalidation by tearing enrolment down',
+        (tester) async {
+      final vault = await _prepEnrolledVault();
+      VaultService.instance = vault;
+
+      final bio = FakeBiometricUnlockService(available: true, enrolled: true);
+      bio.failUnlockWithInvalidated = true;
+      await bio.enroll(
+        secret: Uint8List.fromList(List<int>.generate(32, (i) => 0x40 + i)),
+        allowDeviceCredential: false,
+      );
+
+      await tester.pumpWidget(_app(bio));
+      await tester.pumpAndSettle();
+
+      // Invited to re-enrol; the stale slot and meta were removed and the
+      // vault stayed locked.
+      expect(vault.hasBiometricSlot, isFalse);
+      expect(vault.storedBiometricMeta, isNull);
+      expect(bio.enrolled, isFalse);
+      expect(vault.isUnlocked(), isFalse);
+      expect(
+        find.text('Enter your master password to unlock your vault.'),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('Quick unlock settings', () {
+    testWidgets('enabling quick unlock verifies master password and seals',
+        (tester) async {
+      final vault = FakeVaultService(hasVault: true);
+      await vault.unlockVault(Uint8List.fromList(_pw.codeUnits));
+      VaultService.instance = vault;
+
+      final bio = FakeBiometricUnlockService(available: true, enrolled: false);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            biometricUnlockServiceProvider.overrideWithValue(bio),
+            biometricAvailableProvider.overrideWith((ref) => true),
+          ],
+          child: const MaterialApp(home: SettingsScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('Use biometrics to unlock'),
+        100,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Use biometrics to unlock'));
+      await tester.pumpAndSettle();
+
+      // Master-password re-entry dialog appears.
+      expect(find.text('Confirm Master Password'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).last, _pw);
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+
+      // Biometric prompt simulated, secret sealed, meta + slot saved.
+      expect(bio.enrollCalls, 1);
+      expect(bio.enrolled, isTrue);
+      expect(vault.hasBiometricSlot, isTrue);
+      expect(vault.storedBiometricMeta, isNotNull);
+      // Toggle now reflects enrolled state.
+      final toggle = tester.widget<SwitchListTile>(
+        find.widgetWithText(SwitchListTile, 'Use biometrics to unlock'),
+      );
+      expect(toggle.value, isTrue);
+    });
+
+    testWidgets('disabling quick unlock destroys the key and clears state',
+        (tester) async {
+      final vault = FakeVaultService(hasVault: true);
+      await vault.unlockVault(Uint8List.fromList(_pw.codeUnits));
+      final s =
+          await vault.enrollBiometricSlot(Uint8List.fromList(_pw.codeUnits));
+      await vault.saveBiometricMeta(
+        keyAlias: 'fake-key',
+        gcmIv: Uint8List.fromList([1, 1, 1]),
+        wrappedSecret: Uint8List.fromList(s),
+        enrolledAt: 0,
+        backing: 'software',
+      );
+      VaultService.instance = vault;
+
+      final bio = FakeBiometricUnlockService(available: true, enrolled: true);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            biometricUnlockServiceProvider.overrideWithValue(bio),
+            biometricEnrolledProvider.overrideWith((ref) => true),
+          ],
+          child: const MaterialApp(home: SettingsScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('Use biometrics to unlock'),
+        100,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Use biometrics to unlock'));
+      await tester.pumpAndSettle();
+
+      expect(bio.destroyCalls, 1);
+      expect(bio.enrolled, isFalse);
+      expect(vault.hasBiometricSlot, isFalse);
+      expect(vault.storedBiometricMeta, isNull);
+      // Toggle now reflects enrolled state.
+      final toggle = tester.widget<SwitchListTile>(find.byType(SwitchListTile).last);
+      expect(toggle.value, isFalse);
+    });
+  });
+}

@@ -81,18 +81,42 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
     setState(() => _errorMessage = null);
 
     try {
+      // Route-on-exists: if a vault DB is already on disk (e.g. a stale
+      // fixture or a previous creation), never surface a raw
+      // "already exists" error to a fresh creator — send them to unlock.
+      if (await VaultService.instance.vaultExists()) {
+        if (!mounted) return;
+        ref.read(isUnlockedProvider.notifier).state = false;
+        context.go('/unlock');
+        return;
+      }
+
       // Convert password to bytes — NOT a Dart String passed to Rust.
       final passwordBytes = Uint8List.fromList(password.codeUnits);
       await VaultService.instance.createVault(passwordBytes);
       // passwordBytes is zeroed inside createVault after the call.
 
       if (!mounted) return;
-      // Unlock immediately after creation.
-      final unlockBytes = Uint8List.fromList(password.codeUnits);
-      await VaultService.instance.unlockVault(unlockBytes);
-      if (!mounted) return;
-      ref.read(isUnlockedProvider.notifier).state = true;
-      context.go('/vault');
+      // Unlock immediately after creation — only reached on genuine success.
+      try {
+        final unlockBytes = Uint8List.fromList(password.codeUnits);
+        await VaultService.instance.unlockVault(unlockBytes);
+        if (!mounted) return;
+        ref.read(isUnlockedProvider.notifier).state = true;
+        context.go('/vault');
+      } on VaultError catch (e) {
+        // Vault was created but unlock failed — show the error and let
+        // the user retry from the unlock screen.
+        if (!mounted) return;
+        ref.read(isUnlockedProvider.notifier).state = false;
+        debugPrint('[CreateVault] Post-create unlock failed: ${e.userMessage}');
+        context.go('/unlock');
+      } catch (e) {
+        if (!mounted) return;
+        ref.read(isUnlockedProvider.notifier).state = false;
+        debugPrint('[CreateVault] Post-create unlock error: $e');
+        context.go('/unlock');
+      }
     } on VaultError catch (e) {
       setState(() => _errorMessage = e.userMessage);
     } finally {

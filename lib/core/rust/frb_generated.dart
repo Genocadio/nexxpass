@@ -68,7 +68,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 763541088;
+  int get rustContentHash => 953904400;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -82,11 +82,15 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 abstract class RustLibApi extends BaseApi {
   Future<String> crateApiCoreAddRecord({required NewRecord record});
 
+  Future<bool> crateApiCoreBiometricSlotExists();
+
   Future<void> crateApiCoreChangeMasterPassword({
     required String dbPath,
     required List<int> oldPassword,
     required List<int> newPassword,
   });
+
+  Future<void> crateApiCoreClearBiometricMeta();
 
   Future<String> crateApiCoreCoreVersion();
 
@@ -97,8 +101,18 @@ abstract class RustLibApi extends BaseApi {
 
   Future<void> crateApiCoreDeleteRecord({required String uuid});
 
+  Future<Uint8List> crateApiCoreEnrollBiometricSlot({
+    required List<int> masterPassword,
+  });
+
   Future<PasswordStrengthReport> crateApiCoreEstimateStrength({
     required String password,
+  });
+
+  Future<Uint8List> crateApiCoreFillRecordPassword({required String uuid});
+
+  Future<List<AutofillRecord>> crateApiCoreFillRecordsForDomain({
+    required String domain,
   });
 
   Future<String> crateApiCoreGeneratePassword({
@@ -111,13 +125,43 @@ abstract class RustLibApi extends BaseApi {
 
   Future<bool> crateApiCoreIsUnlocked();
 
+  Future<PlatformInt64> crateApiCoreLastMasterUnlockTimestamp();
+
   Future<List<RecordListItem>> crateApiCoreListRecords();
 
+  Future<BiometricMeta?> crateApiCoreLoadBiometricMeta();
+
   Future<void> crateApiCoreLockVault();
+
+  Future<bool> crateApiCorePinFallbackEnabled();
+
+  Future<void> crateApiCoreRemoveBiometricSlot();
+
+  Future<bool> crateApiCoreRequiresMasterPassword();
+
+  Future<int> crateApiCoreReverificationIntervalDays();
+
+  Future<void> crateApiCoreSaveBiometricMeta({
+    required String keyAlias,
+    required List<int> gcmIv,
+    required List<int> wrappedSecret,
+    required PlatformInt64 enrolledAt,
+    required String backing,
+  });
+
+  Future<void> crateApiCoreSetDbPath({required String path});
+
+  Future<void> crateApiCoreSetPinFallbackEnabled({required bool enabled});
+
+  Future<void> crateApiCoreSetReverificationIntervalDays({required int days});
 
   Future<void> crateApiCoreUnlockVault({
     required String dbPath,
     required List<int> masterPassword,
+  });
+
+  Future<void> crateApiCoreUnlockWithBiometricSecret({
+    required List<int> secret,
   });
 
   Future<void> crateApiCoreUpdateRecord({required Record record});
@@ -162,6 +206,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "add_record", argNames: ["record"]);
 
   @override
+  Future<bool> crateApiCoreBiometricSlotExists() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 2,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreBiometricSlotExistsConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreBiometricSlotExistsConstMeta =>
+      const TaskConstMeta(debugName: "biometric_slot_exists", argNames: []);
+
+  @override
   Future<void> crateApiCoreChangeMasterPassword({
     required String dbPath,
     required List<int> oldPassword,
@@ -177,7 +248,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 2,
+            funcId: 3,
             port: port_,
           );
         },
@@ -199,6 +270,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateApiCoreClearBiometricMeta() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 4,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreClearBiometricMetaConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreClearBiometricMetaConstMeta =>
+      const TaskConstMeta(debugName: "clear_biometric_meta", argNames: []);
+
+  @override
   Future<String> crateApiCoreCoreVersion() {
     return handler.executeNormal(
       NormalTask(
@@ -207,7 +305,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 3,
+            funcId: 5,
             port: port_,
           );
         },
@@ -239,7 +337,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 4,
+            funcId: 6,
             port: port_,
           );
         },
@@ -269,7 +367,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 5,
+            funcId: 7,
             port: port_,
           );
         },
@@ -288,6 +386,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "delete_record", argNames: ["uuid"]);
 
   @override
+  Future<Uint8List> crateApiCoreEnrollBiometricSlot({
+    required List<int> masterPassword,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_list_prim_u_8_loose(masterPassword, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 8,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_prim_u_8_strict,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreEnrollBiometricSlotConstMeta,
+        argValues: [masterPassword],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreEnrollBiometricSlotConstMeta =>
+      const TaskConstMeta(
+        debugName: "enroll_biometric_slot",
+        argNames: ["masterPassword"],
+      );
+
+  @override
   Future<PasswordStrengthReport> crateApiCoreEstimateStrength({
     required String password,
   }) {
@@ -299,7 +430,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 9,
             port: port_,
           );
         },
@@ -321,6 +452,70 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<Uint8List> crateApiCoreFillRecordPassword({required String uuid}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(uuid, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 10,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_prim_u_8_strict,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreFillRecordPasswordConstMeta,
+        argValues: [uuid],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreFillRecordPasswordConstMeta =>
+      const TaskConstMeta(
+        debugName: "fill_record_password",
+        argNames: ["uuid"],
+      );
+
+  @override
+  Future<List<AutofillRecord>> crateApiCoreFillRecordsForDomain({
+    required String domain,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(domain, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 11,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_autofill_record,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreFillRecordsForDomainConstMeta,
+        argValues: [domain],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreFillRecordsForDomainConstMeta =>
+      const TaskConstMeta(
+        debugName: "fill_records_for_domain",
+        argNames: ["domain"],
+      );
+
+  @override
   Future<String> crateApiCoreGeneratePassword({
     required PasswordGeneratorOptions opts,
   }) {
@@ -332,7 +527,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 12,
             port: port_,
           );
         },
@@ -360,7 +555,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 8,
+            funcId: 13,
             port: port_,
           );
         },
@@ -387,7 +582,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 14,
             port: port_,
           );
         },
@@ -414,7 +609,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 15,
             port: port_,
           );
         },
@@ -433,6 +628,36 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "is_unlocked", argNames: []);
 
   @override
+  Future<PlatformInt64> crateApiCoreLastMasterUnlockTimestamp() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 16,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_i_64,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreLastMasterUnlockTimestampConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreLastMasterUnlockTimestampConstMeta =>
+      const TaskConstMeta(
+        debugName: "last_master_unlock_timestamp",
+        argNames: [],
+      );
+
+  @override
   Future<List<RecordListItem>> crateApiCoreListRecords() {
     return handler.executeNormal(
       NormalTask(
@@ -441,7 +666,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 17,
             port: port_,
           );
         },
@@ -460,6 +685,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "list_records", argNames: []);
 
   @override
+  Future<BiometricMeta?> crateApiCoreLoadBiometricMeta() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 18,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_biometric_meta,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreLoadBiometricMetaConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreLoadBiometricMetaConstMeta =>
+      const TaskConstMeta(debugName: "load_biometric_meta", argNames: []);
+
+  @override
   Future<void> crateApiCoreLockVault() {
     return handler.executeNormal(
       NormalTask(
@@ -468,7 +720,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 19,
             port: port_,
           );
         },
@@ -487,6 +739,254 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "lock_vault", argNames: []);
 
   @override
+  Future<bool> crateApiCorePinFallbackEnabled() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 20,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCorePinFallbackEnabledConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCorePinFallbackEnabledConstMeta =>
+      const TaskConstMeta(debugName: "pin_fallback_enabled", argNames: []);
+
+  @override
+  Future<void> crateApiCoreRemoveBiometricSlot() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 21,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreRemoveBiometricSlotConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreRemoveBiometricSlotConstMeta =>
+      const TaskConstMeta(debugName: "remove_biometric_slot", argNames: []);
+
+  @override
+  Future<bool> crateApiCoreRequiresMasterPassword() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 22,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreRequiresMasterPasswordConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreRequiresMasterPasswordConstMeta =>
+      const TaskConstMeta(debugName: "requires_master_password", argNames: []);
+
+  @override
+  Future<int> crateApiCoreReverificationIntervalDays() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 23,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_i_32,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreReverificationIntervalDaysConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreReverificationIntervalDaysConstMeta =>
+      const TaskConstMeta(
+        debugName: "reverification_interval_days",
+        argNames: [],
+      );
+
+  @override
+  Future<void> crateApiCoreSaveBiometricMeta({
+    required String keyAlias,
+    required List<int> gcmIv,
+    required List<int> wrappedSecret,
+    required PlatformInt64 enrolledAt,
+    required String backing,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(keyAlias, serializer);
+          sse_encode_list_prim_u_8_loose(gcmIv, serializer);
+          sse_encode_list_prim_u_8_loose(wrappedSecret, serializer);
+          sse_encode_i_64(enrolledAt, serializer);
+          sse_encode_String(backing, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 24,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreSaveBiometricMetaConstMeta,
+        argValues: [keyAlias, gcmIv, wrappedSecret, enrolledAt, backing],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreSaveBiometricMetaConstMeta =>
+      const TaskConstMeta(
+        debugName: "save_biometric_meta",
+        argNames: [
+          "keyAlias",
+          "gcmIv",
+          "wrappedSecret",
+          "enrolledAt",
+          "backing",
+        ],
+      );
+
+  @override
+  Future<void> crateApiCoreSetDbPath({required String path}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(path, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 25,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiCoreSetDbPathConstMeta,
+        argValues: [path],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreSetDbPathConstMeta =>
+      const TaskConstMeta(debugName: "set_db_path", argNames: ["path"]);
+
+  @override
+  Future<void> crateApiCoreSetPinFallbackEnabled({required bool enabled}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_bool(enabled, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 26,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreSetPinFallbackEnabledConstMeta,
+        argValues: [enabled],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreSetPinFallbackEnabledConstMeta =>
+      const TaskConstMeta(
+        debugName: "set_pin_fallback_enabled",
+        argNames: ["enabled"],
+      );
+
+  @override
+  Future<void> crateApiCoreSetReverificationIntervalDays({required int days}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_i_32(days, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 27,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreSetReverificationIntervalDaysConstMeta,
+        argValues: [days],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreSetReverificationIntervalDaysConstMeta =>
+      const TaskConstMeta(
+        debugName: "set_reverification_interval_days",
+        argNames: ["days"],
+      );
+
+  @override
   Future<void> crateApiCoreUnlockVault({
     required String dbPath,
     required List<int> masterPassword,
@@ -500,7 +1000,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 13,
+            funcId: 28,
             port: port_,
           );
         },
@@ -521,6 +1021,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<void> crateApiCoreUnlockWithBiometricSecret({
+    required List<int> secret,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_list_prim_u_8_loose(secret, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 29,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreUnlockWithBiometricSecretConstMeta,
+        argValues: [secret],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreUnlockWithBiometricSecretConstMeta =>
+      const TaskConstMeta(
+        debugName: "unlock_with_biometric_secret",
+        argNames: ["secret"],
+      );
+
+  @override
   Future<void> crateApiCoreUpdateRecord({required Record record}) {
     return handler.executeNormal(
       NormalTask(
@@ -530,7 +1063,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 30,
             port: port_,
           );
         },
@@ -558,7 +1091,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 31,
             port: port_,
           );
         },
@@ -583,9 +1116,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AutofillRecord dco_decode_autofill_record(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return AutofillRecord(
+      uuid: dco_decode_String(arr[0]),
+      title: dco_decode_String(arr[1]),
+      username: dco_decode_String(arr[2]),
+      url: dco_decode_opt_String(arr[3]),
+    );
+  }
+
+  @protected
+  BiometricMeta dco_decode_biometric_meta(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return BiometricMeta(
+      keyAlias: dco_decode_String(arr[0]),
+      gcmIv: dco_decode_list_prim_u_8_strict(arr[1]),
+      wrappedSecret: dco_decode_list_prim_u_8_strict(arr[2]),
+      enrolledAt: dco_decode_i_64(arr[3]),
+      backing: dco_decode_String(arr[4]),
+    );
+  }
+
+  @protected
   bool dco_decode_bool(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as bool;
+  }
+
+  @protected
+  BiometricMeta dco_decode_box_autoadd_biometric_meta(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_biometric_meta(raw);
   }
 
   @protected
@@ -630,6 +1198,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<String> dco_decode_list_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_String).toList();
+  }
+
+  @protected
+  List<AutofillRecord> dco_decode_list_autofill_record(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_autofill_record).toList();
   }
 
   @protected
@@ -702,6 +1276,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   String? dco_decode_opt_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_String(raw);
+  }
+
+  @protected
+  BiometricMeta? dco_decode_opt_box_autoadd_biometric_meta(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_biometric_meta(raw);
   }
 
   @protected
@@ -793,9 +1373,49 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AutofillRecord sse_decode_autofill_record(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_uuid = sse_decode_String(deserializer);
+    var var_title = sse_decode_String(deserializer);
+    var var_username = sse_decode_String(deserializer);
+    var var_url = sse_decode_opt_String(deserializer);
+    return AutofillRecord(
+      uuid: var_uuid,
+      title: var_title,
+      username: var_username,
+      url: var_url,
+    );
+  }
+
+  @protected
+  BiometricMeta sse_decode_biometric_meta(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_keyAlias = sse_decode_String(deserializer);
+    var var_gcmIv = sse_decode_list_prim_u_8_strict(deserializer);
+    var var_wrappedSecret = sse_decode_list_prim_u_8_strict(deserializer);
+    var var_enrolledAt = sse_decode_i_64(deserializer);
+    var var_backing = sse_decode_String(deserializer);
+    return BiometricMeta(
+      keyAlias: var_keyAlias,
+      gcmIv: var_gcmIv,
+      wrappedSecret: var_wrappedSecret,
+      enrolledAt: var_enrolledAt,
+      backing: var_backing,
+    );
+  }
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getUint8() != 0;
+  }
+
+  @protected
+  BiometricMeta sse_decode_box_autoadd_biometric_meta(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_biometric_meta(deserializer));
   }
 
   @protected
@@ -847,6 +1467,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <String>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_String(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<AutofillRecord> sse_decode_list_autofill_record(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <AutofillRecord>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_autofill_record(deserializer));
     }
     return ans_;
   }
@@ -941,6 +1575,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_String(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  BiometricMeta? sse_decode_opt_box_autoadd_biometric_meta(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_biometric_meta(deserializer));
     } else {
       return null;
     }
@@ -1048,9 +1695,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_autofill_record(
+    AutofillRecord self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.uuid, serializer);
+    sse_encode_String(self.title, serializer);
+    sse_encode_String(self.username, serializer);
+    sse_encode_opt_String(self.url, serializer);
+  }
+
+  @protected
+  void sse_encode_biometric_meta(BiometricMeta self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.keyAlias, serializer);
+    sse_encode_list_prim_u_8_strict(self.gcmIv, serializer);
+    sse_encode_list_prim_u_8_strict(self.wrappedSecret, serializer);
+    sse_encode_i_64(self.enrolledAt, serializer);
+    sse_encode_String(self.backing, serializer);
+  }
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putUint8(self ? 1 : 0);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_biometric_meta(
+    BiometricMeta self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_biometric_meta(self, serializer);
   }
 
   @protected
@@ -1104,6 +1782,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_String(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_autofill_record(
+    List<AutofillRecord> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_autofill_record(item, serializer);
     }
   }
 
@@ -1192,6 +1882,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_String(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_biometric_meta(
+    BiometricMeta? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_biometric_meta(self, serializer);
     }
   }
 

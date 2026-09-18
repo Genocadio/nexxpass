@@ -47,3 +47,8 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // Biometric prompt + FragmentActivity support (Task 3).
+    implementation("androidx.biometric:biometric:1.1.0")
+}

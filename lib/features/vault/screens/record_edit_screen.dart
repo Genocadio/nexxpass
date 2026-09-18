@@ -235,8 +235,11 @@ class _InlinePasswordGeneratorState extends State<_InlinePasswordGenerator> {
         ),
       );
       if (mounted) setState(() { _generated = pw; _loading = false; });
-    } catch (_) {
-      if (mounted) setState(() { _generated = 'Error'; _loading = false; });
+    } catch (e) {
+      final msg = e.toString().contains('character class')
+          ? 'Enable a class'
+          : 'Error';
+      if (mounted) setState(() { _generated = msg; _loading = false; });
     }
   }
 

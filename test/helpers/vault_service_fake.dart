@@ -19,6 +19,22 @@ class FakeVaultService extends VaultService {
   final List<rust.Record> _records = [];
   int _nextId = 1;
 
+  // ── Biometric-adjacent fake state (Task 3) ───────────────────────────────
+
+  bool hasBiometricSlot = false;
+  int _masterUnlockAt = 0;
+  bool forceRequireMaster = false;
+  rust.BiometricMeta? _biometricMeta;
+  int _reverifyIntervalDays = 14;
+  bool _pinFallback = false;
+
+  /// The stored `biometric_meta`, if enrolled.
+  rust.BiometricMeta? get storedBiometricMeta => _biometricMeta;
+
+  /// Simulates biometric unlock powering on once `unlockWithBiometricSecret`
+  /// has been observed at least once on an enrolled slot.
+  bool hasUnlockedViaBiometrics = false;
+
   /// Returns summaries of all records currently held by the fake vault.
   List<rust.RecordListItem> get storedSummaries => _records
       .map(
@@ -52,6 +68,7 @@ class FakeVaultService extends VaultService {
     final input = String.fromCharCodes(password);
     if (input != _masterPassword) throw const InvalidMasterPasswordError();
     _isUnlocked = true;
+    _masterUnlockAt = DateTime.now().millisecondsSinceEpoch ~/ 1000;
   }
 
   @override
@@ -135,4 +152,124 @@ class FakeVaultService extends VaultService {
 
   @override
   Future<String> coreVersion() async => 'NexxPass Rust Core 0.1.0';
+
+  // ── Biometric-adjacent fake state (Task 3) ───────────────────────────────
+
+  @override
+  Future<void> registerDbPath() async {}
+
+  @override
+  Future<bool> biometricSlotExists() async => hasBiometricSlot;
+
+  @override
+  Future<List<int>> enrollBiometricSlot(Uint8List masterPassword) async {
+    final input = String.fromCharCodes(masterPassword);
+    if (input != _masterPassword) throw const InvalidMasterPasswordError();
+    hasBiometricSlot = true;
+    return List<int>.generate(32, (i) => 0x40 + i, growable: false);
+  }
+
+  @override
+  Future<void> unlockWithBiometricSecret(Uint8List secret) async {
+    if (!hasBiometricSlot) throw const InvalidMasterPasswordError();
+    _isUnlocked = true;
+    hasUnlockedViaBiometrics = true;
+  }
+
+  @override
+  Future<void> removeBiometricSlot() async {
+    hasBiometricSlot = false;
+    _biometricMeta = null;
+  }
+
+  @override
+  Future<int> lastMasterUnlockTimestamp() async => _masterUnlockAt;
+
+  @override
+  Future<bool> requiresMasterPassword() async {
+    if (forceRequireMaster) return true;
+    if (_masterUnlockAt <= 0) return true;
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final intervalSecs = _reverifyIntervalDays * 86400;
+    return now - _masterUnlockAt > intervalSecs;
+  }
+
+  @override
+  Future<void> saveBiometricMeta({
+    required String keyAlias,
+    required Uint8List gcmIv,
+    required Uint8List wrappedSecret,
+    required int enrolledAt,
+    required String backing,
+  }) async {
+    _biometricMeta = rust.BiometricMeta(
+      keyAlias: keyAlias,
+      gcmIv: gcmIv,
+      wrappedSecret: wrappedSecret,
+      enrolledAt: enrolledAt,
+      backing: backing,
+    );
+    hasBiometricSlot = true;
+  }
+
+  @override
+  Future<rust.BiometricMeta?> loadBiometricMeta() async => _biometricMeta;
+
+  @override
+  Future<void> clearBiometricMeta() async => _biometricMeta = null;
+
+  @override
+  Future<int> reverificationIntervalDays() async => _reverifyIntervalDays;
+
+  @override
+  Future<void> setReverificationIntervalDays(int days) async {
+    _reverifyIntervalDays = days.clamp(7, 30);
+  }
+
+  @override
+  Future<bool> pinFallbackEnabled() async => _pinFallback;
+
+  @override
+  Future<void> setPinFallbackEnabled(bool enabled) async {
+    _pinFallback = enabled;
+  }
+
+  // ── Autofill (Task 4) ─────────────────────────────────────────────────────
+
+  @override
+  Future<List<rust.AutofillRecord>> fillRecordsForDomain(String domain) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    final normalised = _normaliseDomain(domain);
+    return _records
+        .where((r) {
+          if (r.url == null) return false;
+          return _normaliseDomain(r.url!) == normalised ||
+              _normaliseDomain(r.url!).endsWith(".$normalised");
+        })
+        .map((r) => rust.AutofillRecord(
+              uuid: r.uuid,
+              title: r.title,
+              username: r.username,
+              url: r.url,
+            ))
+        .toList();
+  }
+
+  @override
+  Future<List<int>> fillRecordPassword(String uuid) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    final idx = _records.indexWhere((r) => r.uuid == uuid);
+    if (idx < 0) throw const RecordNotFoundError();
+    return _records[idx].password.codeUnits;
+  }
+
+  String _normaliseDomain(String input) {
+    var s = input.trim().toLowerCase();
+    if (s.startsWith('https://')) s = s.substring(8);
+    if (s.startsWith('http://')) s = s.substring(7);
+    if (s.startsWith('www.')) s = s.substring(4);
+    final slashIdx = s.indexOf('/');
+    if (slashIdx >= 0) s = s.substring(0, slashIdx);
+    return s;
+  }
 }

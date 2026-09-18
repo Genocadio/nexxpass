@@ -1,5 +1,7 @@
 //! Integration and known-answer tests for NexxPass Rust core.
 
+pub mod autofill_tests;
+pub mod biometric_tests;
 pub mod crypto_kats;
 pub mod generator_tests;
 pub mod tamper_tests;

@@ -46,6 +46,12 @@ abstract class VaultService {
   });
   Future<String> coreVersion();
 
+  /// Migrate an existing v1 vault to the current (v2) on-disk format.
+  ///
+  /// Idempotent: a no-op on an already-v2 vault. Requires the master password.
+  /// Biometric enrolment is dropped by migration and must be re-enrolled.
+  Future<void> migrateVaultToV2(Uint8List masterPassword);
+
   // ── Biometric unlock (Task 3) ────────────────────────────────────────────
 
   /// Registers the vault database path with the Rust core. Locked-state
@@ -143,11 +149,33 @@ class RustVaultService extends VaultService {
     try {
       await rust.unlockVault(dbPath: path, masterPassword: password);
       _isUnlocked = true;
+      // Upgrade an existing v1 vault to the current format. Idempotent — a
+      // no-op for v2 vaults. Best-effort: if migration fails the vault remains
+      // v1 and usable, so it must not turn a successful unlock into an error.
+      try {
+        await rust.migrateVaultToV2(dbPath: path, masterPassword: password);
+      } catch (e) {
+        if (kDebugMode) {
+          debugPrint('[VaultService] v1→v2 migration deferred: ${e.runtimeType}');
+        }
+      }
     } catch (e) {
       _isUnlocked = false;
       throw _mapError(e);
     } finally {
       password.fillRange(0, password.length, 0);
+    }
+  }
+
+  @override
+  Future<void> migrateVaultToV2(Uint8List masterPassword) async {
+    final path = await _dbPath;
+    try {
+      await rust.migrateVaultToV2(dbPath: path, masterPassword: masterPassword);
+    } catch (e) {
+      throw _mapError(e);
+    } finally {
+      masterPassword.fillRange(0, masterPassword.length, 0);
     }
   }
 
@@ -408,6 +436,9 @@ class RustVaultService extends VaultService {
     }
     if (combined.contains('unsupportedformatversion')) {
       return UnsupportedFormatVersionError(found: 0, supported: 1);
+    }
+    if (combined.contains('unsupportedcryptoprofile')) {
+      return const UnsupportedCryptoProfileError(found: 0);
     }
     if (combined.contains('storageerror')) return StorageError(e.toString());
     if (combined.contains('cryptoerror')) return CryptoError(e.toString());

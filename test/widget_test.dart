@@ -113,6 +113,18 @@ void main() {
       expect(find.text('Screen capture protection'), findsOneWidget);
 
       await tester.scrollUntilVisible(
+        find.text('Fill saved credentials in other apps and browsers'),
+        100.0,
+        scrollable: find.byType(Scrollable).first,
+      );
+      // Section header + list tile.
+      expect(find.text('Autofill'), findsNWidgets(2));
+      expect(
+        find.text('Fill saved credentials in other apps and browsers'),
+        findsOneWidget,
+      );
+
+      await tester.scrollUntilVisible(
         find.text('About'),
         100.0,
         scrollable: find.byType(Scrollable).first,

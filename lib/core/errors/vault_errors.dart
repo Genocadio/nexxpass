@@ -73,6 +73,15 @@ final class UnsupportedFormatVersionError extends VaultError {
       'Please update the app.';
 }
 
+final class UnsupportedCryptoProfileError extends VaultError {
+  final int found;
+  const UnsupportedCryptoProfileError({required this.found});
+  @override
+  String get userMessage =>
+      'This vault uses a cryptographic profile this version of NexxPass does not support '
+      '(profile $found). Please update the app.';
+}
+
 final class UnknownVaultError extends VaultError {
   final String detail;
   const UnknownVaultError(this.detail);

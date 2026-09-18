@@ -29,6 +29,7 @@ mixin _$NexxError {
     required TResult Function(String field0) cryptoError,
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
+    required TResult Function(int found) unsupportedCryptoProfile,
   }) => throw _privateConstructorUsedError;
   @optionalTypeArgs
   TResult? whenOrNull<TResult extends Object?>({
@@ -41,6 +42,7 @@ mixin _$NexxError {
     TResult? Function(String field0)? storageError,
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
+    TResult? Function(int found)? unsupportedCryptoProfile,
   }) => throw _privateConstructorUsedError;
   @optionalTypeArgs
   TResult maybeWhen<TResult extends Object?>({
@@ -53,6 +55,7 @@ mixin _$NexxError {
     TResult Function(String field0)? storageError,
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
+    TResult Function(int found)? unsupportedCryptoProfile,
     required TResult orElse(),
   }) => throw _privateConstructorUsedError;
   @optionalTypeArgs
@@ -70,6 +73,8 @@ mixin _$NexxError {
     required TResult Function(NexxError_CryptoError value) cryptoError,
     required TResult Function(NexxError_UnsupportedFormatVersion value)
     unsupportedFormatVersion,
+    required TResult Function(NexxError_UnsupportedCryptoProfile value)
+    unsupportedCryptoProfile,
   }) => throw _privateConstructorUsedError;
   @optionalTypeArgs
   TResult? mapOrNull<TResult extends Object?>({
@@ -84,6 +89,8 @@ mixin _$NexxError {
     TResult? Function(NexxError_CryptoError value)? cryptoError,
     TResult? Function(NexxError_UnsupportedFormatVersion value)?
     unsupportedFormatVersion,
+    TResult? Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
   }) => throw _privateConstructorUsedError;
   @optionalTypeArgs
   TResult maybeMap<TResult extends Object?>({
@@ -98,6 +105,8 @@ mixin _$NexxError {
     TResult Function(NexxError_CryptoError value)? cryptoError,
     TResult Function(NexxError_UnsupportedFormatVersion value)?
     unsupportedFormatVersion,
+    TResult Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
     required TResult orElse(),
   }) => throw _privateConstructorUsedError;
 }
@@ -176,6 +185,7 @@ class _$NexxError_VaultNotFoundImpl extends NexxError_VaultNotFound {
     required TResult Function(String field0) cryptoError,
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
+    required TResult Function(int found) unsupportedCryptoProfile,
   }) {
     return vaultNotFound();
   }
@@ -192,6 +202,7 @@ class _$NexxError_VaultNotFoundImpl extends NexxError_VaultNotFound {
     TResult? Function(String field0)? storageError,
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
+    TResult? Function(int found)? unsupportedCryptoProfile,
   }) {
     return vaultNotFound?.call();
   }
@@ -208,6 +219,7 @@ class _$NexxError_VaultNotFoundImpl extends NexxError_VaultNotFound {
     TResult Function(String field0)? storageError,
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
+    TResult Function(int found)? unsupportedCryptoProfile,
     required TResult orElse(),
   }) {
     if (vaultNotFound != null) {
@@ -232,6 +244,8 @@ class _$NexxError_VaultNotFoundImpl extends NexxError_VaultNotFound {
     required TResult Function(NexxError_CryptoError value) cryptoError,
     required TResult Function(NexxError_UnsupportedFormatVersion value)
     unsupportedFormatVersion,
+    required TResult Function(NexxError_UnsupportedCryptoProfile value)
+    unsupportedCryptoProfile,
   }) {
     return vaultNotFound(this);
   }
@@ -250,6 +264,8 @@ class _$NexxError_VaultNotFoundImpl extends NexxError_VaultNotFound {
     TResult? Function(NexxError_CryptoError value)? cryptoError,
     TResult? Function(NexxError_UnsupportedFormatVersion value)?
     unsupportedFormatVersion,
+    TResult? Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
   }) {
     return vaultNotFound?.call(this);
   }
@@ -268,6 +284,8 @@ class _$NexxError_VaultNotFoundImpl extends NexxError_VaultNotFound {
     TResult Function(NexxError_CryptoError value)? cryptoError,
     TResult Function(NexxError_UnsupportedFormatVersion value)?
     unsupportedFormatVersion,
+    TResult Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
     required TResult orElse(),
   }) {
     if (vaultNotFound != null) {
@@ -336,6 +354,7 @@ class _$NexxError_VaultAlreadyExistsImpl extends NexxError_VaultAlreadyExists {
     required TResult Function(String field0) cryptoError,
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
+    required TResult Function(int found) unsupportedCryptoProfile,
   }) {
     return vaultAlreadyExists();
   }
@@ -352,6 +371,7 @@ class _$NexxError_VaultAlreadyExistsImpl extends NexxError_VaultAlreadyExists {
     TResult? Function(String field0)? storageError,
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
+    TResult? Function(int found)? unsupportedCryptoProfile,
   }) {
     return vaultAlreadyExists?.call();
   }
@@ -368,6 +388,7 @@ class _$NexxError_VaultAlreadyExistsImpl extends NexxError_VaultAlreadyExists {
     TResult Function(String field0)? storageError,
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
+    TResult Function(int found)? unsupportedCryptoProfile,
     required TResult orElse(),
   }) {
     if (vaultAlreadyExists != null) {
@@ -392,6 +413,8 @@ class _$NexxError_VaultAlreadyExistsImpl extends NexxError_VaultAlreadyExists {
     required TResult Function(NexxError_CryptoError value) cryptoError,
     required TResult Function(NexxError_UnsupportedFormatVersion value)
     unsupportedFormatVersion,
+    required TResult Function(NexxError_UnsupportedCryptoProfile value)
+    unsupportedCryptoProfile,
   }) {
     return vaultAlreadyExists(this);
   }
@@ -410,6 +433,8 @@ class _$NexxError_VaultAlreadyExistsImpl extends NexxError_VaultAlreadyExists {
     TResult? Function(NexxError_CryptoError value)? cryptoError,
     TResult? Function(NexxError_UnsupportedFormatVersion value)?
     unsupportedFormatVersion,
+    TResult? Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
   }) {
     return vaultAlreadyExists?.call(this);
   }
@@ -428,6 +453,8 @@ class _$NexxError_VaultAlreadyExistsImpl extends NexxError_VaultAlreadyExists {
     TResult Function(NexxError_CryptoError value)? cryptoError,
     TResult Function(NexxError_UnsupportedFormatVersion value)?
     unsupportedFormatVersion,
+    TResult Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
     required TResult orElse(),
   }) {
     if (vaultAlreadyExists != null) {
@@ -498,6 +525,7 @@ class _$NexxError_InvalidMasterPasswordImpl
     required TResult Function(String field0) cryptoError,
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
+    required TResult Function(int found) unsupportedCryptoProfile,
   }) {
     return invalidMasterPassword();
   }
@@ -514,6 +542,7 @@ class _$NexxError_InvalidMasterPasswordImpl
     TResult? Function(String field0)? storageError,
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
+    TResult? Function(int found)? unsupportedCryptoProfile,
   }) {
     return invalidMasterPassword?.call();
   }
@@ -530,6 +559,7 @@ class _$NexxError_InvalidMasterPasswordImpl
     TResult Function(String field0)? storageError,
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
+    TResult Function(int found)? unsupportedCryptoProfile,
     required TResult orElse(),
   }) {
     if (invalidMasterPassword != null) {
@@ -554,6 +584,8 @@ class _$NexxError_InvalidMasterPasswordImpl
     required TResult Function(NexxError_CryptoError value) cryptoError,
     required TResult Function(NexxError_UnsupportedFormatVersion value)
     unsupportedFormatVersion,
+    required TResult Function(NexxError_UnsupportedCryptoProfile value)
+    unsupportedCryptoProfile,
   }) {
     return invalidMasterPassword(this);
   }
@@ -572,6 +604,8 @@ class _$NexxError_InvalidMasterPasswordImpl
     TResult? Function(NexxError_CryptoError value)? cryptoError,
     TResult? Function(NexxError_UnsupportedFormatVersion value)?
     unsupportedFormatVersion,
+    TResult? Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
   }) {
     return invalidMasterPassword?.call(this);
   }
@@ -590,6 +624,8 @@ class _$NexxError_InvalidMasterPasswordImpl
     TResult Function(NexxError_CryptoError value)? cryptoError,
     TResult Function(NexxError_UnsupportedFormatVersion value)?
     unsupportedFormatVersion,
+    TResult Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
     required TResult orElse(),
   }) {
     if (invalidMasterPassword != null) {
@@ -659,6 +695,7 @@ class _$NexxError_VaultLockedImpl extends NexxError_VaultLocked {
     required TResult Function(String field0) cryptoError,
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
+    required TResult Function(int found) unsupportedCryptoProfile,
   }) {
     return vaultLocked();
   }
@@ -675,6 +712,7 @@ class _$NexxError_VaultLockedImpl extends NexxError_VaultLocked {
     TResult? Function(String field0)? storageError,
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
+    TResult? Function(int found)? unsupportedCryptoProfile,
   }) {
     return vaultLocked?.call();
   }
@@ -691,6 +729,7 @@ class _$NexxError_VaultLockedImpl extends NexxError_VaultLocked {
     TResult Function(String field0)? storageError,
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
+    TResult Function(int found)? unsupportedCryptoProfile,
     required TResult orElse(),
   }) {
     if (vaultLocked != null) {
@@ -715,6 +754,8 @@ class _$NexxError_VaultLockedImpl extends NexxError_VaultLocked {
     required TResult Function(NexxError_CryptoError value) cryptoError,
     required TResult Function(NexxError_UnsupportedFormatVersion value)
     unsupportedFormatVersion,
+    required TResult Function(NexxError_UnsupportedCryptoProfile value)
+    unsupportedCryptoProfile,
   }) {
     return vaultLocked(this);
   }
@@ -733,6 +774,8 @@ class _$NexxError_VaultLockedImpl extends NexxError_VaultLocked {
     TResult? Function(NexxError_CryptoError value)? cryptoError,
     TResult? Function(NexxError_UnsupportedFormatVersion value)?
     unsupportedFormatVersion,
+    TResult? Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
   }) {
     return vaultLocked?.call(this);
   }
@@ -751,6 +794,8 @@ class _$NexxError_VaultLockedImpl extends NexxError_VaultLocked {
     TResult Function(NexxError_CryptoError value)? cryptoError,
     TResult Function(NexxError_UnsupportedFormatVersion value)?
     unsupportedFormatVersion,
+    TResult Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
     required TResult orElse(),
   }) {
     if (vaultLocked != null) {
@@ -851,6 +896,7 @@ class _$NexxError_VaultIntegrityErrorImpl
     required TResult Function(String field0) cryptoError,
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
+    required TResult Function(int found) unsupportedCryptoProfile,
   }) {
     return vaultIntegrityError(kind);
   }
@@ -867,6 +913,7 @@ class _$NexxError_VaultIntegrityErrorImpl
     TResult? Function(String field0)? storageError,
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
+    TResult? Function(int found)? unsupportedCryptoProfile,
   }) {
     return vaultIntegrityError?.call(kind);
   }
@@ -883,6 +930,7 @@ class _$NexxError_VaultIntegrityErrorImpl
     TResult Function(String field0)? storageError,
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
+    TResult Function(int found)? unsupportedCryptoProfile,
     required TResult orElse(),
   }) {
     if (vaultIntegrityError != null) {
@@ -907,6 +955,8 @@ class _$NexxError_VaultIntegrityErrorImpl
     required TResult Function(NexxError_CryptoError value) cryptoError,
     required TResult Function(NexxError_UnsupportedFormatVersion value)
     unsupportedFormatVersion,
+    required TResult Function(NexxError_UnsupportedCryptoProfile value)
+    unsupportedCryptoProfile,
   }) {
     return vaultIntegrityError(this);
   }
@@ -925,6 +975,8 @@ class _$NexxError_VaultIntegrityErrorImpl
     TResult? Function(NexxError_CryptoError value)? cryptoError,
     TResult? Function(NexxError_UnsupportedFormatVersion value)?
     unsupportedFormatVersion,
+    TResult? Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
   }) {
     return vaultIntegrityError?.call(this);
   }
@@ -943,6 +995,8 @@ class _$NexxError_VaultIntegrityErrorImpl
     TResult Function(NexxError_CryptoError value)? cryptoError,
     TResult Function(NexxError_UnsupportedFormatVersion value)?
     unsupportedFormatVersion,
+    TResult Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
     required TResult orElse(),
   }) {
     if (vaultIntegrityError != null) {
@@ -1023,6 +1077,7 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
     required TResult Function(String field0) cryptoError,
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
+    required TResult Function(int found) unsupportedCryptoProfile,
   }) {
     return recordNotFound();
   }
@@ -1039,6 +1094,7 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
     TResult? Function(String field0)? storageError,
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
+    TResult? Function(int found)? unsupportedCryptoProfile,
   }) {
     return recordNotFound?.call();
   }
@@ -1055,6 +1111,7 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
     TResult Function(String field0)? storageError,
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
+    TResult Function(int found)? unsupportedCryptoProfile,
     required TResult orElse(),
   }) {
     if (recordNotFound != null) {
@@ -1079,6 +1136,8 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
     required TResult Function(NexxError_CryptoError value) cryptoError,
     required TResult Function(NexxError_UnsupportedFormatVersion value)
     unsupportedFormatVersion,
+    required TResult Function(NexxError_UnsupportedCryptoProfile value)
+    unsupportedCryptoProfile,
   }) {
     return recordNotFound(this);
   }
@@ -1097,6 +1156,8 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
     TResult? Function(NexxError_CryptoError value)? cryptoError,
     TResult? Function(NexxError_UnsupportedFormatVersion value)?
     unsupportedFormatVersion,
+    TResult? Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
   }) {
     return recordNotFound?.call(this);
   }
@@ -1115,6 +1176,8 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
     TResult Function(NexxError_CryptoError value)? cryptoError,
     TResult Function(NexxError_UnsupportedFormatVersion value)?
     unsupportedFormatVersion,
+    TResult Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
     required TResult orElse(),
   }) {
     if (recordNotFound != null) {
@@ -1213,6 +1276,7 @@ class _$NexxError_StorageErrorImpl extends NexxError_StorageError {
     required TResult Function(String field0) cryptoError,
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
+    required TResult Function(int found) unsupportedCryptoProfile,
   }) {
     return storageError(field0);
   }
@@ -1229,6 +1293,7 @@ class _$NexxError_StorageErrorImpl extends NexxError_StorageError {
     TResult? Function(String field0)? storageError,
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
+    TResult? Function(int found)? unsupportedCryptoProfile,
   }) {
     return storageError?.call(field0);
   }
@@ -1245,6 +1310,7 @@ class _$NexxError_StorageErrorImpl extends NexxError_StorageError {
     TResult Function(String field0)? storageError,
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
+    TResult Function(int found)? unsupportedCryptoProfile,
     required TResult orElse(),
   }) {
     if (storageError != null) {
@@ -1269,6 +1335,8 @@ class _$NexxError_StorageErrorImpl extends NexxError_StorageError {
     required TResult Function(NexxError_CryptoError value) cryptoError,
     required TResult Function(NexxError_UnsupportedFormatVersion value)
     unsupportedFormatVersion,
+    required TResult Function(NexxError_UnsupportedCryptoProfile value)
+    unsupportedCryptoProfile,
   }) {
     return storageError(this);
   }
@@ -1287,6 +1355,8 @@ class _$NexxError_StorageErrorImpl extends NexxError_StorageError {
     TResult? Function(NexxError_CryptoError value)? cryptoError,
     TResult? Function(NexxError_UnsupportedFormatVersion value)?
     unsupportedFormatVersion,
+    TResult? Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
   }) {
     return storageError?.call(this);
   }
@@ -1305,6 +1375,8 @@ class _$NexxError_StorageErrorImpl extends NexxError_StorageError {
     TResult Function(NexxError_CryptoError value)? cryptoError,
     TResult Function(NexxError_UnsupportedFormatVersion value)?
     unsupportedFormatVersion,
+    TResult Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
     required TResult orElse(),
   }) {
     if (storageError != null) {
@@ -1412,6 +1484,7 @@ class _$NexxError_CryptoErrorImpl extends NexxError_CryptoError {
     required TResult Function(String field0) cryptoError,
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
+    required TResult Function(int found) unsupportedCryptoProfile,
   }) {
     return cryptoError(field0);
   }
@@ -1428,6 +1501,7 @@ class _$NexxError_CryptoErrorImpl extends NexxError_CryptoError {
     TResult? Function(String field0)? storageError,
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
+    TResult? Function(int found)? unsupportedCryptoProfile,
   }) {
     return cryptoError?.call(field0);
   }
@@ -1444,6 +1518,7 @@ class _$NexxError_CryptoErrorImpl extends NexxError_CryptoError {
     TResult Function(String field0)? storageError,
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
+    TResult Function(int found)? unsupportedCryptoProfile,
     required TResult orElse(),
   }) {
     if (cryptoError != null) {
@@ -1468,6 +1543,8 @@ class _$NexxError_CryptoErrorImpl extends NexxError_CryptoError {
     required TResult Function(NexxError_CryptoError value) cryptoError,
     required TResult Function(NexxError_UnsupportedFormatVersion value)
     unsupportedFormatVersion,
+    required TResult Function(NexxError_UnsupportedCryptoProfile value)
+    unsupportedCryptoProfile,
   }) {
     return cryptoError(this);
   }
@@ -1486,6 +1563,8 @@ class _$NexxError_CryptoErrorImpl extends NexxError_CryptoError {
     TResult? Function(NexxError_CryptoError value)? cryptoError,
     TResult? Function(NexxError_UnsupportedFormatVersion value)?
     unsupportedFormatVersion,
+    TResult? Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
   }) {
     return cryptoError?.call(this);
   }
@@ -1504,6 +1583,8 @@ class _$NexxError_CryptoErrorImpl extends NexxError_CryptoError {
     TResult Function(NexxError_CryptoError value)? cryptoError,
     TResult Function(NexxError_UnsupportedFormatVersion value)?
     unsupportedFormatVersion,
+    TResult Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
     required TResult orElse(),
   }) {
     if (cryptoError != null) {
@@ -1625,6 +1706,7 @@ class _$NexxError_UnsupportedFormatVersionImpl
     required TResult Function(String field0) cryptoError,
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
+    required TResult Function(int found) unsupportedCryptoProfile,
   }) {
     return unsupportedFormatVersion(found, supported);
   }
@@ -1641,6 +1723,7 @@ class _$NexxError_UnsupportedFormatVersionImpl
     TResult? Function(String field0)? storageError,
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
+    TResult? Function(int found)? unsupportedCryptoProfile,
   }) {
     return unsupportedFormatVersion?.call(found, supported);
   }
@@ -1657,6 +1740,7 @@ class _$NexxError_UnsupportedFormatVersionImpl
     TResult Function(String field0)? storageError,
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
+    TResult Function(int found)? unsupportedCryptoProfile,
     required TResult orElse(),
   }) {
     if (unsupportedFormatVersion != null) {
@@ -1681,6 +1765,8 @@ class _$NexxError_UnsupportedFormatVersionImpl
     required TResult Function(NexxError_CryptoError value) cryptoError,
     required TResult Function(NexxError_UnsupportedFormatVersion value)
     unsupportedFormatVersion,
+    required TResult Function(NexxError_UnsupportedCryptoProfile value)
+    unsupportedCryptoProfile,
   }) {
     return unsupportedFormatVersion(this);
   }
@@ -1699,6 +1785,8 @@ class _$NexxError_UnsupportedFormatVersionImpl
     TResult? Function(NexxError_CryptoError value)? cryptoError,
     TResult? Function(NexxError_UnsupportedFormatVersion value)?
     unsupportedFormatVersion,
+    TResult? Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
   }) {
     return unsupportedFormatVersion?.call(this);
   }
@@ -1717,6 +1805,8 @@ class _$NexxError_UnsupportedFormatVersionImpl
     TResult Function(NexxError_CryptoError value)? cryptoError,
     TResult Function(NexxError_UnsupportedFormatVersion value)?
     unsupportedFormatVersion,
+    TResult Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
     required TResult orElse(),
   }) {
     if (unsupportedFormatVersion != null) {
@@ -1741,6 +1831,220 @@ abstract class NexxError_UnsupportedFormatVersion extends NexxError {
   @JsonKey(includeFromJson: false, includeToJson: false)
   _$$NexxError_UnsupportedFormatVersionImplCopyWith<
     _$NexxError_UnsupportedFormatVersionImpl
+  >
+  get copyWith => throw _privateConstructorUsedError;
+}
+
+/// @nodoc
+abstract class _$$NexxError_UnsupportedCryptoProfileImplCopyWith<$Res> {
+  factory _$$NexxError_UnsupportedCryptoProfileImplCopyWith(
+    _$NexxError_UnsupportedCryptoProfileImpl value,
+    $Res Function(_$NexxError_UnsupportedCryptoProfileImpl) then,
+  ) = __$$NexxError_UnsupportedCryptoProfileImplCopyWithImpl<$Res>;
+  @useResult
+  $Res call({int found});
+}
+
+/// @nodoc
+class __$$NexxError_UnsupportedCryptoProfileImplCopyWithImpl<$Res>
+    extends
+        _$NexxErrorCopyWithImpl<$Res, _$NexxError_UnsupportedCryptoProfileImpl>
+    implements _$$NexxError_UnsupportedCryptoProfileImplCopyWith<$Res> {
+  __$$NexxError_UnsupportedCryptoProfileImplCopyWithImpl(
+    _$NexxError_UnsupportedCryptoProfileImpl _value,
+    $Res Function(_$NexxError_UnsupportedCryptoProfileImpl) _then,
+  ) : super(_value, _then);
+
+  /// Create a copy of NexxError
+  /// with the given fields replaced by the non-null parameter values.
+  @pragma('vm:prefer-inline')
+  @override
+  $Res call({Object? found = null}) {
+    return _then(
+      _$NexxError_UnsupportedCryptoProfileImpl(
+        found: null == found
+            ? _value.found
+            : found // ignore: cast_nullable_to_non_nullable
+                  as int,
+      ),
+    );
+  }
+}
+
+/// @nodoc
+
+class _$NexxError_UnsupportedCryptoProfileImpl
+    extends NexxError_UnsupportedCryptoProfile {
+  const _$NexxError_UnsupportedCryptoProfileImpl({required this.found})
+    : super._();
+
+  @override
+  final int found;
+
+  @override
+  String toString() {
+    return 'NexxError.unsupportedCryptoProfile(found: $found)';
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other.runtimeType == runtimeType &&
+            other is _$NexxError_UnsupportedCryptoProfileImpl &&
+            (identical(other.found, found) || other.found == found));
+  }
+
+  @override
+  int get hashCode => Object.hash(runtimeType, found);
+
+  /// Create a copy of NexxError
+  /// with the given fields replaced by the non-null parameter values.
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  @override
+  @pragma('vm:prefer-inline')
+  _$$NexxError_UnsupportedCryptoProfileImplCopyWith<
+    _$NexxError_UnsupportedCryptoProfileImpl
+  >
+  get copyWith =>
+      __$$NexxError_UnsupportedCryptoProfileImplCopyWithImpl<
+        _$NexxError_UnsupportedCryptoProfileImpl
+      >(this, _$identity);
+
+  @override
+  @optionalTypeArgs
+  TResult when<TResult extends Object?>({
+    required TResult Function() vaultNotFound,
+    required TResult Function() vaultAlreadyExists,
+    required TResult Function() invalidMasterPassword,
+    required TResult Function() vaultLocked,
+    required TResult Function(IntegrityFailureKind kind) vaultIntegrityError,
+    required TResult Function() recordNotFound,
+    required TResult Function(String field0) storageError,
+    required TResult Function(String field0) cryptoError,
+    required TResult Function(int found, int supported)
+    unsupportedFormatVersion,
+    required TResult Function(int found) unsupportedCryptoProfile,
+  }) {
+    return unsupportedCryptoProfile(found);
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult? whenOrNull<TResult extends Object?>({
+    TResult? Function()? vaultNotFound,
+    TResult? Function()? vaultAlreadyExists,
+    TResult? Function()? invalidMasterPassword,
+    TResult? Function()? vaultLocked,
+    TResult? Function(IntegrityFailureKind kind)? vaultIntegrityError,
+    TResult? Function()? recordNotFound,
+    TResult? Function(String field0)? storageError,
+    TResult? Function(String field0)? cryptoError,
+    TResult? Function(int found, int supported)? unsupportedFormatVersion,
+    TResult? Function(int found)? unsupportedCryptoProfile,
+  }) {
+    return unsupportedCryptoProfile?.call(found);
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult maybeWhen<TResult extends Object?>({
+    TResult Function()? vaultNotFound,
+    TResult Function()? vaultAlreadyExists,
+    TResult Function()? invalidMasterPassword,
+    TResult Function()? vaultLocked,
+    TResult Function(IntegrityFailureKind kind)? vaultIntegrityError,
+    TResult Function()? recordNotFound,
+    TResult Function(String field0)? storageError,
+    TResult Function(String field0)? cryptoError,
+    TResult Function(int found, int supported)? unsupportedFormatVersion,
+    TResult Function(int found)? unsupportedCryptoProfile,
+    required TResult orElse(),
+  }) {
+    if (unsupportedCryptoProfile != null) {
+      return unsupportedCryptoProfile(found);
+    }
+    return orElse();
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult map<TResult extends Object?>({
+    required TResult Function(NexxError_VaultNotFound value) vaultNotFound,
+    required TResult Function(NexxError_VaultAlreadyExists value)
+    vaultAlreadyExists,
+    required TResult Function(NexxError_InvalidMasterPassword value)
+    invalidMasterPassword,
+    required TResult Function(NexxError_VaultLocked value) vaultLocked,
+    required TResult Function(NexxError_VaultIntegrityError value)
+    vaultIntegrityError,
+    required TResult Function(NexxError_RecordNotFound value) recordNotFound,
+    required TResult Function(NexxError_StorageError value) storageError,
+    required TResult Function(NexxError_CryptoError value) cryptoError,
+    required TResult Function(NexxError_UnsupportedFormatVersion value)
+    unsupportedFormatVersion,
+    required TResult Function(NexxError_UnsupportedCryptoProfile value)
+    unsupportedCryptoProfile,
+  }) {
+    return unsupportedCryptoProfile(this);
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult? mapOrNull<TResult extends Object?>({
+    TResult? Function(NexxError_VaultNotFound value)? vaultNotFound,
+    TResult? Function(NexxError_VaultAlreadyExists value)? vaultAlreadyExists,
+    TResult? Function(NexxError_InvalidMasterPassword value)?
+    invalidMasterPassword,
+    TResult? Function(NexxError_VaultLocked value)? vaultLocked,
+    TResult? Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
+    TResult? Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult? Function(NexxError_StorageError value)? storageError,
+    TResult? Function(NexxError_CryptoError value)? cryptoError,
+    TResult? Function(NexxError_UnsupportedFormatVersion value)?
+    unsupportedFormatVersion,
+    TResult? Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
+  }) {
+    return unsupportedCryptoProfile?.call(this);
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult maybeMap<TResult extends Object?>({
+    TResult Function(NexxError_VaultNotFound value)? vaultNotFound,
+    TResult Function(NexxError_VaultAlreadyExists value)? vaultAlreadyExists,
+    TResult Function(NexxError_InvalidMasterPassword value)?
+    invalidMasterPassword,
+    TResult Function(NexxError_VaultLocked value)? vaultLocked,
+    TResult Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
+    TResult Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult Function(NexxError_StorageError value)? storageError,
+    TResult Function(NexxError_CryptoError value)? cryptoError,
+    TResult Function(NexxError_UnsupportedFormatVersion value)?
+    unsupportedFormatVersion,
+    TResult Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
+    required TResult orElse(),
+  }) {
+    if (unsupportedCryptoProfile != null) {
+      return unsupportedCryptoProfile(this);
+    }
+    return orElse();
+  }
+}
+
+abstract class NexxError_UnsupportedCryptoProfile extends NexxError {
+  const factory NexxError_UnsupportedCryptoProfile({required int found}) =
+      _$NexxError_UnsupportedCryptoProfileImpl;
+  const NexxError_UnsupportedCryptoProfile._() : super._();
+
+  int get found;
+
+  /// Create a copy of NexxError
+  /// with the given fields replaced by the non-null parameter values.
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  _$$NexxError_UnsupportedCryptoProfileImplCopyWith<
+    _$NexxError_UnsupportedCryptoProfileImpl
   >
   get copyWith => throw _privateConstructorUsedError;
 }

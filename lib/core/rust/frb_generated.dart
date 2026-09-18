@@ -68,7 +68,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 953904400;
+  int get rustContentHash => -713191658;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -132,6 +132,11 @@ abstract class RustLibApi extends BaseApi {
   Future<BiometricMeta?> crateApiCoreLoadBiometricMeta();
 
   Future<void> crateApiCoreLockVault();
+
+  Future<void> crateApiCoreMigrateVaultToV2({
+    required String dbPath,
+    required List<int> masterPassword,
+  });
 
   Future<bool> crateApiCorePinFallbackEnabled();
 
@@ -739,6 +744,41 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "lock_vault", argNames: []);
 
   @override
+  Future<void> crateApiCoreMigrateVaultToV2({
+    required String dbPath,
+    required List<int> masterPassword,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(dbPath, serializer);
+          sse_encode_list_prim_u_8_loose(masterPassword, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 20,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreMigrateVaultToV2ConstMeta,
+        argValues: [dbPath, masterPassword],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreMigrateVaultToV2ConstMeta =>
+      const TaskConstMeta(
+        debugName: "migrate_vault_to_v2",
+        argNames: ["dbPath", "masterPassword"],
+      );
+
+  @override
   Future<bool> crateApiCorePinFallbackEnabled() {
     return handler.executeNormal(
       NormalTask(
@@ -747,7 +787,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 20,
+            funcId: 21,
             port: port_,
           );
         },
@@ -774,7 +814,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 22,
             port: port_,
           );
         },
@@ -801,7 +841,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 23,
             port: port_,
           );
         },
@@ -828,7 +868,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 24,
             port: port_,
           );
         },
@@ -869,7 +909,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 25,
             port: port_,
           );
         },
@@ -906,7 +946,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 26,
             port: port_,
           );
         },
@@ -934,7 +974,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 27,
             port: port_,
           );
         },
@@ -965,7 +1005,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 28,
             port: port_,
           );
         },
@@ -1000,7 +1040,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 28,
+            funcId: 29,
             port: port_,
           );
         },
@@ -1032,7 +1072,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 29,
+            funcId: 30,
             port: port_,
           );
         },
@@ -1063,7 +1103,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 30,
+            funcId: 31,
             port: port_,
           );
         },
@@ -1091,7 +1131,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 31,
+            funcId: 32,
             port: port_,
           );
         },
@@ -1266,6 +1306,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return NexxError_UnsupportedFormatVersion(
           found: dco_decode_u_16(raw[1]),
           supported: dco_decode_u_16(raw[2]),
+        );
+      case 9:
+        return NexxError_UnsupportedCryptoProfile(
+          found: dco_decode_u_8(raw[1]),
         );
       default:
         throw Exception("unreachable");
@@ -1564,6 +1608,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           found: var_found,
           supported: var_supported,
         );
+      case 9:
+        var var_found = sse_decode_u_8(deserializer);
+        return NexxError_UnsupportedCryptoProfile(found: var_found);
       default:
         throw UnimplementedError('');
     }
@@ -1872,6 +1919,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(8, serializer);
         sse_encode_u_16(found, serializer);
         sse_encode_u_16(supported, serializer);
+      case NexxError_UnsupportedCryptoProfile(found: final found):
+        sse_encode_i_32(9, serializer);
+        sse_encode_u_8(found, serializer);
     }
   }
 

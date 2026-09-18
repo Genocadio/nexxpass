@@ -1,18 +1,28 @@
 //! SQLite storage layer (AGENTS2 §5).
 //!
-//! Schema:
+//! Schema (shared across formats):
 //!   vault_meta      — stores the single encrypted vault header
-//!   records         — per-record encrypted ciphertexts
-//!   manifest        — encrypted manifest for rollback/deletion protection
 //!   app_meta        — single non-secret settings row (re-verification
 //!                     interval, device-PIN fallback flag, last master unlock)
 //!   biometric_meta  — single row holding the non-secret Keystore-wrapped
 //!                     biometric secret blob (useless without the Keystore key)
+//!
+//! Format-specific schema, selected by `PRAGMA user_version` (v1 = 0/1,
+//! v2 = 2) and by the header's `format_version`:
+//!
+//!   v1 records  (uuid, nonce, ciphertext, record_version, updated_at) + manifest
+//!   v2 records  (rid, envelope) + manifest (no plaintext version column)
+//!
+//! Both formats use the same table names because a vault is exactly one format
+//! at a time. Migration rebuilds the tables in a single transaction.
 
 use crate::errors::NexxError;
 use rusqlite::{params, Connection};
 
-/// Raw record row as stored in the `records` table.
+/// Schema version stored in `PRAGMA user_version` for v2 vaults.
+pub const SCHEMA_VERSION_V2: i64 = 2;
+
+/// Raw v1 record row as stored in the `records` table.
 #[derive(Debug, Clone)]
 pub struct RawRecord {
     pub uuid: String,
@@ -20,6 +30,13 @@ pub struct RawRecord {
     pub ciphertext: Vec<u8>,
     pub record_version: i64,
     pub updated_at: i64,
+}
+
+/// Raw v2 record row: an opaque padded AEAD envelope keyed by a stable row id.
+#[derive(Debug, Clone)]
+pub struct RawEnvelopeRecord {
+    pub rid: i64,
+    pub envelope: Vec<u8>,
 }
 
 /// Non-secret application settings for master-password re-verification.
@@ -57,37 +74,39 @@ pub struct BiometricMetaRow {
     pub backing: String,
 }
 
-/// Open (or create) the SQLite database at `path` and initialise schema.
+/// Open (or create) the SQLite database at `path` and initialise the schema
+/// appropriate to its current `user_version`.
 pub fn open_db(path: &str) -> Result<Connection, NexxError> {
     let conn = Connection::open(path)?;
-    // WAL mode for crash safety
     conn.execute_batch("PRAGMA journal_mode=WAL;")?;
     conn.execute_batch("PRAGMA foreign_keys=ON;")?;
-    create_schema(&conn)?;
+    create_shared_schema(&conn)?;
+    if schema_version(&conn)? >= SCHEMA_VERSION_V2 {
+        create_v2_schema(&conn)?;
+    } else {
+        create_v1_schema(&conn)?;
+    }
     Ok(conn)
 }
 
-fn create_schema(conn: &Connection) -> Result<(), NexxError> {
+/// Open (or create) a database as a v2 vault, setting the schema marker.
+/// Used only when creating a brand-new vault.
+pub fn open_db_v2(path: &str) -> Result<Connection, NexxError> {
+    let conn = Connection::open(path)?;
+    conn.execute_batch("PRAGMA journal_mode=WAL;")?;
+    conn.execute_batch("PRAGMA foreign_keys=ON;")?;
+    create_shared_schema(&conn)?;
+    create_v2_schema(&conn)?;
+    set_schema_version(&conn, SCHEMA_VERSION_V2)?;
+    Ok(conn)
+}
+
+fn create_shared_schema(conn: &Connection) -> Result<(), NexxError> {
     conn.execute_batch(
         "
         CREATE TABLE IF NOT EXISTS vault_meta (
             id      INTEGER PRIMARY KEY CHECK (id = 1),
             header  BLOB NOT NULL
-        );
-
-        CREATE TABLE IF NOT EXISTS records (
-            uuid            TEXT PRIMARY KEY,
-            nonce           BLOB NOT NULL,
-            ciphertext      BLOB NOT NULL,
-            record_version  INTEGER NOT NULL,
-            updated_at      INTEGER NOT NULL
-        );
-
-        CREATE TABLE IF NOT EXISTS manifest (
-            id                INTEGER PRIMARY KEY CHECK (id = 1),
-            manifest_version  INTEGER NOT NULL,
-            nonce             BLOB NOT NULL,
-            ciphertext        BLOB NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS app_meta (
@@ -110,6 +129,79 @@ fn create_schema(conn: &Connection) -> Result<(), NexxError> {
     Ok(())
 }
 
+fn create_v1_schema(conn: &Connection) -> Result<(), NexxError> {
+    conn.execute_batch(
+        "
+        CREATE TABLE IF NOT EXISTS records (
+            uuid            TEXT PRIMARY KEY,
+            nonce           BLOB NOT NULL,
+            ciphertext      BLOB NOT NULL,
+            record_version  INTEGER NOT NULL,
+            updated_at      INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS manifest (
+            id                INTEGER PRIMARY KEY CHECK (id = 1),
+            manifest_version  INTEGER NOT NULL,
+            nonce             BLOB NOT NULL,
+            ciphertext        BLOB NOT NULL
+        );
+        ",
+    )?;
+    Ok(())
+}
+
+pub fn create_v2_schema(conn: &Connection) -> Result<(), NexxError> {
+    conn.execute_batch(
+        "
+        CREATE TABLE IF NOT EXISTS records (
+            rid       INTEGER PRIMARY KEY AUTOINCREMENT,
+            envelope  BLOB NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS manifest (
+            id         INTEGER PRIMARY KEY CHECK (id = 1),
+            nonce      BLOB NOT NULL,
+            ciphertext BLOB NOT NULL
+        );
+        ",
+    )?;
+    Ok(())
+}
+
+/// Drop the format-specific tables (used inside a migration transaction).
+pub fn drop_format_tables(conn: &Connection) -> Result<(), NexxError> {
+    conn.execute_batch("DROP TABLE IF EXISTS records; DROP TABLE IF EXISTS manifest;")?;
+    Ok(())
+}
+
+/// Read `PRAGMA user_version`.
+pub fn schema_version(conn: &Connection) -> Result<i64, NexxError> {
+    let v: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    Ok(v)
+}
+
+/// Write `PRAGMA user_version` (values are validated and inlined; PRAGMA does
+/// not accept bound parameters).
+pub fn set_schema_version(conn: &Connection, version: i64) -> Result<(), NexxError> {
+    conn.execute_batch(&format!("PRAGMA user_version = {};", version))?;
+    Ok(())
+}
+
+/// Create a consistent backup copy of the database at `dest` using
+/// `VACUUM INTO`. `dest` must not already exist.
+pub fn backup_to(conn: &Connection, dest: &str) -> Result<(), NexxError> {
+    conn.execute_batch(&format!("VACUUM INTO '{}';", dest.replace('\'', "''")))?;
+    Ok(())
+}
+
+/// Rewrite the database file, reclaiming and overwriting freed pages left
+/// behind by the v1 tables that migration dropped.
+pub fn vacuum(conn: &Connection) -> Result<(), NexxError> {
+    conn.execute_batch("VACUUM;")?;
+    Ok(())
+}
+
 // ── vault_meta ──────────────────────────────────────────────────────────────
 
 pub fn save_header(conn: &Connection, header_bytes: &[u8]) -> Result<(), NexxError> {
@@ -129,7 +221,7 @@ pub fn load_header(conn: &Connection) -> Result<Vec<u8>, NexxError> {
     Ok(bytes)
 }
 
-// ── records ──────────────────────────────────────────────────────────────────
+// ── records (v1) ─────────────────────────────────────────────────────────────
 
 pub fn upsert_record(conn: &Connection, rec: &RawRecord) -> Result<(), NexxError> {
     conn.execute(
@@ -172,7 +264,51 @@ pub fn delete_record_row(conn: &Connection, uuid: &str) -> Result<(), NexxError>
     Ok(())
 }
 
-// ── manifest ─────────────────────────────────────────────────────────────────
+// ── records (v2) ─────────────────────────────────────────────────────────────
+
+/// Insert an empty placeholder envelope, returning the new stable `rid`.
+/// The caller then encrypts with that `rid` and calls [`update_envelope`].
+pub fn insert_envelope(conn: &Connection, envelope: &[u8]) -> Result<i64, NexxError> {
+    conn.execute(
+        "INSERT INTO records (envelope) VALUES (?1)",
+        params![envelope],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn update_envelope(conn: &Connection, rid: i64, envelope: &[u8]) -> Result<(), NexxError> {
+    let affected = conn.execute(
+        "UPDATE records SET envelope = ?1 WHERE rid = ?2",
+        params![envelope, rid],
+    )?;
+    if affected == 0 {
+        return Err(NexxError::RecordNotFound);
+    }
+    Ok(())
+}
+
+pub fn delete_envelope(conn: &Connection, rid: i64) -> Result<(), NexxError> {
+    let affected = conn.execute("DELETE FROM records WHERE rid = ?1", params![rid])?;
+    if affected == 0 {
+        return Err(NexxError::RecordNotFound);
+    }
+    Ok(())
+}
+
+pub fn load_all_envelopes(conn: &Connection) -> Result<Vec<RawEnvelopeRecord>, NexxError> {
+    let mut stmt = conn.prepare("SELECT rid, envelope FROM records")?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(RawEnvelopeRecord {
+                rid: row.get(0)?,
+                envelope: row.get(1)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+// ── manifest (v1) ────────────────────────────────────────────────────────────
 
 pub fn save_manifest(
     conn: &Connection,
@@ -194,6 +330,31 @@ pub fn load_manifest(conn: &Connection) -> Result<(i64, Vec<u8>, Vec<u8>), NexxE
         "SELECT manifest_version, nonce, ciphertext FROM manifest WHERE id = 1",
         [],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )
+    .map_err(|_| NexxError::VaultIntegrityError {
+        kind: crate::errors::IntegrityFailureKind::MissingRecord,
+    })
+}
+
+// ── manifest (v2) ────────────────────────────────────────────────────────────
+
+pub fn save_manifest_v2(
+    conn: &Connection,
+    nonce: &[u8],
+    ciphertext: &[u8],
+) -> Result<(), NexxError> {
+    conn.execute(
+        "INSERT OR REPLACE INTO manifest (id, nonce, ciphertext) VALUES (1, ?1, ?2)",
+        params![nonce, ciphertext],
+    )?;
+    Ok(())
+}
+
+pub fn load_manifest_v2(conn: &Connection) -> Result<(Vec<u8>, Vec<u8>), NexxError> {
+    conn.query_row(
+        "SELECT nonce, ciphertext FROM manifest WHERE id = 1",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )
     .map_err(|_| NexxError::VaultIntegrityError {
         kind: crate::errors::IntegrityFailureKind::MissingRecord,

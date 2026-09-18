@@ -27,14 +27,17 @@ use crate::vault::crypto::{
     derive_kek, generate_dek, generate_nonce_into, unwrap_dek, wrap_dek_with_nonce,
 };
 use crate::vault::header::{
-    VaultHeader, AEAD_ID_XCHACHA20_POLY1305, DEFAULT_KDF_ITERATIONS, DEFAULT_KDF_MEMORY_KIB,
-    DEFAULT_KDF_PARALLELISM, FORMAT_VERSION, KDF_ID_ARGON2ID, SLOT_TYPE_ANDROID_KEYSTORE,
-    SLOT_TYPE_MASTER_PASSWORD,
+    header_aad_for_slot, VaultHeader, AEAD_ID_XCHACHA20_POLY1305, CRYPTO_PROFILE_ARGON2ID_V1,
+    DEFAULT_KDF_ITERATIONS, DEFAULT_KDF_MEMORY_KIB, DEFAULT_KDF_PARALLELISM, FORMAT_VERSION_V2,
+    KDF_ID_ARGON2ID, SLOT_TYPE_ANDROID_KEYSTORE, SLOT_TYPE_MASTER_PASSWORD,
 };
 use crate::vault::manifest::{
-    decrypt_manifest, encrypt_manifest, verify_manifest, Manifest, ManifestEntry,
+    decrypt_manifest, decrypt_manifest_v2, encrypt_manifest, encrypt_manifest_v2, verify_manifest,
+    verify_manifest_v2, Manifest, ManifestEntry, ManifestEntryV2, ManifestV2,
 };
-use crate::vault::records::{decrypt_record, encrypt_record, RecordPlaintext};
+use crate::vault::records::{
+    decrypt_record, decrypt_record_v2, encrypt_record, encrypt_record_v2, RecordPlaintext,
+};
 use crate::vault::state::{self, SessionOrigin, VaultSession};
 
 // ── Shared data types exposed to Dart ────────────────────────────────────────
@@ -133,27 +136,16 @@ fn now_unix() -> i64 {
         .unwrap_or(0)
 }
 
-/// Build the stable AAD bytes for key slot `slot_idx`.
-///
-/// The AAD is the header serialised with:
-///   - every slot at an index *higher* than `slot_idx` dropped, and
-///   - `slot_idx`'s own `wrapped_dek` field zeroed.
-///
-/// This is computable both at vault creation / enrolment and at (re-)unlock
-/// time before the DEK is known, and it binds the wrapped key to all header
-/// parameters (KDF type, memory, iterations, parallelism, salt, AEAD type).
-/// Because higher-numbered slots are DROPPED rather than just zeroed, adding
-/// slot 2 (biometric) or removing it never changes the master slot's AAD, and
-/// the master slot of a freshly created vault serialises byte-identically to
-/// the Task 2 format. Lower-numbered slots' wrapped DEKs remain live, so slot
-/// ordering is still bound into the AAD.
-fn header_aad_for_slot(header: &VaultHeader, slot_idx: usize) -> Vec<u8> {
-    let mut h = header.clone();
-    h.slots.truncate(slot_idx + 1);
-    if let Some(slot) = h.slots.last_mut() {
-        slot.wrapped_dek = [0u8; 48];
-    }
-    h.to_bytes()
+/// Build the stable AAD bytes for key slot `slot_idx` (see
+/// [`crate::vault::header::header_aad_for_slot`]). Kept as a thin local wrapper
+/// so call sites read naturally.
+fn slot_aad(header: &VaultHeader, slot_idx: usize) -> Vec<u8> {
+    header_aad_for_slot(header, slot_idx)
+}
+
+/// True when `header` uses the v2 on-disk format.
+fn header_is_v2(header: &VaultHeader) -> bool {
+    header.format_version == FORMAT_VERSION_V2
 }
 
 /// Number of milliseconds the OS has been booted, or 0 when unavailable.
@@ -231,8 +223,7 @@ pub fn create_vault(db_path: String, master_password: Vec<u8>) -> Result<(), Nex
     let mut nonce = [0u8; 24];
     OsRng.fill_bytes(&mut nonce);
 
-    // Build full header structure with a zero-content placeholder slot.
-    // The placeholder slot is what we use as stable AAD for the wrap operation.
+    // Build a v2 header with a zero-content placeholder master slot.
     let placeholder_slot = crate::vault::header::KeySlot {
         slot_id: 1,
         slot_type: SLOT_TYPE_MASTER_PASSWORD,
@@ -240,7 +231,8 @@ pub fn create_vault(db_path: String, master_password: Vec<u8>) -> Result<(), Nex
         wrapped_dek: [0u8; 48], // zeroed — filled in after wrap
     };
     let mut header = VaultHeader {
-        format_version: FORMAT_VERSION,
+        format_version: FORMAT_VERSION_V2,
+        profile: CRYPTO_PROFILE_ARGON2ID_V1,
         kdf_id: KDF_ID_ARGON2ID,
         kdf_memory_kib: DEFAULT_KDF_MEMORY_KIB,
         kdf_iterations: DEFAULT_KDF_ITERATIONS,
@@ -250,8 +242,8 @@ pub fn create_vault(db_path: String, master_password: Vec<u8>) -> Result<(), Nex
         slots: vec![placeholder_slot],
     };
 
-    // Compute stable AAD = serialised header with zeroed wrapped_dek.
-    let aad_bytes = header.to_bytes(); // wrapped_dek is still all zeros here
+    // v2 slot AAD = stable header config prefix + slot index.
+    let aad_bytes = slot_aad(&header, 0);
 
     // Derive KEK from master password.
     let kek: Zeroizing<[u8; 32]> = derive_kek(&master_password, &header)?;
@@ -267,15 +259,13 @@ pub fn create_vault(db_path: String, master_password: Vec<u8>) -> Result<(), Nex
 
     let header_bytes = header.to_bytes(); // now has real wrapped_dek
 
-    // Open DB, save header.
-    let conn = database::open_db(&vault_db_path(&db_path))?;
+    // Open as a v2 database, save the header and an empty padded manifest.
+    let conn = database::open_db_v2(&vault_db_path(&db_path))?;
     database::save_header(&conn, &header_bytes)?;
 
-    // Create an empty manifest encrypted with the DEK.
-    // Manifest AAD = stable config bytes (header without slot structure).
-    let manifest = Manifest::new();
-    let (m_nonce, m_ct) = encrypt_manifest(&dek, &header_bytes, &manifest)?;
-    database::save_manifest(&conn, manifest.manifest_version as i64, &m_nonce, &m_ct)?;
+    let manifest = ManifestV2::new();
+    let (m_nonce, m_ct) = encrypt_manifest_v2(&dek, &header_bytes, &manifest)?;
+    database::save_manifest_v2(&conn, &m_nonce, &m_ct)?;
 
     // Initialise the single app_meta row (defaults: 14-day re-verify interval).
     database::ensure_app_meta(&conn)?;
@@ -292,6 +282,7 @@ pub fn unlock_vault(db_path: String, master_password: Vec<u8>) -> Result<(), Nex
     let conn = database::open_db(&vault_db_path(&db_path))?;
     let header_bytes = database::load_header(&conn)?;
     let header = VaultHeader::from_bytes(&header_bytes)?;
+    verify_schema_consistency(&conn, &header)?;
 
     // Derive KEK.
     let kek: Zeroizing<[u8; 32]> = derive_kek(&master_password, &header)?;
@@ -302,25 +293,16 @@ pub fn unlock_vault(db_path: String, master_password: Vec<u8>) -> Result<(), Nex
         .iter()
         .position(|s| s.slot_type == SLOT_TYPE_MASTER_PASSWORD)
         .ok_or(NexxError::InvalidMasterPassword)?;
-    let slot = &header.slots[slot_idx];
 
-    // Build the stable AAD: header truncated to this slot, wrapped_dek zeroed.
-    // This matches the AAD computed in create_vault and is unaffected by the
-    // presence of higher-numbered slots such as biometric slot 2.
-    let aad_bytes = header_aad_for_slot(&header, slot_idx);
+    // Stable slot AAD for this header format.
+    let aad_bytes = slot_aad(&header, slot_idx);
 
     // Unwrap DEK. Errors are InvalidMasterPassword — indistinguishable from wrong password.
-    let dek = unwrap_dek(&kek, slot, &aad_bytes)?;
+    let dek = unwrap_dek(&kek, &header.slots[slot_idx], &aad_bytes)?;
     // KEK zeroized on drop.
 
-    // Decrypt and verify manifest.
-    let (_, m_nonce_bytes, m_ct) = database::load_manifest(&conn)?;
-    let m_nonce: [u8; 24] = m_nonce_bytes
-        .try_into()
-        .map_err(|_| NexxError::CryptoError("Manifest nonce size".into()))?;
-    let manifest = decrypt_manifest(&dek, &header_bytes, &m_nonce, &m_ct)?;
-    let db_records = database::load_all_records(&conn)?;
-    verify_manifest(&manifest, &db_records)?;
+    // Decrypt and verify the manifest + records for this format.
+    verify_vault_integrity(&conn, &header, &header_bytes, &dek)?;
 
     // Record the master-password unlock time (re-verification policy).
     let mut meta = database::load_app_meta(&conn)?;
@@ -333,6 +315,133 @@ pub fn unlock_vault(db_path: String, master_password: Vec<u8>) -> Result<(), Nex
         db_path: std::path::PathBuf::from(&db_path),
         origin: SessionOrigin::MasterPassword,
     });
+
+    Ok(())
+}
+
+/// Migrate a v1 vault to the v2 format (`docs/vault-format.md` §8.7).
+///
+/// Requires the master password. Reads and decrypts every v1 record under the
+/// v1 AAD, then rewrites the header, records, and manifest in v2 form inside a
+/// single transaction. A pre-migration backup is taken with `VACUUM INTO` next
+/// to the vault and removed only on success; a failed migration rolls back,
+/// leaving the original v1 vault intact, and leaves the backup in place.
+///
+/// A `VACUUM` after commit rewrites the database file so the freed v1 pages
+/// (which held the old ciphertexts and header) are not left recoverable.
+///
+/// Biometric slot 2, if present, is **dropped**: re-wrapping it requires the
+/// Keystore-sealed secret S, which never enters Rust. The user must re-enrol.
+///
+/// This is idempotent: calling it on an already-v2 vault is a no-op.
+pub fn migrate_vault_to_v2(db_path: String, master_password: Vec<u8>) -> Result<(), NexxError> {
+    let path = vault_db_path(&db_path);
+    let mut conn = database::open_db(&path)?;
+
+    let header_bytes = database::load_header(&conn)?;
+    let header = VaultHeader::from_bytes(&header_bytes)?;
+    if header_is_v2(&header) {
+        return Ok(()); // Already migrated.
+    }
+    verify_schema_consistency(&conn, &header)?;
+
+    // Verify the master password and unwrap the DEK under the v1 AAD.
+    let kek: Zeroizing<[u8; 32]> = derive_kek(&master_password, &header)?;
+    let slot0_idx = header
+        .slots
+        .iter()
+        .position(|s| s.slot_type == SLOT_TYPE_MASTER_PASSWORD)
+        .ok_or(NexxError::InvalidMasterPassword)?;
+    let old_aad = slot_aad(&header, slot0_idx);
+    let dek = unwrap_dek(&kek, &header.slots[slot0_idx], &old_aad)?;
+    // kek zeroized on drop.
+
+    // Decrypt and integrity-verify the v1 manifest and every record.
+    let (_, m_nonce_bytes, m_ct) = database::load_manifest(&conn)?;
+    let m_nonce: [u8; 24] = m_nonce_bytes
+        .try_into()
+        .map_err(|_| NexxError::CryptoError("Manifest nonce size".into()))?;
+    let manifest_v1 = decrypt_manifest(&dek, &header_bytes, &m_nonce, &m_ct)?;
+    let raw_v1 = database::load_all_records(&conn)?;
+    verify_manifest(&manifest_v1, &raw_v1)?;
+
+    let mut plaintexts = Vec::with_capacity(raw_v1.len());
+    for raw in &raw_v1 {
+        let nonce: [u8; 24] = raw
+            .nonce
+            .as_slice()
+            .try_into()
+            .map_err(|_| NexxError::CryptoError("Record nonce size".into()))?;
+        let pt = decrypt_record(
+            &dek,
+            &header_bytes,
+            &raw.uuid,
+            raw.record_version as u32,
+            &nonce,
+            &raw.ciphertext,
+        )?;
+        plaintexts.push(pt);
+    }
+
+    // Build the v2 header with a single master slot, re-wrapped under the v2
+    // AAD. Biometric and any other slots are intentionally not carried over.
+    let mut master_slot = header.slots[slot0_idx].clone();
+    master_slot.slot_id = 1;
+    let mut new_header = VaultHeader::new_v2(
+        header.kdf_id,
+        header.kdf_memory_kib,
+        header.kdf_iterations,
+        header.kdf_parallelism,
+        header.kdf_salt,
+        header.aead_id,
+        vec![master_slot],
+    )?;
+
+    let mut new_nonce = [0u8; 24];
+    generate_nonce_into(&mut new_nonce);
+    new_header.slots[0].nonce = new_nonce;
+    let new_aad = slot_aad(&new_header, 0);
+
+    let new_kek: Zeroizing<[u8; 32]> = derive_kek(&master_password, &new_header)?;
+    let new_wrapped = wrap_dek_with_nonce(&new_kek, &dek, &new_aad, new_nonce)?;
+    new_header.slots[0].wrapped_dek = new_wrapped;
+    let new_header_bytes = new_header.to_bytes();
+    // new_kek zeroized on drop.
+
+    // Consistent pre-migration snapshot (must run outside a transaction).
+    let backup_path = format!("{}.v1.bak", path);
+    let _ = std::fs::remove_file(&backup_path);
+    database::backup_to(&conn, &backup_path)?;
+
+    // Rewrite everything in a single transaction.
+    let tx = conn.transaction()?;
+    database::drop_format_tables(&tx)?;
+    database::create_v2_schema(&tx)?;
+    database::set_schema_version(&tx, database::SCHEMA_VERSION_V2)?;
+    database::save_header(&tx, &new_header_bytes)?;
+
+    let mut manifest_v2 = ManifestV2::new();
+    manifest_v2.manifest_version = manifest_v1.manifest_version;
+    for pt in &plaintexts {
+        let rid = database::insert_envelope(&tx, &[])?;
+        let envelope = encrypt_record_v2(&dek, &new_header_bytes, rid as u64, pt)?;
+        database::update_envelope(&tx, rid, &envelope)?;
+        manifest_v2.entries.push(ManifestEntryV2 {
+            rid: rid as u64,
+            envelope_hash: blake3::hash(&envelope).to_hex().to_string(),
+        });
+    }
+
+    let (new_m_nonce, new_m_ct) = encrypt_manifest_v2(&dek, &new_header_bytes, &manifest_v2)?;
+    database::save_manifest_v2(&tx, &new_m_nonce, &new_m_ct)?;
+
+    // Biometric slot was dropped; its Keystore blob is now stale.
+    database::clear_biometric_meta(&tx)?;
+    tx.commit()?;
+
+    // Rewrite the file to scrub freed v1 pages, then drop the backup.
+    database::vacuum(&conn)?;
+    let _ = std::fs::remove_file(&backup_path);
 
     Ok(())
 }
@@ -355,31 +464,18 @@ pub fn list_records() -> Result<Vec<RecordListItem>, NexxError> {
     state::with_session(|session| {
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
-        let raw_records = database::load_all_records(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
 
-        let mut items = Vec::with_capacity(raw_records.len());
-        for raw in &raw_records {
-            let nonce: [u8; 24] = raw
-                .nonce
-                .as_slice()
-                .try_into()
-                .map_err(|_| NexxError::CryptoError("Record nonce size".into()))?;
-            let pt = decrypt_record(
-                &session.dek,
-                &header_bytes,
-                &raw.uuid,
-                raw.record_version as u32,
-                &nonce,
-                &raw.ciphertext,
-            )?;
-            items.push(RecordListItem {
-                uuid: pt.uuid.clone(),
-                title: pt.title.clone(),
-                username: pt.username.clone(),
-                updated_at: pt.updated_at,
-            });
-        }
-        Ok(items)
+        Ok(stored
+            .into_iter()
+            .map(|s| RecordListItem {
+                uuid: s.plaintext.uuid.clone(),
+                title: s.plaintext.title.clone(),
+                username: s.plaintext.username.clone(),
+                updated_at: s.plaintext.updated_at,
+            })
+            .collect())
     })
 }
 
@@ -388,26 +484,14 @@ pub fn get_record(uuid: String) -> Result<Record, NexxError> {
     state::with_session(|session| {
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
-        let raw_records = database::load_all_records(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
 
-        let raw = raw_records
-            .iter()
-            .find(|r| r.uuid == uuid)
-            .ok_or(NexxError::RecordNotFound)?;
-
-        let nonce: [u8; 24] = raw
-            .nonce
-            .as_slice()
-            .try_into()
-            .map_err(|_| NexxError::CryptoError("Record nonce size".into()))?;
-        let pt = decrypt_record(
-            &session.dek,
-            &header_bytes,
-            &raw.uuid,
-            raw.record_version as u32,
-            &nonce,
-            &raw.ciphertext,
-        )?;
+        let pt = stored
+            .into_iter()
+            .find(|s| s.plaintext.uuid == uuid)
+            .ok_or(NexxError::RecordNotFound)?
+            .plaintext;
 
         Ok(Record {
             uuid: pt.uuid.clone(),
@@ -427,8 +511,9 @@ pub fn get_record(uuid: String) -> Result<Record, NexxError> {
 /// Add a new record and return its generated UUID.
 pub fn add_record(record: NewRecord) -> Result<String, NexxError> {
     state::with_session(|session| {
-        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
 
         let uuid = uuid::Uuid::new_v4().to_string();
         let now = now_unix();
@@ -447,6 +532,23 @@ pub fn add_record(record: NewRecord) -> Result<String, NexxError> {
             updated_at: now,
         };
 
+        if header_is_v2(&header) {
+            let tx = conn.transaction()?;
+            let rid = database::insert_envelope(&tx, &[])?;
+            let envelope = encrypt_record_v2(&session.dek, &header_bytes, rid as u64, &pt)?;
+            database::update_envelope(&tx, rid, &envelope)?;
+            let ct_hash = blake3::hash(&envelope).to_hex().to_string();
+            update_manifest_v2_after_write(&tx, &session.dek, &header_bytes, |manifest| {
+                manifest.entries.retain(|e| e.rid != rid as u64);
+                manifest.entries.push(ManifestEntryV2 {
+                    rid: rid as u64,
+                    envelope_hash: ct_hash.clone(),
+                });
+            })?;
+            tx.commit()?;
+            return Ok(uuid);
+        }
+
         let (nonce, ciphertext, ct_hash) =
             encrypt_record(&session.dek, &header_bytes, &pt, record_version)?;
 
@@ -459,7 +561,6 @@ pub fn add_record(record: NewRecord) -> Result<String, NexxError> {
         };
         database::upsert_record(&conn, &raw)?;
 
-        // Update manifest.
         update_manifest_after_write(&conn, &session.dek, &header_bytes, |manifest| {
             manifest.entries.retain(|e| e.uuid != uuid);
             manifest.entries.push(ManifestEntry {
@@ -476,18 +577,18 @@ pub fn add_record(record: NewRecord) -> Result<String, NexxError> {
 /// Update an existing record.
 pub fn update_record(record: Record) -> Result<(), NexxError> {
     state::with_session(|session| {
-        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
-        let raw_records = database::load_all_records(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
 
-        let existing = raw_records
+        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        let existing = stored
             .iter()
-            .find(|r| r.uuid == record.uuid)
+            .find(|s| s.plaintext.uuid == record.uuid)
             .ok_or(NexxError::RecordNotFound)?;
+        let v2_rid = existing.rid;
 
-        let new_version = existing.record_version as u32 + 1;
         let now = now_unix();
-
         let pt = RecordPlaintext {
             uuid: record.uuid.clone(),
             title: record.title.clone(),
@@ -500,6 +601,30 @@ pub fn update_record(record: Record) -> Result<(), NexxError> {
             created_at: record.created_at,
             updated_at: now,
         };
+
+        if header_is_v2(&header) {
+            let rid = v2_rid.ok_or(NexxError::RecordNotFound)?;
+            let tx = conn.transaction()?;
+            let envelope = encrypt_record_v2(&session.dek, &header_bytes, rid as u64, &pt)?;
+            database::update_envelope(&tx, rid, &envelope)?;
+            let ct_hash = blake3::hash(&envelope).to_hex().to_string();
+            update_manifest_v2_after_write(&tx, &session.dek, &header_bytes, |manifest| {
+                manifest.entries.retain(|e| e.rid != rid as u64);
+                manifest.entries.push(ManifestEntryV2 {
+                    rid: rid as u64,
+                    envelope_hash: ct_hash.clone(),
+                });
+            })?;
+            tx.commit()?;
+            return Ok(());
+        }
+
+        let raw_records = database::load_all_records(&conn)?;
+        let existing_raw = raw_records
+            .iter()
+            .find(|r| r.uuid == record.uuid)
+            .ok_or(NexxError::RecordNotFound)?;
+        let new_version = existing_raw.record_version as u32 + 1;
 
         let (nonce, ciphertext, ct_hash) =
             encrypt_record(&session.dek, &header_bytes, &pt, new_version)?;
@@ -530,8 +655,26 @@ pub fn update_record(record: Record) -> Result<(), NexxError> {
 /// Delete a record by UUID.
 pub fn delete_record(uuid: String) -> Result<(), NexxError> {
     state::with_session(|session| {
-        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+
+        if header_is_v2(&header) {
+            let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+            let rid = stored
+                .iter()
+                .find(|s| s.plaintext.uuid == uuid)
+                .and_then(|s| s.rid)
+                .ok_or(NexxError::RecordNotFound)?;
+
+            let tx = conn.transaction()?;
+            database::delete_envelope(&tx, rid)?;
+            update_manifest_v2_after_write(&tx, &session.dek, &header_bytes, |manifest| {
+                manifest.entries.retain(|e| e.rid != rid as u64);
+            })?;
+            tx.commit()?;
+            return Ok(());
+        }
 
         database::delete_record_row(&conn, &uuid)?;
 
@@ -550,20 +693,26 @@ pub fn delete_record(uuid: String) -> Result<(), NexxError> {
 /// On success, the vault's master-password key slot is re-wrapped with the new
 /// KEK. The DEK does not change — no record re-encryption needed.
 ///
-/// Because the biometric slot's AAD includes the master slot's wrapped DEK (the
-/// master slot has the lower index), re-wrapping the master slot would render
-/// biometric slot 2 un-verifiable. Accordingly, changing the master password
-/// removes biometric slot 2 and the stale `biometric_meta` blob; the user must
-/// re-enrol. Records and the manifest are unaffected (both are bound to the
-/// header config bytes, which do not change).
+/// In the **v1** format the biometric slot's AAD is built by truncating the
+/// header at the target slot and zeroing its wrapped DEK, so re-wrapping the
+/// master slot (lower index) invalidates biometric slot 2. v1 rotation
+/// therefore removes biometric slot 2 and the stale `biometric_meta` blob; the
+/// user must re-enrol.
+///
+/// In the **v2** format the slot AAD is `header[0..28] || slot_index`, which is
+/// independent of other slots' wrapped DEKs. Rotation re-wraps only the master
+/// slot and leaves biometric slot 2 and its `biometric_meta` intact.
+///
+/// Records and the manifest are unaffected in both formats (both are bound to
+/// the header config bytes, which do not change).
 pub fn change_master_password(
     db_path: String,
     old_password: Vec<u8>,
     new_password: Vec<u8>,
 ) -> Result<(), NexxError> {
     // Perform the rotation atomically. Record ciphertexts are authenticated
-    // against blake3(header config bytes), which is unchanged by this
-    // operation, so records are not rewritten.
+    // against the header config bytes, which are unchanged by this operation,
+    // so records are not rewritten.
     let mut conn = database::open_db(&vault_db_path(&db_path))?;
     let tx = conn.transaction()?;
 
@@ -577,16 +726,18 @@ pub fn change_master_password(
         .iter()
         .position(|s| s.slot_type == SLOT_TYPE_MASTER_PASSWORD)
         .ok_or(NexxError::InvalidMasterPassword)?;
-    let old_aad = header_aad_for_slot(&old_header, old_slot_idx);
+    let old_aad = slot_aad(&old_header, old_slot_idx);
     let dek = unwrap_dek(&old_kek, &old_header.slots[old_slot_idx], &old_aad)?;
     // old_kek zeroized on drop.
 
-    // Build the new header: the master slot is re-wrapped with a fresh nonce,
-    // and any biometric slot is dropped (see function docs).
+    // Build the new header: the master slot is re-wrapped with a fresh nonce.
+    // v1 also drops any biometric slot (AAD coupling); v2 keeps it.
     let mut new_header = old_header.clone();
-    new_header
-        .slots
-        .retain(|s| s.slot_type != SLOT_TYPE_ANDROID_KEYSTORE);
+    if !header_is_v2(&old_header) {
+        new_header
+            .slots
+            .retain(|s| s.slot_type != SLOT_TYPE_ANDROID_KEYSTORE);
+    }
     let new_slot_idx = new_header
         .slots
         .iter()
@@ -596,7 +747,7 @@ pub fn change_master_password(
     let mut new_nonce = [0u8; 24];
     generate_nonce_into(&mut new_nonce);
     new_header.slots[new_slot_idx].nonce = new_nonce;
-    let new_aad = header_aad_for_slot(&new_header, new_slot_idx);
+    let new_aad = slot_aad(&new_header, new_slot_idx);
 
     // Derive new KEK and re-wrap DEK.
     let new_kek = derive_kek(&new_password, &new_header)?;
@@ -606,14 +757,15 @@ pub fn change_master_password(
     let new_header_bytes = new_header.to_bytes();
     // The DEK is unchanged by rotation, so an open session stays valid.
 
-    // Persist the new header; drop the stale biometric blob if biometric slot 2
-    // was removed (the Keystore key is deleted by the Flutter layer via the
-    // platform channel).
+    // Persist the new header; for v1, drop the stale biometric blob if biometric
+    // slot 2 was removed (the Keystore key is deleted by the Flutter layer via
+    // the platform channel).
     database::save_header(&tx, &new_header_bytes)?;
-    if old_header
-        .slots
-        .iter()
-        .any(|s| s.slot_type == SLOT_TYPE_ANDROID_KEYSTORE)
+    if !header_is_v2(&old_header)
+        && old_header
+            .slots
+            .iter()
+            .any(|s| s.slot_type == SLOT_TYPE_ANDROID_KEYSTORE)
     {
         database::clear_biometric_meta(&tx)?;
     }
@@ -747,6 +899,7 @@ pub fn unlock_with_biometric_secret(secret: Vec<u8>) -> Result<(), NexxError> {
     let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
     let header_bytes = database::load_header(&conn)?;
     let header = VaultHeader::from_bytes(&header_bytes)?;
+    verify_schema_consistency(&conn, &header)?;
 
     let slot_idx = header
         .slots
@@ -754,7 +907,7 @@ pub fn unlock_with_biometric_secret(secret: Vec<u8>) -> Result<(), NexxError> {
         .position(|s| s.slot_type == SLOT_TYPE_ANDROID_KEYSTORE)
         .ok_or(NexxError::InvalidMasterPassword)?;
     let slot = &header.slots[slot_idx];
-    let aad = header_aad_for_slot(&header, slot_idx);
+    let aad = slot_aad(&header, slot_idx);
 
     if secret.len() != 32 {
         return Err(NexxError::InvalidMasterPassword);
@@ -765,14 +918,8 @@ pub fn unlock_with_biometric_secret(secret: Vec<u8>) -> Result<(), NexxError> {
     let dek = unwrap_dek(&s_bytes, slot, &aad)?;
     // s_bytes zeroized on drop.
 
-    // Decrypt and verify manifest.
-    let (_, m_nonce_bytes, m_ct) = database::load_manifest(&conn)?;
-    let m_nonce: [u8; 24] = m_nonce_bytes
-        .try_into()
-        .map_err(|_| NexxError::CryptoError("Manifest nonce size".into()))?;
-    let manifest = decrypt_manifest(&dek, &header_bytes, &m_nonce, &m_ct)?;
-    let db_records = database::load_all_records(&conn)?;
-    verify_manifest(&manifest, &db_records)?;
+    // Decrypt and verify the manifest + records for this format.
+    verify_vault_integrity(&conn, &header, &header_bytes, &dek)?;
 
     state::set_session(VaultSession {
         dek,
@@ -997,24 +1144,12 @@ pub fn fill_records_for_domain(domain: String) -> Result<Vec<AutofillRecord>, Ne
     state::with_session(|session| {
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
-        let raw_records = database::load_all_records(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
 
         let mut matches = Vec::new();
-        for raw in &raw_records {
-            let nonce: [u8; 24] = raw
-                .nonce
-                .as_slice()
-                .try_into()
-                .map_err(|_| NexxError::CryptoError("Record nonce size".into()))?;
-            let pt = decrypt_record(
-                &session.dek,
-                &header_bytes,
-                &raw.uuid,
-                raw.record_version as u32,
-                &nonce,
-                &raw.ciphertext,
-            )?;
-
+        for s in &stored {
+            let pt = &s.plaintext;
             if let Some(ref url) = pt.url {
                 let record_domain = normalise_domain(url);
                 if domain_matches(&record_domain, &normalised) {
@@ -1042,26 +1177,14 @@ pub fn fill_record_password(uuid: String) -> Result<Vec<u8>, NexxError> {
     state::with_session(|session| {
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
-        let raw_records = database::load_all_records(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
 
-        let raw = raw_records
-            .iter()
-            .find(|r| r.uuid == uuid)
-            .ok_or(NexxError::RecordNotFound)?;
-
-        let nonce: [u8; 24] = raw
-            .nonce
-            .as_slice()
-            .try_into()
-            .map_err(|_| NexxError::CryptoError("Record nonce size".into()))?;
-        let pt = decrypt_record(
-            &session.dek,
-            &header_bytes,
-            &raw.uuid,
-            raw.record_version as u32,
-            &nonce,
-            &raw.ciphertext,
-        )?;
+        let pt = stored
+            .into_iter()
+            .find(|s| s.plaintext.uuid == uuid)
+            .ok_or(NexxError::RecordNotFound)?
+            .plaintext;
 
         Ok(pt.password.as_bytes().to_vec())
     })
@@ -1111,6 +1234,136 @@ pub fn core_version() -> String {
 }
 
 // ── Internal helpers ──────────────────────────────────────────────────────────
+
+/// A decrypted record plus its storage row id (v2 only; `None` for v1).
+struct StoredRecord {
+    rid: Option<i64>,
+    plaintext: RecordPlaintext,
+}
+
+/// Reject a header whose declared format contradicts the on-disk schema marker
+/// (guards against a v1 header being swapped into a v2 database).
+fn verify_schema_consistency(
+    conn: &rusqlite::Connection,
+    header: &VaultHeader,
+) -> Result<(), NexxError> {
+    let schema = database::schema_version(conn)?;
+    if schema >= database::SCHEMA_VERSION_V2 && !header_is_v2(header) {
+        return Err(NexxError::UnsupportedFormatVersion {
+            found: header.format_version,
+            supported: FORMAT_VERSION_V2,
+        });
+    }
+    if schema < database::SCHEMA_VERSION_V2 && header_is_v2(header) {
+        return Err(NexxError::CryptoError(
+            "v2 header found in a v1 database".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Decrypt and integrity-verify the manifest and every record for `header`.
+fn verify_vault_integrity(
+    conn: &rusqlite::Connection,
+    header: &VaultHeader,
+    header_bytes: &[u8],
+    dek: &[u8; 32],
+) -> Result<(), NexxError> {
+    if header_is_v2(header) {
+        let (m_nonce_bytes, m_ct) = database::load_manifest_v2(conn)?;
+        let m_nonce: [u8; 24] = m_nonce_bytes
+            .try_into()
+            .map_err(|_| NexxError::CryptoError("Manifest nonce size".into()))?;
+        let manifest = decrypt_manifest_v2(dek, header_bytes, &m_nonce, &m_ct)?;
+
+        let envelopes = database::load_all_envelopes(conn)?;
+        // Verify the manifest hashes first (tamper/rollback → hash mismatch),
+        // then decrypt every envelope as defense in depth. Decryption also
+        // validates the rid binding, rejecting relocated/reordered rows.
+        verify_manifest_v2(&manifest, &envelopes)?;
+        for rec in &envelopes {
+            decrypt_record_v2(dek, header_bytes, rec.rid as u64, &rec.envelope)?;
+        }
+    } else {
+        let (_, m_nonce_bytes, m_ct) = database::load_manifest(conn)?;
+        let m_nonce: [u8; 24] = m_nonce_bytes
+            .try_into()
+            .map_err(|_| NexxError::CryptoError("Manifest nonce size".into()))?;
+        let manifest = decrypt_manifest(dek, header_bytes, &m_nonce, &m_ct)?;
+        let db_records = database::load_all_records(conn)?;
+        verify_manifest(&manifest, &db_records)?;
+    }
+    Ok(())
+}
+
+/// Decrypt every record for `header`, returning plaintexts and (for v2) row ids.
+fn load_all_decrypted(
+    conn: &rusqlite::Connection,
+    header: &VaultHeader,
+    header_bytes: &[u8],
+    dek: &[u8; 32],
+) -> Result<Vec<StoredRecord>, NexxError> {
+    if header_is_v2(header) {
+        let raws = database::load_all_envelopes(conn)?;
+        let mut out = Vec::with_capacity(raws.len());
+        for raw in &raws {
+            let pt = decrypt_record_v2(dek, header_bytes, raw.rid as u64, &raw.envelope)?;
+            out.push(StoredRecord {
+                rid: Some(raw.rid),
+                plaintext: pt,
+            });
+        }
+        Ok(out)
+    } else {
+        let raws = database::load_all_records(conn)?;
+        let mut out = Vec::with_capacity(raws.len());
+        for raw in &raws {
+            let nonce: [u8; 24] = raw
+                .nonce
+                .as_slice()
+                .try_into()
+                .map_err(|_| NexxError::CryptoError("Record nonce size".into()))?;
+            let pt = decrypt_record(
+                dek,
+                header_bytes,
+                &raw.uuid,
+                raw.record_version as u32,
+                &nonce,
+                &raw.ciphertext,
+            )?;
+            out.push(StoredRecord {
+                rid: None,
+                plaintext: pt,
+            });
+        }
+        Ok(out)
+    }
+}
+
+/// Load the v2 manifest, apply `mutate_fn`, increment its version, re-encrypt,
+/// and save.
+fn update_manifest_v2_after_write<F>(
+    conn: &rusqlite::Connection,
+    dek: &[u8; 32],
+    header_bytes: &[u8],
+    mutate_fn: F,
+) -> Result<(), NexxError>
+where
+    F: FnOnce(&mut ManifestV2),
+{
+    let (m_nonce_bytes, m_ct) = database::load_manifest_v2(conn)?;
+    let m_nonce: [u8; 24] = m_nonce_bytes
+        .try_into()
+        .map_err(|_| NexxError::CryptoError("Manifest nonce size".into()))?;
+    let mut manifest = decrypt_manifest_v2(dek, header_bytes, &m_nonce, &m_ct)?;
+
+    mutate_fn(&mut manifest);
+    manifest.increment_version();
+
+    let (new_nonce, new_ct) = encrypt_manifest_v2(dek, header_bytes, &manifest)?;
+    database::save_manifest_v2(conn, &new_nonce, &new_ct)?;
+    Ok(())
+}
 
 /// Load the manifest, apply `mutate_fn`, increment version, re-encrypt, and save.
 fn update_manifest_after_write<F>(

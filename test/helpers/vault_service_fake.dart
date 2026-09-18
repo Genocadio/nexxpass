@@ -153,6 +153,11 @@ class FakeVaultService extends VaultService {
   @override
   Future<String> coreVersion() async => 'NexxPass Rust Core 0.1.0';
 
+  @override
+  Future<void> migrateVaultToV2(Uint8List masterPassword) async {
+    // The fake models a vault that is already in the current format.
+  }
+
   // ── Biometric-adjacent fake state (Task 3) ───────────────────────────────
 
   @override

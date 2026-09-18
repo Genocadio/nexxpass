@@ -141,3 +141,154 @@ pub fn verify_manifest(
 
     Ok(())
 }
+
+// ── v2 manifest (docs/vault-format.md §8.6) ──────────────────────────────────
+
+/// Minimum padded manifest plaintext size in bytes.
+pub const MANIFEST_PAD_MIN: usize = 4096;
+/// Manifest padding bucket granularity.
+pub const MANIFEST_PAD_STEP: usize = 4096;
+
+/// One v2 manifest entry: a stable row id and the blake3 hash of its envelope.
+/// The UUID and all field data stay inside the encrypted envelope.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ManifestEntryV2 {
+    pub rid: u64,
+    /// hex-encoded blake3 hash of the full envelope blob.
+    pub envelope_hash: String,
+}
+
+/// The v2 manifest. The rollback counter lives *inside* this encrypted
+/// structure; there is no plaintext manifest-version column.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ManifestV2 {
+    pub manifest_version: u64,
+    pub entries: Vec<ManifestEntryV2>,
+}
+
+impl ManifestV2 {
+    pub fn new() -> Self {
+        ManifestV2 {
+            manifest_version: 0,
+            entries: Vec::new(),
+        }
+    }
+
+    pub fn increment_version(&mut self) {
+        self.manifest_version = self.manifest_version.saturating_add(1);
+    }
+}
+
+impl Default for ManifestV2 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Smallest padded manifest payload length `>= payload_len` that is a multiple
+/// of [`MANIFEST_PAD_STEP`], with a floor of [`MANIFEST_PAD_MIN`].
+pub fn padded_manifest_len(payload_len: usize) -> usize {
+    let mut n = payload_len.max(MANIFEST_PAD_MIN);
+    let rem = n % MANIFEST_PAD_STEP;
+    if rem != 0 {
+        n += MANIFEST_PAD_STEP - rem;
+    }
+    n
+}
+
+/// Encrypt the v2 manifest, returning `(nonce, ciphertext)`. The manifest
+/// plaintext is length-prefixed and padded so its size does not track the
+/// entry count at small scales.
+pub fn encrypt_manifest_v2(
+    dek: &[u8; 32],
+    header_bytes: &[u8],
+    manifest: &ManifestV2,
+) -> Result<([u8; 24], Vec<u8>), NexxError> {
+    let json = serde_json::to_vec(manifest)?;
+    let payload_len = 4 + json.len();
+    let padded_len = padded_manifest_len(payload_len);
+
+    let mut buf = Vec::with_capacity(padded_len);
+    buf.extend_from_slice(&(json.len() as u32).to_le_bytes());
+    buf.extend_from_slice(&json);
+    buf.resize(padded_len, 0);
+
+    let aad = manifest_aad(header_bytes);
+    let (nonce, ciphertext) = encrypt_with_dek(dek, &buf, &aad)?;
+    Ok((nonce, ciphertext))
+}
+
+/// Decrypt a v2 manifest from its stored nonce and ciphertext.
+pub fn decrypt_manifest_v2(
+    dek: &[u8; 32],
+    header_bytes: &[u8],
+    nonce: &[u8; 24],
+    ciphertext: &[u8],
+) -> Result<ManifestV2, NexxError> {
+    if ciphertext.len() < 16 + 4 {
+        return Err(NexxError::CryptoError(
+            "Manifest ciphertext too short".into(),
+        ));
+    }
+    let aad = manifest_aad(header_bytes);
+    let padded: Zeroizing<Vec<u8>> = decrypt_with_dek(dek, nonce, ciphertext, &aad)?;
+
+    let json_len = u32::from_le_bytes([padded[0], padded[1], padded[2], padded[3]]) as usize;
+    let end = 4usize
+        .checked_add(json_len)
+        .filter(|&e| e <= padded.len())
+        .ok_or_else(|| NexxError::CryptoError("Manifest length prefix out of range".into()))?;
+
+    let manifest: ManifestV2 = serde_json::from_slice(&padded[4..end])
+        .map_err(|e| NexxError::CryptoError(format!("Manifest deserialise: {}", e)))?;
+    Ok(manifest)
+}
+
+/// Verify a v2 manifest against the set of raw envelope rows.
+///
+///  1. Every manifest `rid` has a row and its envelope hash matches
+///     (`MissingRecord` / `CiphertextHashMismatch`).
+///  2. Every row `rid` appears in the manifest (`UnexpectedRecord`).
+///  3. Duplicate `rid` entries are rejected (`UnexpectedRecord`).
+///
+/// Envelope relocation/reordering is detected separately by AEAD because `rid`
+/// is bound into the record AAD.
+pub fn verify_manifest_v2(
+    manifest: &ManifestV2,
+    db_records: &[crate::database::RawEnvelopeRecord],
+) -> Result<(), NexxError> {
+    use std::collections::{HashMap, HashSet};
+
+    let db_map: HashMap<i64, &crate::database::RawEnvelopeRecord> =
+        db_records.iter().map(|r| (r.rid, r)).collect();
+
+    let mut manifest_rids: HashSet<u64> = HashSet::with_capacity(manifest.entries.len());
+    for entry in &manifest.entries {
+        if !manifest_rids.insert(entry.rid) {
+            return Err(NexxError::VaultIntegrityError {
+                kind: IntegrityFailureKind::UnexpectedRecord,
+            });
+        }
+        let rec = db_map
+            .get(&(entry.rid as i64))
+            .ok_or(NexxError::VaultIntegrityError {
+                kind: IntegrityFailureKind::MissingRecord,
+            })?;
+        let actual_hash = blake3::hash(&rec.envelope).to_hex().to_string();
+        if actual_hash != entry.envelope_hash {
+            return Err(NexxError::VaultIntegrityError {
+                kind: IntegrityFailureKind::CiphertextHashMismatch,
+            });
+        }
+    }
+
+    for rec in db_records {
+        if !manifest_rids.contains(&(rec.rid as u64)) {
+            return Err(NexxError::VaultIntegrityError {
+                kind: IntegrityFailureKind::UnexpectedRecord,
+            });
+        }
+    }
+
+    Ok(())
+}

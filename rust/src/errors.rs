@@ -28,6 +28,8 @@ pub enum NexxError {
     CryptoError(String),
     /// The vault file uses a format version this build does not support.
     UnsupportedFormatVersion { found: u16, supported: u16 },
+    /// The vault header names a crypto profile this build does not recognise.
+    UnsupportedCryptoProfile { found: u8 },
 }
 
 /// Describes the specific class of integrity failure.
@@ -61,6 +63,9 @@ impl fmt::Display for NexxError {
                 "Unsupported format version {} (supported: {})",
                 found, supported
             ),
+            NexxError::UnsupportedCryptoProfile { found } => {
+                write!(f, "Unsupported crypto profile {}", found)
+            }
         }
     }
 }

@@ -4,20 +4,27 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
 import android.hardware.biometrics.BiometricManager
 import android.hardware.fingerprint.FingerprintManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PersistableBundle
+import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.view.WindowManager
+import android.view.autofill.AutofillManager
 import androidx.annotation.NonNull
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
+import com.nexxserve.nexxpass.autofill.NexxPassAutofillService
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.plugin.common.MethodChannel
 import java.security.KeyFactory
 import java.security.KeyStore
@@ -76,6 +83,30 @@ class MainActivity : FlutterFragmentActivity() {
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
+            "com.nexxserve.nexxpass/autofill_host"
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "isActive" -> result.success(isActiveAutofillService())
+                "isFillEnabled" -> result.success(autofillPrefs.getBoolean(
+                    NexxPassAutofillService.PREF_FILL_ENABLED, true
+                ))
+                "setFillEnabled" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: true
+                    autofillPrefs.edit()
+                        .putBoolean(NexxPassAutofillService.PREF_FILL_ENABLED, enabled)
+                        .apply()
+                    result.success(null)
+                }
+                "openSettings" -> {
+                    openAutofillSettings()
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
             "com.nexxserve.nexxpass/biometric"
         ).setMethodCallHandler { call, result ->
             when (call.method) {
@@ -105,6 +136,50 @@ class MainActivity : FlutterFragmentActivity() {
                     result.success(null)
                 }
                 else -> result.notImplemented()
+            }
+        }
+
+        // Share this engine with the AutofillService: it runs in the same
+        // process and can reach the Rust bridge through this Dart isolate.
+        FlutterEngineCache.getInstance().put(
+            NexxPassAutofillService.ENGINE_ID, flutterEngine
+        )
+    }
+
+    override fun cleanUpFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
+        FlutterEngineCache.getInstance().remove(NexxPassAutofillService.ENGINE_ID)
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    // ── Autofill (Task 4) ────────────────────────────────────────────────────
+
+    private val autofillPrefs: SharedPreferences by lazy {
+        getSharedPreferences(NexxPassAutofillService.PREF_FILE, Context.MODE_PRIVATE)
+    }
+
+    /** Whether NexxPass is the device's active autofill provider. */
+    private fun isActiveAutofillService(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        val manager = getSystemService(AutofillManager::class.java) ?: return false
+        return manager.hasEnabledAutofillServices()
+    }
+
+    /** Open Android Settings > Autofill so the user can pick NexxPass. */
+    private fun openAutofillSettings() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val intent = Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
+            data = Uri.parse("package:$packageName")
+        }
+        try {
+            startActivity(intent)
+        } catch (_: Exception) {
+            // Fall back to the generic settings for the app.
+            try {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.parse("package:$packageName")
+                })
+            } catch (_: Exception) {
+                // Nothing else to do.
             }
         }
     }

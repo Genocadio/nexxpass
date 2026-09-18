@@ -1,0 +1,78 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nexxpass/features/autofill/autofill_platform_service.dart';
+import 'package:nexxpass/features/autofill/screens/autofill_settings_screen.dart';
+
+import '../../helpers/autofill_platform_service_fake.dart';
+
+void main() {
+  group('NexxPass Autofill Settings Screen', () {
+    tearDown(() {
+      // Restore the real service so later tests never use the fake.
+      AutofillPlatformService.instance = const ChannelAutofillPlatformService();
+    });
+
+    Widget wrap(FakeAutofillPlatformService service) {
+      AutofillPlatformService.instance = service;
+      return const ProviderScope(
+        child: MaterialApp(home: AutofillSettingsScreen()),
+      );
+    }
+
+    testWidgets('shows NexxPass as the active provider when enabled',
+        (WidgetTester tester) async {
+      await tester.pumpWidget(wrap(FakeAutofillPlatformService(active: true)));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('NexxPass is the active autofill provider.'),
+        findsOneWidget,
+      );
+      expect(find.text('Open Android autofill settings'), findsOneWidget);
+      expect(find.text('Suggest credentials in other apps'), findsOneWidget);
+    });
+
+    testWidgets('prompts to enable in Android Settings when not active',
+        (WidgetTester tester) async {
+      await tester.pumpWidget(
+        wrap(FakeAutofillPlatformService(active: false)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Not active. Enable NexxPass in Android Settings.'),
+        findsOneWidget,
+      );
+      expect(find.text('Enable in Android Settings'), findsOneWidget);
+    });
+
+    testWidgets('open settings button opens Android autofill settings',
+        (WidgetTester tester) async {
+      final fake = FakeAutofillPlatformService(active: true);
+      await tester.pumpWidget(wrap(fake));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Open Android autofill settings'));
+      await tester.pumpAndSettle();
+
+      expect(fake.openSettingsCalls, 1);
+    });
+
+    testWidgets('fill toggle persists through the service',
+        (WidgetTester tester) async {
+      final fake = FakeAutofillPlatformService(fillEnabled: true);
+      await tester.pumpWidget(wrap(fake));
+      await tester.pumpAndSettle();
+
+      final toggle = find.byType(SwitchListTile);
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+
+      expect(fake.fillEnabled, isFalse);
+      expect(fake.openSettingsCalls, 0);
+    });
+  });
+}

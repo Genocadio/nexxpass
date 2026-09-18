@@ -4,5 +4,7 @@ pub mod autofill_tests;
 pub mod biometric_tests;
 pub mod crypto_kats;
 pub mod generator_tests;
+pub mod migration_tests;
 pub mod tamper_tests;
+pub mod v2_format_tests;
 pub mod vault_roundtrip;

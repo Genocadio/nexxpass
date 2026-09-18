@@ -222,7 +222,7 @@ mod tests {
     }
 
     #[test]
-    fn test_change_master_password_drops_biometric_and_keeps_records() {
+    fn test_change_master_password_keeps_biometric_and_records() {
         let (_tmp, path) = temp_db_path();
         let _guard = lock_and_set_path(&path);
 
@@ -231,7 +231,7 @@ mod tests {
         let uuid = add_probe_record();
         lock_vault().expect("lock");
 
-        let _secret = enroll_biometric_slot(b"oldpass".to_vec()).expect("enroll");
+        let secret = enroll_biometric_slot(b"oldpass".to_vec()).expect("enroll");
         save_biometric_meta(
             "alias-x".to_string(),
             vec![1u8; 12],
@@ -241,18 +241,26 @@ mod tests {
         )
         .expect("save meta");
 
-        // Rotate the master password. Slot 2 must disappear with its blob, and
-        // records must remain readable (they are bound to config bytes only).
+        // Rotate the master password. In v2 the slot AAD is config||index, so
+        // slot 2 and its blob survive and records stay readable.
         change_master_password(path.clone(), b"oldpass".to_vec(), b"newpass".to_vec())
             .expect("rotate");
 
-        assert!(!biometric_slot_exists().expect("slot"));
         assert!(
-            load_biometric_meta().expect("meta").is_none(),
-            "biometric_meta must be cleared on master-password change"
+            biometric_slot_exists().expect("slot"),
+            "v2 rotation must keep biometric slot 2"
+        );
+        assert!(
+            load_biometric_meta().expect("meta").is_some(),
+            "biometric_meta must survive v2 master-password change"
         );
 
         unlock_vault(path.clone(), b"newpass".to_vec()).expect("unlock with new pass");
+        assert_eq!(read_password(&uuid), "hunter2");
+        lock_vault().expect("lock");
+
+        // The biometric secret still unlocks slot 2 after rotation.
+        unlock_with_biometric_secret(secret).expect("biometric unlock after rotation");
         assert_eq!(read_password(&uuid), "hunter2");
         lock_vault().expect("lock");
     }

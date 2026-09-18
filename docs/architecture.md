@@ -3,9 +3,10 @@
 ```text
 ┌────────────────────────────────────────────────────────────────────┐
 │                       Flutter / Dart UI Layer                       │
-│  Screens (onboarding, auth, vault, generator, settings) + GoRouter  │
+│  Screens (onboarding, auth, vault, generator, settings, autofill)   │
 │  Riverpod providers (feature-scoped) + Material 3 theme            │
 │  Lifecycle observer (auto-lock)         AppLifecycleObserver        │
+│  autofill_bridge.dart (autofillMain entrypoint + /autofill channel)│
 └───────────────┬──────────────────────────────────────────────┬──────┘
                 │ FFI (flutter_rust_bridge)                     │ MethodChannel
                 │                                              │  /platform: FLAG_SECURE,
@@ -19,20 +20,24 @@
 │   │  autofill domain match,      │  │  │  │  Android Keystore │  │
 │   │  core_version)               │  │  │  │  StrongBox/TEE    │  │
 │   └───┬──────────┬───────────┬───┘  │  │  └───────────────────┘  │
-│   ┌───▼────┐ ┌───▼────┐ ┌───▼────┐ │  │  AutofillService.kt     │
-│   │ vault  │ │  db    │ │generator│ │  │  ┌───────────────────┐  │
-│   │ header │ │SQLite  │ │password │ │  │  │ AssistStructure   │  │
-│   │ crypto │ │ records│ │  gen    │ │  │  │ Field detection   │  │
-│   │ records│ │manifest│ │zxcvbn  │ │  │  │ Dataset builder   │  │
-│   │manifest│ │bio_meta│ │        │ │  │  └───────────────────┘  │
-│   └────────┘ └────────┘ └────────┘ │  └─────────────────────────┘
+│   ┌───▼────┐ ┌───▼────┐ ┌───▼────┐ │  │  /autofill_host channel │
+│   │ vault  │ │  db    │ │generator│ │  │  AutofillService.kt     │
+│   │ header │ │SQLite  │ │password │ │  │  ┌───────────────────┐  │
+│   │ crypto │ │ records│ │  gen    │ │  │  │ AssistStructure   │  │
+│   │ records│ │manifest│ │zxcvbn  │ │  │  │ Field detection   │  │
+│   │manifest│ │bio_meta│ │        │ │  │  │ Dataset builder   │  │
+│   └────────┘ └────────┘ └────────┘ │  │  └───────────────────┘  │
 │   Crypto: Argon2id, XChaCha20-Poly1305, BLAKE3, OsRng, Zeroizing  │
 └────────────────────────────────────────────────────────────────────┘
 ```
 
 Flutter talks to Rust exclusively through `flutter_rust_bridge`; no hand-written
-FFI. Android-only platform behavior (FLAG_SECURE, sensitive clipboard) uses two
-small `MethodChannel`s on `com.nexxserve.nexxpass/platform`.
+FFI. Android-only platform behavior uses small `MethodChannel`s:
+`com.nexxserve.nexxpass/platform` (FLAG_SECURE, sensitive clipboard),
+`com.nexxserve.nexxpass/biometric` (Keystore quick unlock), and
+`com.nexxserve.nexxpass/autofill_host` (AutofillService status/toggle/settings)
+plus the cross-isolate `com.nexxserve.nexxpass/autofill` bridge channel served
+by the Dart autofill main entrypoint.
 
 ## Layer Separation
 
@@ -65,9 +70,12 @@ small `MethodChannel`s on `com.nexxserve.nexxpass/platform`.
 1. User enters a master password → bytes → `VaultService.createVault/unlockVault` → FFI → Rust derives KEK (Argon2id), unwraps DEK, verifies manifest.
 2. List/add/edit/delete records → FFI → Rust authenticates, encrypts/decrypts, updates manifest atomically.
 3. Only non-sensitive metadata (title, username, uuid, updated-at) crosses the FFI boundary for the list view; full secrets are fetched on demand and never logged.
-4. Autofill: Android framework → `NexxPassAutofillService` → parses `AssistStructure` → queries vault for matching records → presents datasets in the autofill popup.
+4. Autofill: the Android framework invokes `NexxPassAutofillService` → it parses the `AssistStructure` into username/password field IDs and extracts the page domain → it queries the vault through the Dart autofill bridge (cached main engine, or a background `autofillMain` engine, both sharing the process-wide Rust session) → Rust source-title/domain matching narrows records to that domain → the service builds one `Dataset` per matching record (username + decrypted password) and hands the list to the system autofill popup. When the vault is locked the service returns an "Unlock NexxPass and fill" authentication response carrying no credentials.
+5. Platform host channel (`autofill_host`, registered in `MainActivity`) exposes service status (`isActive`, `isFillEnabled`), the fill toggle (`setFillEnabled`, persisted natively), and `openSettings` to the Flutter Autofill settings screen.
 
 ## Testability
 - Widget/unit tests use `FakeVaultService` (no FFI, no plugins); Rust logic is
   verified with `cargo test` (KATs + tamper/round-trip coverage); the real
-  bridge is exercised by `integration_test` on a device.
+  bridge and UI are exercised by `integration_test` on a device/emulator:
+  `app_test.dart` (bridge round-trip + branding) and `app_flow_test.dart`
+  (onboarding → create vault → vault home, driving the real form and Rust KDF).

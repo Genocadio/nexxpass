@@ -9,12 +9,15 @@ import 'package:nexxpass/core/rust/api/core.dart' as rust;
 import 'package:nexxpass/core/rust/frb_generated.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '_shared.dart';
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('Rust core integration: branding + temporary vault round-trip',
       (WidgetTester tester) async {
     await RustLib.init();
+    await deleteVaultAtAppDocuments();
 
     // 1. Direct FFI call — the bridge answers with the core version.
     final version = await rust.coreVersion();

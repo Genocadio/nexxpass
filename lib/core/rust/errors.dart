@@ -61,4 +61,8 @@ sealed class NexxError with _$NexxError implements FrbException {
     required int found,
     required int supported,
   }) = NexxError_UnsupportedFormatVersion;
+
+  /// The vault header names a crypto profile this build does not recognise.
+  const factory NexxError.unsupportedCryptoProfile({required int found}) =
+      NexxError_UnsupportedCryptoProfile;
 }

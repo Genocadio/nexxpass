@@ -8,15 +8,20 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `as_bytes`, `boot_time_ms`, `db_path`, `domain_matches`, `generate`, `header_aad_for_slot`, `normalise_domain`, `now_unix`, `update_manifest_after_write`, `vault_db_path`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BiometricSecret`
+// These functions are ignored because they are not marked as `pub`: `as_bytes`, `boot_time_ms`, `db_path`, `domain_matches`, `generate`, `header_is_v2`, `load_all_decrypted`, `normalise_domain`, `now_unix`, `slot_aad`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `vault_db_path`, `verify_schema_consistency`, `verify_vault_integrity`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BiometricSecret`, `StoredRecord`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Register (or update) the vault database path.
 Future<void> setDbPath({required String path}) =>
     RustLib.instance.api.crateApiCoreSetDbPath(path: path);
 
-/// Returns true if a vault database exists at `db_path`.
+/// Returns true if a valid vault (with a saved header) exists at `db_path`.
+///
+/// The check verifies both that the file exists AND that it contains a
+/// vault header in `vault_meta`.  This prevents a stale or empty SQLite
+/// file (e.g. created as a side-effect of opening the DB) from being
+/// mistaken for a real vault.
 Future<bool> vaultExists({required String dbPath}) =>
     RustLib.instance.api.crateApiCoreVaultExists(dbPath: dbPath);
 
@@ -45,6 +50,29 @@ Future<void> unlockVault({
   required String dbPath,
   required List<int> masterPassword,
 }) => RustLib.instance.api.crateApiCoreUnlockVault(
+  dbPath: dbPath,
+  masterPassword: masterPassword,
+);
+
+/// Migrate a v1 vault to the v2 format (`docs/vault-format.md` §8.7).
+///
+/// Requires the master password. Reads and decrypts every v1 record under the
+/// v1 AAD, then rewrites the header, records, and manifest in v2 form inside a
+/// single transaction. A pre-migration backup is taken with `VACUUM INTO` next
+/// to the vault and removed only on success; a failed migration rolls back,
+/// leaving the original v1 vault intact, and leaves the backup in place.
+///
+/// A `VACUUM` after commit rewrites the database file so the freed v1 pages
+/// (which held the old ciphertexts and header) are not left recoverable.
+///
+/// Biometric slot 2, if present, is **dropped**: re-wrapping it requires the
+/// Keystore-sealed secret S, which never enters Rust. The user must re-enrol.
+///
+/// This is idempotent: calling it on an already-v2 vault is a no-op.
+Future<void> migrateVaultToV2({
+  required String dbPath,
+  required List<int> masterPassword,
+}) => RustLib.instance.api.crateApiCoreMigrateVaultToV2(
   dbPath: dbPath,
   masterPassword: masterPassword,
 );
@@ -79,12 +107,18 @@ Future<void> deleteRecord({required String uuid}) =>
 /// On success, the vault's master-password key slot is re-wrapped with the new
 /// KEK. The DEK does not change — no record re-encryption needed.
 ///
-/// Because the biometric slot's AAD includes the master slot's wrapped DEK (the
-/// master slot has the lower index), re-wrapping the master slot would render
-/// biometric slot 2 un-verifiable. Accordingly, changing the master password
-/// removes biometric slot 2 and the stale `biometric_meta` blob; the user must
-/// re-enrol. Records and the manifest are unaffected (both are bound to the
-/// header config bytes, which do not change).
+/// In the **v1** format the biometric slot's AAD is built by truncating the
+/// header at the target slot and zeroing its wrapped DEK, so re-wrapping the
+/// master slot (lower index) invalidates biometric slot 2. v1 rotation
+/// therefore removes biometric slot 2 and the stale `biometric_meta` blob; the
+/// user must re-enrol.
+///
+/// In the **v2** format the slot AAD is `header[0..28] || slot_index`, which is
+/// independent of other slots' wrapped DEKs. Rotation re-wraps only the master
+/// slot and leaves biometric slot 2 and its `biometric_meta` intact.
+///
+/// Records and the manifest are unaffected in both formats (both are bound to
+/// the header config bytes, which do not change).
 Future<void> changeMasterPassword({
   required String dbPath,
   required List<int> oldPassword,

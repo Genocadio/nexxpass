@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../features/authentication/screens/create_vault_screen.dart';
 import '../features/authentication/screens/unlock_screen.dart';
+import '../features/autofill/screens/autofill_settings_screen.dart';
 import '../features/onboarding/screens/onboarding_screen.dart';
 import '../features/password_generator/screens/password_generator_screen.dart';
 import '../features/settings/screens/settings_screen.dart';
@@ -89,6 +90,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/settings',
         builder: (context, state) => const SettingsScreen(),
+      ),
+      GoRoute(
+        path: '/autofill',
+        builder: (context, state) => const AutofillSettingsScreen(),
       ),
     ],
   );

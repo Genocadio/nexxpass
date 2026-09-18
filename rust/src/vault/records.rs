@@ -90,3 +90,104 @@ pub fn decrypt_record(
         .map_err(|e| NexxError::CryptoError(format!("Record deserialise: {}", e)))?;
     Ok(record)
 }
+
+// ── v2 record envelopes (docs/vault-format.md §8.5) ──────────────────────────
+
+/// Minimum padded record payload size in bytes.
+pub const RECORD_PAD_MIN: usize = 512;
+/// Padding bucket granularity in bytes.
+pub const RECORD_PAD_STEP: usize = 256;
+/// Length-prefix size prepended to the JSON before padding.
+pub const RECORD_LEN_PREFIX: usize = 4;
+/// XChaCha20-Poly1305 nonce size.
+pub const RECORD_NONCE_SIZE: usize = 24;
+/// Poly1305 tag size.
+pub const RECORD_TAG_SIZE: usize = 16;
+
+/// Smallest padded payload length `>= payload_len` that is a multiple of
+/// [`RECORD_PAD_STEP`], with a floor of [`RECORD_PAD_MIN`].
+pub fn padded_record_len(payload_len: usize) -> usize {
+    let mut n = payload_len.max(RECORD_PAD_MIN);
+    let rem = n % RECORD_PAD_STEP;
+    if rem != 0 {
+        n += RECORD_PAD_STEP - rem;
+    }
+    n
+}
+
+/// v2 record AAD = `blake3(header_config_bytes) || rid_le_u64`.
+///
+/// Binding the row id means an envelope cannot be relocated to a different row
+/// (the AEAD tag fails), so row reordering is detected without exposing the
+/// record's UUID in the clear.
+pub fn build_record_aad_v2(header_bytes: &[u8], rid: u64) -> Vec<u8> {
+    let config = header_config_bytes(header_bytes);
+    let header_hash = blake3::hash(config);
+    let mut aad = Vec::with_capacity(32 + 8);
+    aad.extend_from_slice(header_hash.as_bytes());
+    aad.extend_from_slice(&rid.to_le_bytes());
+    aad
+}
+
+/// Encrypt a record into a v2 envelope: `nonce(24) || AEAD_ciphertext`.
+///
+/// The padded plaintext is `u32_le(json_len) || json || 0x00*`, so the exact
+/// JSON length (and therefore the record's size and fields) is not observable
+/// from the ciphertext size.
+pub fn encrypt_record_v2(
+    dek: &[u8; 32],
+    header_bytes: &[u8],
+    rid: u64,
+    plaintext: &RecordPlaintext,
+) -> Result<Vec<u8>, NexxError> {
+    let json = serde_json::to_vec(plaintext)?;
+    let payload_len = RECORD_LEN_PREFIX + json.len();
+    let padded_len = padded_record_len(payload_len);
+
+    let mut buf = Vec::with_capacity(padded_len);
+    buf.extend_from_slice(&(json.len() as u32).to_le_bytes());
+    buf.extend_from_slice(&json);
+    buf.resize(padded_len, 0);
+
+    let aad = build_record_aad_v2(header_bytes, rid);
+    let (nonce, ciphertext) = encrypt_with_dek(dek, &buf, &aad)?;
+
+    let mut envelope = Vec::with_capacity(RECORD_NONCE_SIZE + ciphertext.len());
+    envelope.extend_from_slice(&nonce);
+    envelope.extend_from_slice(&ciphertext);
+    Ok(envelope)
+}
+
+/// Decrypt a v2 record envelope. `rid` must be the row id the envelope is
+/// stored under, or authentication fails.
+pub fn decrypt_record_v2(
+    dek: &[u8; 32],
+    header_bytes: &[u8],
+    rid: u64,
+    envelope: &[u8],
+) -> Result<RecordPlaintext, NexxError> {
+    let min_len = RECORD_NONCE_SIZE + RECORD_TAG_SIZE + RECORD_LEN_PREFIX;
+    if envelope.len() < min_len {
+        return Err(NexxError::CryptoError("Record envelope too short".into()));
+    }
+    let nonce: [u8; RECORD_NONCE_SIZE] = envelope[..RECORD_NONCE_SIZE]
+        .try_into()
+        .map_err(|_| NexxError::CryptoError("Record nonce size".into()))?;
+    let ciphertext = &envelope[RECORD_NONCE_SIZE..];
+
+    let aad = build_record_aad_v2(header_bytes, rid);
+    let padded = decrypt_with_dek(dek, &nonce, ciphertext, &aad)?;
+
+    if padded.len() < RECORD_LEN_PREFIX {
+        return Err(NexxError::CryptoError("Record payload too short".into()));
+    }
+    let json_len = u32::from_le_bytes([padded[0], padded[1], padded[2], padded[3]]) as usize;
+    let end = RECORD_LEN_PREFIX
+        .checked_add(json_len)
+        .filter(|&e| e <= padded.len())
+        .ok_or_else(|| NexxError::CryptoError("Record length prefix out of range".into()))?;
+
+    let record: RecordPlaintext = serde_json::from_slice(&padded[RECORD_LEN_PREFIX..end])
+        .map_err(|e| NexxError::CryptoError(format!("Record deserialise: {}", e)))?;
+    Ok(record)
+}

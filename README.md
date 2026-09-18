@@ -15,9 +15,11 @@ A cross-platform password manager built with Flutter/Dart UI and a Rust security
 ┌─────────────────────────────────────────────────────────────────┐
 │                    Flutter / Dart UI Layer                       │
 │  Screens + GoRouter + Riverpod + Material 3 + Lifecycle Observer│
+│  autofill_bridge.dart (autofillMain + /autofill channel)        │
 └───────────────┬─────────────────────────────────────┬───────────┘
                 │ FFI (flutter_rust_bridge)            │ MethodChannel
-                │                                     │  /platform, /biometric
+                │                                     │  /platform, /biometric,
+                │                                     │   /autofill_host
 ┌───────────────▼──────────────┐  ┌───────────────────▼─────────┐
 │       Rust Core Layer        │  │    Kotlin Platform Layer     │
 │  Vault, Crypto, Database,    │  │  MainActivity.kt             │
@@ -45,7 +47,7 @@ what's supported, and what's not yet implemented.
 | Biometric unlock (Keystore) | ✅ Working |
 | Master password re-verification | ✅ Working |
 | Change master password | ✅ Working |
-| Android Autofill Service | ⚠️ Partial (placeholder) |
+| Android Autofill Service | ✅ Fills real credentials (on-device verification pending) |
 | Vault sync | ❌ Not implemented |
 | Recovery codes | ❌ Not implemented |
 | iOS / Desktop | ❌ Not implemented |
@@ -112,7 +114,7 @@ rust/src/
 ├── database/                          # SQLite storage layer
 ├── generator/                         # Password generation + strength
 ├── errors.rs                          # Error types
-└── tests/                             # 48 tests (crypto KATs, tamper, biometric, autofill)
+└── tests/                             # 61 tests (crypto KATs, tamper, biometric, autofill, v2 format, migration)
 
 android/app/src/main/kotlin/.../
 ├── MainActivity.kt                    # Platform channels + BiometricPrompt
@@ -129,6 +131,7 @@ See [`docs/security.md`](docs/security.md) for full security principles.
 - Master password is never stored; DEK never leaves Rust
 - Biometric unlock uses a separate Keystore-wrapped secret (not the DEK)
 - All records are encrypted at rest (including titles and URLs)
+- Padded record envelopes + encrypted padded manifest reduce metadata leakage (format v2); v1 vaults migrate via a verified, transactional upgrade
 - Manifest detects deletion, rollback, and tampering
 - Auto-lock clears the DEK from memory on background
 

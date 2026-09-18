@@ -381,17 +381,21 @@ phase's review gate is accepted.
 
 - **Phase 0 — this review/design + decision log.** ✅
 
-Note: **no crypto code is written in this task.** Phase 1 starts that work; it
-needs a fresh review gate.
-- **Phase 1 — v2 header + fixed slot AAD + dual-version reader + migration.**
-  Rust-only; KAT/tamper round-trips for both versions; the change-master-password
-  round-trip extended to multi-slot (verify slot 2/3 survive rotation).
-- **Phase 2 — recovery slot (trusted, Rust-only).** Core + UX (enroll/confirm/
-  revoke/recover). Threat row updated.
-- **Phase 3 — Android Keystore slot.** Kotlin bridge + Rust encode/decode +
-  Settings + biometric gating + stale-slot fallback UX.
-- **Phase 4 — v2 record envelopes + manifest padding + decoys.** Schema migration,
-  padding, test matrix.
+Note: decisions were signed off (see `vault-format.md` §8.10) and Phases 1 and 4
+were implemented together in one migration (single v1→v2) to avoid two schema
+migrations for existing users. Phases 2 and 3 remain.
+- **Phase 1 — v2 header + fixed slot AAD + dual-version reader + migration.** ✅
+  Implemented: `crypto_profile` registry, `slot_aad = config || index`, dual
+  reader, transactional verified `migrate_vault_to_v2`. The change-master-password
+  round-trip now verifies biometric slot 2 survives rotation under v2.
+- **Phase 2 — recovery slot (trusted, Rust-only).** Pending. Core + UX (enroll/
+  confirm/revoke/recover). Threat row updated.
+- **Phase 3 — Android Keystore slot.** Keystore slot type 2 already exists for
+  biometric unlock; multi-device slot replication / stale-slot fallback UX still
+  pending.
+- **Phase 4 — v2 record envelopes + manifest padding + decoys.** ✅ Padded record
+  envelopes, padded/encrypted manifest version, and integrity tests implemented.
+  Decoy records remain opt-in and unimplemented (Q2).
 - Each phase ends with: `cargo test`+clippy, flutter tests, on-device
   integration test, threat-model entry update, and a review gate. Nothing ships
   "unreviewed" or without the matching test.

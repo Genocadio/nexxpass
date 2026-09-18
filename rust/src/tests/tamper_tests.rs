@@ -41,15 +41,16 @@ mod tests {
     #[test]
     fn test_tampered_record_ciphertext_fails() {
         let (_tmp, path) = temp_db_path();
-        let uuid = setup_vault_with_record(&path);
+        let _uuid = setup_vault_with_record(&path);
 
-        // Directly tamper with the record ciphertext in SQLite.
+        // Directly tamper with the (single) v2 record envelope in SQLite.
         {
             let conn = database::open_db(&path).expect("open db");
-            let records = database::load_all_records(&conn).expect("load");
-            let mut rec = records.into_iter().find(|r| r.uuid == uuid).expect("find");
-            rec.ciphertext[0] ^= 0xFF; // flip a byte
-            database::upsert_record(&conn, &rec).expect("upsert tampered");
+            let mut envs = database::load_all_envelopes(&conn).expect("load");
+            assert_eq!(envs.len(), 1, "exactly one record expected");
+            let mut env = envs.remove(0);
+            env.envelope[0] ^= 0xFF; // flip a byte
+            database::update_envelope(&conn, env.rid, &env.envelope).expect("update tampered");
         }
 
         // Unlock should fail — manifest hash won't match.
@@ -98,16 +99,13 @@ mod tests {
     #[test]
     fn test_deleted_record_detected_by_manifest() {
         let (_tmp, path) = temp_db_path();
-        let uuid = setup_vault_with_record(&path);
+        let _uuid = setup_vault_with_record(&path);
 
         // Delete the record row directly without updating the manifest.
         {
             let conn = database::open_db(&path).expect("open db");
-            conn.execute(
-                "DELETE FROM records WHERE uuid = ?1",
-                rusqlite::params![uuid],
-            )
-            .expect("direct delete");
+            conn.execute("DELETE FROM records", [])
+                .expect("direct delete");
         }
 
         // Unlock must detect the missing record.
@@ -132,12 +130,10 @@ mod tests {
         // Insert a record row that doesn't appear in the manifest.
         {
             let conn = database::open_db(&path).expect("open db");
-            let fake_nonce = vec![0u8; 24];
-            let fake_ct = vec![0u8; 48];
+            let fake_envelope = vec![0u8; 64];
             conn.execute(
-                "INSERT INTO records (uuid, nonce, ciphertext, record_version, updated_at)
-                 VALUES ('fake-uuid', ?1, ?2, 1, 0)",
-                rusqlite::params![fake_nonce, fake_ct],
+                "INSERT INTO records (envelope) VALUES (?1)",
+                rusqlite::params![fake_envelope],
             )
             .expect("inject fake record");
         }
@@ -160,19 +156,15 @@ mod tests {
         let (_tmp, path) = temp_db_path();
         let uuid = setup_vault_with_record(&path);
 
-        // Capture the original ciphertext.
-        let original_ct = {
+        // Capture the original envelope and its stable rid.
+        let (rid, original_env) = {
             let conn = database::open_db(&path).expect("open db");
-            let records = database::load_all_records(&conn).expect("load");
-            records
-                .iter()
-                .find(|r| r.uuid == uuid)
-                .expect("find")
-                .ciphertext
-                .clone()
+            let envs = database::load_all_envelopes(&conn).expect("load");
+            assert_eq!(envs.len(), 1, "exactly one record expected");
+            (envs[0].rid, envs[0].envelope.clone())
         };
 
-        // Unlock, update the record (increments version).
+        // Unlock, update the record (new envelope + manifest hash).
         unlock_vault(path.clone(), b"tampertest".to_vec()).expect("unlock");
         let rec = get_record(uuid.clone()).expect("get");
         let mut updated = rec;
@@ -180,15 +172,10 @@ mod tests {
         update_record(updated).expect("update");
         lock_vault().expect("lock");
 
-        // Roll back the ciphertext to the old version (version counter still says 2,
-        // but the ciphertext hash in the manifest is for version 2's ciphertext).
+        // Roll back the envelope to the old bytes (manifest still hashes v2).
         {
             let conn = database::open_db(&path).expect("open db");
-            conn.execute(
-                "UPDATE records SET ciphertext = ?1 WHERE uuid = ?2",
-                rusqlite::params![original_ct, uuid],
-            )
-            .expect("rollback ciphertext");
+            database::update_envelope(&conn, rid, &original_env).expect("rollback envelope");
         }
 
         let result = unlock_vault(path.clone(), b"tampertest".to_vec());

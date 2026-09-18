@@ -43,12 +43,23 @@ successfully on Android.
 - **Disable biometrics** — removes Keystore key, biometric_meta, and slot 2
 - **Device PIN fallback** — opt-in via Settings (default OFF)
 
-### Android Autofill (Task 4 — Partial)
+### Android Autofill (Task 4)
 - **AutofillService registered** — appears in Android Settings > Autofill
-- **Field detection** — parses AssistStructure for username/password fields
-- **Domain matching** — Rust-side record filtering by URL domain (case-insensitive, subdomain-aware)
+- **Field detection** — parses AssistStructure into username/password field IDs
+  (autofill hints, input types, id-entry patterns)
+- **Domain matching** — Rust-side record filtering by URL domain (case-insensitive,
+  subdomain-aware) preventing cross-domain phishing fills
+- **Real credential filling** — background Dart isolate (`autofillMain`) talks to
+  the Rust bridge over `com.nexxserve.nexxpass/autofill`; the service builds one
+  `Dataset` per matching record (username + password values, masked presentation)
+- **Locked-vault gating** — when the vault is locked (or the bridge is
+  unreachable) the service returns an "Unlock NexxPass and fill" authentication
+  response with no credentials
+- **In-app toggle** — Autofill Settings toggle persists `fill_enabled` natively;
+  the service refuses suggestions when off
 - **SaveRequest rejected** — NexxPass manages its own vault
-- **Rust API** — `fill_records_for_domain`, `fill_record_password` implemented and tested
+- **Rust API** — `fill_records_for_domain`, `fill_record_password` implemented
+  and tested (passwords fetched per-record, zeroed after use)
 
 ### Navigation & UI
 - **GoRouter** — onboarding → create vault → unlock → vault home → record detail/edit
@@ -63,13 +74,19 @@ successfully on Android.
 These features have code in place but need further integration or testing.
 
 ### Android Autofill Service
-- **What works:** Service registration, field detection, Rust domain matching
-- **What's partial:** The Kotlin AutofillService presents an "Unlock NexxPass"
-  intent as a placeholder. Full vault querying from the AutofillService requires
-  integrating the Flutter engine's DartExecutor to call the Rust bridge. This
-  needs testing on a real device.
-- **What's missing:** Real credential filling, dataset construction from vault
-  records, URL-based matching in the browser context
+- **What works:** Service registration, field detection, Rust domain matching,
+  real credential filling (datasets) via a background Dart isolate, locked-vault
+  "Unlock NexxPass" gating, in-app fill toggle, and an Autofill settings screen.
+- **What's partial:** Not yet verified on a physical device/emulator — the engine
+  warm-up latency vs. the fill-request timeout, native-app fallback UX, and the
+  auto-lock ↔ autofill interplay (NexxPass locks on background, so returning to
+  the target app after an in-popup unlock re-locks the vault and the user must
+  re-trigger autofill — see AGENTS-task4 §7).
+- **What's missing:** On-device manual verification (logcat audit, filling in a
+  real browser/native app), per-dataset authentication so passwords are only
+  decrypted after an explicit user selection (the AssistFramework `FillResponse`
+  API requires concrete values at response build time — currently each match's
+  password is decrypted only when a response containing it is built).
 
 ### Biometric Enrollment on Emulator
 - **What works:** Code path is verified structurally; Kotlin channel, Dart
@@ -103,39 +120,48 @@ These features are designed but not yet built.
 - Design documented in `vault-architecture-design.md`
 
 ### Autofill Browser Integration
-- No browser extension
-- No desktop support
-- Android AutofillService handles browsers via the Android framework, but
-  the actual credential filling from the service is not yet wired
+- No browser extension (WebExtension) and no desktop support
+- Android AutofillService handles browsers via the Android framework and now
+  performs real credential filling (URL-domain matching in the bridge);
+  on-device verification is still pending
 
 ### iOS / Desktop
 - Android only
 - Flutter code is structured for future platform additions
 - BiometricUnlockService has an abstract interface for future iOS implementation
 
-### Vault Format v2
-- Metadata reduction (padded records, encrypted manifest version)
-- Fixed slot AAD (stable prefix + slot index instead of full header)
-- Record envelopes with size bucketing
-- Design documented in `vault-architecture-design.md`
+### Vault Format v2 — Implemented
+- Metadata reduction: padded record envelopes (256 B buckets, 512 B floor) and a
+  padded manifest with the rollback counter moved inside the encrypted payload
+- Fixed slot AAD (`config_prefix || slot_index`), so re-wrapping the master slot
+  no longer invalidates biometric slot 2
+- Explicit `migrate_vault_to_v2(db_path, master_password)` with pre-migration
+  backup, single transaction, rollback on failure, and `VACUUM` after commit
+- v1 remains readable; migration is idempotent and drops biometric slots
+  (re-enrollment required)
+- Byte-level spec: `vault-format.md` §8 (implemented); design:
+  `vault-architecture-design.md` §6
+- Residual gap: whole-file rollback still needs an external last-seen pointer;
+  deferred to the sync phase (documented in `vault-format.md` §8.6)
 
 ---
 
 ## 🧪 Test Coverage
 
-### Rust (48 tests)
+### Rust (61 tests)
 | Category | Tests | Status |
 |---|---|---|
-| Vault create/unlock roundtrip | 5 | ✅ All pass |
-| Record CRUD | 5 | ✅ All pass |
-| Tamper detection | 6 | ✅ All pass |
-| Biometric unlock | 8 | ✅ All pass |
+| Vault create/unlock + record CRUD | 6 | ✅ All pass |
+| Tamper detection | 7 | ✅ All pass |
+| Biometric unlock | 11 | ✅ All pass |
 | Autofill domain matching | 7 | ✅ All pass |
-| Crypto known-answer (KAT) | 5 | ✅ All pass |
-| Password generator | 9 | ✅ All pass |
+| Crypto known-answer (KAT) | 6 | ✅ All pass |
+| Password generator | 10 | ✅ All pass |
+| Format v2 (header/padding/envelope) | 7 | ✅ All pass |
+| v1 → v2 migration | 6 | ✅ All pass |
 | Core version | 1 | ✅ Pass |
 
-### Flutter (18 tests)
+### Flutter (22 tests)
 | Category | Tests | Status |
 |---|---|---|
 | UI branding (onboarding, unlock, settings) | 5 | ✅ All pass |
@@ -143,11 +169,19 @@ These features are designed but not yet built.
 | Biometric unlock (enroll, invalidation, settings) | 5 | ✅ All pass |
 | Auto-lock lifecycle | 1 | ✅ Pass |
 | Clipboard auto-clear | 3 | ✅ All pass |
+| Autofill settings (active/inactive, toggle, open settings) | 4 | ✅ All pass |
 
-### Integration (1 test)
+### Integration (2 tests, on-device)
 | Category | Tests | Status |
 |---|---|---|
-| Rust bridge end-to-end + branding | 1 | ✅ Pass |
+| On-device UI flow: onboarding → create vault → vault home (real Rust KDF) | 1 | ✅ Pass |
+| Rust bridge end-to-end round-trip + branding | 1 | ✅ Pass |
+
+Run on a connected device/emulator:
+
+```bash
+flutter test integration_test -d <device-id>
+```
 
 ---
 
@@ -156,14 +190,14 @@ These features are designed but not yet built.
 ```bash
 # Flutter
 flutter analyze          # 0 issues
-flutter test             # 18 pass
+flutter test             # 22 pass
 flutter build apk --debug
 flutter build apk --release
 
 # Rust
 cd rust && cargo fmt --check
 cd rust && cargo clippy --all-targets --all-features -- -D warnings  # clean
-cd rust && cargo test    # 48 pass
+cd rust && cargo test    # 61 pass
 ```
 
 ---
@@ -182,4 +216,4 @@ cd rust && cargo test    # 48 pass
 | No recovery | ⚠️ By design | Forgotten password = data loss |
 | No sync | ❌ Not yet | No network code |
 | No audit | ❌ Not yet | Third-party audit required |
-| Metadata reduction | ❌ Not yet | v2 design exists, not implemented |
+| Metadata reduction | ✅ Implemented (v2) | Padded records + encrypted padded manifest; new vaults are v2 |

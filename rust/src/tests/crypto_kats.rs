@@ -76,7 +76,7 @@ fn argon2id_kat_matches_reference_implementation() {
 fn argon2id_production_path_reads_params_from_header() {
     use crate::vault::crypto::derive_kek;
     use crate::vault::header::{
-        VaultHeader, AEAD_ID_XCHACHA20_POLY1305, FORMAT_VERSION, KDF_ID_ARGON2ID,
+        VaultHeader, AEAD_ID_XCHACHA20_POLY1305, FORMAT_VERSION_V1, KDF_ID_ARGON2ID,
     };
     use rand::rngs::OsRng;
     use rand::RngCore;
@@ -85,7 +85,8 @@ fn argon2id_production_path_reads_params_from_header() {
     OsRng.fill_bytes(&mut salt);
 
     let header = VaultHeader {
-        format_version: FORMAT_VERSION,
+        format_version: FORMAT_VERSION_V1,
+        profile: 0,
         kdf_id: KDF_ID_ARGON2ID,
         kdf_memory_kib: 8, // low for test speed
         kdf_iterations: 1,

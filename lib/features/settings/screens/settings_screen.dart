@@ -269,6 +269,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ],
           const Divider(),
+          _SectionHeader(title: 'Autofill'),
+          ListTile(
+            leading: const Icon(Icons.autorenew),
+            title: const Text('Autofill'),
+            subtitle: const Text(
+                'Fill saved credentials in other apps and browsers'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push('/autofill'),
+          ),
+          const Divider(),
           _SectionHeader(title: 'Tools'),
           ListTile(
             leading: const Icon(Icons.auto_fix_high_outlined),

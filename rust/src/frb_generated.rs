@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 953904400;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -713191658;
 
 // Section: executor
 
@@ -676,6 +676,41 @@ fn wire__crate__api__core__lock_vault_impl(
         },
     )
 }
+fn wire__crate__api__core__migrate_vault_to_v2_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "migrate_vault_to_v2",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_db_path = <String>::sse_decode(&mut deserializer);
+            let api_master_password = <Vec<u8>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::errors::NexxError>((move || {
+                    let output_ok =
+                        crate::api::core::migrate_vault_to_v2(api_db_path, api_master_password)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__core__pin_fallback_enabled_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1270,6 +1305,10 @@ impl SseDecode for crate::errors::NexxError {
                     supported: var_supported,
                 };
             }
+            9 => {
+                let mut var_found = <u8>::sse_decode(deserializer);
+                return crate::errors::NexxError::UnsupportedCryptoProfile { found: var_found };
+            }
             _ => {
                 unimplemented!("");
             }
@@ -1431,37 +1470,38 @@ fn pde_ffi_dispatcher_primary_impl(
         17 => wire__crate__api__core__list_records_impl(port, ptr, rust_vec_len, data_len),
         18 => wire__crate__api__core__load_biometric_meta_impl(port, ptr, rust_vec_len, data_len),
         19 => wire__crate__api__core__lock_vault_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__core__pin_fallback_enabled_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__core__remove_biometric_slot_impl(port, ptr, rust_vec_len, data_len),
-        22 => {
+        20 => wire__crate__api__core__migrate_vault_to_v2_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__core__pin_fallback_enabled_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__core__remove_biometric_slot_impl(port, ptr, rust_vec_len, data_len),
+        23 => {
             wire__crate__api__core__requires_master_password_impl(port, ptr, rust_vec_len, data_len)
         }
-        23 => wire__crate__api__core__reverification_interval_days_impl(
+        24 => wire__crate__api__core__reverification_interval_days_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        24 => wire__crate__api__core__save_biometric_meta_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__core__set_db_path_impl(port, ptr, rust_vec_len, data_len),
-        26 => {
+        25 => wire__crate__api__core__save_biometric_meta_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__core__set_db_path_impl(port, ptr, rust_vec_len, data_len),
+        27 => {
             wire__crate__api__core__set_pin_fallback_enabled_impl(port, ptr, rust_vec_len, data_len)
         }
-        27 => wire__crate__api__core__set_reverification_interval_days_impl(
+        28 => wire__crate__api__core__set_reverification_interval_days_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        28 => wire__crate__api__core__unlock_vault_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__core__unlock_with_biometric_secret_impl(
+        29 => wire__crate__api__core__unlock_vault_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__core__unlock_with_biometric_secret_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        30 => wire__crate__api__core__update_record_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__core__vault_exists_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__core__update_record_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__core__vault_exists_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1596,6 +1636,9 @@ impl flutter_rust_bridge::IntoDart for crate::errors::NexxError {
                 supported.into_into_dart().into_dart(),
             ]
             .into_dart(),
+            crate::errors::NexxError::UnsupportedCryptoProfile { found } => {
+                [9.into_dart(), found.into_into_dart().into_dart()].into_dart()
+            }
             _ => {
                 unimplemented!("");
             }
@@ -1857,6 +1900,10 @@ impl SseEncode for crate::errors::NexxError {
                 <i32>::sse_encode(8, serializer);
                 <u16>::sse_encode(found, serializer);
                 <u16>::sse_encode(supported, serializer);
+            }
+            crate::errors::NexxError::UnsupportedCryptoProfile { found } => {
+                <i32>::sse_encode(9, serializer);
+                <u8>::sse_encode(found, serializer);
             }
             _ => {
                 unimplemented!("");

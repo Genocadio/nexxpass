@@ -51,7 +51,12 @@ class ClipboardService {
   }
 
   /// Immediately clears the clipboard if it still holds the last copied value.
+  ///
+  /// Cancels any pending auto-clear timer so it cannot fire later.
   Future<void> clearNow() async {
+    // Cancel first: _clearIfStillOurs nulls _clearTimer, losing the reference.
+    _clearTimer?.cancel();
+    _clearTimer = null;
     if (_lastCopiedValue != null) {
       await _clearIfStillOurs(_lastCopiedValue!);
     }

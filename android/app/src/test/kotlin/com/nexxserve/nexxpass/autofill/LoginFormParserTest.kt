@@ -1,0 +1,293 @@
+package com.nexxserve.nexxpass.autofill
+
+import com.nexxserve.nexxpass.autofill.LoginFormParser.FieldSnapshot
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The contract for "should NexxPass offer anything on this screen?".
+ *
+ * This module decides whether *any* suggestion or save prompt can appear, so it
+ * is the single most important guard against the failure mode reported in the
+ * field: the service offering credentials on ordinary text fields.
+ *
+ * The rule, matching 1Password / Bitwarden / KeePassDX:
+ *
+ *  - a **password** field means the screen is a login, full stop;
+ *  - otherwise, only a **focused identifier that itself reads as a login**
+ *    qualifies — a bare `<input type="email">` (newsletter, contact form,
+ *    feedback popup) does not;
+ *  - everything else is ignored.
+ */
+class LoginFormParserTest {
+
+    // Mirrors of android.view.InputType (see AutofillFieldClassifierTest for the
+    // derivation of these values).
+    private object T {
+        const val CLASS_TEXT = 0x00000001
+        const val CLASS_PHONE = 0x00000003
+        const val FLAG_MULTI_LINE = 0x00020000
+        const val TEXT_NORMAL = 0x00000000
+        const val TEXT_URI = 0x00000010
+        const val TEXT_EMAIL_ADDRESS = 0x00000020
+        const val TEXT_EMAIL_SUBJECT = 0x00000030
+        const val TEXT_LONG_MESSAGE = 0x00000050
+        const val TEXT_PERSON_NAME = 0x00000060
+        const val TEXT_PASSWORD = 0x00000080
+        const val TEXT_FILTER = 0x000000b0
+        const val TEXT_WEB_EDIT_TEXT = 0x000000a0
+
+        fun text(variation: Int, flags: Int = 0) = CLASS_TEXT or variation or flags
+    }
+
+    // -- Helpers -------------------------------------------------------------
+
+    private fun field(
+        key: String,
+        inputType: Int = 0,
+        hints: Array<String>? = null,
+        idEntry: String? = null,
+        hint: String? = null,
+        contentDescription: String? = null,
+        htmlType: String? = null,
+        htmlName: String? = null,
+        htmlId: String? = null,
+        htmlAutocomplete: String? = null,
+        focused: Boolean = false,
+    ) = FieldSnapshot(
+        key = key,
+        inputType = inputType,
+        autofillHints = hints,
+        idEntry = idEntry,
+        hint = hint,
+        contentDescription = contentDescription,
+        htmlType = htmlType,
+        htmlName = htmlName,
+        htmlId = htmlId,
+        htmlAutocomplete = htmlAutocomplete,
+        isFocused = focused,
+    )
+
+    // -- Password forms always qualify ---------------------------------------
+
+    @Test
+    fun `a password field is a login and pairs with the identifier above it`() {
+        val selection = LoginFormParser.select(
+            listOf(
+                field("user", inputType = T.text(T.TEXT_NORMAL), htmlType = "text", htmlName = "username"),
+                field("pass", inputType = T.text(T.TEXT_PASSWORD), htmlType = "password"),
+            )
+        )
+        assertNotNull(selection)
+        assertEquals(listOf("user"), selection!!.usernameKeys)
+        assertEquals(listOf("pass"), selection.passwordKeys)
+    }
+
+    @Test
+    fun `a password with no labelled identifier still offers a fill`() {
+        val selection = LoginFormParser.select(
+            listOf(field("pass", inputType = T.text(T.TEXT_PASSWORD)))
+        )
+        assertNotNull(selection)
+        assertEquals(listOf("pass"), selection!!.passwordKeys)
+    }
+
+    @Test
+    fun `the text field immediately before a password is treated as the username`() {
+        // The page set no hints at all — the classic unlabelled two-field login.
+        val selection = LoginFormParser.select(
+            listOf(
+                field("a", inputType = T.text(T.TEXT_NORMAL)),
+                field("b", inputType = T.text(T.TEXT_PASSWORD)),
+            )
+        )
+        assertNotNull(selection)
+        assertEquals(listOf("a"), selection!!.usernameKeys)
+    }
+
+    @Test
+    fun `a web password input is detected even without an input type`() {
+        // WebView/Chrome report autofillType TEXT with inputType 0 for HTML inputs.
+        val selection = LoginFormParser.select(
+            listOf(field("pass", htmlType = "password", htmlName = "passwd"))
+        )
+        assertNotNull(selection)
+        assertEquals(listOf("pass"), selection!!.passwordKeys)
+    }
+
+    // -- Lone identifiers: the false-positive guard --------------------------
+
+    @Test
+    fun `a lone bare email input is not a login`() {
+        // <input type="email"> — newsletter sign-up, contact form, feedback box.
+        assertNull(
+            LoginFormParser.select(
+                listOf(field("e", inputType = T.text(T.TEXT_EMAIL_ADDRESS), htmlType = "email", focused = true))
+            )
+        )
+    }
+
+    @Test
+    fun `a lone email box labelled newsletter is not a login`() {
+        assertNull(
+            LoginFormParser.select(
+                listOf(
+                    field(
+                        "e",
+                        inputType = T.text(T.TEXT_EMAIL_ADDRESS),
+                        htmlType = "email",
+                        htmlId = "newsletter-email",
+                        htmlName = "newsletter_email",
+                        focused = true,
+                    )
+                )
+            )
+        )
+    }
+
+    @Test
+    fun `the emailAddress autofill hint alone is not enough`() {
+        // Deliberately conservative: android:autofillHints="emailAddress" is the
+        // most commonly mis-declared hint, so it cannot by itself justify a
+        // suggestion on a screen with no password.
+        assertNull(
+            LoginFormParser.select(
+                listOf(field("e", inputType = T.text(T.TEXT_EMAIL_ADDRESS), hints = arrayOf("emailAddress"), focused = true))
+            )
+        )
+    }
+
+    @Test
+    fun `an unfocused lone identifier never offers a fill`() {
+        // Focus is the signal that the user is actually typing a credential.
+        assertNull(
+            LoginFormParser.select(
+                listOf(field("u", idEntry = "username", inputType = T.text(T.TEXT_NORMAL)))
+            )
+        )
+    }
+
+    @Test
+    fun `a lone identifier with login evidence does offer a two-step fill`() {
+        // Google/Microsoft/Amazon style step 1: autocomplete="username".
+        val selection = LoginFormParser.select(
+            listOf(
+                field(
+                    "id1",
+                    inputType = T.text(T.TEXT_EMAIL_ADDRESS),
+                    htmlType = "email",
+                    htmlName = "identifier",
+                    htmlId = "identifierId",
+                    htmlAutocomplete = "username",
+                    focused = true,
+                )
+            )
+        )
+        assertNotNull(selection)
+        assertEquals(listOf("id1"), selection!!.usernameKeys)
+        assertTrue(selection.passwordKeys.isEmpty())
+    }
+
+    @Test
+    fun `a lone identifier recognised by its id offers a two-step fill`() {
+        for (idEntry in listOf("username", "userNameField", "login", "account_email", "user_id")) {
+            val selection = LoginFormParser.select(
+                listOf(field("k", inputType = T.text(T.TEXT_EMAIL_ADDRESS), idEntry = idEntry, focused = true))
+            )
+            assertNotNull("id '$idEntry' should be recognised as a login identifier", selection)
+        }
+    }
+
+    @Test
+    fun `an explicit username autofill hint offers a two-step fill`() {
+        val selection = LoginFormParser.select(
+            listOf(field("k", inputType = T.text(T.TEXT_NORMAL), hints = arrayOf("username"), focused = true))
+        )
+        assertNotNull(selection)
+        assertEquals(listOf("k"), selection!!.usernameKeys)
+    }
+
+    // -- Fields that must never be offered -----------------------------------
+
+    @Test
+    fun `a search box is never a login`() {
+        assertNull(
+            LoginFormParser.select(
+                listOf(field("s", inputType = T.text(T.TEXT_FILTER), idEntry = "search", focused = true))
+            )
+        )
+        assertNull(
+            LoginFormParser.select(
+                listOf(field("s", htmlType = "search", htmlName = "q", focused = true))
+            )
+        )
+    }
+
+    @Test
+    fun `a browser address bar is never a login`() {
+        assertNull(
+            LoginFormParser.select(
+                listOf(field("url", inputType = T.text(T.TEXT_URI), focused = true))
+            )
+        )
+    }
+
+    @Test
+    fun `plain text, comments and names are never logins`() {
+        assertNull(LoginFormParser.select(
+            listOf(field("n", inputType = T.text(T.TEXT_NORMAL), focused = true))
+        ))
+        assertNull(LoginFormParser.select(
+            listOf(field("c", inputType = T.text(T.TEXT_NORMAL, T.FLAG_MULTI_LINE), htmlType = "textarea", focused = true))
+        ))
+        assertNull(LoginFormParser.select(
+            listOf(field("name", inputType = T.text(T.TEXT_PERSON_NAME), focused = true))
+        ))
+        assertNull(LoginFormParser.select(
+            listOf(field("subj", inputType = T.text(T.TEXT_EMAIL_SUBJECT), focused = true))
+        ))
+    }
+
+    @Test
+    fun `a phone field is never a login`() {
+        assertNull(LoginFormParser.select(
+            listOf(field("tel", inputType = T.CLASS_PHONE, focused = true))
+        ))
+    }
+
+    @Test
+    fun `one-time-code and pin fields are never logins`() {
+        assertNull(LoginFormParser.select(
+            listOf(field("otp", inputType = T.text(T.TEXT_NORMAL), hints = arrayOf("oneTimeCode"), focused = true))
+        ))
+        assertNull(LoginFormParser.select(
+            listOf(field("otp", inputType = T.text(T.TEXT_NORMAL), htmlName = "otp", focused = true))
+        ))
+        assertNull(LoginFormParser.select(
+            listOf(field("pin", inputType = T.text(T.TEXT_NORMAL), idEntry = "pin", focused = true))
+        ))
+    }
+
+    @Test
+    fun `a password field beside an OTP field still offers the login`() {
+        // The OTP must be dropped without killing the fill for the real password.
+        val selection = LoginFormParser.select(
+            listOf(
+                field("user", inputType = T.text(T.TEXT_NORMAL), htmlName = "username"),
+                field("otp", inputType = T.text(T.TEXT_NORMAL), htmlName = "otp"),
+                field("pass", inputType = T.text(T.TEXT_PASSWORD)),
+            )
+        )
+        assertNotNull(selection)
+        assertEquals(listOf("pass"), selection!!.passwordKeys)
+        assertEquals(listOf("user"), selection.usernameKeys)
+    }
+
+    @Test
+    fun `an empty screen yields nothing`() {
+        assertNull(LoginFormParser.select(emptyList()))
+    }
+}

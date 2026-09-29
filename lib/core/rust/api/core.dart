@@ -8,9 +8,9 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `as_bytes`, `boot_time_ms`, `db_path`, `domain_matches`, `generate`, `header_is_v2`, `load_all_decrypted`, `normalise_domain`, `now_unix`, `slot_aad`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `vault_db_path`, `verify_schema_consistency`, `verify_vault_integrity`
+// These functions are ignored because they are not marked as `pub`: `as_bytes`, `boot_time_ms`, `contains_word`, `db_path`, `domain_matches`, `extract_domain_label`, `extract_package_label`, `generate`, `header_is_v2`, `is_generic_package_label`, `load_all_decrypted`, `normalise_domain`, `now_unix`, `package_matches`, `slot_aad`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `vault_db_path`, `verify_schema_consistency`, `verify_vault_integrity`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BiometricSecret`, `StoredRecord`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Register (or update) the vault database path.
 Future<void> setDbPath({required String path}) =>
@@ -240,20 +240,57 @@ Future<void> setPinFallbackEnabled({required bool enabled}) =>
 Future<String> generatePassword({required PasswordGeneratorOptions opts}) =>
     RustLib.instance.api.crateApiCoreGeneratePassword(opts: opts);
 
+/// Generate a passphrase from the vendored EFF Large wordlist.
+///
+/// Each word is an independent uniform draw from 7,776 words, so the phrase
+/// carries `word_count × log₂(7776)` ≈ `word_count × 12.93` bits of entropy.
+/// Use [`passphrase_entropy_bits`] to display an honest strength figure.
+Future<String> generatePassphrase({required PassphraseGeneratorOptions opts}) =>
+    RustLib.instance.api.crateApiCoreGeneratePassphrase(opts: opts);
+
+/// Entropy, in bits, of a passphrase with the given shape.
+///
+/// Kept separate from [`estimate_strength`]: the character-class model used
+/// there assumes an attacker brute-forces every character position, which
+/// overstates a passphrase. Word-draw entropy is the correct figure here.
+Future<double> passphraseEntropyBits({
+  required int wordCount,
+  required bool includeNumber,
+}) => RustLib.instance.api.crateApiCorePassphraseEntropyBits(
+  wordCount: wordCount,
+  includeNumber: includeNumber,
+);
+
 /// Estimate password strength. Advisory only.
 Future<PasswordStrengthReport> estimateStrength({required String password}) =>
     RustLib.instance.api.crateApiCoreEstimateStrength(password: password);
 
-/// Return records whose URL domain matches `domain`.
+/// Return records matching a domain and/or Android package name.
 ///
 /// Requires an unlocked session. Returns only non-sensitive summary fields;
 /// the password is fetched separately via [`fill_record_password`] after the
 /// user explicitly selects a dataset.
 ///
-/// Domain matching is case-insensitive and strips the scheme (http/https).
-/// Subdomain matching: `"github.com"` matches `"https://www.github.com/login"`.
-Future<List<AutofillRecord>> fillRecordsForDomain({required String domain}) =>
-    RustLib.instance.api.crateApiCoreFillRecordsForDomain(domain: domain);
+/// Matching strategy:
+/// - **Domain** (browsers): case-insensitive, strips scheme/path, supports
+///   subdomain matching ("github.com" matches "https://www.github.com/login").
+/// - **Package** (native apps): extracts the app label from the package name
+///   ("com.spotify.music" → "spotify") and matches against record title,
+///   URL, and notes. Also matches the raw package string for records saved
+///   via autofill (notes contain `Captured from <package>`).
+///
+/// Both parameters are optional; pass empty string to skip that match type.
+///
+/// Package matching only trusts the app label when the record's URL agrees
+/// with it (or the record has no URL at all), so a shared word such as
+/// "slack" cannot leak a record that actually belongs to another service.
+Future<List<AutofillRecord>> fillRecordsForDomain({
+  required String domain,
+  required String package,
+}) => RustLib.instance.api.crateApiCoreFillRecordsForDomain(
+  domain: domain,
+  package: package,
+);
 
 /// Fetch the decrypted password for a single record.
 ///
@@ -380,6 +417,41 @@ class NewRecord {
           url == other.url &&
           notes == other.notes &&
           tags == other.tags;
+}
+
+/// Passphrase generator options from the Flutter layer.
+///
+/// `word_count` is clamped by the Rust core to a safe range; `separator` and
+/// `capitalize` are presentation-only and do not change the entropy.
+class PassphraseGeneratorOptions {
+  final int wordCount;
+  final String separator;
+  final bool includeNumber;
+  final bool capitalize;
+
+  const PassphraseGeneratorOptions({
+    required this.wordCount,
+    required this.separator,
+    required this.includeNumber,
+    required this.capitalize,
+  });
+
+  @override
+  int get hashCode =>
+      wordCount.hashCode ^
+      separator.hashCode ^
+      includeNumber.hashCode ^
+      capitalize.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PassphraseGeneratorOptions &&
+          runtimeType == other.runtimeType &&
+          wordCount == other.wordCount &&
+          separator == other.separator &&
+          includeNumber == other.includeNumber &&
+          capitalize == other.capitalize;
 }
 
 /// Password generator options from the Flutter layer.

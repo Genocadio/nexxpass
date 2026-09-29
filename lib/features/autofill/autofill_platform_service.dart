@@ -40,6 +40,15 @@ abstract class AutofillPlatformService {
   /// Opens the Android-autofill settings so the user can pick NexxPass as the
   /// system autofill provider.
   Future<void> openSettings();
+
+  /// Drains any captured credentials queued while the vault was locked.
+  Future<List<String>> drainPendingSaves();
+
+  /// Whether the current app activity was started to fulfill an autofill unlock.
+  Future<bool> isAutofillUnlock();
+
+  /// Completes the autofill unlock session and dismisses the activity back to the target app.
+  Future<void> finishAutofillUnlock();
 }
 
 /// Production implementation backed by the `com.nexxserve.nexxpass/autofill_host`
@@ -87,6 +96,40 @@ class ChannelAutofillPlatformService extends AutofillPlatformService {
   Future<void> openSettings() async {
     try {
       await _channel.invokeMethod<void>('openSettings');
+    } on PlatformException {
+      // Best-effort.
+    } on MissingPluginException {
+      // Best-effort.
+    }
+  }
+
+  @override
+  Future<List<String>> drainPendingSaves() async {
+    try {
+      final list = await _channel.invokeListMethod<String>('drainPendingSaves');
+      return list ?? const <String>[];
+    } on PlatformException {
+      return const <String>[];
+    } on MissingPluginException {
+      return const <String>[];
+    }
+  }
+
+  @override
+  Future<bool> isAutofillUnlock() async {
+    try {
+      return await _channel.invokeMethod<bool>('isAutofillUnlock') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> finishAutofillUnlock() async {
+    try {
+      await _channel.invokeMethod<void>('finishAutofillUnlock');
     } on PlatformException {
       // Best-effort.
     } on MissingPluginException {

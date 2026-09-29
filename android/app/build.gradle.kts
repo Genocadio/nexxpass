@@ -51,4 +51,12 @@ flutter {
 dependencies {
     // Biometric prompt + FragmentActivity support (Task 3).
     implementation("androidx.biometric:biometric:1.1.0")
+    // Android Autofill Inline Suggestions (Keyboard strip).
+    implementation("androidx.autofill:autofill:1.1.0")
+    // EncryptedSharedPreferences for securing pending autofill saves at rest.
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
+
+    // JVM unit tests for pure-Kotlin security helpers (autofill launch guard).
+    testImplementation("junit:junit:4.13.2")
 }
+

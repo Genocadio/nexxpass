@@ -42,4 +42,5 @@ class PlatformService {
     }
     await Clipboard.setData(ClipboardData(text: text));
   }
+
 }

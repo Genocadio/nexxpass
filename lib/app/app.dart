@@ -51,6 +51,8 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
 
     return Listener(
       onPointerDown: (_) => _lifecycleObserver.resetInactivityTimer(),
+      onPointerMove: (_) => _lifecycleObserver.resetInactivityTimer(),
+      onPointerSignal: (_) => _lifecycleObserver.resetInactivityTimer(),
       behavior: HitTestBehavior.translucent,
       child: MaterialApp.router(
         title: AppConstants.appName,

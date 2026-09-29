@@ -9,11 +9,19 @@ import 'package:nexxpass/features/authentication/screens/unlock_screen.dart';
 import 'package:nexxpass/features/onboarding/screens/onboarding_screen.dart';
 import 'package:nexxpass/features/password_generator/screens/password_generator_screen.dart';
 import 'package:nexxpass/features/settings/screens/settings_screen.dart';
+import 'package:nexxpass/features/settings/providers/settings_provider.dart';
 import 'package:nexxpass/features/vault/screens/vault_home_screen.dart';
+import 'package:nexxpass/features/autofill/autofill_platform_service.dart';
+
+
+import 'package:nexxpass/core/constants/settings_store.dart';
 import 'package:nexxpass/services/clipboard_service.dart';
 import 'package:nexxpass/services/vault_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'helpers/autofill_platform_service_fake.dart';
 import 'helpers/vault_service_fake.dart';
+
 
 void main() {
   group('NexxPass UI & Navigation Tests', () {
@@ -149,10 +157,16 @@ void main() {
   });
 
   group('Vault flow tests (with FakeVaultService)', () {
+    setUp(() {
+      AutofillPlatformService.instance = FakeAutofillPlatformService();
+    });
+
     tearDown(() {
       // Restore the real service so later tests never use the fake.
       VaultService.instance = RustVaultService();
+      AutofillPlatformService.instance = const ChannelAutofillPlatformService();
     });
+
 
     testWidgets('Create vault flow navigates from onboarding to vault home',
         (WidgetTester tester) async {
@@ -244,7 +258,7 @@ void main() {
 
     testWidgets('Search field filters the vault record list',
         (WidgetTester tester) async {
-      final fake = FakeVaultService();
+      final fake = FakeVaultService(hasVault: true);
       await fake.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
       await fake.addRecord(const rust.NewRecord(
         title: 'GitHub',
@@ -290,7 +304,12 @@ void main() {
         (WidgetTester tester) async {
       VaultService.instance = FakeVaultService();
       await tester.pumpWidget(
-        const ProviderScope(child: NexxPassApp()),
+        ProviderScope(
+          overrides: [
+            autoLockTimeoutProvider.overrideWith((ref) => PersistedNotifier(0, (_) {})),
+          ],
+          child: const NexxPassApp(),
+        ),
       );
       await tester.pumpAndSettle();
 
@@ -441,6 +460,103 @@ void main() {
       // must NOT be wiped.
       await tester.pump(const Duration(seconds: 11));
       expect(clipboardText, 'user-external-copy');
+    });
+
+    testWidgets('backgrounding the app clears a copied password immediately',
+        (WidgetTester tester) async {
+      installClipboardMock();
+      VaultService.instance = FakeVaultService(hasVault: true);
+      AutofillPlatformService.instance = FakeAutofillPlatformService();
+      addTearDown(() {
+        VaultService.instance = RustVaultService();
+        AutofillPlatformService.instance =
+            const ChannelAutofillPlatformService();
+      });
+
+      await tester.pumpWidget(
+        ProviderScope(
+          // Lock immediately on background so no auto-lock timer is left
+          // pending (the clipboard clear is what this test asserts).
+          overrides: [
+            autoLockTimeoutProvider
+                .overrideWith((ref) => PersistedNotifier(0, (_) {})),
+          ],
+          child: const NexxPassApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Copy a password with a long timeout — it would normally linger well
+      // past a quick app switch.
+      ClipboardService.instance.copyWithAutoClear(
+        'secret-password',
+        clearAfter: const Duration(seconds: 120),
+      );
+      await tester.pump(Duration.zero);
+      expect(clipboardText, 'secret-password');
+
+      // Background the app.
+      tester.binding
+          .handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding
+          .handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding
+          .handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pumpAndSettle();
+
+      // Cleared immediately on backgrounding, not after the 120s timer.
+      expect(clipboardText, '');
+    });
+  });
+
+  group('Settings persistence', () {
+    testWidgets('persisted settings are loaded on init',
+        (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({
+        'clipboard_timeout': 90,
+        'auto_lock_timeout': 300,
+        'flag_secure': false,
+        'website_icons': false,
+      });
+      await SettingsStore.init();
+
+      expect(SettingsStore.clipboardTimeout, 90);
+      expect(SettingsStore.autoLockTimeout, 300);
+      expect(SettingsStore.flagSecure, isFalse);
+      expect(SettingsStore.websiteIcons, isFalse);
+    });
+
+    testWidgets('store writes are persisted to SharedPreferences',
+        (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await SettingsStore.init();
+
+      SettingsStore.clipboardTimeout = 60;
+      SettingsStore.flagSecure = false;
+      await tester.pump(Duration.zero);
+
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      expect(prefs.getInt('clipboard_timeout'), 60);
+      expect(prefs.getBool('flag_secure'), isFalse);
+    });
+
+    testWidgets('settings providers write through to SharedPreferences',
+        (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await SettingsStore.init();
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      container.read(clipboardTimeoutProvider.notifier).state = 45;
+      container.read(flagSecureEnabledProvider.notifier).state = false;
+      await tester.pump(Duration.zero);
+
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      expect(prefs.getInt('clipboard_timeout'), 45);
+      expect(prefs.getBool('flag_secure'), isFalse);
     });
   });
 }

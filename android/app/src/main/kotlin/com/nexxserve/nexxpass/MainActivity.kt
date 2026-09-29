@@ -11,6 +11,8 @@ import android.hardware.fingerprint.FingerprintManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PersistableBundle
 import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
@@ -21,13 +23,17 @@ import android.view.autofill.AutofillManager
 import androidx.annotation.NonNull
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
+import com.nexxserve.nexxpass.autofill.AutofillSession
 import com.nexxserve.nexxpass.autofill.NexxPassAutofillService
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.security.KeyFactory
 import java.security.KeyStore
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -50,6 +56,45 @@ import javax.crypto.spec.GCMParameterSpec
 class MainActivity : FlutterFragmentActivity() {
 
     private var secureEnabled = true
+    private var isAutofillUnlockSession = false
+
+    /**
+     * Single background thread for Keystore and encrypted-storage work.
+     *
+     * Flutter delivers `MethodChannel` callbacks on the main thread, so any
+     * handler that touches the Android Keystore or EncryptedSharedPreferences
+     * would otherwise block the UI.  A first-time `KeyGenerator.generateKey()`
+     * or the creation of an EncryptedSharedPreferences master key is a hardware
+     * round-trip that can take hundreds of milliseconds, which is long enough to
+     * drop frames and, on slow devices, trip an ANR.
+     */
+    private val cryptoExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    /**
+     * Run [work] on [cryptoExecutor] and deliver the outcome back on the UI
+     * thread. `MethodChannel.Result` MUST be completed on the platform thread,
+     * so callers never resume the Dart future from the worker thread.
+     */
+    private fun <T> offMainThread(
+        work: () -> T,
+        onSuccess: (T) -> Unit,
+        onFailure: (Exception) -> Unit
+    ) {
+        cryptoExecutor.execute {
+            try {
+                val value = work()
+                mainHandler.post { onSuccess(value) }
+            } catch (e: Exception) {
+                mainHandler.post { onFailure(e) }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        cryptoExecutor.shutdownNow()
+        super.onDestroy()
+    }
 
     // ── Channels ────────────────────────────────────────────────────────────
 
@@ -58,6 +103,22 @@ class MainActivity : FlutterFragmentActivity() {
         // AGENTS2 §4 & AGENTS §19: Block screen capture and prevent switcher
         // leaks by default. Flutter can toggle this via the platform channel.
         applySecureFlag(true)
+        handleAutofillIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAutofillIntent(intent)
+    }
+
+    private fun handleAutofillIntent(intent: Intent?) {
+        when (intent?.action) {
+            NexxPassAutofillService.ACTION_UNLOCK_FOR_AUTOFILL,
+            NexxPassAutofillService.ACTION_SAVE_AND_UNLOCK -> {
+                isAutofillUnlockSession = true
+            }
+        }
     }
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
@@ -86,7 +147,13 @@ class MainActivity : FlutterFragmentActivity() {
             "com.nexxserve.nexxpass/autofill_host"
         ).setMethodCallHandler { call, result ->
             when (call.method) {
-                "isActive" -> result.success(isActiveAutofillService())
+                // `hasEnabledAutofillServices()` is a binder call into the system
+                // server — cheap, but no reason to hold the UI thread for it.
+                "isActive" -> offMainThread(
+                    work = { isActiveAutofillService() },
+                    onSuccess = { result.success(it) },
+                    onFailure = { result.error("denied", "Autofill query failed", null) }
+                )
                 "isFillEnabled" -> result.success(autofillPrefs.getBoolean(
                     NexxPassAutofillService.PREF_FILL_ENABLED, true
                 ))
@@ -101,6 +168,27 @@ class MainActivity : FlutterFragmentActivity() {
                     openAutofillSettings()
                     result.success(null)
                 }
+                // Reading the queue decrypts with EncryptedSharedPreferences,
+                // which may build a Keystore master key on first use.
+                "drainPendingSaves" -> offMainThread(
+                    work = {
+                        com.nexxserve.nexxpass.autofill.EncryptedPrefsHelper
+                            .drainPendingSaves(this)
+                    },
+                    onSuccess = { result.success(it) },
+                    onFailure = {
+                        result.error("denied", "Pending save drain failed", null)
+                    }
+                )
+                "isAutofillUnlock" -> {
+                    result.success(isAutofillUnlockSession || AutofillSession.active)
+                }
+                "finishAutofillUnlock" -> {
+                    isAutofillUnlockSession = false
+                    setResult(RESULT_OK, Intent())
+                    finish()
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -111,9 +199,20 @@ class MainActivity : FlutterFragmentActivity() {
         ).setMethodCallHandler { call, result ->
             when (call.method) {
                 "isAvailable" -> result.success(isBiometricAvailable())
-                "isEnrolled" -> result.success(keystore.containsAlias(BIOMETRIC_ALIAS))
+                // Touches the Keystore (and lazily loads it on first call).
+                "isEnrolled" -> offMainThread(
+                    work = { keystore.containsAlias(BIOMETRIC_ALIAS) },
+                    onSuccess = { result.success(it) },
+                    onFailure = {
+                        result.error(
+                            "denied",
+                            "Keystore access failed: ${it.javaClass.simpleName}",
+                            null
+                        )
+                    }
+                )
                 "enroll" -> {
-                    val secret = call.argument<List<Int>>("secret")?.toByteArray()
+                    val secret = extractByteArray(call, "secret")
                     val allowDeviceCredential =
                         call.argument<Boolean>("allowDeviceCredential") ?: false
                     if (secret == null) {
@@ -123,18 +222,19 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                 }
                 "unlock" -> {
-                    val iv = call.argument<List<Int>>("iv")?.toByteArray()
-                    val wrapped = call.argument<List<Int>>("wrappedSecret")?.toByteArray()
+                    val iv = extractByteArray(call, "iv")
+                    val wrapped = extractByteArray(call, "wrappedSecret")
                     if (iv == null || wrapped == null) {
                         result.error("denied", "Missing ciphertext", null)
                     } else {
                         unlockSecret(iv, wrapped, result)
                     }
                 }
-                "destroy" -> {
-                    destroyKey()
-                    result.success(null)
-                }
+                "destroy" -> offMainThread(
+                    work = { destroyKey() },
+                    onSuccess = { result.success(null) },
+                    onFailure = { result.success(null) }
+                )
                 else -> result.notImplemented()
             }
         }
@@ -227,10 +327,21 @@ class MainActivity : FlutterFragmentActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val bm = getSystemService(BiometricManager::class.java)
-            return bm.canAuthenticate(
-                BiometricManager.Authenticators.BIOMETRIC_STRONG
-            ) == BiometricManager.BIOMETRIC_SUCCESS
+            val bm = getSystemService(BiometricManager::class.java) ?: return false
+            val strong = bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            if (strong == BiometricManager.BIOMETRIC_SUCCESS) return true
+
+            val weak = bm.canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.BIOMETRIC_WEAK
+            )
+            if (weak == BiometricManager.BIOMETRIC_SUCCESS) return true
+
+            val cred = bm.canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
+            return cred == BiometricManager.BIOMETRIC_SUCCESS
         }
 
         @Suppress("DEPRECATION")
@@ -303,36 +414,42 @@ class MainActivity : FlutterFragmentActivity() {
         allowDeviceCredential: Boolean,
         result: MethodChannel.Result
     ) {
-        val cipher: Cipher
-        try {
-            ensureFreshKey(allowDeviceCredential)
-            cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, loadBiometricKey())
-        } catch (e: Exception) {
-            result.error("denied", "Key generation failed: ${e.message}", null)
-            return
-        }
-
-        showBiometricPrompt(
-            subtitle = "Securely store your quick-unlock secret",
-            cipher = cipher,
-            allowDeviceCredential = allowDeviceCredential,
-            onSuccess = { successCipher ->
-                try {
-                    result.success(
-                        mapOf(
-                            "keyAlias" to BIOMETRIC_ALIAS,
-                            "iv" to successCipher.iv,
-                            "wrappedSecret" to successCipher.doFinal(secret),
-                            "backing" to keyBacking(),
-                            "enrolledAt" to System.currentTimeMillis() / 1000,
-                        )
-                    )
-                } catch (e: Exception) {
-                    result.error("denied", "Sealing failed: ${e.message}", null)
+        // Key generation and cipher setup hit the Keystore; keep them off the
+        // UI thread.  The prompt itself must be shown on the UI thread, which
+        // `offMainThread` guarantees by delivering onSuccess there.
+        offMainThread(
+            work = {
+                ensureFreshKey(allowDeviceCredential)
+                Cipher.getInstance("AES/GCM/NoPadding").apply {
+                    init(Cipher.ENCRYPT_MODE, loadBiometricKey())
                 }
             },
-            onError = { code, msg -> result.error(code, msg, null) }
+            onSuccess = { cipher ->
+                showBiometricPrompt(
+                    subtitle = "Securely store your quick-unlock secret",
+                    cipher = cipher,
+                    allowDeviceCredential = allowDeviceCredential,
+                    onSuccess = { successCipher ->
+                        try {
+                            result.success(
+                                mapOf(
+                                    "keyAlias" to BIOMETRIC_ALIAS,
+                                    "iv" to successCipher.iv,
+                                    "wrappedSecret" to successCipher.doFinal(secret),
+                                    "backing" to keyBacking(),
+                                    "enrolledAt" to System.currentTimeMillis() / 1000,
+                                )
+                            )
+                        } catch (e: Exception) {
+                            result.error("denied", "Sealing failed: ${e.message}", null)
+                        }
+                    },
+                    onError = { code, msg -> result.error(code, msg, null) }
+                )
+            },
+            onFailure = {
+                result.error("denied", "Key generation failed: ${it.message}", null)
+            }
         )
     }
 
@@ -341,44 +458,58 @@ class MainActivity : FlutterFragmentActivity() {
         wrapped: ByteArray,
         result: MethodChannel.Result
     ) {
-        val cipher: Cipher
-        try {
-            cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(
-                Cipher.DECRYPT_MODE,
-                loadBiometricKey(),
-                GCMParameterSpec(128, iv)
-            )
-        } catch (e: KeyPermanentlyInvalidatedException) {
-            // Key died because biometrics were re-enrolled or a security update
-            // landed. Tear down cleanly so the Flutter layer can re-enrol.
-            destroyKey()
-            result.error(
-                "invalidated",
-                "Your biometric key was invalidated by a device change. Re-enable quick unlock.",
-                null
-            )
-            return
-        } catch (e: Exception) {
-            result.error("denied", "Cipher init failed: ${e.message}", null)
-            return
-        }
-
-        showBiometricPrompt(
-            subtitle = "Unlock NexxPass",
-            cipher = cipher,
-            allowDeviceCredential = false,
-            onSuccess = { successCipher ->
+        // Keystore key load + cipher init are hardware round-trips; keep them
+        // off the UI thread.  The prompt is shown from onSuccess, which runs on
+        // the UI thread.
+        offMainThread(
+            work = {
                 try {
-                    // S is handed to the Rust core, which zeroizes it.
-                    result.success(successCipher.doFinal(wrapped))
-                } catch (e: Exception) {
-                    result.error("denied", "Unwrap failed: ${e.message}", null)
+                    Cipher.getInstance("AES/GCM/NoPadding").apply {
+                        init(
+                            Cipher.DECRYPT_MODE,
+                            loadBiometricKey(),
+                            GCMParameterSpec(128, iv)
+                        )
+                    }
+                } catch (e: KeyPermanentlyInvalidatedException) {
+                    // Key died because biometrics were re-enrolled or a security
+                    // update landed. Tear down cleanly so the Flutter layer can
+                    // re-enrol, then surface a distinguishable error.
+                    destroyKey()
+                    throw e
                 }
             },
-            onError = { code, msg -> result.error(code, msg, null) }
+            onSuccess = { cipher ->
+                showBiometricPrompt(
+                    subtitle = "Unlock NexxPass",
+                    cipher = cipher,
+                    allowDeviceCredential = false,
+                    onSuccess = { successCipher ->
+                        try {
+                            // S is handed to the Rust core, which zeroizes it.
+                            result.success(successCipher.doFinal(wrapped))
+                        } catch (e: Exception) {
+                            result.error("denied", "Unwrap failed: ${e.message}", null)
+                        }
+                    },
+                    onError = { code, msg -> result.error(code, msg, null) }
+                )
+            },
+            onFailure = { e ->
+                if (e is KeyPermanentlyInvalidatedException) {
+                    result.error(
+                        "invalidated",
+                        "Your biometric key was invalidated by a device change. Re-enable quick unlock.",
+                        null
+                    )
+                } else {
+                    result.error("denied", "Cipher init failed: ${e.message}", null)
+                }
+            }
         )
-    }    private fun showBiometricPrompt(
+    }
+
+    private fun showBiometricPrompt(
         subtitle: String,
         cipher: Cipher,
         allowDeviceCredential: Boolean = false,
@@ -415,24 +546,32 @@ class MainActivity : FlutterFragmentActivity() {
             .setConfirmationRequired(false)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val authenticators = if (allowDeviceCredential) {
-                android.hardware.biometrics.BiometricManager.Authenticators
-                    .BIOMETRIC_STRONG or
-                    android.hardware.biometrics.BiometricManager.Authenticators
-                        .DEVICE_CREDENTIAL
+            if (allowDeviceCredential) {
+                // When DEVICE_CREDENTIAL is used, setNegativeButtonText MUST NOT be called.
+                builder.setAllowedAuthenticators(
+                    android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                )
             } else {
-                android.hardware.biometrics.BiometricManager.Authenticators
-                    .BIOMETRIC_STRONG
+                // When DEVICE_CREDENTIAL is not used, setNegativeButtonText is REQUIRED.
+                builder.setAllowedAuthenticators(
+                    android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG
+                )
+                builder.setNegativeButtonText("Cancel")
             }
-            builder.setAllowedAuthenticators(authenticators)
         } else {
             @Suppress("DEPRECATION")
             builder.setNegativeButtonText("Cancel")
         }
-        prompt.authenticate(
-            builder.build(),
-            BiometricPrompt.CryptoObject(cipher)
-        )
+
+        try {
+            prompt.authenticate(
+                builder.build(),
+                BiometricPrompt.CryptoObject(cipher)
+            )
+        } catch (e: Exception) {
+            onError("denied", "Failed to launch biometric prompt: ${e.message}")
+        }
     }
 
     private fun mapPromptError(code: Int, message: String): String = when (code) {
@@ -472,6 +611,15 @@ class MainActivity : FlutterFragmentActivity() {
             }
         } catch (_: Exception) {
             // Best effort — Rust clears biometric_meta regardless.
+        }
+    }
+
+    private fun extractByteArray(call: MethodCall, key: String): ByteArray? {
+        val raw = call.argument<Any>(key) ?: return null
+        return when (raw) {
+            is ByteArray -> raw
+            is List<*> -> ByteArray(raw.size) { (raw[it] as Number).toByte() }
+            else -> null
         }
     }
 

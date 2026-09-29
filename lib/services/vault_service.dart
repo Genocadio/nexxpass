@@ -85,7 +85,7 @@ abstract class VaultService {
   ///
   /// Only non-sensitive fields are returned (no passwords). Requires an
   /// unlocked session.
-  Future<List<rust.AutofillRecord>> fillRecordsForDomain(String domain);
+  Future<List<rust.AutofillRecord>> fillRecordsForDomain(String domain, String package);
 
   /// Fetch the decrypted password for a single record.
   ///
@@ -121,7 +121,11 @@ class RustVaultService extends VaultService {
 
   @override
   Future<bool> isUnlockedAsync() async {
-    _isUnlocked = await rust.isUnlocked();
+    try {
+      _isUnlocked = await rust.isUnlocked();
+    } catch (_) {
+      // Rust bridge not initialized (e.g. pure widget tests)
+    }
     return _isUnlocked;
   }
 
@@ -129,6 +133,15 @@ class RustVaultService extends VaultService {
   Future<bool> vaultExists() async {
     final path = await _dbPath;
     return rust.vaultExists(dbPath: path);
+  }
+
+  static void _safeZero(Uint8List? bytes) {
+    if (bytes == null) return;
+    try {
+      bytes.fillRange(0, bytes.length, 0);
+    } catch (_) {
+      // Ignore if unmodifiable
+    }
   }
 
   @override
@@ -139,7 +152,7 @@ class RustVaultService extends VaultService {
     } catch (e) {
       throw _mapError(e);
     } finally {
-      password.fillRange(0, password.length, 0);
+      _safeZero(password);
     }
   }
 
@@ -163,7 +176,7 @@ class RustVaultService extends VaultService {
       _isUnlocked = false;
       throw _mapError(e);
     } finally {
-      password.fillRange(0, password.length, 0);
+      _safeZero(password);
     }
   }
 
@@ -268,8 +281,8 @@ class RustVaultService extends VaultService {
     } catch (e) {
       throw _mapError(e);
     } finally {
-      oldPassword.fillRange(0, oldPassword.length, 0);
-      newPassword.fillRange(0, newPassword.length, 0);
+      _safeZero(oldPassword);
+      _safeZero(newPassword);
     }
   }
 
@@ -292,7 +305,7 @@ class RustVaultService extends VaultService {
     } catch (e) {
       throw _mapError(e);
     } finally {
-      masterPassword.fillRange(0, masterPassword.length, 0);
+      _safeZero(masterPassword);
     }
   }
 
@@ -306,7 +319,7 @@ class RustVaultService extends VaultService {
       _isUnlocked = false;
       throw _mapError(e);
     } finally {
-      secret.fillRange(0, secret.length, 0);
+      _safeZero(secret);
     }
   }
 
@@ -397,9 +410,9 @@ class RustVaultService extends VaultService {
   // ── Autofill (Task 4) ─────────────────────────────────────────────────────
 
   @override
-  Future<List<rust.AutofillRecord>> fillRecordsForDomain(String domain) async {
+  Future<List<rust.AutofillRecord>> fillRecordsForDomain(String domain, String package) async {
     try {
-      return await rust.fillRecordsForDomain(domain: domain);
+      return await rust.fillRecordsForDomain(domain: domain, package: package);
     } catch (e) {
       throw _mapError(e);
     }

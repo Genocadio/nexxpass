@@ -50,7 +50,8 @@ mod tests {
         })
         .expect("add gitlab");
 
-        let matches = fill_records_for_domain("github.com".to_string()).expect("fill");
+        let matches =
+            fill_records_for_domain("github.com".to_string(), String::new()).expect("fill");
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].title, "GitHub");
         assert_eq!(matches[0].username, "user@example.com");
@@ -77,7 +78,8 @@ mod tests {
         .expect("add google");
 
         // Query with the parent domain — should match the subdomain.
-        let matches = fill_records_for_domain("google.com".to_string()).expect("fill");
+        let matches =
+            fill_records_for_domain("google.com".to_string(), String::new()).expect("fill");
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].title, "Google");
 
@@ -101,7 +103,8 @@ mod tests {
         })
         .expect("add github");
 
-        let matches = fill_records_for_domain("gitlab.com".to_string()).expect("fill");
+        let matches =
+            fill_records_for_domain("gitlab.com".to_string(), String::new()).expect("fill");
         assert!(matches.is_empty(), "Unrelated domain must not match");
 
         lock_vault().expect("lock");
@@ -124,7 +127,8 @@ mod tests {
         })
         .expect("add no-url");
 
-        let matches = fill_records_for_domain("github.com".to_string()).expect("fill");
+        let matches =
+            fill_records_for_domain("github.com".to_string(), String::new()).expect("fill");
         assert!(matches.is_empty(), "Records without URL must not match");
 
         lock_vault().expect("lock");
@@ -169,13 +173,265 @@ mod tests {
     }
 
     #[test]
+    fn test_fill_records_for_package_exact_title_match() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        add_record(NewRecord {
+            title: "Spotify".to_string(),
+            username: "user@example.com".to_string(),
+            password: "secret123".to_string(),
+            url: None,
+            notes: None,
+            tags: vec![],
+        })
+        .expect("add spotify");
+
+        // Package "com.spotify.music" → label "spotify" → matches title "Spotify".
+        let matches =
+            fill_records_for_domain(String::new(), "com.spotify.music".to_string()).expect("fill");
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].title, "Spotify");
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_fill_records_for_package_captured_from_notes() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        add_record(NewRecord {
+            title: "GitHub".to_string(),
+            username: "user@example.com".to_string(),
+            password: "secret123".to_string(),
+            url: None,
+            notes: Some("Captured from com.github.android".to_string()),
+            tags: vec!["autofill".to_string()],
+        })
+        .expect("add github");
+
+        // Package match via the "Captured from" notes pattern.
+        let matches =
+            fill_records_for_domain(String::new(), "com.github.android".to_string()).expect("fill");
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].title, "GitHub");
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_fill_records_for_package_no_false_positive() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        add_record(NewRecord {
+            title: "My Notes".to_string(),
+            username: "user".to_string(),
+            password: "pass".to_string(),
+            url: None,
+            notes: Some("Some random notes".to_string()),
+            tags: vec![],
+        })
+        .expect("add notes");
+
+        // Unrelated package must not match.
+        let matches =
+            fill_records_for_domain(String::new(), "com.spotify.music".to_string()).expect("fill");
+        assert!(matches.is_empty(), "Unrelated package must not match");
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_fill_records_for_domain_and_package_combined() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        add_record(NewRecord {
+            title: "GitHub".to_string(),
+            username: "gh@example.com".to_string(),
+            password: "pw-gh".to_string(),
+            url: Some("https://github.com/login".to_string()),
+            notes: None,
+            tags: vec![],
+        })
+        .expect("add github");
+
+        add_record(NewRecord {
+            title: "Spotify".to_string(),
+            username: "sp@example.com".to_string(),
+            password: "pw-sp".to_string(),
+            url: None,
+            notes: None,
+            tags: vec![],
+        })
+        .expect("add spotify");
+
+        // Both domain and package provided — domain matches GitHub,
+        // package matches Spotify. Both should appear.
+        let matches =
+            fill_records_for_domain("github.com".to_string(), "com.spotify.music".to_string())
+                .expect("fill");
+        assert_eq!(matches.len(), 2);
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_fill_records_for_package_url_domain_disagreement_rejected() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        // A record that merely shares the app label but names a different
+        // service domain must not be offered to that app.
+        add_record(NewRecord {
+            title: "Slack".to_string(),
+            username: "user@example.com".to_string(),
+            password: "pw".to_string(),
+            url: Some("https://example.com/login".to_string()),
+            notes: None,
+            tags: vec![],
+        })
+        .expect("add record");
+
+        // Package label is "slack" (com.slack.android), so step 4 is reached.
+        let matches =
+            fill_records_for_domain(String::new(), "com.slack.android".to_string()).expect("fill");
+        assert!(
+            matches.is_empty(),
+            "label must not match when the record's URL names a different domain"
+        );
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_fill_records_for_package_url_domain_agreement_accepted() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        add_record(NewRecord {
+            title: "Team Chat".to_string(),
+            username: "user@example.com".to_string(),
+            password: "pw".to_string(),
+            // Domain label is "slack" — agrees with the package label.
+            url: Some("https://acme.slack.com/".to_string()),
+            notes: None,
+            tags: vec![],
+        })
+        .expect("add record");
+
+        let matches =
+            fill_records_for_domain(String::new(), "com.slack.android".to_string()).expect("fill");
+        assert_eq!(matches.len(), 1, "agreeing URL domain must match");
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_fill_records_for_package_without_url_matches_by_title() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        // Native-app-only credential: no URL, so the title is the only signal.
+        add_record(NewRecord {
+            title: "Spotify".to_string(),
+            username: "user@example.com".to_string(),
+            password: "pw".to_string(),
+            url: None,
+            notes: None,
+            tags: vec![],
+        })
+        .expect("add record");
+
+        let matches =
+            fill_records_for_domain(String::new(), "com.spotify.music".to_string()).expect("fill");
+        assert_eq!(matches.len(), 1, "URL-less record must match by title");
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_fill_records_for_package_generic_label_rejected() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        // "com.android.chrome" yields the generic label "android", which must
+        // not match an unrelated URL-less record that merely mentions it.
+        add_record(NewRecord {
+            title: "Android Auto Tips".to_string(),
+            username: "user".to_string(),
+            password: "pw".to_string(),
+            url: None,
+            notes: None,
+            tags: vec![],
+        })
+        .expect("add record");
+
+        let matches =
+            fill_records_for_domain(String::new(), "com.android.chrome".to_string()).expect("fill");
+        assert!(
+            matches.is_empty(),
+            "generic package labels must not match by title"
+        );
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_fill_records_for_package_title_match_is_whole_word() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        // Title contains "spotify" only as part of a longer word, so the
+        // whole-word fallback must reject it.
+        add_record(NewRecord {
+            title: "Spotifymusic Fan".to_string(),
+            username: "user".to_string(),
+            password: "pw".to_string(),
+            url: None,
+            notes: None,
+            tags: vec![],
+        })
+        .expect("add record");
+
+        let matches =
+            fill_records_for_domain(String::new(), "com.spotify.music".to_string()).expect("fill");
+        assert!(
+            matches.is_empty(),
+            "title fallback must not match a partial word"
+        );
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
     fn test_fill_records_for_domain_fails_when_locked() {
         let (_tmp, path) = temp_db_path();
         let _guard = lock_and_set_path(&path);
         create_vault(path.clone(), b"testpass".to_vec()).expect("create");
         // Don't unlock — vault is locked.
 
-        let result = fill_records_for_domain("github.com".to_string());
+        let result = fill_records_for_domain("github.com".to_string(), String::new());
         assert!(
             matches!(result, Err(crate::errors::NexxError::VaultLocked)),
             "Must fail with VaultLocked when vault is locked, got: {:?}",

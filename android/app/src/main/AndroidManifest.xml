@@ -31,6 +31,15 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <activity
+            android:name=".autofill.AutofillAuthActivity"
+            android:theme="@style/Theme.NexxPass.Translucent"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:finishOnTaskLaunch="true"
+            android:noHistory="true" />
+
         <!-- Autofill Service (Task 4): allows NexxPass to fill credentials
              into other apps and browsers. -->
         <service
@@ -41,6 +50,20 @@
             <intent-filter>
                 <action android:name="android.service.autofill.AutofillService" />
             </intent-filter>
+            <!-- The key MUST be the framework constant AutofillService.SERVICE_META_DATA,
+                 which is the literal string "android.autofill".  It is NOT the service
+                 interface name ("android.service.autofill.AutofillService").
+
+                 With the wrong key the framework's AutofillServiceInfo.loadXmlMetaData()
+                 returns null and silently falls back to its empty defaults, so
+                 autofill_service_config.xml is never read.  The consequences are invisible
+                 but severe: the service reports "Inline Suggestions Enabled: false", so the
+                 IME (Gboard et al.) switches its inline autofill strip off and online
+                 suggestions can only ever appear in the dropdown under the field — and the
+                 settings activity and browser compatibility packages are dropped too. -->
+            <meta-data
+                android:name="android.autofill"
+                android:resource="@xml/autofill_service_config" />
         </service>
 
         <!-- Don't delete the meta-data below.
@@ -49,15 +72,4 @@
             android:name="flutterEmbedding"
             android:value="2" />
     </application>
-    <!-- Required to query activities that can process text, see:
-         https://developer.android.com/training/package-visibility and
-         https://developer.android.com/reference/android/content/Intent#ACTION_PROCESS_TEXT.
-
-         In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
-    <queries>
-        <intent>
-            <action android:name="android.intent.action.PROCESS_TEXT"/>
-            <data android:mimeType="text/plain"/>
-        </intent>
-    </queries>
 </manifest>

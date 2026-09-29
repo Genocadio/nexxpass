@@ -122,11 +122,16 @@ class ChannelBiometricUnlockService implements BiometricUnlockService {
     if (result == null) {
       throw const BiometricDeniedException('Empty enrolment response');
     }
+    final iv = result['iv'];
+    final wrappedSecret = result['wrappedSecret'];
     return BiometricSeal(
       keyAlias: result['keyAlias'] as String,
-      iv: Uint8List.fromList((result['iv'] as List).cast<int>()),
-      wrappedSecret: Uint8List.fromList(
-          (result['wrappedSecret'] as List).cast<int>()),
+      iv: iv is Uint8List
+          ? iv
+          : Uint8List.fromList((iv as List).cast<int>()),
+      wrappedSecret: wrappedSecret is Uint8List
+          ? wrappedSecret
+          : Uint8List.fromList((wrappedSecret as List).cast<int>()),
       backing: result['backing'] as String,
       enrolledAt: result['enrolledAt'] as int,
     );
@@ -137,14 +142,17 @@ class ChannelBiometricUnlockService implements BiometricUnlockService {
     required Uint8List iv,
     required Uint8List wrappedSecret,
   }) async {
-    final secret = await _invoke<List<dynamic>>('unlock', {
+    final secret = await _invoke<dynamic>('unlock', {
       'iv': iv,
       'wrappedSecret': wrappedSecret,
     });
     if (secret == null) {
       throw const BiometricDeniedException('Empty unlock response');
     }
-    return Uint8List.fromList(secret.cast<int>());
+    if (secret is Uint8List) {
+      return Uint8List.fromList(secret);
+    }
+    return Uint8List.fromList((secret as List).cast<int>());
   }
 
   @override

@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 import '../providers/vault_provider.dart';
 import '../../../services/vault_service.dart';
 import '../../../features/authentication/providers/auth_provider.dart';
+import '../../../widgets/vault_favicon.dart';
+import '../../autofill/autofill_bridge.dart';
 
 class VaultHomeScreen extends ConsumerStatefulWidget {
   const VaultHomeScreen({super.key});
@@ -29,9 +31,19 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
 
   Future<void> _loadRecords() async {
     try {
+      final drainedCount = await processPendingAutofillSaves();
       final records = await VaultService.instance.listRecords();
       if (mounted) {
         ref.read(recordsProvider.notifier).state = records;
+        if (drainedCount > 0) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Saved $drainedCount credential${drainedCount > 1 ? "s" : ""} captured from autofill.',
+              ),
+            ),
+          );
+        }
       }
     } catch (_) {}
   }
@@ -112,12 +124,10 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                       itemBuilder: (context, i) {
                         final rec = records[i];
                         return ListTile(
-                          leading: CircleAvatar(
-                            child: Text(
-                              rec.title.isNotEmpty
-                                  ? rec.title[0].toUpperCase()
-                                  : '?',
-                            ),
+                          leading: VaultFavicon(
+                            url: null,
+                            title: rec.title,
+                            size: 40,
                           ),
                           title: Text(rec.title),
                           subtitle: Text(rec.username),

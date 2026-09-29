@@ -26,4 +26,13 @@ class FakeAutofillPlatformService extends AutofillPlatformService {
   Future<void> openSettings() async {
     openSettingsCalls++;
   }
+
+  @override
+  Future<List<String>> drainPendingSaves() async => const <String>[];
+
+  @override
+  Future<bool> isAutofillUnlock() async => false;
+
+  @override
+  Future<void> finishAutofillUnlock() async {}
 }

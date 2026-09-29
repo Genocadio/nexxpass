@@ -43,12 +43,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NewRecord dco_decode_box_autoadd_new_record(dynamic raw);
 
   @protected
+  PassphraseGeneratorOptions
+  dco_decode_box_autoadd_passphrase_generator_options(dynamic raw);
+
+  @protected
   PasswordGeneratorOptions dco_decode_box_autoadd_password_generator_options(
     dynamic raw,
   );
 
   @protected
   Record dco_decode_box_autoadd_record(dynamic raw);
+
+  @protected
+  double dco_decode_f_64(dynamic raw);
 
   @protected
   int dco_decode_i_32(dynamic raw);
@@ -85,6 +92,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BiometricMeta? dco_decode_opt_box_autoadd_biometric_meta(dynamic raw);
+
+  @protected
+  PassphraseGeneratorOptions dco_decode_passphrase_generator_options(
+    dynamic raw,
+  );
 
   @protected
   PasswordGeneratorOptions dco_decode_password_generator_options(dynamic raw);
@@ -128,12 +140,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NewRecord sse_decode_box_autoadd_new_record(SseDeserializer deserializer);
 
   @protected
+  PassphraseGeneratorOptions
+  sse_decode_box_autoadd_passphrase_generator_options(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PasswordGeneratorOptions sse_decode_box_autoadd_password_generator_options(
     SseDeserializer deserializer,
   );
 
   @protected
   Record sse_decode_box_autoadd_record(SseDeserializer deserializer);
+
+  @protected
+  double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -176,6 +197,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BiometricMeta? sse_decode_opt_box_autoadd_biometric_meta(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PassphraseGeneratorOptions sse_decode_passphrase_generator_options(
     SseDeserializer deserializer,
   );
 
@@ -232,6 +258,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_passphrase_generator_options(
+    PassphraseGeneratorOptions self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_password_generator_options(
     PasswordGeneratorOptions self,
     SseSerializer serializer,
@@ -239,6 +271,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_record(Record self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
@@ -288,6 +323,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_biometric_meta(
     BiometricMeta? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_passphrase_generator_options(
+    PassphraseGeneratorOptions self,
     SseSerializer serializer,
   );
 

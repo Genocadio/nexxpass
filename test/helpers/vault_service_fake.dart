@@ -242,14 +242,31 @@ class FakeVaultService extends VaultService {
   // ── Autofill (Task 4) ─────────────────────────────────────────────────────
 
   @override
-  Future<List<rust.AutofillRecord>> fillRecordsForDomain(String domain) async {
+  Future<List<rust.AutofillRecord>> fillRecordsForDomain(String domain, String package) async {
     if (!_isUnlocked) throw const VaultLockedError();
-    final normalised = _normaliseDomain(domain);
+    final normalised = domain.isNotEmpty ? _normaliseDomain(domain) : '';
+    final pkgLower = package.trim().toLowerCase();
     return _records
         .where((r) {
-          if (r.url == null) return false;
-          return _normaliseDomain(r.url!) == normalised ||
-              _normaliseDomain(r.url!).endsWith(".$normalised");
+          // Domain match (browser).
+          if (normalised.isNotEmpty && r.url != null) {
+            final urlNorm = _normaliseDomain(r.url!);
+            if (urlNorm == normalised || urlNorm.endsWith(".$normalised")) {
+              return true;
+            }
+          }
+          // Package match (native app).
+          if (pkgLower.isNotEmpty) {
+            final titleLower = r.title.toLowerCase();
+            if (titleLower == pkgLower || titleLower.contains(pkgLower)) {
+              return true;
+            }
+            if (r.notes != null &&
+                r.notes!.toLowerCase().contains(pkgLower)) {
+              return true;
+            }
+          }
+          return false;
         })
         .map((r) => rust.AutofillRecord(
               uuid: r.uuid,

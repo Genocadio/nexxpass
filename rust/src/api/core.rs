@@ -88,6 +88,18 @@ pub struct PasswordGeneratorOptions {
     pub exclude_ambiguous: bool,
 }
 
+/// Passphrase generator options from the Flutter layer.
+///
+/// `word_count` is clamped by the Rust core to a safe range; `separator` and
+/// `capitalize` are presentation-only and do not change the entropy.
+#[derive(Debug, Clone)]
+pub struct PassphraseGeneratorOptions {
+    pub word_count: i32,
+    pub separator: String,
+    pub include_number: bool,
+    pub capitalize: bool,
+}
+
 /// Password strength estimate.
 #[derive(Debug, Clone)]
 pub struct PasswordStrengthReport {
@@ -1110,6 +1122,31 @@ pub fn generate_password(opts: PasswordGeneratorOptions) -> Result<String, NexxE
     Ok(result.as_str().to_string())
 }
 
+/// Generate a passphrase from the vendored EFF Large wordlist.
+///
+/// Each word is an independent uniform draw from 7,776 words, so the phrase
+/// carries `word_count × log₂(7776)` ≈ `word_count × 12.93` bits of entropy.
+/// Use [`passphrase_entropy_bits`] to display an honest strength figure.
+pub fn generate_passphrase(opts: PassphraseGeneratorOptions) -> Result<String, NexxError> {
+    let gen_opts = generator::PassphraseOptions {
+        word_count: opts.word_count.max(0) as usize,
+        separator: opts.separator,
+        include_number: opts.include_number,
+        capitalize: opts.capitalize,
+    };
+    let result = generator::generate_passphrase(&gen_opts)?;
+    Ok(result.as_str().to_string())
+}
+
+/// Entropy, in bits, of a passphrase with the given shape.
+///
+/// Kept separate from [`estimate_strength`]: the character-class model used
+/// there assumes an attacker brute-forces every character position, which
+/// overstates a passphrase. Word-draw entropy is the correct figure here.
+pub fn passphrase_entropy_bits(word_count: i32, include_number: bool) -> f64 {
+    generator::passphrase_entropy_bits(word_count.max(0) as usize, include_number)
+}
+
 /// Estimate password strength. Advisory only.
 pub fn estimate_strength(password: String) -> Result<PasswordStrengthReport, NexxError> {
     let report = generator::estimate_strength(&password);
@@ -1131,16 +1168,37 @@ pub struct AutofillRecord {
     pub url: Option<String>,
 }
 
-/// Return records whose URL domain matches `domain`.
+/// Return records matching a domain and/or Android package name.
 ///
 /// Requires an unlocked session. Returns only non-sensitive summary fields;
 /// the password is fetched separately via [`fill_record_password`] after the
 /// user explicitly selects a dataset.
 ///
-/// Domain matching is case-insensitive and strips the scheme (http/https).
-/// Subdomain matching: `"github.com"` matches `"https://www.github.com/login"`.
-pub fn fill_records_for_domain(domain: String) -> Result<Vec<AutofillRecord>, NexxError> {
-    let normalised = normalise_domain(&domain);
+/// Matching strategy:
+/// - **Domain** (browsers): case-insensitive, strips scheme/path, supports
+///   subdomain matching ("github.com" matches "https://www.github.com/login").
+/// - **Package** (native apps): extracts the app label from the package name
+///   ("com.spotify.music" → "spotify") and matches against record title,
+///   URL, and notes. Also matches the raw package string for records saved
+///   via autofill (notes contain `Captured from <package>`).
+///
+/// Both parameters are optional; pass empty string to skip that match type.
+///
+/// Package matching only trusts the app label when the record's URL agrees
+/// with it (or the record has no URL at all), so a shared word such as
+/// "slack" cannot leak a record that actually belongs to another service.
+pub fn fill_records_for_domain(
+    domain: String,
+    package: String,
+) -> Result<Vec<AutofillRecord>, NexxError> {
+    let normalised_domain = if domain.is_empty() {
+        String::new()
+    } else {
+        normalise_domain(&domain)
+    };
+    let pkg_lower = package.trim().to_lowercase();
+    let pkg_label = extract_package_label(&pkg_lower);
+
     state::with_session(|session| {
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
@@ -1150,16 +1208,39 @@ pub fn fill_records_for_domain(domain: String) -> Result<Vec<AutofillRecord>, Ne
         let mut matches = Vec::new();
         for s in &stored {
             let pt = &s.plaintext;
-            if let Some(ref url) = pt.url {
-                let record_domain = normalise_domain(url);
-                if domain_matches(&record_domain, &normalised) {
-                    matches.push(AutofillRecord {
-                        uuid: pt.uuid.clone(),
-                        title: pt.title.clone(),
-                        username: pt.username.clone(),
-                        url: pt.url.clone(),
-                    });
+            let mut matched = false;
+
+            // ── Domain matching (browser autofill) ───────────────────────────
+            if !matched && !normalised_domain.is_empty() {
+                if let Some(ref url) = pt.url {
+                    if domain_matches(url, &normalised_domain) {
+                        matched = true;
+                    }
                 }
+                if !matched && domain_matches(&pt.title, &normalised_domain) {
+                    matched = true;
+                }
+                if !matched {
+                    if let Some(ref notes) = pt.notes {
+                        if notes.to_lowercase().contains(&normalised_domain) {
+                            matched = true;
+                        }
+                    }
+                }
+            }
+
+            // ── Package matching (native app autofill) ───────────────────────
+            if !matched && !pkg_lower.is_empty() && package_matches(pt, &pkg_lower, &pkg_label) {
+                matched = true;
+            }
+
+            if matched {
+                matches.push(AutofillRecord {
+                    uuid: pt.uuid.clone(),
+                    title: pt.title.clone(),
+                    username: pt.username.clone(),
+                    url: pt.url.clone(),
+                });
             }
         }
         Ok(matches)
@@ -1206,16 +1287,215 @@ fn normalise_domain(input: &str) -> String {
     }
 }
 
+/// Extract the primary domain label or application identifier.
+/// E.g. "auth.reddit.com" -> "reddit", "com.reddit.frontpage" -> "reddit", "netflix.com" -> "netflix".
+fn extract_domain_label(s: &str) -> String {
+    let parts: Vec<&str> = s.split('.').collect();
+    if parts.is_empty() {
+        return String::new();
+    }
+    // If it is a package name: com.example.app -> "example"
+    if parts.len() >= 3
+        && (parts[0] == "com"
+            || parts[0] == "org"
+            || parts[0] == "net"
+            || parts[0] == "io"
+            || parts[0] == "app")
+    {
+        return parts[1].to_string();
+    }
+    // If it's a domain with at least 2 parts (e.g. login.reddit.com or reddit.com)
+    if parts.len() >= 2 {
+        let last = parts[parts.len() - 1];
+        let second_last = parts[parts.len() - 2];
+        if (last.len() == 2 || last == "com" || last == "net" || last == "org")
+            && (second_last == "co" || second_last == "com" || second_last == "org")
+            && parts.len() >= 3
+        {
+            return parts[parts.len() - 3].to_string();
+        }
+        return second_last.to_string();
+    }
+    parts[0].to_string()
+}
+
 /// Check if `record_domain` matches `query_domain`.
 ///
-/// An exact match passes. A subdomain match also passes: if the query is
-/// `"github.com"`, then `"www.github.com"` and `"api.github.com"` match.
-fn domain_matches(record_domain: &str, query_domain: &str) -> bool {
-    if record_domain == query_domain {
+/// Supports exact match, bidirectional subdomain matching (e.g. auth.github.com <-> github.com),
+/// and domain label matching (e.g. reddit <-> reddit.com).
+fn domain_matches(record_str: &str, query_str: &str) -> bool {
+    let r = normalise_domain(record_str);
+    let q = normalise_domain(query_str);
+    if r.is_empty() || q.is_empty() {
+        return false;
+    }
+    if r == q {
         return true;
     }
-    // Subdomain match: record_domain ends with ".query_domain"
-    record_domain.ends_with(&format!(".{}", query_domain))
+    if (r.contains('.') && q.contains('.'))
+        && (r.ends_with(&format!(".{}", q)) || q.ends_with(&format!(".{}", r)))
+    {
+        return true;
+    }
+    let r_label = extract_domain_label(&r);
+    let q_label = extract_domain_label(&q);
+    if !r_label.is_empty() && !q_label.is_empty() && r_label.len() >= 3 && r_label == q_label {
+        return true;
+    }
+    false
+}
+
+/// Extract the brand label from an Android package name.
+///
+/// Convention: `com.<brand>.<app>[.<sub>]` or `<brand>.<app>` → the
+/// second segment when the first is a TLD-like prefix, otherwise the
+/// first.
+///
+/// Examples:
+/// - `com.spotify.music` → `"spotify"`
+/// - `com.google.android.gm` → `"google"` (a real brand; whether to trust
+///   it at match time is the caller's job — `package_matches` rejects it
+///   via `is_generic_package_label` only if the label is on the generic
+///   list)
+/// - `com.slack` → `"slack"`
+/// - `org.mozilla.firefox` → `"mozilla"`
+/// - `com.something.slack` → `"something"` (the *second* segment always),
+///   so `fill_records_for_domain("", "com.something.slack")` matches a
+///   title labelled "Something", not "Slack" — a record titled "Slack"
+///   must instead sit at a URL whose domain label agrees with "slack" (or
+///   have no URL and be matched by `fill_password`/`fill_records_for_domain`
+///   via the title fallback when the label is not generic). This asymmetry
+///   is intentional: package labels are weak signals and should not
+///   override a disagreeing URL domain.
+fn extract_package_label(package: &str) -> String {
+    let parts: Vec<&str> = package.split('.').collect();
+    if parts.len() < 2 {
+        return String::new();
+    }
+    // Skip common TLDs used as first segment in package names.
+    // The second segment is almost always the brand/company name:
+    //   com.spotify.music → "spotify"
+    //   com.slack         → "slack"
+    //   org.mozilla.firefox → "mozilla"
+    //   com.github.android → "github"
+    let prefix = parts[0];
+    let is_tld_prefix = prefix == "com"
+        || prefix == "org"
+        || prefix == "net"
+        || prefix == "io"
+        || prefix == "app"
+        || prefix == "de";
+    if is_tld_prefix {
+        parts[1].to_string()
+    } else {
+        parts[0].to_string()
+    }
+}
+
+/// Package-name segments that identify a vendor namespace or platform rather
+/// than a service. A label drawn from one of these carries no useful signal
+/// for matching credentials and is rejected before the title fallback runs.
+const GENERIC_PACKAGE_LABELS: &[&str] = &[
+    "android", "app", "apps", "client", "company", "corp", "inc", "llc", "ltd", "mobile",
+    "services", "software", "the",
+];
+
+/// True when `label` is a generic vendor/platform segment (see
+/// [`GENERIC_PACKAGE_LABELS`]) rather than a service identity.
+fn is_generic_package_label(label: &str) -> bool {
+    GENERIC_PACKAGE_LABELS.contains(&label)
+}
+
+/// True when `haystack` contains `needle` as a whole word, i.e. delimited by
+/// characters that are not alphanumeric. Used instead of a substring test so
+/// that "spotify" matches "Spotify" and "Spotify Premium" but not
+/// "spotifymusic" or "notspotify".
+fn contains_word(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    haystack
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| word == needle)
+}
+
+/// Check if a vault record matches a native Android app by package name.
+///
+/// Matching priority:
+/// 1. **Exact package match in notes** — records saved via autofill store
+///    `"Captured from <package>"` in notes (see autofill_bridge.dart).
+/// 2. **Exact package match in title or URL** — user manually entered the
+///    package name.
+/// 3. **Package-name substring in title or URL** — the raw package string
+///    appears in the record (e.g. title is "Spotify" and package contains
+///    "spotify").
+/// 4. **App label match** — the extracted label (e.g. "spotify" from
+///    "com.spotify.music") matches the record's title, URL, or extracted
+///    domain label. Only used when the label is ≥4 characters to reduce
+///    false positives.
+fn package_matches(pt: &RecordPlaintext, pkg_lower: &str, pkg_label: &str) -> bool {
+    let pkg_label_len = pkg_label.len();
+
+    // 1. Check notes for the autofill capture pattern.
+    if let Some(ref notes) = pt.notes {
+        let notes_lower = notes.to_lowercase();
+        // Exact match against "Captured from <package>" pattern.
+        let captured_pattern = format!("captured from {}", pkg_lower);
+        if notes_lower.contains(&captured_pattern) {
+            return true;
+        }
+        // Also match raw package string in notes.
+        if notes_lower.contains(pkg_lower) {
+            return true;
+        }
+    }
+
+    // 2. Exact package in title.
+    let title_lower = pt.title.to_lowercase();
+    if title_lower == pkg_lower {
+        return true;
+    }
+
+    // 3. Package name substring in title or URL.
+    if title_lower.contains(pkg_lower) {
+        return true;
+    }
+    if let Some(ref url) = pt.url {
+        if url.to_lowercase().contains(pkg_lower) {
+            return true;
+        }
+    }
+
+    // 4. App label match — only when the label is substantial (≥4 chars) and
+    //    not a generic vendor/platform segment, to avoid false positives like
+    //    "android" (from com.android.chrome) matching unrelated records.
+    //
+    //    The label is derived from the package name and is therefore generic
+    //    ("com.spotify.music" → "spotify").  When the record names a service
+    //    domain, the label must AGREE with that domain; otherwise this is a
+    //    different service that merely shares a word (a record titled "Slack"
+    //    pointing at example.com must not be offered to the Slack app).
+    //    Only a URL-less record — the native-app-only credential — falls back
+    //    to a title match, because there is no domain to disagree with. That
+    //    fallback is a whole-word match so "spotify" does not match
+    //    "spotifymusic".
+    if pkg_label_len >= 4 && !is_generic_package_label(pkg_label) {
+        match pt.url {
+            Some(ref url) => {
+                let url_label = extract_domain_label(&normalise_domain(url));
+                if !url_label.is_empty() && url_label == pkg_label {
+                    return true;
+                }
+            }
+            None => {
+                if contains_word(&title_lower, pkg_label) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    false
 }
 
 // ── Initialisation ────────────────────────────────────────────────────────────

@@ -3,6 +3,8 @@
 //! Uses OsRng and rejection sampling for unbiased output.
 //! Guarantees at least one character from each enabled class.
 
+use std::sync::OnceLock;
+
 use rand::rngs::OsRng;
 use rand::Rng;
 use zeroize::Zeroizing;
@@ -147,6 +149,142 @@ pub fn generate_password(opts: &PasswordOptions) -> Result<Zeroizing<String>, Ne
     let s = String::from_utf8(password)
         .map_err(|_| NexxError::CryptoError("Password UTF-8 conversion failed".into()))?;
     Ok(Zeroizing::new(s))
+}
+
+// ── Passphrase generation (EFF Large wordlist) ────────────────────────────────
+
+/// The EFF Large wordlist, vendored verbatim (see `rust/assets/README.md`).
+///
+/// It is committed rather than pulled from a crate so that the exact bytes the
+/// entropy estimate depends on are under version control and reviewable. The
+/// list is © Electronic Frontier Foundation, licensed CC BY 3.0 US.
+const EFF_LARGE_WORDLIST: &str = include_str!("../../assets/eff_large_wordlist.txt");
+
+/// Number of entries the EFF Large wordlist must contain.
+///
+/// Per-word entropy is `log₂(7776)`, so a truncated or substituted asset would
+/// silently weaken every generated passphrase. The count is therefore checked
+/// before any word is drawn, and a mismatch is a hard error.
+pub const EFF_LARGE_WORD_COUNT: usize = 7776;
+
+/// Fewest words `generate_passphrase` will emit. Shorter requests are clamped
+/// up — below this the result is too weak to be worth generating.
+pub const MIN_PASSPHRASE_WORDS: usize = 4;
+
+/// Most words `generate_passphrase` will emit, bounding the output length.
+pub const MAX_PASSPHRASE_WORDS: usize = 24;
+
+/// Options for the EFF Large wordlist passphrase generator.
+///
+/// Entropy is `word_count × log₂(7776)` ≈ `word_count × 12.93` bits, plus
+/// ~13.3 bits when `include_number` is set. `separator` and `capitalize` affect
+/// readability only — they neither add nor remove entropy.
+///
+/// The default separator is a **space**, not a hyphen: the EFF list itself
+/// contains hyphenated words ("drop-down", "yo-yo"), so joining with "-" would
+/// make the phrase impossible to split back into its original words. Any
+/// separator that cannot occur inside a word (space, `.`, `|`, …) is safe.
+#[derive(Debug, Clone)]
+pub struct PassphraseOptions {
+    pub word_count: usize,
+    pub separator: String,
+    pub include_number: bool,
+    pub capitalize: bool,
+}
+
+impl Default for PassphraseOptions {
+    fn default() -> Self {
+        PassphraseOptions {
+            word_count: 6,
+            separator: " ".to_string(),
+            include_number: false,
+            capitalize: false,
+        }
+    }
+}
+
+/// The parsed EFF Large wordlist, or an error if the vendored asset is not
+/// exactly [`EFF_LARGE_WORD_COUNT`] entries.
+///
+/// Parsed once and cached; the file format is `<dice digits>\t<word>` per line.
+pub fn eff_wordlist() -> Result<&'static [String], NexxError> {
+    static WORDS: OnceLock<Vec<String>> = OnceLock::new();
+    let words = WORDS.get_or_init(|| {
+        EFF_LARGE_WORDLIST
+            .lines()
+            .filter_map(|line| {
+                line.split_once('\t')
+                    .map(|(_, word)| word.trim().to_string())
+            })
+            .filter(|word| !word.is_empty())
+            .collect()
+    });
+    if words.len() != EFF_LARGE_WORD_COUNT {
+        return Err(NexxError::CryptoError(format!(
+            "EFF Large wordlist integrity check failed: expected {} words, found {}",
+            EFF_LARGE_WORD_COUNT,
+            words.len()
+        )));
+    }
+    Ok(words)
+}
+
+/// Entropy, in bits, contributed by an EFF Large wordlist passphrase.
+///
+/// This is the honest figure for the chosen parameters — do not compare it to
+/// the character-class estimate used for generated passwords, which assumes an
+/// attacker must brute-force every position rather than guess whole words.
+pub fn passphrase_entropy_bits(word_count: usize, include_number: bool) -> f64 {
+    let per_word = (EFF_LARGE_WORD_COUNT as f64).log2();
+    let mut bits = word_count as f64 * per_word;
+    if include_number {
+        bits += 10_000f64.log2();
+    }
+    bits
+}
+
+/// Generate a passphrase by drawing uniformly from the EFF Large wordlist.
+///
+/// Each word is an independent uniform draw, so the phrase carries
+/// `word_count × log₂(7776)` bits regardless of separator or capitalisation.
+/// Words are never deduplicated: repeats are allowed, exactly as with dice.
+pub fn generate_passphrase(opts: &PassphraseOptions) -> Result<Zeroizing<String>, NexxError> {
+    let words = eff_wordlist()?;
+    let count = opts
+        .word_count
+        .clamp(MIN_PASSPHRASE_WORDS, MAX_PASSPHRASE_WORDS);
+
+    let mut rng = OsRng;
+    let mut chosen: Vec<String> = Vec::with_capacity(count);
+    for _ in 0..count {
+        // `Uniform` (behind `gen_range`) rejects out-of-range draws internally,
+        // so this is unbiased — the same guarantee the shuffle below relies on.
+        let word = &words[rng.gen_range(0..words.len())];
+        chosen.push(if opts.capitalize {
+            capitalize_word(word)
+        } else {
+            word.clone()
+        });
+    }
+
+    if opts.include_number {
+        // Uniform 0–9999, zero-padded so the width never leaks the value.
+        let suffix: u16 = rng.gen_range(0..10_000);
+        if let Some(last) = chosen.last_mut() {
+            last.push_str(&format!("{suffix:04}"));
+        }
+    }
+
+    Ok(Zeroizing::new(chosen.join(&opts.separator)))
+}
+
+/// Upper-case the first character of `word`, leaving the rest untouched.
+fn capitalize_word(word: &str) -> String {
+    let mut chars = word.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
 }
 
 /// Draw a uniform random element from `charset` using rejection sampling.

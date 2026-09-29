@@ -146,6 +146,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final clipTimeout = ref.watch(clipboardTimeoutProvider);
     final autoLockTimeout = ref.watch(autoLockTimeoutProvider);
     final flagSecure = ref.watch(flagSecureEnabledProvider);
+    final websiteIcons = ref.watch(websiteIconsEnabledProvider);
     final quickUnlock = ref.watch(biometricEnrolledProvider);
     final reverifyDays = ref.watch(reverifyIntervalDaysProvider);
     final pinFallback = ref.watch(pinFallbackEnabledProvider);
@@ -185,15 +186,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ListTile(
             leading: const Icon(Icons.lock_clock_outlined),
             title: const Text('Auto-lock inactivity'),
-            subtitle: Text('${autoLockTimeout ~/ 60} min'),
+            subtitle: Text(autoLockTimeout == 0
+                ? 'Immediately on exit'
+                : (autoLockTimeout < 0
+                    ? 'Never (manual only)'
+                    : '${autoLockTimeout ~/ 60} min')),
             trailing: DropdownButton<int>(
               value: autoLockTimeout,
               underline: const SizedBox(),
               items: const [
+                DropdownMenuItem(value: 0, child: Text('Immediately')),
                 DropdownMenuItem(value: 60, child: Text('1 min')),
                 DropdownMenuItem(value: 120, child: Text('2 min')),
                 DropdownMenuItem(value: 300, child: Text('5 min')),
-                DropdownMenuItem(value: 600, child: Text('10 min')),
+                DropdownMenuItem(value: 900, child: Text('15 min')),
+                DropdownMenuItem(value: -1, child: Text('Never')),
               ],
               onChanged: (val) {
                 if (val != null) {
@@ -214,6 +221,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   await PlatformService.setSecureFlag(val);
                 } catch (_) {}
               }());
+            },
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.image_outlined),
+            title: const Text('Show website icons'),
+            subtitle: const Text('Fetch favicons for saved website entries'),
+            value: websiteIcons,
+            onChanged: (val) {
+              ref.read(websiteIconsEnabledProvider.notifier).state = val;
             },
           ),
           const Divider(),

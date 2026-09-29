@@ -7,6 +7,8 @@ import 'package:nexxpass/features/biometric/providers/biometric_providers.dart';
 import 'package:nexxpass/features/settings/screens/settings_screen.dart';
 import 'package:nexxpass/services/vault_service.dart';
 
+import 'package:nexxpass/features/autofill/autofill_platform_service.dart';
+import 'helpers/autofill_platform_service_fake.dart';
 import 'helpers/biometric_unlock_service_fake.dart';
 import 'helpers/vault_service_fake.dart';
 
@@ -44,8 +46,13 @@ ProviderScope _app(FakeBiometricUnlockService bio) {
 }
 
 void main() {
+  setUp(() {
+    AutofillPlatformService.instance = FakeAutofillPlatformService();
+  });
+
   tearDown(() {
     VaultService.instance = RustVaultService();
+    AutofillPlatformService.instance = const ChannelAutofillPlatformService();
   });
 
   group('Biometric unlock (unlock screen)', () {

@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/rust/api/core.dart' as rust;
 import '../../../services/vault_service.dart';
 import '../../../services/clipboard_service.dart';
+import '../../../widgets/vault_favicon.dart';
 import '../providers/vault_provider.dart';
 
 class RecordDetailScreen extends ConsumerStatefulWidget {
@@ -58,25 +59,24 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
         ],
       ),
     );
-    if (confirmed != true) return;
-    try {
+    if (confirmed == true && mounted) {
       await VaultService.instance.deleteRecord(widget.uuid);
-      if (!mounted) return;
       final records = await VaultService.instance.listRecords();
-      if (!mounted) return;
-      ref.read(recordsProvider.notifier).state = records;
-      context.pop();
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Failed to delete record.')),
-      );
+      if (mounted) {
+        ref.read(recordsProvider.notifier).state = records;
+        context.pop();
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    if (_loading) {
+      return Scaffold(
+        appBar: AppBar(),
+        body: const Center(child: CircularProgressIndicator()),
+      );
+    }
     if (_record == null) {
       return Scaffold(
         appBar: AppBar(),
@@ -104,6 +104,40 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Column(
+                children: [
+                  VaultFavicon(
+                    url: rec.url,
+                    title: rec.title,
+                    size: 64,
+                    borderRadius: 16,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    rec.title,
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                    textAlign: TextAlign.center,
+                  ),
+                  if (rec.url != null && rec.url!.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        rec.url!,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: Theme.of(context).colorScheme.outline,
+                            ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
           if (_copyConfirmation != null)
             Container(
               margin: const EdgeInsets.only(bottom: 12),

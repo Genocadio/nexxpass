@@ -9,6 +9,8 @@ import '../providers/auth_provider.dart';
 import '../../vault/providers/vault_provider.dart';
 import '../../biometric/biometric_unlock_service.dart';
 import '../../biometric/providers/biometric_providers.dart';
+import '../../autofill/autofill_bridge.dart';
+import '../../autofill/autofill_platform_service.dart';
 
 class UnlockScreen extends ConsumerStatefulWidget {
   const UnlockScreen({super.key});
@@ -40,6 +42,13 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
   Future<void> _maybeAutoPromptBiometric() async {
     await Future<void>.delayed(Duration.zero);
     if (!mounted) return;
+    final isUnlocked = await VaultService.instance.isUnlockedAsync();
+    if (isUnlocked) {
+      await _onUnlocked();
+      return;
+    }
+    await refreshBiometricState(ref);
+    if (!mounted) return;
     final available = ref.read(biometricAvailableProvider);
     final enrolled = ref.read(biometricEnrolledProvider);
     if (!available || !enrolled || _biometricAttempted) return;
@@ -48,12 +57,6 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
     if (!mounted) return;
     _biometricAttempted = true;
     await _attemptBiometricUnlock();
-  }
-
-  bool get _canUseBiometrics {
-    final available = ref.read(biometricAvailableProvider);
-    final enrolled = ref.read(biometricEnrolledProvider);
-    return available && enrolled;
   }
 
   Future<void> _attemptBiometricUnlock() async {
@@ -76,7 +79,9 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
       try {
         await VaultService.instance.unlockWithBiometricSecret(secret);
       } finally {
-        secret.fillRange(0, secret.length, 0);
+        try {
+          secret.fillRange(0, secret.length, 0);
+        } catch (_) {}
       }
       await _onUnlocked();
     } on BiometricInvalidatedException catch (e) {
@@ -114,6 +119,23 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
       if (!mounted) return;
       ref.read(recordsProvider.notifier).state = [];
     }
+    if (!mounted) return;
+
+    final isAutofill =
+        await AutofillPlatformService.instance.isAutofillUnlock();
+    if (isAutofill) {
+      // Drain any credentials captured by the AutofillService while the vault
+      // was locked (queued in SharedPreferences by onSaveRequest). They are
+      // now safe to persist because the vault is unlocked.
+      try {
+        await processPendingAutofillSaves();
+      } catch (_) {
+        // Best-effort: a drain failure must not block the unlock return.
+      }
+      await AutofillPlatformService.instance.finishAutofillUnlock();
+      return;
+    }
+
     if (!mounted) return;
     context.go('/vault');
   }
@@ -161,87 +183,92 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isLoading = ref.watch(authLoadingProvider);
+    final canUseBiometrics = ref.watch(biometricAvailableProvider) &&
+        ref.watch(biometricEnrolledProvider);
 
     return Scaffold(
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 48),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                Icons.lock_outline,
-                size: 64,
-                color: theme.colorScheme.primary,
-              ),
-              const SizedBox(height: 24),
-              Text('NexxPass', style: theme.textTheme.headlineMedium),
-              const SizedBox(height: 8),
-              Text(
-                'Enter your master password to unlock your vault.',
-                style: theme.textTheme.bodyLarge,
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 40),
-              TextField(
-                controller: _passwordController,
-                obscureText: _obscurePassword,
-                autofocus: true,
-                onSubmitted: (_) => _unlock(),
-                decoration: InputDecoration(
-                  labelText: 'Master password',
-                  border: const OutlineInputBorder(),
-                  suffixIcon: IconButton(
-                    icon: Icon(_obscurePassword
-                        ? Icons.visibility_off
-                        : Icons.visibility),
-                    onPressed: () =>
-                        setState(() => _obscurePassword = !_obscurePassword),
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.lock_outline,
+                  size: 64,
+                  color: theme.colorScheme.primary,
+                ),
+                const SizedBox(height: 24),
+                Text('NexxPass', style: theme.textTheme.headlineMedium),
+                const SizedBox(height: 8),
+                Text(
+                  'Enter your master password to unlock your vault.',
+                  style: theme.textTheme.bodyLarge,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 40),
+                TextField(
+                  controller: _passwordController,
+                  obscureText: _obscurePassword,
+                  autofocus: true,
+                  onSubmitted: (_) => _unlock(),
+                  decoration: InputDecoration(
+                    labelText: 'Master password',
+                    border: const OutlineInputBorder(),
+                    suffixIcon: IconButton(
+                      icon: Icon(_obscurePassword
+                          ? Icons.visibility_off
+                          : Icons.visibility),
+                      onPressed: () =>
+                          setState(() => _obscurePassword = !_obscurePassword),
+                    ),
                   ),
                 ),
-              ),
-              if (isLoading) ...[
-                const SizedBox(height: 12),
-                Text(
-                  'Deriving key…',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
+                if (isLoading) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    'Deriving key…',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
                   ),
-                ),
-              ],
-              if (_errorMessage != null) ...[
-                const SizedBox(height: 12),
-                Text(
-                  _errorMessage!,
-                  style: TextStyle(color: theme.colorScheme.error),
-                ),
-              ],
-              const SizedBox(height: 24),
-              FilledButton(
-                onPressed: isLoading ? null : _unlock,
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(double.infinity, 52),
-                ),
-                child: isLoading
-                    ? const SizedBox(
-                        height: 20,
-                        width: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Text('Unlock'),
-              ),
-              if (_canUseBiometrics) ...[
-                const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  onPressed: isLoading ? null : _attemptBiometricUnlock,
-                  icon: const Icon(Icons.fingerprint),
-                  label: const Text('Unlock with biometrics'),
-                  style: OutlinedButton.styleFrom(
+                ],
+                if (_errorMessage != null) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    _errorMessage!,
+                    style: TextStyle(color: theme.colorScheme.error),
+                  ),
+                ],
+                const SizedBox(height: 24),
+                FilledButton(
+                  onPressed: isLoading ? null : _unlock,
+                  style: FilledButton.styleFrom(
                     minimumSize: const Size(double.infinity, 52),
                   ),
+                  child: isLoading
+                      ? const SizedBox(
+                          height: 20,
+                          width: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('Unlock'),
                 ),
+                if (canUseBiometrics) ...[
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    onPressed: isLoading ? null : _attemptBiometricUnlock,
+                    icon: const Icon(Icons.fingerprint),
+                    label: const Text('Unlock with biometrics'),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(double.infinity, 52),
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

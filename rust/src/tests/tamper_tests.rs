@@ -22,6 +22,14 @@ mod tests {
         (f, path)
     }
 
+    fn lock_and_set_path(path: &str) -> std::sync::MutexGuard<'static, ()> {
+        let guard = crate::api::core::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        set_db_path(path.to_string());
+        guard
+    }
+
     fn setup_vault_with_record(path: &str) -> String {
         create_vault(path.to_string(), b"tampertest".to_vec()).expect("create");
         unlock_vault(path.to_string(), b"tampertest".to_vec()).expect("unlock");
@@ -41,6 +49,7 @@ mod tests {
     #[test]
     fn test_tampered_record_ciphertext_fails() {
         let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
         let _uuid = setup_vault_with_record(&path);
 
         // Directly tamper with the (single) v2 record envelope in SQLite.
@@ -70,6 +79,7 @@ mod tests {
     #[test]
     fn test_tampered_header_fails_unlock() {
         let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
         create_vault(path.clone(), b"headertest".to_vec()).expect("create");
 
         // Load the header and flip a byte in kdf_memory_kib (offset 12).
@@ -99,6 +109,7 @@ mod tests {
     #[test]
     fn test_deleted_record_detected_by_manifest() {
         let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
         let _uuid = setup_vault_with_record(&path);
 
         // Delete the record row directly without updating the manifest.
@@ -125,6 +136,7 @@ mod tests {
     #[test]
     fn test_extra_record_without_manifest_entry_detected() {
         let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
         setup_vault_with_record(&path);
 
         // Insert a record row that doesn't appear in the manifest.
@@ -154,6 +166,7 @@ mod tests {
     #[test]
     fn test_rolled_back_record_detected() {
         let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
         let uuid = setup_vault_with_record(&path);
 
         // Capture the original envelope and its stable rid.
@@ -251,6 +264,7 @@ mod tests {
     #[test]
     fn test_unsupported_format_version_rejected() {
         let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
         create_vault(path.clone(), b"vertest".to_vec()).expect("create");
 
         // Overwrite the format_version bytes (offset 8-9) with 0xFF 0xFF.

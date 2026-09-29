@@ -1,0 +1,7 @@
+com.example.logintestb-pngs-0 /Users/nexx/projects/nexxserve/nexxpass/.tmp_test_apps/login_b/build/generated/res/pngs/debug
+com.example.logintestb-updated_navigation_xml-1 /Users/nexx/projects/nexxserve/nexxpass/.tmp_test_apps/login_b/build/generated/updated_navigation_xml/debug
+com.example.logintestb-packageDebugResources-2 /Users/nexx/projects/nexxserve/nexxpass/.tmp_test_apps/login_b/build/intermediates/incremental/debug/packageDebugResources/merged.dir
+com.example.logintestb-packageDebugResources-3 /Users/nexx/projects/nexxserve/nexxpass/.tmp_test_apps/login_b/build/intermediates/incremental/debug/packageDebugResources/stripped.dir
+com.example.logintestb-debug-4 /Users/nexx/projects/nexxserve/nexxpass/.tmp_test_apps/login_b/build/intermediates/merged_res/debug/mergeDebugResources
+com.example.logintestb-debug-5 /Users/nexx/projects/nexxserve/nexxpass/.tmp_test_apps/login_b/src/debug/res
+com.example.logintestb-main-6 /Users/nexx/projects/nexxserve/nexxpass/.tmp_test_apps/login_b/src/main/res

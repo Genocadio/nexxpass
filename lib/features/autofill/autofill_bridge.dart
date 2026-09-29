@@ -157,6 +157,36 @@ String _argString(Object? arguments, String key) {
   return (arguments[key] as String?) ?? '';
 }
 
+/// Finds the record a captured login would collide with (same username on the
+/// same site). Returns null when nothing in the vault matches.
+Future<rust.RecordListItem?> _findExistingMatch({
+  required String recordTitle,
+  required String username,
+  required String url,
+}) async {
+  final existingItems = await VaultService.instance.listRecords();
+  for (final item in existingItems) {
+    if (username.isNotEmpty &&
+        item.username.toLowerCase() == username.toLowerCase()) {
+      if (item.title.toLowerCase() == recordTitle.toLowerCase() ||
+          (url.isNotEmpty &&
+              item.title.toLowerCase().contains(url.toLowerCase()))) {
+        return item;
+      }
+    }
+  }
+  return null;
+}
+
+/// Persists a captured login.
+///
+/// `action` carries the user's decision for a capture that collides with an
+/// existing record:
+/// - `''` (default): detect the collision and **write nothing** — the response
+///   reports `needsConfirmation: true` with the `existing` record and an
+///   echo of the `capture`, so a human can decide first.
+/// - `'update'`: overwrite the existing record in place.
+/// - `'new'`: keep both and store the capture as a separate record.
 Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
   if (arguments is! Map) {
     return {'success': false, 'error': 'Invalid arguments'};
@@ -166,6 +196,7 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
   final password = _argString(arguments, 'password');
   final url = _argString(arguments, 'url');
   final package = _argString(arguments, 'package');
+  final action = _argString(arguments, 'action');
 
   if (password.isEmpty) {
     return {'success': false, 'error': 'Empty password'};
@@ -182,21 +213,37 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
           ? url
           : (package.isNotEmpty ? package : 'Saved Login'));
 
-  final existingItems = await VaultService.instance.listRecords();
-  rust.RecordListItem? match;
-  for (final item in existingItems) {
-    if (username.isNotEmpty &&
-        item.username.toLowerCase() == username.toLowerCase()) {
-      if (item.title.toLowerCase() == recordTitle.toLowerCase() ||
-          (url.isNotEmpty &&
-              item.title.toLowerCase().contains(url.toLowerCase()))) {
-        match = item;
-        break;
-      }
-    }
-  }
+  final capture = <String, dynamic>{
+    'title': recordTitle,
+    'username': username,
+    'password': password,
+    'url': url,
+    'package': package,
+  };
 
-  if (match != null) {
+  final match = await _findExistingMatch(
+    recordTitle: recordTitle,
+    username: username,
+    url: url,
+  );
+
+  if (match != null && action != 'new') {
+    if (action != 'update') {
+      // A login for this site already exists. Report the collision and let
+      // the caller ask the user before anything is written.
+      final existing = await VaultService.instance.getRecord(match.uuid);
+      return {
+        'success': false,
+        'needsConfirmation': true,
+        'existing': <String, Object?>{
+          'uuid': existing.uuid,
+          'title': existing.title,
+          'username': existing.username,
+        },
+        'capture': capture,
+      };
+    }
+
     final existing = await VaultService.instance.getRecord(match.uuid);
     final updated = rust.Record(
       uuid: existing.uuid,
@@ -226,19 +273,78 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
   }
 }
 
+/// Applies the user's decision to a capture previously reported as needing
+/// confirmation.
+///
+/// [capture] is the `capture` map from the `needsConfirmation` response and
+/// [action] is `'update'` or `'new'` (`'discard'` writes nothing).
+Future<Map<String, Object?>> resolveAutofillSave(
+  Map<String, dynamic> capture, {
+  required String action,
+}) {
+  return _saveCredential({...capture, 'action': action});
+}
+
+/// A capture drained from the pending queue whose site already has a login:
+/// nothing was written, and the user still has to decide.
+class AutofillSaveConflict {
+  const AutofillSaveConflict({
+    required this.capture,
+    required this.existing,
+  });
+
+  /// Capture fields (`title`, `username`, `password`, `url`, `package`).
+  final Map<String, dynamic> capture;
+
+  /// The colliding vault record (`uuid`, `title`, `username`).
+  final Map<String, Object?> existing;
+}
+
+/// Outcome of draining pending autofill saves: [savedCount] records were
+/// written, [conflicts] still need a user decision before any write.
+class AutofillPendingSavesResult {
+  const AutofillPendingSavesResult({
+    required this.savedCount,
+    required this.conflicts,
+  });
+
+  final int savedCount;
+  final List<AutofillSaveConflict> conflicts;
+}
+
 /// Drains and saves any captured credentials queued while the vault was locked.
-Future<int> processPendingAutofillSaves() async {
+///
+/// Captures that collide with an existing login are **not** written here: they
+/// come back in [AutofillPendingSavesResult.conflicts] so the UI can ask the
+/// user whether to update the record in place.
+Future<AutofillPendingSavesResult> processPendingAutofillSaves() async {
+  const none = AutofillPendingSavesResult(
+    savedCount: 0,
+    conflicts: <AutofillSaveConflict>[],
+  );
   final unlocked = await VaultService.instance.isUnlockedAsync();
-  if (!unlocked) return 0;
+  if (!unlocked) return none;
   final raws = await AutofillPlatformService.instance.drainPendingSaves();
-  if (raws.isEmpty) return 0;
-  var count = 0;
+  if (raws.isEmpty) return none;
+  var saved = 0;
+  final conflicts = <AutofillSaveConflict>[];
   for (final raw in raws) {
     try {
       final map = jsonDecode(raw) as Map<String, dynamic>;
-      await _saveCredential(map);
-      count++;
+      final result = await _saveCredential(map);
+      if (result['success'] == true) {
+        saved++;
+      } else if (result['needsConfirmation'] == true) {
+        conflicts.add(AutofillSaveConflict(
+          capture:
+              Map<String, dynamic>.from(result['capture']! as Map),
+          existing: Map<String, Object?>.from(result['existing']! as Map),
+        ));
+      }
+      // Other failures are dropped, exactly as before: a capture that can
+      // never be written (e.g. empty password) must not ping-pong in the
+      // queue forever.
     } catch (_) {}
   }
-  return count;
+  return AutofillPendingSavesResult(savedCount: saved, conflicts: conflicts);
 }

@@ -110,6 +110,101 @@ mod tests {
         lock_vault().expect("lock");
     }
 
+    /// Regression (found on-device): a credential captured from a browser for
+    /// one site was suggested on a *different* site in that browser, because
+    /// the fill request still carried the browser package (browser detection
+    /// had been silently failing without a `<queries>` manifest entry) and the
+    /// "Captured from <package>" note matched. An identity note must never
+    /// override a record's own URL when the queried site disagrees with it.
+    #[test]
+    fn test_capture_note_does_not_override_disagreeing_url_domain() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        add_record(NewRecord {
+            title: "practicetestautomation.com".to_string(),
+            username: "student".to_string(),
+            password: "pta-secret".to_string(),
+            url: Some("https://practicetestautomation.com".to_string()),
+            notes: Some("Captured from com.android.chrome".to_string()),
+            tags: vec![],
+        })
+        .expect("add pta");
+
+        // Same browser package, different site: no match.
+        let matches = fill_records_for_domain(
+            "saucedemo.com".to_string(),
+            "com.android.chrome".to_string(),
+        )
+        .expect("fill other domain");
+        assert!(
+            matches.is_empty(),
+            "a capture note must not leak a record to a disagreeing site"
+        );
+
+        // Its own site still matches via the domain branch.
+        let matches =
+            fill_records_for_domain("practicetestautomation.com".to_string(), String::new())
+                .expect("fill own domain");
+        assert_eq!(matches.len(), 1);
+
+        // The native path (no queried domain) still honours the capture note.
+        let matches = fill_records_for_domain(String::new(), "com.android.chrome".to_string())
+            .expect("fill by package");
+        assert_eq!(matches.len(), 1);
+
+        lock_vault().expect("lock");
+    }
+
+    /// Regression (found on-device): `com.example.logintestb` offered the
+    /// credentials of `com.example.logintesta`, because both package names
+    /// share the vendor segment "example" and the URL-less record's
+    /// package-shaped title matched it word-for-word. Two different apps must
+    /// never see each other's credentials.
+    #[test]
+    fn test_sibling_apps_do_not_share_credentials() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        add_record(NewRecord {
+            title: "com.example.logintesta".to_string(),
+            username: "alice".to_string(),
+            password: "secret-a".to_string(),
+            url: None,
+            notes: Some("Captured from com.example.logintesta".to_string()),
+            tags: vec![],
+        })
+        .expect("add app-a record");
+
+        // The sibling app (same vendor segment, different app) sees nothing.
+        let matches = fill_records_for_domain(String::new(), "com.example.logintestb".to_string())
+            .expect("fill for sibling");
+        assert!(
+            matches.is_empty(),
+            "one app's credential must never be offered to a sibling app"
+        );
+
+        // The owning app still matches its own record.
+        let matches = fill_records_for_domain(String::new(), "com.example.logintesta".to_string())
+            .expect("fill for owner");
+        assert_eq!(matches.len(), 1);
+
+        // The package-shaped title must not read as a web domain either: the
+        // vendor segment "example" may not match a visit to example.com.
+        let matches = fill_records_for_domain("example.com".to_string(), String::new())
+            .expect("fill for example.com");
+        assert!(
+            matches.is_empty(),
+            "a native app credential must not be offered on a web domain"
+        );
+
+        lock_vault().expect("lock");
+    }
+
     #[test]
     fn test_fill_records_for_domain_records_without_url_excluded() {
         let (_tmp, path) = temp_db_path();

@@ -20,6 +20,7 @@ import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
+import org.json.JSONArray
 import org.json.JSONObject
 import java.security.KeyStore
 import java.util.concurrent.Executors
@@ -289,8 +290,23 @@ class AutofillAuthActivity : FragmentActivity() {
     private fun completeAfterUnlock() {
         AutofillLaunchGuard.consume(intent.getStringExtra(AutofillLaunchGuard.EXTRA_TOKEN))
         if (isSaveAction) {
-            drainPendingSaves()
+            val conflicts = drainPendingSaves()
             runOnUiThread {
+                if (conflicts.isNotEmpty()) {
+                    // A capture collides with an already-saved login: show the
+                    // confirmation dialog before handing control back, so
+                    // nothing is written without the user's say-so.
+                    try {
+                        startActivity(
+                            SaveConfirmActivity.newIntent(this, JSONArray(conflicts))
+                        )
+                    } catch (e: Exception) {
+                        Log.e(TAG, "save confirm launch failed: ${e.javaClass.simpleName}")
+                        conflicts.forEach {
+                            EncryptedPrefsHelper.addPendingSave(this, it.toString())
+                        }
+                    }
+                }
                 setResult(Activity.RESULT_OK)
                 finish()
             }
@@ -341,21 +357,27 @@ class AutofillAuthActivity : FragmentActivity() {
      * Write every credential captured while the vault was locked, now that it is
      * unlocked — in place, without the user visiting the app.
      *
+     * Captures that collide with an already-saved login are **not** written
+     * here: they are returned so the caller can present
+     * [SaveConfirmActivity] and let the user choose between updating the
+     * record in place, keeping both, or discarding.
+     *
      * The queue is only cleared by [EncryptedPrefsHelper.drainPendingSaves], so
      * anything that cannot be written yet is put straight back.  Without that a
      * bridge that is slow to come up, or a single failed write, would destroy a
      * login the user had just explicitly asked to save.
      */
-    private fun drainPendingSaves() {
+    private fun drainPendingSaves(): List<JSONObject> {
+        val conflicts = mutableListOf<JSONObject>()
         try {
             val pending = EncryptedPrefsHelper.drainPendingSaves(this)
-            if (pending.isEmpty()) return
+            if (pending.isEmpty()) return conflicts
 
             val engine = obtainEngine()
             if (engine == null) {
                 Log.w(TAG, "drainPendingSaves: no engine, re-queueing ${pending.size} save(s)")
                 pending.forEach { EncryptedPrefsHelper.addPendingSave(this, it) }
-                return
+                return conflicts
             }
 
             var written = 0
@@ -383,13 +405,28 @@ class AutofillAuthActivity : FragmentActivity() {
                     null
                 }
 
-                val ok = result is Map<*, *> && result["success"] == true
-                if (ok) written++ else EncryptedPrefsHelper.addPendingSave(this, raw)
+                val map = result as? Map<*, *>
+                when {
+                    map?.get("success") == true -> written++
+                    map?.get("needsConfirmation") == true ->
+                        conflicts.add(
+                            SaveConfirmActivity.confirmationFor(
+                                args,
+                                map["existing"] as? Map<*, *>
+                            )
+                        )
+                    else -> EncryptedPrefsHelper.addPendingSave(this, raw)
+                }
             }
-            Log.i(TAG, "drainPendingSaves: wrote $written of ${pending.size}")
+            Log.i(
+                TAG,
+                "drainPendingSaves: wrote $written of ${pending.size}, " +
+                    "${conflicts.size} awaiting confirmation"
+            )
         } catch (e: Exception) {
             Log.e(TAG, "drainPendingSaves failed: ${e.javaClass.simpleName}", e)
         }
+        return conflicts
     }
 
     private fun finishCanceled() {

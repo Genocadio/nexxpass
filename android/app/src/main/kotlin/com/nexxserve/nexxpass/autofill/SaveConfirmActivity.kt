@@ -1,0 +1,232 @@
+package com.nexxserve.nexxpass.autofill
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.WindowManager
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+
+/**
+ * Capture-time confirmation for a login that already exists in the vault.
+ *
+ * When autofill captures a credential whose site + username is already saved,
+ * the bridge (`saveCredential`) refuses to write and answers
+ * `needsConfirmation` instead.  This activity is then launched **over the app
+ * the user is currently in** — mirroring how [AutofillAuthActivity] is launched
+ * for the locked-state save — and asks what to do:
+ *
+ *  - **Update**     — overwrite the existing record in place.
+ *  - **Save as new** — keep both records.
+ *  - **Discard**    — write nothing.
+ *
+ * Nothing touches the vault until one of those buttons is pressed.  Any
+ * capture that leaves this activity undecided (or whose write fails, e.g.
+ * because the vault locked again) is put back into the encrypted pending
+ * queue so it can be confirmed later instead of being lost.
+ *
+ * The launch is guarded by a one-time [AutofillLaunchGuard] token because the
+ * activity is exported: its intent carries a captured password, and a forged
+ * launch must be rejected before the dialog is shown.
+ */
+class SaveConfirmActivity : Activity() {
+
+    companion object {
+        private const val TAG = "SaveConfirmActivity"
+
+        const val ACTION_SAVE_CONFIRM = "com.nexxserve.nexxpass.SAVE_CONFIRM"
+
+        /** Extra carrying a JSON array of confirmation payloads. */
+        const val EXTRA_CONFIRMATIONS = "com.nexxserve.nexxpass.EXTRA_SAVE_CONFIRMATIONS"
+
+        /**
+         * Builds one confirmation payload from a `saveCredential` argument map
+         * and the `existing` record the bridge reported as colliding.
+         *
+         * Shared by [NexxPassAutofillService.onSaveRequest] (direct capture)
+         * and [AutofillAuthActivity.drainPendingSaves] (queued capture).
+         */
+        fun confirmationFor(args: Map<String, Any?>, existing: Map<*, *>?): JSONObject =
+            JSONObject().apply {
+                put("title", args["title"] ?: "")
+                put("username", args["username"] ?: "")
+                put("password", args["password"] ?: "")
+                put("url", args["url"] ?: "")
+                put("package", args["package"] ?: "")
+                put("existingTitle", existing?.get("title") ?: "")
+                put("existingUsername", existing?.get("username") ?: "")
+                put("existingUuid", existing?.get("uuid") ?: "")
+            }
+
+        /**
+         * Intent for [confirmations], guarded by a launch token.
+         *
+         * Deliberately carries no launch flags: an activity-to-activity start
+         * joins the current task as-is, while a service-context start adds
+         * `NEW_TASK` itself (see `NexxPassAutofillService.launchSaveConfirm`),
+         * matching how the save-and-unlock prompt is launched.
+         */
+        fun newIntent(
+            context: Context,
+            confirmations: JSONArray,
+            token: String = AutofillLaunchGuard.issue()
+        ): Intent =
+            Intent(context, SaveConfirmActivity::class.java).apply {
+                action = ACTION_SAVE_CONFIRM
+                putExtra(AutofillLaunchGuard.EXTRA_TOKEN, token)
+                putExtra(EXTRA_CONFIRMATIONS, confirmations.toString())
+            }
+    }
+
+    private val executor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var dialog: AlertDialog? = null
+    private var queue: List<JSONObject> = emptyList()
+
+    /** Captures the user has already decided on (0-based count). */
+    private var resolved = 0
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        if (savedInstanceState == null &&
+            !AutofillLaunchGuard.consume(intent.getStringExtra(AutofillLaunchGuard.EXTRA_TOKEN))
+        ) {
+            Log.w(TAG, "Rejected launch: missing or invalid launch token")
+            finish()
+            return
+        }
+
+        // The payload carries a captured password — never allow screenshots.
+        window.setFlags(
+            WindowManager.LayoutParams.FLAG_SECURE,
+            WindowManager.LayoutParams.FLAG_SECURE
+        )
+
+        queue = try {
+            val raw = intent.getStringExtra(EXTRA_CONFIRMATIONS) ?: "[]"
+            val array = JSONArray(raw)
+            (0 until array.length()).map { array.getJSONObject(it) }
+        } catch (e: Exception) {
+            Log.w(TAG, "Unreadable confirmations: ${e.javaClass.simpleName}")
+            emptyList()
+        }
+        if (queue.isEmpty()) {
+            finish()
+            return
+        }
+        showNext()
+    }
+
+    override fun onDestroy() {
+        dialog?.dismiss()
+        dialog = null
+        // Leaving before deciding must never drop a capture the user asked to
+        // save: every undecided item goes back into the pending queue.
+        for (i in resolved until queue.size) {
+            requeue(queue[i])
+        }
+        // Graceful: an in-flight write finishes (and re-queues itself on
+        // failure) instead of being interrupted mid-write.
+        executor.shutdown()
+        super.onDestroy()
+    }
+
+    private fun showNext() {
+        if (isFinishing || isDestroyed) return
+        val item = queue.getOrNull(resolved) ?: run {
+            finish()
+            return
+        }
+
+        val existingTitle = item.optString("existingTitle")
+        val existingUsername = item.optString("existingUsername")
+        val message =
+            if (existingUsername.isNotEmpty()) {
+                "A login for \"$existingTitle\" ($existingUsername) is already " +
+                    "saved. Update it with the newly captured password?"
+            } else {
+                "A login for \"$existingTitle\" is already saved. " +
+                    "Update it with the newly captured password?"
+            }
+
+        dialog = AlertDialog.Builder(this)
+            .setTitle("Update saved login?")
+            .setMessage(message)
+            .setCancelable(false)
+            .setNegativeButton("Discard") { _, _ -> decide(item, "discard") }
+            .setNeutralButton("Save as new") { _, _ -> decide(item, "new") }
+            .setPositiveButton("Update") { _, _ -> decide(item, "update") }
+            .create()
+        dialog?.show()
+    }
+
+    private fun decide(item: JSONObject, action: String) {
+        // Record the decision *before* the async write so a torn-down
+        // activity never re-queues something the user already chose for.
+        resolved++
+        if (action == "discard") {
+            // Post so the dismissed dialog finishes tearing down first.
+            mainHandler.post { advance() }
+            return
+        }
+        executor.execute {
+            if (!writeDecision(item, action)) {
+                // Locked again, bridge gone, … — keep the capture.
+                requeue(item)
+            }
+            mainHandler.post { advance() }
+        }
+    }
+
+    private fun writeDecision(item: JSONObject, action: String): Boolean = try {
+        val engine = NexxPassAutofillService.obtainEngine(
+            this,
+            NexxPassAutofillService.UNLOCK_ENGINE_READY_TIMEOUT_MS
+        ) ?: return false
+        val args = mapOf<String, Any?>(
+            "title" to item.optString("title"),
+            "username" to item.optString("username"),
+            "password" to item.optString("password"),
+            "url" to item.optString("url"),
+            "package" to item.optString("package"),
+            "action" to action
+        )
+        val result = NexxPassAutofillService.queryBridge(
+            engine,
+            "saveCredential",
+            args,
+            NexxPassAutofillService.PASSWORD_TIMEOUT_MS
+        )
+        val ok = result is Map<*, *> && result["success"] == true
+        Log.i(TAG, "writeDecision action=$action ok=$ok")
+        ok
+    } catch (e: Exception) {
+        Log.e(TAG, "writeDecision failed: ${e.javaClass.simpleName}")
+        false
+    }
+
+    private fun advance() {
+        if (isFinishing || isDestroyed) return
+        if (resolved >= queue.size) {
+            finish()
+            return
+        }
+        showNext()
+    }
+
+    private fun requeue(item: JSONObject) {
+        try {
+            EncryptedPrefsHelper.addPendingSave(this, item.toString())
+        } catch (e: Exception) {
+            Log.e(TAG, "requeue failed: ${e.javaClass.simpleName}")
+        }
+    }
+}

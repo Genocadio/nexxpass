@@ -1217,7 +1217,14 @@ pub fn fill_records_for_domain(
                         matched = true;
                     }
                 }
-                if !matched && domain_matches(&pt.title, &normalised_domain) {
+                // A package-shaped title names a native app, not a site —
+                // domain-matching it would offer a native app's credential on
+                // e.g. "example.com" (extract_domain_label reads the vendor
+                // segment out of "com.example.app").
+                if !matched
+                    && !looks_like_package(&pt.title)
+                    && domain_matches(&pt.title, &normalised_domain)
+                {
                     matched = true;
                 }
                 if !matched {
@@ -1230,7 +1237,26 @@ pub fn fill_records_for_domain(
             }
 
             // ── Package matching (native app autofill) ───────────────────────
-            if !matched && !pkg_lower.is_empty() && package_matches(pt, &pkg_lower, &pkg_label) {
+            // A record that declares its own URL and whose URL disagrees with
+            // the queried site is never offered for that site: an identity
+            // note ("Captured from <package>") must not override a disagreeing
+            // domain. Without this, a credential captured from a browser
+            // package would match every domain that browser visits whenever
+            // browser detection fails to drop the package.
+            let url_disagrees = match pt.url.as_ref() {
+                Some(url) => {
+                    let record_domain = normalise_domain(url);
+                    !record_domain.is_empty()
+                        && !normalised_domain.is_empty()
+                        && !domain_matches(url, &normalised_domain)
+                }
+                None => false,
+            };
+            if !matched
+                && !url_disagrees
+                && !pkg_lower.is_empty()
+                && package_matches(pt, &pkg_lower, &pkg_label)
+            {
                 matched = true;
             }
 
@@ -1343,6 +1369,23 @@ fn domain_matches(record_str: &str, query_str: &str) -> bool {
         return true;
     }
     false
+}
+
+/// True when a string is shaped like an Android package name
+/// (`com.example.app`) rather than a domain or a display title.
+///
+/// Uses the same first-segment test as [extract_domain_label]'s package
+/// branch, so a string is never interpreted both ways: package-shaped titles
+/// are app identities and must be excluded from domain matching.
+fn looks_like_package(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('.').collect();
+    parts.len() >= 3
+        && (parts[0] == "com"
+            || parts[0] == "org"
+            || parts[0] == "net"
+            || parts[0] == "io"
+            || parts[0] == "app"
+            || parts[0] == "de")
 }
 
 /// Extract the brand label from an Android package name.
@@ -1488,7 +1531,12 @@ fn package_matches(pt: &RecordPlaintext, pkg_lower: &str, pkg_label: &str) -> bo
                 }
             }
             None => {
-                if contains_word(&title_lower, pkg_label) {
+                // A package-shaped title (e.g. "com.example.logintesta")
+                // names an app, not a brand word: the label fallback would
+                // leak one app's credential into a sibling app that shares
+                // the same vendor segment ("com.example.*"). Only exact
+                // package equality (rule 2 above) may match such a title.
+                if !title_lower.contains('.') && contains_word(&title_lower, pkg_label) {
                     return true;
                 }
             }

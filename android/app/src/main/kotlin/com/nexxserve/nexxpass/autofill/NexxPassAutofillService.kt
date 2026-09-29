@@ -36,6 +36,7 @@ import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugins.GeneratedPluginRegistrant
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
@@ -805,19 +806,46 @@ class NexxPassAutofillService : AutofillService() {
                 } else false
 
                 if (unlocked && engine != null) {
-                    queryBridge(
+                    val args = mapOf<String, Any?>(
+                        "title" to title,
+                        "username" to username,
+                        "password" to password,
+                        "url" to url,
+                        "package" to captureTarget
+                    )
+                    val map = queryBridge(
                         engine,
                         "saveCredential",
-                        mapOf(
-                            "title" to title,
-                            "username" to username,
-                            "password" to password,
-                            "url" to url,
-                            "package" to captureTarget
-                        ),
+                        args,
                         PASSWORD_TIMEOUT_MS
-                    )
-                    callback.onSuccess()
+                    ) as? Map<*, *>
+                    when {
+                        // Same username on the same site already exists in the
+                        // vault: nothing is written until the user picks
+                        // Update / Save as new / Discard.
+                        map?.get("needsConfirmation") == true -> {
+                            val confirmation = SaveConfirmActivity.confirmationFor(
+                                args,
+                                map["existing"] as? Map<*, *>
+                            )
+                            if (!launchSaveConfirm(confirmation, callback)) {
+                                savePendingCredential(
+                                    title, username, password, url, captureTarget
+                                )
+                                callback.onSuccess()
+                            }
+                        }
+                        // The bridge could not persist it (vault locked again,
+                        // engine not answering, …): queue the capture instead
+                        // of silently dropping the user's credential.
+                        map?.get("success") != true -> {
+                            savePendingCredential(
+                                title, username, password, url, captureTarget
+                            )
+                            callback.onSuccess()
+                        }
+                        else -> callback.onSuccess()
+                    }
                 } else {
                     savePendingCredential(title, username, password, url, captureTarget)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -873,6 +901,59 @@ class NexxPassAutofillService : AutofillService() {
             PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_CANCEL_CURRENT
         } else {
             PendingIntent.FLAG_UPDATE_CURRENT
+        }
+    }
+
+    /**
+     * Shows [SaveConfirmActivity] for one captured credential and answers
+     * [callback].
+     *
+     * Returns false only when the launch itself failed — the callback is then
+     * **not** answered here, so the caller can fall back to the pending queue.
+     */
+    private fun launchSaveConfirm(confirmation: JSONObject, callback: SaveCallback): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val sender = createSaveConfirmIntentSender(confirmation)
+            if (sender != null) {
+                callback.onSuccess(sender)
+                return true
+            }
+        }
+        return try {
+            // No window of our own: the confirmation has to open over the app
+            // the user is currently in.
+            val intent = SaveConfirmActivity
+                .newIntent(this, JSONArray().put(confirmation))
+                .addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                )
+            startActivity(intent)
+            callback.onSuccess()
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "launchSaveConfirm failed: ${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    private fun createSaveConfirmIntentSender(
+        confirmation: JSONObject
+    ): android.content.IntentSender? {
+        return try {
+            val token = AutofillLaunchGuard.issue()
+            val intent = SaveConfirmActivity.newIntent(
+                this,
+                JSONArray().put(confirmation),
+                token
+            )
+            PendingIntent.getActivity(
+                this,
+                token.hashCode(),
+                intent,
+                pendingIntentFlags()
+            ).intentSender
+        } catch (_: Exception) {
+            null
         }
     }
 

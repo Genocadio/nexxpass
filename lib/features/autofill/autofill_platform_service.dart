@@ -44,6 +44,11 @@ abstract class AutofillPlatformService {
   /// Drains any captured credentials queued while the vault was locked.
   Future<List<String>> drainPendingSaves();
 
+  /// Re-queues a captured credential (as JSON, same shape the drain returns)
+  /// that could not be persisted yet — e.g. a conflict the user has not
+  /// confirmed, or a drain in a flow that must not block on a dialog.
+  Future<void> addPendingSave(String json);
+
   /// Whether the current app activity was started to fulfill an autofill unlock.
   Future<bool> isAutofillUnlock();
 
@@ -112,6 +117,17 @@ class ChannelAutofillPlatformService extends AutofillPlatformService {
       return const <String>[];
     } on MissingPluginException {
       return const <String>[];
+    }
+  }
+
+  @override
+  Future<void> addPendingSave(String json) async {
+    try {
+      await _channel.invokeMethod<void>('addPendingSave', {'json': json});
+    } on PlatformException {
+      // Best-effort — the queue lives in encrypted native storage.
+    } on MissingPluginException {
+      // Best-effort.
     }
   }
 

@@ -11,6 +11,12 @@ class FakeAutofillPlatformService extends AutofillPlatformService {
   bool fillEnabled;
   int openSettingsCalls = 0;
 
+  /// Captures "queued while locked" that [drainPendingSaves] hands back.
+  final List<String> pendingSaves = <String>[];
+
+  /// Captures re-queued through [addPendingSave] during the test.
+  final List<String> requeuedSaves = <String>[];
+
   @override
   Future<bool> isActive() async => active;
 
@@ -28,7 +34,16 @@ class FakeAutofillPlatformService extends AutofillPlatformService {
   }
 
   @override
-  Future<List<String>> drainPendingSaves() async => const <String>[];
+  Future<List<String>> drainPendingSaves() async {
+    final drained = List<String>.from(pendingSaves);
+    pendingSaves.clear();
+    return drained;
+  }
+
+  @override
+  Future<void> addPendingSave(String json) async {
+    requeuedSaves.add(json);
+  }
 
   @override
   Future<bool> isAutofillUnlock() async => false;

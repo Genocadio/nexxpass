@@ -1,0 +1,42 @@
+1<?xml version="1.0" encoding="utf-8"?>
+2<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+3    package="com.example.logintesta"
+4    android:versionCode="1"
+5    android:versionName="1.0" >
+6
+7    <uses-sdk
+7-->INJECTED
+8        android:minSdkVersion="26"
+8-->INJECTED
+9        android:targetSdkVersion="36" />
+9-->INJECTED
+10
+11    <application
+11-->/Users/nexx/projects/nexxserve/nexxpass/.tmp_test_apps/login_a/src/main/AndroidManifest.xml:3:5-14:19
+12        android:debuggable="true"
+13        android:extractNativeLibs="false"
+13-->INJECTED
+14        android:label="LoginA"
+14-->/Users/nexx/projects/nexxserve/nexxpass/.tmp_test_apps/login_a/src/main/AndroidManifest.xml:4:9-31
+15        android:theme="@android:style/Theme.Material.Light" >
+15-->/Users/nexx/projects/nexxserve/nexxpass/.tmp_test_apps/login_a/src/main/AndroidManifest.xml:5:9-60
+16        <activity
+16-->/Users/nexx/projects/nexxserve/nexxpass/.tmp_test_apps/login_a/src/main/AndroidManifest.xml:6:9-13:20
+17            android:name="com.example.logintesta.MainActivity"
+17-->/Users/nexx/projects/nexxserve/nexxpass/.tmp_test_apps/login_a/src/main/AndroidManifest.xml:7:13-41
+18            android:exported="true" >
+18-->/Users/nexx/projects/nexxserve/nexxpass/.tmp_test_apps/login_a/src/main/AndroidManifest.xml:8:13-36
+19            <intent-filter>
+19-->/Users/nexx/projects/nexxserve/nexxpass/.tmp_test_apps/login_a/src/main/AndroidManifest.xml:9:13-12:29
+20                <action android:name="android.intent.action.MAIN" />
+20-->/Users/nexx/projects/nexxserve/nexxpass/.tmp_test_apps/login_a/src/main/AndroidManifest.xml:10:17-69
+20-->/Users/nexx/projects/nexxserve/nexxpass/.tmp_test_apps/login_a/src/main/AndroidManifest.xml:10:25-66
+21
+22                <category android:name="android.intent.category.LAUNCHER" />
+22-->/Users/nexx/projects/nexxserve/nexxpass/.tmp_test_apps/login_a/src/main/AndroidManifest.xml:11:17-77
+22-->/Users/nexx/projects/nexxserve/nexxpass/.tmp_test_apps/login_a/src/main/AndroidManifest.xml:11:27-74
+23            </intent-filter>
+24        </activity>
+25    </application>
+26
+27</manifest>

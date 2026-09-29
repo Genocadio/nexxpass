@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -6,6 +8,7 @@ import '../../../services/vault_service.dart';
 import '../../../features/authentication/providers/auth_provider.dart';
 import '../../../widgets/vault_favicon.dart';
 import '../../autofill/autofill_bridge.dart';
+import '../../autofill/autofill_platform_service.dart';
 
 class VaultHomeScreen extends ConsumerStatefulWidget {
   const VaultHomeScreen({super.key});
@@ -31,21 +34,79 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
 
   Future<void> _loadRecords() async {
     try {
-      final drainedCount = await processPendingAutofillSaves();
+      final pending = await processPendingAutofillSaves();
+      // A capture that collides with an already-saved login is never written
+      // silently: ask the user whether to update it in place first.
+      for (final conflict in pending.conflicts) {
+        if (!mounted) {
+          await _requeueConflict(conflict);
+          continue;
+        }
+        await _confirmConflict(conflict);
+      }
       final records = await VaultService.instance.listRecords();
       if (mounted) {
         ref.read(recordsProvider.notifier).state = records;
-        if (drainedCount > 0) {
+        if (pending.savedCount > 0) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                'Saved $drainedCount credential${drainedCount > 1 ? "s" : ""} captured from autofill.',
+                'Saved ${pending.savedCount} credential${pending.savedCount > 1 ? "s" : ""} captured from autofill.',
               ),
             ),
           );
         }
       }
     } catch (_) {}
+  }
+
+  /// Offers Update / Save as new / Discard for a captured login whose site
+  /// already has a record, and only writes once the user has chosen.
+  Future<void> _confirmConflict(AutofillSaveConflict conflict) async {
+    final existingTitle = conflict.existing['title'] ?? '';
+    final existingUsername = conflict.existing['username'] ?? '';
+    final decision = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Update saved login?'),
+        content: Text(
+          'A login for "$existingTitle" ($existingUsername) is already '
+          'saved. Update it with the newly captured password?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'discard'),
+            child: const Text('Discard'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'new'),
+            child: const Text('Save as new'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 'update'),
+            child: const Text('Update'),
+          ),
+        ],
+      ),
+    );
+    if (decision == null || decision == 'discard') return;
+    final result =
+        await resolveAutofillSave(conflict.capture, action: decision);
+    if (result['success'] != true) {
+      // Write failed (vault locked again mid-drain, …): keep the capture so
+      // it can be confirmed on a later visit instead of losing it.
+      await _requeueConflict(conflict);
+    }
+  }
+
+  Future<void> _requeueConflict(AutofillSaveConflict conflict) async {
+    try {
+      await AutofillPlatformService.instance
+          .addPendingSave(jsonEncode(conflict.capture));
+    } catch (_) {
+      // Best-effort: re-queueing must never break the vault screen.
+    }
   }
 
   Future<void> _lock() async {

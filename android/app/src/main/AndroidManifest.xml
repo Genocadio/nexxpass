@@ -2,6 +2,19 @@
     <!-- Biometric unlock (Task 3): USE_FINGERPRINT covers older devices. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.USE_FINGERPRINT" />
+    <!-- Package visibility (Android 11+): isBrowserPackage() probes
+         `queryIntentActivities(VIEW https://…, CATEGORY_BROWSABLE)` to decide
+         whether a package names a browser. Without this declaration the query
+         is filtered to an empty result, every browser is treated as a normal
+         app, and its package is stamped into captures — which then matches
+         every site visited in that browser. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
     <application
         android:label="NexxPass"
         android:name="${applicationName}"
@@ -39,6 +52,19 @@
             android:launchMode="singleTop"
             android:finishOnTaskLaunch="true"
             android:noHistory="true" />
+        <!-- Shown over the calling app when a captured login already exists in
+             the vault: asks Update / Save as new / Discard before anything is
+             written. Guarded by AutofillLaunchGuard because its intent carries
+             a captured password. -->
+        <activity
+            android:name=".autofill.SaveConfirmActivity"
+            android:theme="@style/Theme.NexxPass.Translucent"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:finishOnTaskLaunch="true"
+            android:noHistory="true"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode" />
 
         <!-- Autofill Service (Task 4): allows NexxPass to fill credentials
              into other apps and browsers. -->

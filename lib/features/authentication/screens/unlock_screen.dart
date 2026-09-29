@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -128,7 +129,15 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
       // was locked (queued in SharedPreferences by onSaveRequest). They are
       // now safe to persist because the vault is unlocked.
       try {
-        await processPendingAutofillSaves();
+        final pending = await processPendingAutofillSaves();
+        // Captures that collide with an already-saved login need a decision
+        // this flow must not block on — the user is waiting to be returned to
+        // the calling app. Put them back in the queue so the next vault
+        // visit asks before writing.
+        for (final conflict in pending.conflicts) {
+          await AutofillPlatformService.instance
+              .addPendingSave(jsonEncode(conflict.capture));
+        }
       } catch (_) {
         // Best-effort: a drain failure must not block the unlock return.
       }

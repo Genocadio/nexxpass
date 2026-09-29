@@ -180,6 +180,26 @@ class MainActivity : FlutterFragmentActivity() {
                         result.error("denied", "Pending save drain failed", null)
                     }
                 )
+                // Writing back has the same Keystore cost as draining — and is
+                // how a capture that was drained but not confirmed (or could
+                // not be written) is preserved for a later confirmation.
+                "addPendingSave" -> {
+                    val json = call.argument<String>("json")
+                    if (json.isNullOrEmpty()) {
+                        result.error("denied", "Missing pending save", null)
+                    } else {
+                        offMainThread(
+                            work = {
+                                com.nexxserve.nexxpass.autofill.EncryptedPrefsHelper
+                                    .addPendingSave(this, json)
+                            },
+                            onSuccess = { result.success(null) },
+                            onFailure = {
+                                result.error("denied", "Pending save enqueue failed", null)
+                            }
+                        )
+                    }
+                }
                 "isAutofillUnlock" -> {
                     result.success(isAutofillUnlockSession || AutofillSession.active)
                 }

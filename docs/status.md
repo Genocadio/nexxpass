@@ -57,7 +57,11 @@ successfully on Android.
   response with no credentials
 - **In-app toggle** — Autofill Settings toggle persists `fill_enabled` natively;
   the service refuses suggestions when off
-- **SaveRequest rejected** — NexxPass manages its own vault
+- **SaveRequest handling** — captured logins are stored in the vault; a capture
+  that matches an existing record (same username, same site) is never written
+  silently — the bridge answers `needsConfirmation` and the user chooses
+  **Update / Save as new / Discard** first (`SaveConfirmActivity` over the
+  calling app at capture time, in-app dialog when drained later)
 - **Rust API** — `fill_records_for_domain`, `fill_record_password` implemented
   and tested (passwords fetched per-record, zeroed after use)
 

@@ -1,4 +1,4 @@
-#Tue Sep 29 20:33:24 CAT 2026
+#Wed Sep 30 15:20:10 CAT 2026
 base.0=/Users/nexx/projects/nexxserve/nexxpass/.tmp_test_apps/login_b/build/intermediates/dex/debug/mergeExtDexDebug/classes.dex
 base.1=/Users/nexx/projects/nexxserve/nexxpass/.tmp_test_apps/login_b/build/intermediates/dex/debug/mergeProjectDexDebug/0/classes.dex
 base.2=/Users/nexx/projects/nexxserve/nexxpass/.tmp_test_apps/login_b/build/intermediates/dex/debug/mergeProjectDexDebug/8/classes.dex

@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `as_bytes`, `boot_time_ms`, `contains_word`, `db_path`, `domain_matches`, `extract_domain_label`, `extract_package_label`, `generate`, `header_is_v2`, `is_generic_package_label`, `load_all_decrypted`, `normalise_domain`, `now_unix`, `package_matches`, `slot_aad`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `vault_db_path`, `verify_schema_consistency`, `verify_vault_integrity`
+// These functions are ignored because they are not marked as `pub`: `as_bytes`, `boot_time_ms`, `contains_word`, `db_path`, `domain_match_score`, `extract_domain_label`, `extract_package_label`, `generate`, `header_is_v2`, `is_generic_package_label`, `load_all_decrypted`, `looks_like_package`, `normalise_domain`, `notes_match_score`, `now_unix`, `package_match_score`, `registrable_domain`, `slot_aad`, `title_match_score`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `vault_db_path`, `verify_schema_consistency`, `verify_vault_integrity`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BiometricSecret`, `StoredRecord`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
@@ -265,25 +265,30 @@ Future<double> passphraseEntropyBits({
 Future<PasswordStrengthReport> estimateStrength({required String password}) =>
     RustLib.instance.api.crateApiCoreEstimateStrength(password: password);
 
-/// Return records matching a domain and/or Android package name.
+/// Return records matching a domain and/or Android package name, best match
+/// first.
 ///
 /// Requires an unlocked session. Returns only non-sensitive summary fields;
 /// the password is fetched separately via [`fill_record_password`] after the
 /// user explicitly selects a dataset.
 ///
 /// Matching strategy:
-/// - **Domain** (browsers): case-insensitive, strips scheme/path, supports
-///   subdomain matching ("github.com" matches "https://www.github.com/login").
-/// - **Package** (native apps): extracts the app label from the package name
-///   ("com.spotify.music" → "spotify") and matches against record title,
-///   URL, and notes. Also matches the raw package string for records saved
-///   via autofill (notes contain `Captured from <package>`).
+/// - **Domain** (browsers): case-insensitive, strips scheme/path/port. Exact
+///   host ranks highest, then subdomains of the same host name, then the same
+///   registrable domain (eTLD+1, Public Suffix List). Bare labels are never
+///   compared, so `foo.github.io` does not match `bar.github.io` and
+///   `brand.co.uk` does not match `brand.de`.
+/// - **Title** (records without a usable URL): a hostname-shaped title is
+///   matched like a URL; a bare word ("GitHub") matches the query's primary
+///   label at a lower rank.
+/// - **Notes**: only a low-rank fallback, and only when the record's own URL
+///   does not disagree with the query.
+/// - **Package** (native apps): exact `Captured from <package>` notes rank
+///   highest, then the package string in title/URL, then — only when the
+///   record's URL agrees — the app label extracted from the package
+///   ("com.spotify.music" → "spotify").
 ///
 /// Both parameters are optional; pass empty string to skip that match type.
-///
-/// Package matching only trusts the app label when the record's URL agrees
-/// with it (or the record has no URL at all), so a shared word such as
-/// "slack" cannot leak a record that actually belongs to another service.
 Future<List<AutofillRecord>> fillRecordsForDomain({
   required String domain,
   required String package,
@@ -316,16 +321,26 @@ class AutofillRecord {
   final String username;
   final String? url;
 
+  /// How well this record matches the query (0 = weak, 100 = exact).
+  /// The autofill service uses it to rank datasets so the best match is
+  /// offered first instead of vault order.
+  final int matchScore;
+
   const AutofillRecord({
     required this.uuid,
     required this.title,
     required this.username,
     this.url,
+    required this.matchScore,
   });
 
   @override
   int get hashCode =>
-      uuid.hashCode ^ title.hashCode ^ username.hashCode ^ url.hashCode;
+      uuid.hashCode ^
+      title.hashCode ^
+      username.hashCode ^
+      url.hashCode ^
+      matchScore.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -335,7 +350,8 @@ class AutofillRecord {
           uuid == other.uuid &&
           title == other.title &&
           username == other.username &&
-          url == other.url;
+          url == other.url &&
+          matchScore == other.matchScore;
 }
 
 /// Non-secret biometric enrolment metadata, as stored in `biometric_meta`.

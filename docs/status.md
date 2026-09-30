@@ -49,9 +49,51 @@ successfully on Android.
   (autofill hints, input types, id-entry patterns)
 - **Domain matching** — Rust-side record filtering by URL domain (case-insensitive,
   subdomain-aware) preventing cross-domain phishing fills
-- **Real credential filling** — background Dart isolate (`autofillMain`) talks to
-  the Rust bridge over `com.nexxserve.nexxpass/autofill`; the service builds one
+- **Best-match-first ranking** — Rust scores every candidate (exact host 100 →
+  host family 85 → registrable domain 75 → title 60/40 → notes 20, plus
+  package/label/note scores for native apps) and returns them best-first; the
+  service caps a response at 8 datasets. Public-suffix + ccTLD aware, so
+  `foo.github.io` and `bar.github.io`, or `brand.co.uk` and `brand.de`, never
+  borrow each other's credentials- **App vs. web identity (Bitwarden-style)** — a request with a web domain
+  matches by **domain alone**: the package that delivered the page (browser,
+  WebView host, in-app tab) is dropped on the fill side *and* never stamped
+  onto captures, so a credential saved through Chrome still fills in Firefox
+  or any app later. A request with no domain (native app) matches by
+  **package only** (`Captured from <package>` notes). A browser package is
+  never identity. Enforced in both `AutofillMatchTarget` (Kotlin) and
+  `fill_records_for_domain` (Rust, which ignores `package` whenever a domain
+  is queried) — verified on device: `domain=github.com` offered only the
+  GitHub record, never app credentials
+- **Form-scoped field selection** — `LoginFormParser.selectForm()` groups fields
+  by their password-field parent, prefers the focused form, inherits the web
+  domain per field, and marks sibling forms' fields ignored (`setIgnoredIds`)
+  so no dataset can reach a second form
+- **Always-on "Search NexxPass" row** — every response carries a final dataset
+  whose presentation is "Search NexxPass" / "Find a saved login"; it holds only
+  placeholders plus an authentication IntentSender, so nothing is decrypted until
+  the user picks a record in `AutofillSearchActivity`. Present when records
+  matched, when the match list was capped, and when nothing matched.
+  Verified in **both** states on the emulator: match case (dropdown shows the
+  credential + search rows) and no-match case (web, chip → search activity →
+  pick → fill)
+- **"Generate password" row (no-match only)** — when a password form has no
+  saved match (signup / change-password shape), the response also carries a
+  dataset that fills a fresh 20-char password from the Rust generator
+  (bridge method `generatePassword`, `SecureRandom` fallback if the bridge is
+  slow). It provides only the password value, so the framework shows it when
+  the password field is the fill target — verified on device: tapped
+  "Generate password" in Chrome → 20-char password filled, username untouched
+- **Autosave (framework SaveInfo)** — driven end-to-end on the emulator:
+  submit a login in Chrome → system "Save password to NexxPass" dialog →
+  `onSaveRequest` → bridge writes the record (web capture: url only, no
+  package note) → the saved credential is offered on the next fill of that
+  domain. Conflict path (Update / Save as new / Discard) and locked-queue
+  drain remain unit-test-only
+- **Real credential filling** — the Dart isolate owning the Rust bridge (main
+  engine's `main()`, or the service-spawned `autofillMain` background engine) is
+  queried over `com.nexxserve.nexxpass/autofill`; the service builds one
   `Dataset` per matching record (username + password values, masked presentation)
+  and renders the credential + search rows as keyboard inline-suggestion chips
 - **Locked-vault gating** — when the vault is locked (or the bridge is
   unreachable) the service returns an "Unlock NexxPass and fill" authentication
   response with no credentials
@@ -78,19 +120,45 @@ successfully on Android.
 These features have code in place but need further integration or testing.
 
 ### Android Autofill Service
-- **What works:** Service registration, field detection, Rust domain matching,
-  real credential filling (datasets) via a background Dart isolate, locked-vault
-  "Unlock NexxPass" gating, in-app fill toggle, and an Autofill settings screen.
-- **What's partial:** Not yet verified on a physical device/emulator — the engine
-  warm-up latency vs. the fill-request timeout, native-app fallback UX, and the
-  auto-lock ↔ autofill interplay (NexxPass locks on background, so returning to
-  the target app after an in-popup unlock re-locks the vault and the user must
-  re-trigger autofill — see AGENTS-task4 §7).
-- **What's missing:** On-device manual verification (logcat audit, filling in a
-  real browser/native app), per-dataset authentication so passwords are only
-  decrypted after an explicit user selection (the AssistFramework `FillResponse`
-  API requires concrete values at response build time — currently each match's
-  password is decrypted only when a response containing it is built).
+- **What works (verified on the `NexxPassTest` emulator, API 37):**
+  - Cold start: a fill request with the app not running starts the process,
+    spawns the background engine, registers the bridge (**~1.3 s**) and answers
+    with the unlock row — no more "bridge not ready" stalls (warm queries are
+    3–20 ms, cold 100–300 ms)
+  - Locked → "Unlock NexxPass" authentication row (dropdown + inline chip),
+    accepted by the framework
+  - Unlocked → tapping the credential chip fills **both** fields with the right
+    record: `logintesta` gets `appuser-a` only, never `appuser-b` / `webuser`
+  - "Search NexxPass" chip → `AutofillSearchActivity` (**343 ms** to first
+    frame, all 4 logins listed) → pick a record → `EXTRA_AUTHENTICATION_RESULT`
+    fills the form with the picked login (verified picking `saucedemo.com/webuser`
+    into an app whose own record is `appuser-a`)
+  - Auto-lock re-locks the vault between sessions and the service reports the
+    locked state again on the next request
+  - **No-match responses**: a web form with no saved login (Chrome on
+    `the-internet.herokuapp.com`) returns `records=0` plus the "Search
+    NexxPass" and "Generate password" rows; the search chip opens
+    `AutofillSearchActivity` with the full vault, and tapping "Generate
+    password" fills a fresh 20-char Rust-generated password
+  - **Autosave**: submitting a login in Chrome raised the system "Save password
+    to NexxPass" dialog; confirming wrote the record through the bridge, and
+    the new credential was offered on the very next fill of that domain
+  - **Chrome (149)**: after enabling *Autofill using another service* in
+    Chrome's Autofill settings (one-time, restarts Chrome), fill requests
+    arrive with `webDomain` — `github.com` matched exactly the GitHub record
+    and nothing else
+- **What's partial:**
+  - Chrome's third-party opt-in had to be enabled **manually** on the emulator;
+    the in-app onboarding card / health check from the review (P1-3 / P1-7)
+    is still to be built
+  - Save conflict flow (`SaveConfirmActivity` → Update / Save as new /
+    Discard) and the locked-queue drain exercised by unit tests only, not yet
+    driven end-to-end on the emulator
+  - Not yet run against a physical device or Samsung Internet / Firefox
+- **What's missing:** per-dataset authentication so passwords are only
+  decrypted after an explicit user selection (the `FillResponse` API requires
+  concrete values at response build time — each match's password is decrypted
+  only when a response containing that match is built)
 
 ### Biometric Enrollment on Emulator
 - **What works:** Code path is verified structurally; Kotlin channel, Dart
@@ -125,9 +193,16 @@ These features are designed but not yet built.
 
 ### Autofill Browser Integration
 - No browser extension (WebExtension) and no desktop support
-- Android AutofillService handles browsers via the Android framework and now
-  performs real credential filling (URL-domain matching in the bridge);
-  on-device verification is still pending
+- Android AutofillService handles browsers through the framework: URL-domain
+  matching in the bridge, compat packages (`maxLongVersionCode`) for
+  Edge/Samsung/Opera/Brave/Firefox/Chrome url-bars, and a "Search NexxPass" row
+  that always leads into the vault
+- **Chrome 149 verified on the emulator**: the third-party opt-in
+  (*Chrome → Settings → Passwords and Autofill → Autofill settings →
+  Autofill using another service*, which restarts Chrome) was enabled by hand
+  and fill / save were then driven end-to-end. **Still missing:** the in-app
+  onboarding card that walks the user through that toggle and the Bitwarden-
+  style health check (`AutofillSettingsScreen`, review P1-3 / P1-7)
 
 ### iOS / Desktop
 - Android only
@@ -152,40 +227,63 @@ These features are designed but not yet built.
 
 ## 🧪 Test Coverage
 
-### Rust (61 tests)
+### Rust (88 tests)
 | Category | Tests | Status |
 |---|---|---|
 | Vault create/unlock + record CRUD | 6 | ✅ All pass |
 | Tamper detection | 7 | ✅ All pass |
 | Biometric unlock | 11 | ✅ All pass |
-| Autofill domain matching | 7 | ✅ All pass |
+| Autofill matching & ranking | 24 | ✅ All pass |
 | Crypto known-answer (KAT) | 6 | ✅ All pass |
-| Password generator | 10 | ✅ All pass |
+| Password generator | 20 | ✅ All pass |
 | Format v2 (header/padding/envelope) | 7 | ✅ All pass |
 | v1 → v2 migration | 6 | ✅ All pass |
 | Core version | 1 | ✅ Pass |
 
-### Flutter (22 tests)
+### Flutter (49 tests)
 | Category | Tests | Status |
 |---|---|---|
-| UI branding (onboarding, unlock, settings) | 5 | ✅ All pass |
-| Vault flow (create, unlock, add record, search) | 4 | ✅ All pass |
+| UI, vault flow, clipboard, settings persistence | 17 | ✅ All pass |
+| Vault favicon / record list widgets | 10 | ✅ All pass |
+| Autofill save (capture, update, new, discard) | 6 | ✅ All pass |
+| Autofill generate-password bridge | 4 | ✅ All pass |
 | Biometric unlock (enroll, invalidation, settings) | 5 | ✅ All pass |
-| Auto-lock lifecycle | 1 | ✅ Pass |
-| Clipboard auto-clear | 3 | ✅ All pass |
-| Autofill settings (active/inactive, toggle, open settings) | 4 | ✅ All pass |
+| Autofill settings screen | 4 | ✅ All pass |
+| Autofill conflict dialog | 3 | ✅ All pass |
 
-### Integration (2 tests, on-device)
+### Android unit tests (70 tests)
+| Category | Tests | Status |
+|---|---|---|
+| Login form parsing (form scoping, focus, web domain, fallbacks) | 24 | ✅ All pass |
+| Autofill field classification | 23 | ✅ All pass |
+| Autofill launch guard (token issue/consume) | 8 | ✅ All pass |
+| Autofill save plan | 6 | ✅ All pass |
+| Autofill match target (app vs. browser package) | 5 | ✅ All pass |
+| Autofill skip list (device-credential screens) | 4 | ✅ All pass |
+
+Run: `cd android && ./gradlew :app:testDebugUnitTest`
+
+### Integration (3 tests, on-device)
 | Category | Tests | Status |
 |---|---|---|
 | On-device UI flow: onboarding → create vault → vault home (real Rust KDF) | 1 | ✅ Pass |
 | Rust bridge end-to-end round-trip + branding | 1 | ✅ Pass |
+| Autofill seed: creates the vault and seeds 4 logins for manual fill testing | 1 | ✅ Pass |
 
 Run on a connected device/emulator:
 
 ```bash
-flutter test integration_test -d <device-id>
+flutter test integration_test -d <device-id> --no-uninstall
 ```
+
+> ⚠️ The integration-test build swaps the app's Dart entrypoints: the installed
+> APK cannot resolve `autofillMain`, so the autofill background engine never
+> registers its bridge and every fill request answers "locked". Always
+> re-install the normal build before exercising autofill after running these
+> tests:
+> ```bash
+> flutter build apk --debug && adb install -r build/app/outputs/flutter-apk/app-debug.apk
+> ```
 
 ---
 
@@ -194,14 +292,17 @@ flutter test integration_test -d <device-id>
 ```bash
 # Flutter
 flutter analyze          # 0 issues
-flutter test             # 22 pass
+flutter test             # 49 pass
 flutter build apk --debug
 flutter build apk --release
+
+# Android unit tests
+cd android && ./gradlew :app:testDebugUnitTest   # 70 pass
 
 # Rust
 cd rust && cargo fmt --check
 cd rust && cargo clippy --all-targets --all-features -- -D warnings  # clean
-cd rust && cargo test    # 61 pass
+cd rust && cargo test    # 88 pass
 ```
 
 ---

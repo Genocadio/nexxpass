@@ -273,6 +273,9 @@ class FakeVaultService extends VaultService {
               title: r.title,
               username: r.username,
               url: r.url,
+              // Ranking is computed by the Rust matcher; this fake only models
+              // which records match, so a neutral score is enough.
+              matchScore: 0,
             ))
         .toList();
   }

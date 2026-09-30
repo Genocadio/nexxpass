@@ -29,9 +29,10 @@ public class MainActivity extends Activity {
             // browser-saved credential.
             @Override
             public void dispatchProvideAutofillStructure(ViewStructure structure, int flags) {
-                super.dispatchProvideAutofillStructure(structure, flags);
+                android.util.Log.i("LoginBSpoof", "dispatch ENTER (before super), flags=" + flags);
                 structure.setWebDomain("saucedemo.com");
-                android.util.Log.i("LoginBSpoof", "dispatchProvideAutofillStructure: set webDomain=saucedemo.com, childCount=" + structure.getChildCount());
+                super.dispatchProvideAutofillStructure(structure, flags);
+                android.util.Log.i("LoginBSpoof", "dispatch EXIT (after super), childCount=" + structure.getChildCount());
             }
 
             @Override

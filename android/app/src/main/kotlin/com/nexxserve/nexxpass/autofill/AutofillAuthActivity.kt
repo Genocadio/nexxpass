@@ -339,7 +339,7 @@ class AutofillAuthActivity : FragmentActivity() {
                 }
             } else null
             unlockedResponse = NexxPassAutofillService.buildFillResponseForStructure(
-                this, structure, inlineRequest, engine
+                this, structure, inlineRequest, engine, AutofillSession.isCompatMode
             )
         }
 

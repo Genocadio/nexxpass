@@ -57,6 +57,8 @@ class LoginFormParserTest {
         htmlId: String? = null,
         htmlAutocomplete: String? = null,
         focused: Boolean = false,
+        path: List<Int> = emptyList(),
+        webDomain: String? = null,
     ) = FieldSnapshot(
         key = key,
         inputType = inputType,
@@ -69,6 +71,8 @@ class LoginFormParserTest {
         htmlId = htmlId,
         htmlAutocomplete = htmlAutocomplete,
         isFocused = focused,
+        path = path,
+        webDomain = webDomain,
     )
 
     // -- Password forms always qualify ---------------------------------------
@@ -289,5 +293,109 @@ class LoginFormParserTest {
     @Test
     fun `an empty screen yields nothing`() {
         assertNull(LoginFormParser.select(emptyList()))
+    }
+
+    // -- Multi-form pages: exactly one form is filled ------------------------
+
+    /**
+     * A login form and a signup form on one page. Both have a password field;
+     * the flat parser would return both, and the service would then fill the
+     * saved password into the signup boxes. The focused form must win.
+     */
+    @Test
+    fun `the focused form wins when a page has several forms`() {
+        val selection = LoginFormParser.selectForm(
+            listOf(
+                field("login_user", inputType = T.text(T.TEXT_NORMAL), htmlName = "username", path = listOf(0, 0, 0)),
+                field("login_pass", inputType = T.text(T.TEXT_PASSWORD), path = listOf(0, 0, 1)),
+                field("signup_email", inputType = T.text(T.TEXT_EMAIL_ADDRESS), htmlType = "email", path = listOf(0, 1, 0)),
+                field("signup_pass", inputType = T.text(T.TEXT_PASSWORD), path = listOf(0, 1, 1), focused = true),
+                field("signup_confirm", inputType = T.text(T.TEXT_PASSWORD), path = listOf(0, 1, 2)),
+            )
+        )
+        assertNotNull(selection)
+        assertEquals(listOf("signup_pass", "signup_confirm"), selection!!.passwordKeys)
+        assertEquals(listOf("signup_email"), selection.usernameKeys)
+        assertTrue("login form must be excluded", selection.selectedKeys.none { it.startsWith("login_") })
+    }
+
+    @Test
+    fun `with no focus the first form in tree order is chosen`() {
+        val selection = LoginFormParser.selectForm(
+            listOf(
+                field("login_user", inputType = T.text(T.TEXT_NORMAL), htmlName = "username", path = listOf(0, 0, 0)),
+                field("login_pass", inputType = T.text(T.TEXT_PASSWORD), path = listOf(0, 0, 1)),
+                field("signup_pass", inputType = T.text(T.TEXT_PASSWORD), path = listOf(0, 1, 1)),
+            )
+        )
+        assertNotNull(selection)
+        assertEquals(listOf("login_pass"), selection!!.passwordKeys)
+        assertEquals(listOf("login_user"), selection.usernameKeys)
+    }
+
+    @Test
+    fun `a focused login field selects the login form even when signup comes first`() {
+        val selection = LoginFormParser.selectForm(
+            listOf(
+                field("signup_pass", inputType = T.text(T.TEXT_PASSWORD), path = listOf(0, 0, 1), focused = true),
+                field("signup_email", inputType = T.text(T.TEXT_EMAIL_ADDRESS), htmlType = "email", path = listOf(0, 0, 0)),
+                field("login_pass", inputType = T.text(T.TEXT_PASSWORD), path = listOf(0, 1, 1)),
+                field("login_user", inputType = T.text(T.TEXT_NORMAL), htmlName = "username", path = listOf(0, 1, 0)),
+            )
+        )
+        assertNotNull(selection)
+        assertEquals(listOf("signup_pass"), selection!!.passwordKeys)
+        assertEquals(listOf("signup_email"), selection.usernameKeys)
+    }
+
+    @Test
+    fun `selected keys include the whole form but only credentials are filled`() {
+        val selection = LoginFormParser.selectForm(
+            listOf(
+                field("u", inputType = T.text(T.TEXT_NORMAL), htmlName = "username", path = listOf(0, 0)),
+                field("remember_hint", inputType = T.text(T.TEXT_NORMAL), hint = "Remember me code", path = listOf(0, 1, 0)),
+                field("p", inputType = T.text(T.TEXT_PASSWORD), path = listOf(0, 2)),
+                field("other_pass", inputType = T.text(T.TEXT_PASSWORD), path = listOf(1, 0)),
+            )
+        )
+        assertNotNull(selection)
+        assertEquals(listOf("p"), selection!!.passwordKeys)
+        assertEquals(listOf("u"), selection.usernameKeys)
+        // The container [0] holds one password, so every field under it —
+        // including the non-credential one — belongs to the selected form.
+        assertTrue(selection.selectedKeys.contains("remember_hint"))
+        assertTrue(selection.selectedKeys.none { it == "other_pass" })
+    }
+
+    @Test
+    fun `a two-step username screen still yields the focused identifier`() {
+        val selection = LoginFormParser.selectForm(
+            listOf(
+                field(
+                    "identifier",
+                    inputType = T.text(T.TEXT_EMAIL_ADDRESS),
+                    htmlType = "email",
+                    htmlAutocomplete = "username",
+                    focused = true,
+                    path = listOf(0, 1, 0),
+                )
+            )
+        )
+        assertNotNull(selection)
+        assertEquals(listOf("identifier"), selection!!.usernameKeys)
+        assertTrue(selection.passwordKeys.isEmpty())
+    }
+
+    @Test
+    fun `fields without a path fall back to the flat selection`() {
+        val selection = LoginFormParser.selectForm(
+            listOf(
+                field("user", inputType = T.text(T.TEXT_NORMAL), htmlName = "username"),
+                field("pass", inputType = T.text(T.TEXT_PASSWORD)),
+            )
+        )
+        assertNotNull(selection)
+        assertEquals(listOf("pass"), selection!!.passwordKeys)
+        assertEquals(listOf("user"), selection.usernameKeys)
     }
 }

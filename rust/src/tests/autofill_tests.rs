@@ -371,12 +371,61 @@ mod tests {
         })
         .expect("add spotify");
 
-        // Both domain and package provided — domain matches GitHub,
-        // package matches Spotify. Both should appear.
+        // A domain-bearing request identifies as a website, so the package
+        // carried alongside it is ignored: the URL-less Spotify record (an
+        // app identity) must not appear, only the GitHub site match.
         let matches =
             fill_records_for_domain("github.com".to_string(), "com.spotify.music".to_string())
                 .expect("fill");
-        assert_eq!(matches.len(), 2);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].title, "GitHub");
+
+        // The same package with no domain is a native-app request and still
+        // matches its own record.
+        let matches =
+            fill_records_for_domain(String::new(), "com.spotify.music".to_string()).expect("fill");
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].title, "Spotify");
+
+        lock_vault().expect("lock");
+    }
+
+    /// Web identity is the domain alone: a package captured alongside a
+    /// domain query may never pull a package-only record onto a website
+    /// (browsers and WebView hosts change; sites stay), and a native
+    /// capture stays invisible to domain queries except through its own
+    /// URL/title evidence.
+    #[test]
+    fn test_domain_query_never_uses_package_identity() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        add_record(NewRecord {
+            title: "Some App".to_string(),
+            username: "user".to_string(),
+            password: "pw".to_string(),
+            url: None,
+            notes: Some("Captured from com.someapp.client".to_string()),
+            tags: vec![],
+        })
+        .expect("add app record");
+
+        // Even with the capturing package in hand, a website query must not
+        // match the app capture by package note.
+        let matches =
+            fill_records_for_domain("someapp.com".to_string(), "com.someapp.client".to_string())
+                .expect("fill web");
+        assert!(
+            matches.is_empty(),
+            "an app capture must not be offered by package on a website"
+        );
+
+        // Without a domain the same package matches its own capture.
+        let matches = fill_records_for_domain(String::new(), "com.someapp.client".to_string())
+            .expect("fill app");
+        assert_eq!(matches.len(), 1);
 
         lock_vault().expect("lock");
     }
@@ -532,5 +581,191 @@ mod tests {
             "Must fail with VaultLocked when vault is locked, got: {:?}",
             result
         );
+    }
+
+    /// Public-suffix isolation: two sites under a shared public suffix
+    /// (`*.github.io`) are different registrable domains and must never see
+    /// each other's credentials, however much they share the label "github".
+    #[test]
+    fn test_fill_records_for_domain_public_suffix_isolation() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        add_record(NewRecord {
+            title: "My Pages".to_string(),
+            username: "user".to_string(),
+            password: "pw".to_string(),
+            url: Some("https://foo.github.io/app".to_string()),
+            notes: None,
+            tags: vec![],
+        })
+        .expect("add record");
+
+        // Another tenant of the same public suffix: no match.
+        let matches =
+            fill_records_for_domain("bar.github.io".to_string(), String::new()).expect("fill");
+        assert!(
+            matches.is_empty(),
+            "a shared public suffix must not link unrelated sites"
+        );
+
+        // Its own host and subdomains still match.
+        let matches =
+            fill_records_for_domain("foo.github.io".to_string(), String::new()).expect("fill");
+        assert_eq!(matches.len(), 1);
+        let matches = fill_records_for_domain("login.foo.github.io".to_string(), String::new())
+            .expect("fill subdomain");
+        assert_eq!(matches.len(), 1);
+
+        lock_vault().expect("lock");
+    }
+
+    /// The same brand on different TLDs (`brand.co.uk` vs `brand.de`) is not
+    /// the same service: base domains must not be compared by label alone.
+    #[test]
+    fn test_fill_records_for_domain_cc_tld_isolation() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        add_record(NewRecord {
+            title: "Brand UK".to_string(),
+            username: "user".to_string(),
+            password: "pw".to_string(),
+            url: Some("https://brand.co.uk".to_string()),
+            notes: None,
+            tags: vec![],
+        })
+        .expect("add record");
+
+        let matches = fill_records_for_domain("brand.de".to_string(), String::new()).expect("fill");
+        assert!(
+            matches.is_empty(),
+            "different ccTLDs are different services"
+        );
+
+        let matches =
+            fill_records_for_domain("brand.co.uk".to_string(), String::new()).expect("fill");
+        assert_eq!(matches.len(), 1);
+
+        lock_vault().expect("lock");
+    }
+
+    /// The returned list is ranked best-match-first: exact host before
+    /// subdomain before legacy title-only matches.
+    #[test]
+    fn test_fill_records_ranked_best_first() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        add_record(NewRecord {
+            title: "GitHub".to_string(),
+            username: "legacy".to_string(),
+            password: "pw".to_string(),
+            url: None,
+            notes: None,
+            tags: vec![],
+        })
+        .expect("add legacy");
+
+        add_record(NewRecord {
+            title: "Sub".to_string(),
+            username: "sub".to_string(),
+            password: "pw".to_string(),
+            url: Some("https://auth.github.com".to_string()),
+            notes: None,
+            tags: vec![],
+        })
+        .expect("add sub");
+
+        add_record(NewRecord {
+            title: "Exact".to_string(),
+            username: "exact".to_string(),
+            password: "pw".to_string(),
+            url: Some("https://github.com/login".to_string()),
+            notes: None,
+            tags: vec![],
+        })
+        .expect("add exact");
+
+        let matches =
+            fill_records_for_domain("github.com".to_string(), String::new()).expect("fill");
+        assert_eq!(matches.len(), 3, "all three records match");
+        assert_eq!(matches[0].title, "Exact");
+        assert!(
+            matches[0].match_score > matches[1].match_score
+                && matches[1].match_score > matches[2].match_score,
+            "scores must be strictly descending: {:?}",
+            matches.iter().map(|m| m.match_score).collect::<Vec<_>>()
+        );
+        assert_eq!(matches[2].title, "GitHub");
+        assert_eq!(matches[2].username, "legacy");
+
+        lock_vault().expect("lock");
+    }
+
+    /// Free-text notes must not override a disagreeing URL: a record for
+    /// example.com whose notes merely mention github.com must not be offered
+    /// on github.com.
+    #[test]
+    fn test_notes_do_not_override_disagreeing_url() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        add_record(NewRecord {
+            title: "Example".to_string(),
+            username: "user".to_string(),
+            password: "pw".to_string(),
+            url: Some("https://example.com".to_string()),
+            notes: Some("migrated from github.com".to_string()),
+            tags: vec![],
+        })
+        .expect("add record");
+
+        let matches =
+            fill_records_for_domain("github.com".to_string(), String::new()).expect("fill");
+        assert!(
+            matches.is_empty(),
+            "notes must not leak a record to a disagreeing site"
+        );
+
+        let matches =
+            fill_records_for_domain("example.com".to_string(), String::new()).expect("fill");
+        assert_eq!(matches.len(), 1);
+
+        lock_vault().expect("lock");
+    }
+
+    /// URLs are normalised before matching: scheme, userinfo, port and path
+    /// are all stripped.
+    #[test]
+    fn test_fill_records_for_domain_normalises_url_parts() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        add_record(NewRecord {
+            title: "GitHub Self Hosted".to_string(),
+            username: "user".to_string(),
+            password: "pw".to_string(),
+            url: Some("https://user:pass@github.com:8443/login".to_string()),
+            notes: None,
+            tags: vec![],
+        })
+        .expect("add record");
+
+        let matches =
+            fill_records_for_domain("github.com".to_string(), String::new()).expect("fill");
+        assert_eq!(matches.len(), 1, "userinfo and port must be stripped");
+
+        lock_vault().expect("lock");
     }
 }

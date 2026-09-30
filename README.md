@@ -47,11 +47,11 @@ what's supported, and what's not yet implemented.
 | Biometric unlock (Keystore) | ✅ Working |
 | Master password re-verification | ✅ Working |
 | Change master password | ✅ Working |
-| Android Autofill Service | ✅ Fills real credentials (on-device verification pending) |
+| Android Autofill Service | ✅ Fills real credentials (native apps + Chrome); no-match responses offer "Search NexxPass" + "Generate password"; autosave verified on emulator |
 | Vault sync | ❌ Not implemented |
 | Recovery codes | ❌ Not implemented |
 | iOS / Desktop | ❌ Not implemented |
-| Autofill browser integration | ❌ Not implemented |
+| Autofill browser integration | ⚠️ Via the Android framework (domain matching, compat url-bars); Chrome needs its *use another service* opt-in |
 
 ## Getting Started
 
@@ -114,12 +114,15 @@ rust/src/
 ├── database/                          # SQLite storage layer
 ├── generator/                         # Password generation + strength
 ├── errors.rs                          # Error types
-└── tests/                             # 61 tests (crypto KATs, tamper, biometric, autofill, v2 format, migration)
+└── tests/                             # 87 tests (crypto KATs, tamper, biometric, autofill, v2 format, migration)
 
 android/app/src/main/kotlin/.../
 ├── MainActivity.kt                    # Platform channels + BiometricPrompt
 └── autofill/
-    └── NexxPassAutofillService.kt     # Android AutofillService
+    ├── NexxPassAutofillService.kt     # Android AutofillService (fill, save, unlock row)
+    ├── AutofillSearchActivity.kt      # "Search NexxPass" vault picker from the fill popup
+    ├── AutofillAuthActivity.kt        # Unlock → rebuild the fill response
+    └── LoginFormParser.kt             # Form-scoped username/password field selection
 ```
 
 ## Security
@@ -145,9 +148,10 @@ See [`docs/security.md`](docs/security.md) for full security principles.
 
 | Layer | Count | Command |
 |---|---|---|
-| Rust unit + integration | 48 | `cd rust && cargo test` |
-| Flutter widget | 18 | `flutter test` |
-| Integration (device) | 1 | `flutter test integration_test` |
+| Rust unit + integration | 88 | `cd rust && cargo test` |
+| Flutter widget | 49 | `flutter test` |
+| Android unit | 70 | `cd android && ./gradlew :app:testDebugUnitTest` |
+| Integration (device) | 3 | `flutter test integration_test -d <device>` |
 
 Run all:
 ```bash

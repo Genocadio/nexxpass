@@ -1236,13 +1236,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AutofillRecord dco_decode_autofill_record(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return AutofillRecord(
       uuid: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
       username: dco_decode_String(arr[2]),
       url: dco_decode_opt_String(arr[3]),
+      matchScore: dco_decode_i_32(arr[4]),
     );
   }
 
@@ -1529,11 +1530,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_title = sse_decode_String(deserializer);
     var var_username = sse_decode_String(deserializer);
     var var_url = sse_decode_opt_String(deserializer);
+    var var_matchScore = sse_decode_i_32(deserializer);
     return AutofillRecord(
       uuid: var_uuid,
       title: var_title,
       username: var_username,
       url: var_url,
+      matchScore: var_matchScore,
     );
   }
 
@@ -1889,6 +1892,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.title, serializer);
     sse_encode_String(self.username, serializer);
     sse_encode_opt_String(self.url, serializer);
+    sse_encode_i_32(self.matchScore, serializer);
   }
 
   @protected

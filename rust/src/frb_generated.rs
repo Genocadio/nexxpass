@@ -1208,11 +1208,13 @@ impl SseDecode for crate::api::core::AutofillRecord {
         let mut var_title = <String>::sse_decode(deserializer);
         let mut var_username = <String>::sse_decode(deserializer);
         let mut var_url = <Option<String>>::sse_decode(deserializer);
+        let mut var_matchScore = <i32>::sse_decode(deserializer);
         return crate::api::core::AutofillRecord {
             uuid: var_uuid,
             title: var_title,
             username: var_username,
             url: var_url,
+            match_score: var_matchScore,
         };
     }
 }
@@ -1628,6 +1630,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::core::AutofillRecord {
             self.title.into_into_dart().into_dart(),
             self.username.into_into_dart().into_dart(),
             self.url.into_into_dart().into_dart(),
+            self.match_score.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -1883,6 +1886,7 @@ impl SseEncode for crate::api::core::AutofillRecord {
         <String>::sse_encode(self.title, serializer);
         <String>::sse_encode(self.username, serializer);
         <Option<String>>::sse_encode(self.url, serializer);
+        <i32>::sse_encode(self.match_score, serializer);
     }
 }
 

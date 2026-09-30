@@ -9,17 +9,25 @@ import java.util.concurrent.ConcurrentHashMap
  * Decides which package identifier, if any, should be handed to the record
  * matcher.
  *
- * ## Why a browser package must be dropped
+ * ## The identity rule (Bitwarden's model)
  *
- * Records captured from autofill store `"Captured from <package>"` in their
- * notes, and the matcher treats that as identity: a record whose notes name
- * package P matches app P. That is correct for an app, whose package identifies
- * *what the user is signing in to*.
+ * - **The request names a web domain → the domain is the whole identity.**
+ *   The package that *delivered* the page — a browser, a WebView host, an
+ *   in-app tab — says nothing about which site's credential may be filled,
+ *   and browsers change: a login captured through Chrome must still fill in
+ *   Firefox, in a WebView, or in any other app showing the same site. So the
+ *   package is always dropped when a domain is present, on the fill side
+ *   *and* on the capture side (no `"Captured from <package>"` note is
+ *   stamped onto a web credential).
  *
- * A browser is the exception. Its package identifies the browser, not the site,
- * so a single credential captured through it starts matching **every** site that
- * browser visits — one saved login turns into "all my passwords" on every login
- * page. For a web page the domain is the identity; the package is meaningless.
+ * - **No domain → the package is the identity.** A native app's login
+ *   screen has no web domain, and its credential must only ever be offered
+ *   back to that exact app (`Captured from <package>` notes, matched
+ *   exactly).
+ *
+ * A browser package is dropped even without a domain: a browser's package
+ * names the browser, never a service, so it must not act as identity for
+ * legacy records either.
  */
 internal object AutofillMatchTarget {
 
@@ -27,12 +35,13 @@ internal object AutofillMatchTarget {
 
     /**
      * The package to pass to the matcher: an empty string tells the Rust layer to
-     * rely on the domain alone.
+     * rely on the domain alone (or on nothing at all, for a browser's own
+     * screen).
      *
      * Pure, so the rule is unit-testable without a `Context`.
      */
     fun packageFor(domain: String, packageName: String, packageIsBrowser: Boolean): String =
-        if (domain.isNotEmpty() && packageIsBrowser) "" else packageName
+        if (domain.isNotEmpty() || packageIsBrowser) "" else packageName
 
     /**
      * Whether [packageName] is a web browser.

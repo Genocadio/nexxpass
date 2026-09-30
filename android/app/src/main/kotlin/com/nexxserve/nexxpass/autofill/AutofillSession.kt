@@ -10,4 +10,15 @@ package com.nexxserve.nexxpass.autofill
 object AutofillSession {
     @Volatile
     var active: Boolean = false
+
+    /**
+     * True when the most recent fill request came from browser compatibility
+     * mode, where password values in the structure can be obfuscated.
+     *
+     * The fill request itself holds the flag, but the response rebuilt after
+     * an in-popup unlock (`AutofillAuthActivity`) no longer has access to it,
+     * so the flag is carried here for that rebuild.
+     */
+    @Volatile
+    var isCompatMode: Boolean = false
 }

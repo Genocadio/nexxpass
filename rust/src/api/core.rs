@@ -1166,27 +1166,42 @@ pub struct AutofillRecord {
     pub title: String,
     pub username: String,
     pub url: Option<String>,
+    /// How well this record matches the query (0 = weak, 100 = exact).
+    /// The autofill service uses it to rank datasets so the best match is
+    /// offered first instead of vault order.
+    pub match_score: i32,
 }
 
-/// Return records matching a domain and/or Android package name.
+/// Return records matching a domain and/or Android package name, best match
+/// first.
 ///
 /// Requires an unlocked session. Returns only non-sensitive summary fields;
 /// the password is fetched separately via [`fill_record_password`] after the
 /// user explicitly selects a dataset.
 ///
 /// Matching strategy:
-/// - **Domain** (browsers): case-insensitive, strips scheme/path, supports
-///   subdomain matching ("github.com" matches "https://www.github.com/login").
-/// - **Package** (native apps): extracts the app label from the package name
-///   ("com.spotify.music" → "spotify") and matches against record title,
-///   URL, and notes. Also matches the raw package string for records saved
-///   via autofill (notes contain `Captured from <package>`).
+/// - **Domain** (browsers): case-insensitive, strips scheme/path/port. Exact
+///   host ranks highest, then subdomains of the same host name, then the same
+///   registrable domain (eTLD+1, Public Suffix List). Bare labels are never
+///   compared, so `foo.github.io` does not match `bar.github.io` and
+///   `brand.co.uk` does not match `brand.de`.
+/// - **Title** (records without a usable URL): a hostname-shaped title is
+///   matched like a URL; a bare word ("GitHub") matches the query's primary
+///   label at a lower rank.
+/// - **Notes**: only a low-rank fallback, and only when the record's own URL
+///   does not disagree with the query.
+/// - **Package** (native apps, no queried domain): exact `Captured from
+///   <package>` notes rank highest, then the package string in title/URL,
+///   then — only when the record's URL agrees — the app label extracted from
+///   the package ("com.spotify.music" → "spotify").
+///
+/// When `domain` is non-empty the request identifies itself as a website, and
+/// `package` is ignored entirely: the app that *delivered* a page (browser,
+/// WebView host) says nothing about which site's credential may be filled —
+/// browsers change, sites stay. Package identity therefore exists only for
+/// native-app requests, which carry no domain.
 ///
 /// Both parameters are optional; pass empty string to skip that match type.
-///
-/// Package matching only trusts the app label when the record's URL agrees
-/// with it (or the record has no URL at all), so a shared word such as
-/// "slack" cannot leak a record that actually belongs to another service.
 pub fn fill_records_for_domain(
     domain: String,
     package: String,
@@ -1205,70 +1220,73 @@ pub fn fill_records_for_domain(
         let header = VaultHeader::from_bytes(&header_bytes)?;
         let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
 
-        let mut matches = Vec::new();
+        let mut matches: Vec<AutofillRecord> = Vec::new();
         for s in &stored {
             let pt = &s.plaintext;
-            let mut matched = false;
 
-            // ── Domain matching (browser autofill) ───────────────────────────
-            if !matched && !normalised_domain.is_empty() {
-                if let Some(ref url) = pt.url {
-                    if domain_matches(url, &normalised_domain) {
-                        matched = true;
-                    }
-                }
-                // A package-shaped title names a native app, not a site —
-                // domain-matching it would offer a native app's credential on
-                // e.g. "example.com" (extract_domain_label reads the vendor
-                // segment out of "com.example.app").
-                if !matched
-                    && !looks_like_package(&pt.title)
-                    && domain_matches(&pt.title, &normalised_domain)
-                {
-                    matched = true;
-                }
-                if !matched {
-                    if let Some(ref notes) = pt.notes {
-                        if notes.to_lowercase().contains(&normalised_domain) {
-                            matched = true;
-                        }
-                    }
-                }
-            }
-
-            // ── Package matching (native app autofill) ───────────────────────
             // A record that declares its own URL and whose URL disagrees with
-            // the queried site is never offered for that site: an identity
-            // note ("Captured from <package>") must not override a disagreeing
-            // domain. Without this, a credential captured from a browser
-            // package would match every domain that browser visits whenever
-            // browser detection fails to drop the package.
+            // the queried site is never offered for that site: a title or note
+            // must not override a disagreeing domain. Without this, a
+            // credential captured from a browser package could match every
+            // domain that browser visits whenever browser detection fails to
+            // drop the package.
             let url_disagrees = match pt.url.as_ref() {
                 Some(url) => {
                     let record_domain = normalise_domain(url);
                     !record_domain.is_empty()
                         && !normalised_domain.is_empty()
-                        && !domain_matches(url, &normalised_domain)
+                        && domain_match_score(url, &normalised_domain) == 0
                 }
                 None => false,
             };
-            if !matched
-                && !url_disagrees
-                && !pkg_lower.is_empty()
-                && package_matches(pt, &pkg_lower, &pkg_label)
-            {
-                matched = true;
+
+            let mut score = 0i32;
+
+            // ── Domain matching (browser autofill) ───────────────────────────
+            if !normalised_domain.is_empty() {
+                if let Some(ref url) = pt.url {
+                    score = score.max(domain_match_score(url, &normalised_domain));
+                }
+                if !url_disagrees {
+                    // A package-shaped title names a native app, not a site —
+                    // domain-matching it would offer a native app's credential
+                    // on e.g. "example.com" (extract_domain_label reads the
+                    // vendor segment out of "com.example.app").
+                    if !looks_like_package(&pt.title) {
+                        score = score.max(title_match_score(&pt.title, &normalised_domain));
+                    }
+                    if let Some(ref notes) = pt.notes {
+                        score = score.max(notes_match_score(notes, &normalised_domain));
+                    }
+                }
             }
 
-            if matched {
+            // ── Package matching (native app autofill) ───────────────────────
+            // Only for requests with no domain: a website is identified by its
+            // domain alone, and honouring a package alongside a domain would
+            // let one captured login follow the user across every site that
+            // app (or browser) touches.
+            if !url_disagrees && !pkg_lower.is_empty() && normalised_domain.is_empty() {
+                score = score.max(package_match_score(pt, &pkg_lower, &pkg_label));
+            }
+
+            if score > 0 {
                 matches.push(AutofillRecord {
                     uuid: pt.uuid.clone(),
                     title: pt.title.clone(),
                     username: pt.username.clone(),
                     url: pt.url.clone(),
+                    match_score: score,
                 });
             }
         }
+
+        // Best match first; title as a tie-breaker so the order is stable.
+        matches.sort_by(|a, b| {
+            b.match_score
+                .cmp(&a.match_score)
+                .then_with(|| a.title.cmp(&b.title))
+        });
         Ok(matches)
     })
 }
@@ -1297,20 +1315,48 @@ pub fn fill_record_password(uuid: String) -> Result<Vec<u8>, NexxError> {
     })
 }
 
-/// Strip scheme, path, and query from a URL or domain string, returning
-/// a lowercased domain suitable for matching.
+/// Strip scheme, userinfo, port, path and query from a URL or domain string,
+/// returning a lowercased host suitable for matching.
 fn normalise_domain(input: &str) -> String {
     let s = input.trim().to_lowercase();
     let s = s
         .strip_prefix("https://")
         .or_else(|| s.strip_prefix("http://"))
-        .unwrap_or(&s);
-    let s = s.strip_prefix("www.").unwrap_or(s);
-    // Take up to the first '/' or end of string.
-    match s.find('/') {
-        Some(pos) => s[..pos].to_string(),
-        None => s.to_string(),
+        .unwrap_or(&s)
+        .to_string();
+    // Drop any userinfo (user:pass@host).
+    let s = match s.rsplit_once('@') {
+        Some((_, host)) => host.to_string(),
+        None => s,
+    };
+    // Take up to the first '/', '?' or '#'.
+    let s = s.split(['/', '?', '#']).next().unwrap_or(&s).to_string();
+    // Strip the port, keeping IPv6 literals ([::1]:8080) intact.
+    let s = if let Some(rest) = s.strip_prefix('[') {
+        match rest.split_once(']') {
+            Some((addr, _)) => format!("[{}]", addr),
+            None => s,
+        }
+    } else {
+        s.split(':').next().unwrap_or(&s).to_string()
+    };
+    s.strip_prefix("www.")
+        .unwrap_or(&s)
+        .trim_end_matches('.')
+        .to_string()
+}
+
+/// Registrable domain (eTLD+1) via the Public Suffix List.
+///
+/// `login.example.com` → `example.com`; `foo.github.io` → `foo.github.io`
+/// (`github.io` is itself a public suffix, so the two GitHub Pages sites have
+/// *different* registrable domains); IPs and single-label hosts → `None`.
+fn registrable_domain(host: &str) -> Option<String> {
+    let host = host.trim().trim_end_matches('.');
+    if host.is_empty() || !host.contains('.') {
+        return None;
     }
+    psl::domain_str(host).map(|domain| domain.to_string())
 }
 
 /// Extract the primary domain label or application identifier.
@@ -1345,30 +1391,104 @@ fn extract_domain_label(s: &str) -> String {
     parts[0].to_string()
 }
 
-/// Check if `record_domain` matches `query_domain`.
+// ── Match ranks ─────────────────────────────────────────────────────────────
+// Higher is better; 0 means "no match". URL-based evidence always outranks
+// title/notes heuristics so the best match can be offered first.
+
+/// Saved host equals the queried host exactly.
+const SCORE_EXACT_HOST: i32 = 100;
+/// Query and saved host are parent/child (`auth.github.com` ↔ `github.com`).
+const SCORE_HOST_FAMILY: i32 = 85;
+/// Same registrable domain (eTLD+1) but neither host contains the other —
+/// e.g. `login.example.co.uk` ↔ `www.example.co.uk`.
+const SCORE_REGISTRABLE: i32 = 75;
+/// A hostname-shaped title matches a URL query.
+const SCORE_TITLE_HOST: i32 = 60;
+/// A bare-word title matches the query's primary label (legacy records).
+const SCORE_TITLE_LABEL: i32 = 40;
+/// The queried host appears somewhere in free-text notes (weakest signal).
+const SCORE_NOTES: i32 = 20;
+
+/// Exact `Captured from <package>` note (a credential captured for this app).
+const SCORE_PACKAGE_CAPTURE_NOTE: i32 = 100;
+/// Raw package string in the notes.
+const SCORE_PACKAGE_NOTE: i32 = 90;
+/// Package string equals or appears in the title or URL.
+const SCORE_PACKAGE_TEXT: i32 = 85;
+/// App label derived from the package agrees with the record URL's label
+/// ("com.spotify.music" → "spotify" against "spotify.com").
+const SCORE_PACKAGE_LABEL_URL: i32 = 60;
+/// URL-less record whose title contains the app label as a whole word.
+const SCORE_PACKAGE_LABEL_TITLE: i32 = 50;
+
+/// Rank how well a saved URL/domain `record_str` matches the queried host.
 ///
-/// Supports exact match, bidirectional subdomain matching (e.g. auth.github.com <-> github.com),
-/// and domain label matching (e.g. reddit <-> reddit.com).
-fn domain_matches(record_str: &str, query_str: &str) -> bool {
+/// Exact host > parent/child host > same registrable domain. Labels alone are
+/// never compared: `github.io` and `github.com` are different registrable
+/// domains, as are `foo.github.io` and `bar.github.io`.
+fn domain_match_score(record_str: &str, query_str: &str) -> i32 {
     let r = normalise_domain(record_str);
     let q = normalise_domain(query_str);
     if r.is_empty() || q.is_empty() {
-        return false;
+        return 0;
     }
     if r == q {
-        return true;
+        return SCORE_EXACT_HOST;
     }
-    if (r.contains('.') && q.contains('.'))
-        && (r.ends_with(&format!(".{}", q)) || q.ends_with(&format!(".{}", r)))
-    {
-        return true;
+    if r.contains('.') && q.ends_with(&format!(".{}", r)) {
+        return SCORE_HOST_FAMILY;
     }
-    let r_label = extract_domain_label(&r);
+    if q.contains('.') && r.ends_with(&format!(".{}", q)) {
+        return SCORE_HOST_FAMILY;
+    }
+    match (registrable_domain(&r), registrable_domain(&q)) {
+        (Some(record_domain), Some(query_domain)) if record_domain == query_domain => {
+            SCORE_REGISTRABLE
+        }
+        _ => 0,
+    }
+}
+
+/// Rank a record title against the queried host.
+///
+/// A hostname-shaped title ("github.com", "auth.github.com") is compared like
+/// a URL, capped below real URL matches. A bare word ("GitHub") matches the
+/// query's primary label — the legacy behaviour for records whose URL was never
+/// filled in — at a deliberately low rank.
+fn title_match_score(title: &str, query_str: &str) -> i32 {
+    let t = normalise_domain(title);
+    let q = normalise_domain(query_str);
+    if t.is_empty() || q.is_empty() {
+        return 0;
+    }
+    if t.contains('.') {
+        let score = domain_match_score(&t, &q);
+        return if score > 0 {
+            score.min(SCORE_TITLE_HOST)
+        } else {
+            0
+        };
+    }
     let q_label = extract_domain_label(&q);
-    if !r_label.is_empty() && !q_label.is_empty() && r_label.len() >= 3 && r_label == q_label {
-        return true;
+    if t.len() >= 3 && !q_label.is_empty() && t == q_label {
+        SCORE_TITLE_LABEL
+    } else {
+        0
     }
-    false
+}
+
+/// Rank a free-text notes field against the queried host (weakest signal).
+fn notes_match_score(notes: &str, query_str: &str) -> i32 {
+    let notes_lower = notes.to_lowercase();
+    let query = query_str.trim().to_lowercase();
+    if query.is_empty() || !query.contains('.') {
+        return 0;
+    }
+    if notes_lower.contains(&query) {
+        SCORE_NOTES
+    } else {
+        0
+    }
 }
 
 /// True when a string is shaped like an Android package name
@@ -1462,54 +1582,44 @@ fn contains_word(haystack: &str, needle: &str) -> bool {
         .any(|word| word == needle)
 }
 
-/// Check if a vault record matches a native Android app by package name.
+/// Rank how well a vault record matches a native Android app by package name.
 ///
 /// Matching priority:
 /// 1. **Exact package match in notes** — records saved via autofill store
 ///    `"Captured from <package>"` in notes (see autofill_bridge.dart).
-/// 2. **Exact package match in title or URL** — user manually entered the
-///    package name.
-/// 3. **Package-name substring in title or URL** — the raw package string
-///    appears in the record (e.g. title is "Spotify" and package contains
-///    "spotify").
+/// 2. **Raw package string in notes** — e.g. a user note naming the package.
+/// 3. **Package string in title or URL** — user manually entered the package.
 /// 4. **App label match** — the extracted label (e.g. "spotify" from
-///    "com.spotify.music") matches the record's title, URL, or extracted
-///    domain label. Only used when the label is ≥4 characters to reduce
-///    false positives.
-fn package_matches(pt: &RecordPlaintext, pkg_lower: &str, pkg_label: &str) -> bool {
-    let pkg_label_len = pkg_label.len();
+///    "com.spotify.music") agrees with the record's URL label, or — only for
+///    a URL-less record — appears as a whole word in the title. The label must
+///    be ≥4 characters and not a generic vendor/platform segment.
+fn package_match_score(pt: &RecordPlaintext, pkg_lower: &str, pkg_label: &str) -> i32 {
+    let mut score = 0i32;
 
     // 1. Check notes for the autofill capture pattern.
     if let Some(ref notes) = pt.notes {
         let notes_lower = notes.to_lowercase();
-        // Exact match against "Captured from <package>" pattern.
         let captured_pattern = format!("captured from {}", pkg_lower);
         if notes_lower.contains(&captured_pattern) {
-            return true;
+            score = score.max(SCORE_PACKAGE_CAPTURE_NOTE);
         }
-        // Also match raw package string in notes.
         if notes_lower.contains(pkg_lower) {
-            return true;
+            score = score.max(SCORE_PACKAGE_NOTE);
         }
     }
 
-    // 2. Exact package in title.
+    // 2. Package string in title or URL.
     let title_lower = pt.title.to_lowercase();
-    if title_lower == pkg_lower {
-        return true;
-    }
-
-    // 3. Package name substring in title or URL.
-    if title_lower.contains(pkg_lower) {
-        return true;
+    if title_lower == pkg_lower || title_lower.contains(pkg_lower) {
+        score = score.max(SCORE_PACKAGE_TEXT);
     }
     if let Some(ref url) = pt.url {
         if url.to_lowercase().contains(pkg_lower) {
-            return true;
+            score = score.max(SCORE_PACKAGE_TEXT);
         }
     }
 
-    // 4. App label match — only when the label is substantial (≥4 chars) and
+    // 3. App label match — only when the label is substantial (≥4 chars) and
     //    not a generic vendor/platform segment, to avoid false positives like
     //    "android" (from com.android.chrome) matching unrelated records.
     //
@@ -1522,28 +1632,28 @@ fn package_matches(pt: &RecordPlaintext, pkg_lower: &str, pkg_label: &str) -> bo
     //    to a title match, because there is no domain to disagree with. That
     //    fallback is a whole-word match so "spotify" does not match
     //    "spotifymusic".
-    if pkg_label_len >= 4 && !is_generic_package_label(pkg_label) {
+    if pkg_label.len() >= 4 && !is_generic_package_label(pkg_label) {
         match pt.url {
             Some(ref url) => {
                 let url_label = extract_domain_label(&normalise_domain(url));
                 if !url_label.is_empty() && url_label == pkg_label {
-                    return true;
+                    score = score.max(SCORE_PACKAGE_LABEL_URL);
                 }
             }
             None => {
                 // A package-shaped title (e.g. "com.example.logintesta")
                 // names an app, not a brand word: the label fallback would
                 // leak one app's credential into a sibling app that shares
-                // the same vendor segment ("com.example.*"). Only exact
-                // package equality (rule 2 above) may match such a title.
+                // the same vendor segment ("com.example.*"). Only an exact
+                // package mention may match such a title.
                 if !title_lower.contains('.') && contains_word(&title_lower, pkg_label) {
-                    return true;
+                    score = score.max(SCORE_PACKAGE_LABEL_TITLE);
                 }
             }
         }
     }
 
-    false
+    score
 }
 
 // ── Initialisation ────────────────────────────────────────────────────────────

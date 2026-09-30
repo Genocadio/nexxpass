@@ -52,6 +52,22 @@
             android:launchMode="singleTop"
             android:finishOnTaskLaunch="true"
             android:noHistory="true" />
+        <!-- Vault search reached from the fill popup's "Search NexxPass" row
+             (and its inline keyboard chip). The framework delivers the
+             AssistStructure through the authentication IntentSender, and the
+             picked record comes back as EXTRA_AUTHENTICATION_RESULT. Guarded by
+             AutofillLaunchGuard: the activity is exported so the PendingIntent
+             can reach it, and a forged launch must not list the vault. -->
+        <activity
+            android:name=".autofill.AutofillSearchActivity"
+            android:theme="@style/Theme.NexxPass.AutofillSearch"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:finishOnTaskLaunch="true"
+            android:noHistory="true"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode" />
+
         <!-- Shown over the calling app when a captured login already exists in
              the vault: asks Update / Save as new / Discard before anything is
              written. Guarded by AutofillLaunchGuard because its intent carries

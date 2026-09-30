@@ -4,14 +4,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * Tests for the rule that stops a browser's package from acting as an identity
- * signal.
+ * Tests for the identity rule handed to the record matcher.
  *
- * Records captured through autofill store `"Captured from <package>"` in their
- * notes, and the matcher treats that as identity. For an app that is correct; for
- * a browser it is not, because the package names the browser rather than the
- * site. Passing the browser package on a web page made one saved login match
- * every domain the browser visited.
+ * A request that names a web domain matches by **domain alone** — the app
+ * that delivered the page (browser, WebView host, in-app tab) is not
+ * identity, because browsers change while sites stay. A request without a
+ * domain is a native app screen and matches by **package only**. A browser
+ * package is never identity, even without a domain, so legacy
+ * `"Captured from <browser>"` notes cannot fire either.
  */
 class AutofillMatchTargetTest {
 
@@ -25,21 +25,22 @@ class AutofillMatchTargetTest {
     }
 
     @Test
-    fun `a browser package is kept when there is no domain`() {
-        // A browser's own native screen (settings, downloads) is an app screen,
-        // so the package is still the identity.
+    fun `a browser package is dropped even when there is no domain`() {
+        // A browser's own native screen names the browser, never a service —
+        // legacy "Captured from <browser>" notes must not fire from it.
         assertEquals(
-            "com.brave.browser",
+            "",
             AutofillMatchTarget.packageFor("", "com.brave.browser", true)
         )
     }
 
     @Test
-    fun `a non-browser package is kept even when a domain is known`() {
-        // A WebView inside an ordinary app: a record captured natively from that
-        // app must still be offered, so the package stays.
+    fun `a non-browser package is dropped when a domain is known`() {
+        // Web identity is the domain alone: a credential captured through any
+        // app must fill the same site in every browser and WebView later, so
+        // the capturing package is never stamped or checked alongside a domain.
         assertEquals(
-            "com.example.bank",
+            "",
             AutofillMatchTarget.packageFor("bank.example.com", "com.example.bank", false)
         )
     }

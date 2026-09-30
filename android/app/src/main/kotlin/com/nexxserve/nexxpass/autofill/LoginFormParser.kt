@@ -45,12 +45,117 @@ internal object LoginFormParser {
         val htmlId: String? = null,
         val htmlAutocomplete: String? = null,
         val isFocused: Boolean = false,
+        /**
+         * Position of the node in the window tree (child index per level).
+         * Used to group fields into forms — see [selectForm].
+         */
+        val path: List<Int> = emptyList(),
+        /**
+         * Web domain this field belongs to, inherited from the nearest
+         * ancestor that declares one (WebView/Chrome expose it per node for
+         * cross-origin frames). `null` for native app fields.
+         */
+        val webDomain: String? = null,
     )
 
     data class LoginSelection(
         val usernameKeys: List<String>,
         val passwordKeys: List<String>,
+        /**
+         * Every key that belongs to the selected form, including fields that
+         * are neither username nor password (e.g. a "remember me" text field
+         * inside the same container). Anything left out must not be filled.
+         */
+        val selectedKeys: List<String> = emptyList(),
     )
+
+    /**
+     * Bitwarden-style form selection: pick **one** form on the screen and
+     * return only its fields.
+     *
+     * A page can hold several credential forms at once — a login form, a
+     * signup form, a newsletter box, a change-password form. The flat
+     * [select] would happily return every password field on the page, and the
+     * autofill service would then pour the saved password into all of them
+     * (signup fields included). Like Bitwarden, this entry point groups the
+     * fields by their nearest common container so exactly one form is filled:
+     *
+     *  - a form is a node subtree that contains at least one password field;
+     *  - the form containing the focused field wins;
+     *  - otherwise the first form in tree order wins (deterministic);
+     *  - a screen with no password at all falls back to the focused-identifier
+     *    rule of [select] (two-step logins).
+     *
+     * Fields with no [FieldSnapshot.path] (callers that did not build the tree)
+     * fall back to the flat [select] behaviour.
+     */
+    fun selectForm(fields: List<FieldSnapshot>): LoginSelection? {
+        if (fields.isEmpty()) return null
+        if (fields.all { it.path.isEmpty() }) {
+            return select(fields)?.withSelectedKeys()
+        }
+
+        val roles = fields.map { classify(it) }
+        val passwordPaths = fields.indices
+            .filter { roles[it] == Role.PASSWORD }
+            .map { fields[it].path }
+        if (passwordPaths.isEmpty()) {
+            // Two-step login: only the focused identifier, as in [select].
+            return select(fields)?.withSelectedKeys()
+        }
+
+        // A form is identified by the *parent* of its password fields, so the
+        // password fields themselves and their siblings share one key.
+        val passwordParents = passwordPaths.map { it.dropLast(1) }
+        if (passwordParents.any { it.isEmpty() }) {
+            // A password field sitting directly under the window root: there is
+            // no container to group by, so keep the flat behaviour.
+            return select(fields)?.withSelectedKeys()
+        }
+
+        val groupKeys = fields.map { groupKeyOf(it.path, passwordParents) }
+        val passwordGroups = groupKeys.filter { it.isNotEmpty() }.toSet()
+        if (passwordGroups.isEmpty()) return select(fields)?.withSelectedKeys()
+
+        val focusedIndex = fields.indexOfFirst { it.isFocused }
+        val selectedKey = when {
+            focusedIndex >= 0 && groupKeys[focusedIndex] in passwordGroups ->
+                groupKeys[focusedIndex]
+            passwordGroups.size == 1 -> passwordGroups.first()
+            // Several forms, none focused: the first in tree order, so a
+            // suggestion still appears and exactly one form is filled.
+            else -> groupKeys.first { it in passwordGroups }
+        }
+
+        val group = fields.filterIndexed { index, _ -> groupKeys[index] == selectedKey }
+        val selection = select(group) ?: return null
+        return selection.copy(selectedKeys = group.map { it.key })
+    }
+
+    private fun LoginSelection.withSelectedKeys(): LoginSelection =
+        if (selectedKeys.isEmpty()) {
+            copy(selectedKeys = usernameKeys + passwordKeys)
+        } else {
+            this
+        }
+
+    /**
+     * Deepest prefix of [path] that is also a prefix of some password field's
+     * *parent* path. Empty when the field is not inside any credential form.
+     */
+    private fun groupKeyOf(path: List<Int>, passwordParents: List<List<Int>>): List<Int> {
+        var key: List<Int> = emptyList()
+        for (length in 1..path.size) {
+            val prefix = path.subList(0, length)
+            if (passwordParents.any { parent ->
+                    parent.size >= length && parent.subList(0, length) == prefix
+                }
+            ) {
+                key = prefix
+            }
+        }
+        return key
+    }
 
     fun select(fields: List<FieldSnapshot>): LoginSelection? {
         if (fields.isEmpty()) return null

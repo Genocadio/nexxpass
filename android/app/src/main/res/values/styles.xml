@@ -16,6 +16,13 @@
         <item name="android:windowBackground">?android:colorBackground</item>
     </style>
 
+    <!-- Vault search opened from the autofill popup ("Search NexxPass").
+         A normal opaque screen: the user is choosing a login, not answering a
+         prompt over another app. -->
+    <style name="Theme.NexxPass.AutofillSearch" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowNoTitle">true</item>
+    </style>
+
     <style name="Theme.NexxPass.Translucent" parent="@android:style/Theme.Translucent.NoTitleBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>

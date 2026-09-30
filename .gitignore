@@ -67,3 +67,6 @@ nexxpass_vault*
 test_vaults/
 
 
+
+# Third-party reference clone (bitwarden/android)
+.tmp_refs/

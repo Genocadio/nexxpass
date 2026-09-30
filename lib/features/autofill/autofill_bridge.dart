@@ -40,18 +40,27 @@ Future<void> runAutofillBridge() async {
 /// engine, which the AutofillService reaches via the cached engine).
 void registerAutofillBridgeHandler() {
   kAutofillBridgeChannel.setMethodCallHandler(_handleAutofillCall);
+  // The AutofillService treats a silent bridge as a locked vault, so this line
+  // is the one signal that distinguishes "locked" from "not answering".
+  debugPrint('[NexxBridge] handler registered');
 }
 
 Future<Object?> _handleAutofillCall(MethodCall call) async {
+  // Names only — never the values a method returns.
+  debugPrint('[NexxBridge] <- ${call.method}');
   switch (call.method) {
     case 'isUnlocked':
       return VaultService.instance.isUnlockedAsync();
     case 'fillForPackage':
       return _recordsForPackage(call.arguments);
+    case 'listRecords':
+      return _listRecords();
     case 'fillPassword':
       final uuid = _argString(call.arguments, 'uuid');
       if (uuid.isEmpty) return const <int>[];
       return VaultService.instance.fillRecordPassword(uuid);
+    case 'generatePassword':
+      return _generatePassword(call.arguments);
     case 'saveCredential':
       return _saveCredential(call.arguments);
     case 'getBiometricAuthInfo':
@@ -125,20 +134,6 @@ Future<Map<String, Object?>> _recordsForPackage(Object? arguments) async {
     } catch (_) {}
   }
 
-  if (matches.isNotEmpty) {
-    return {
-      'unlocked': true,
-      'records': [
-        for (final record in matches)
-          {
-            'uuid': record.uuid,
-            'title': record.title,
-            'username': record.username,
-          },
-      ],
-    };
-  }
-
   return {
     'unlocked': true,
     'records': [
@@ -150,6 +145,64 @@ Future<Map<String, Object?>> _recordsForPackage(Object? arguments) async {
         },
     ],
   };
+}
+
+/// Lists every saved login (uuid + non-secret display fields) for the vault
+/// search screen behind the fill popup's "Search NexxPass" row.
+///
+/// Passwords are still fetched one at a time via `fillPassword`, and only
+/// after the user has picked a record — the list itself never touches them.
+Future<Map<String, Object?>> _listRecords() async {
+  final unlocked = await VaultService.instance.isUnlockedAsync();
+  if (!unlocked) {
+    return const {
+      'unlocked': false,
+      'records': <Map<String, Object?>>[],
+    };
+  }
+  final items = await VaultService.instance.listRecords();
+  return {
+    'unlocked': true,
+    'records': [
+      for (final item in items)
+        {
+          'uuid': item.uuid,
+          'title': item.title,
+          'username': item.username,
+        },
+    ],
+  };
+}
+
+/// Generates a strong password for the autofill "Generate password" row.
+///
+/// Pure computation — no vault access — so it answers whether or not the
+/// vault is locked. `length` is advisory and clamped to the generator's
+/// supported range. Returns an empty string on any failure; the Kotlin side
+/// then falls back to its own `SecureRandom` generator rather than dropping
+/// the suggestion.
+Future<String> _generatePassword(Object? arguments) async {
+  var length = 20;
+  if (arguments is Map) {
+    final raw = arguments['length'];
+    if (raw is num) length = raw.round();
+  }
+  if (length < 8) length = 8;
+  if (length > 128) length = 128;
+  try {
+    return await VaultService.instance.generatePassword(
+      rust.PasswordGeneratorOptions(
+        length: length,
+        useUppercase: true,
+        useLowercase: true,
+        useDigits: true,
+        useSymbols: true,
+        excludeAmbiguous: false,
+      ),
+    );
+  } catch (_) {
+    return '';
+  }
 }
 
 String _argString(Object? arguments, String key) {

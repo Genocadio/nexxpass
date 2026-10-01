@@ -241,7 +241,8 @@ void main() {
       expect(find.text('No items yet.'), findsOneWidget);
 
       // Open the new-record editor.
-      await tester.tap(find.text('Add item'));
+      // The dock's add button carries a tooltip rather than a text label.
+      await tester.tap(find.byTooltip('Add item'));
       await tester.pumpAndSettle();
       // Title, username, password, authenticator key, notes. The URI list is
       // a separate section and starts empty, so a new login has no URI rows

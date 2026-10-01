@@ -7,12 +7,19 @@ final recordsProvider = StateProvider<List<rust.RecordListItem>>((ref) => []);
 /// The active search query (empty means no filter).
 final searchQueryProvider = StateProvider<String>((ref) => '');
 
-/// Filtered records based on search query.
+/// The record type the floating dock is filtering on: `'login'`, `'card'`,
+/// `'identity'` or `'authenticator'`; null shows everything.
+final recordTypeFilterProvider = StateProvider<String?>((ref) => null);
+
+/// Filtered records: the dock's type filter and the search query, ANDed.
 final filteredRecordsProvider = Provider<List<rust.RecordListItem>>((ref) {
   final records = ref.watch(recordsProvider);
   final query = ref.watch(searchQueryProvider).toLowerCase().trim();
-  if (query.isEmpty) return records;
+  final type = ref.watch(recordTypeFilterProvider);
+
   return records.where((r) {
+    if (type != null && r.recordType != type) return false;
+    if (query.isEmpty) return true;
     return r.title.toLowerCase().contains(query) ||
         r.username.toLowerCase().contains(query) ||
         // A card's username is empty, so the brand is the only list-visible

@@ -4,11 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../providers/vault_provider.dart';
+import '../../../services/favicon_cache.dart';
 import '../../../services/vault_service.dart';
 import '../../../features/authentication/providers/auth_provider.dart';
 import '../../../widgets/vault_favicon.dart';
 import '../../autofill/autofill_bridge.dart';
 import '../../autofill/autofill_platform_service.dart';
+import '../../settings/providers/settings_provider.dart';
 
 class VaultHomeScreen extends ConsumerStatefulWidget {
   const VaultHomeScreen({super.key});
@@ -47,6 +49,17 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       final records = await VaultService.instance.listRecords();
       if (mounted) {
         ref.read(recordsProvider.notifier).state = records;
+        // Warm the icon cache from here so every download happens in the
+        // background, silently — rows render from disk once it lands, with
+        // no refresh and no announcement.
+        if (ref.read(websiteIconsEnabledProvider)) {
+          FaviconCache.instance.warm(
+            records
+                .map((r) => extractDomain(null, title: r.title))
+                .whereType<String>()
+                .toSet(),
+          );
+        }
         if (pending.savedCount > 0) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -125,6 +138,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     ref.read(isUnlockedProvider.notifier).state = false;
     ref.read(recordsProvider.notifier).state = [];
     ref.read(searchQueryProvider.notifier).state = '';
+    ref.read(recordTypeFilterProvider.notifier).state = null;
     try {
       context.go('/unlock');
     } catch (_) {}
@@ -133,6 +147,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   @override
   Widget build(BuildContext context) {
     final records = ref.watch(filteredRecordsProvider);
+    final activeType = ref.watch(recordTypeFilterProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -159,7 +174,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
               onChanged: (q) =>
                   ref.read(searchQueryProvider.notifier).state = q,
               decoration: InputDecoration(
-                hintText: 'Search logins and cards…',
+                hintText: 'Search your vault…',
                 prefixIcon: const Icon(Icons.search),
                 border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(30)),
@@ -180,13 +195,16 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           Expanded(
             child: records.isEmpty
                 ? _EmptyState(
-                    isFiltered: _searchController.text.isNotEmpty,
+                    isFiltered: _searchController.text.isNotEmpty ||
+                        activeType != null,
                     onAdd: () => context.push('/vault/new'),
                   )
                 : RefreshIndicator(
                     onRefresh: _loadRecords,
                     child: ListView.builder(
-                      padding: const EdgeInsets.only(top: 8, bottom: 80),
+                      // Room for the floating dock plus its margin at the
+                      // bottom of every page of the list.
+                      padding: const EdgeInsets.only(top: 8, bottom: 104),
                       itemCount: records.length,
                       itemBuilder: (context, i) {
                         final rec = records[i];
@@ -243,10 +261,127 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => context.push('/vault/new'),
-        icon: const Icon(Icons.add),
-        label: const Text('Add item'),
+      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
+      floatingActionButton: _FilterDock(
+        selected: activeType,
+        onToggle: (type) =>
+            ref.read(recordTypeFilterProvider.notifier).state =
+                ref.read(recordTypeFilterProvider) == type ? null : type,
+        onAdd: () => context.push('/vault/new'),
+      ),
+    );
+  }
+}
+
+/// The floating dock: type filters plus the add button.
+///
+/// Single-select — tapping the active type clears it (back to showing
+/// everything), so there is no separate "All" button to hunt for. Icons keep
+/// the dock narrow enough for a 360dp screen while the label under each icon
+/// names the type outright.
+class _FilterDock extends StatelessWidget {
+  const _FilterDock({
+    required this.selected,
+    required this.onToggle,
+    required this.onAdd,
+  });
+
+  final String? selected;
+  final ValueChanged<String> onToggle;
+  final VoidCallback onAdd;
+
+  static const List<(String, String, IconData)> _filters = [
+    ('login', 'Logins', Icons.key_outlined),
+    ('card', 'Cards', Icons.credit_card_outlined),
+    ('identity', 'Identities', Icons.badge_outlined),
+    ('authenticator', '2FA', Icons.pin_outlined),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      elevation: 6,
+      color: scheme.surfaceContainerHigh,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (type, label, icon) in _filters) ...[
+              _DockButton(
+                label: label,
+                icon: icon,
+                selected: selected == type,
+                onTap: () => onToggle(type),
+              ),
+              const SizedBox(width: 2),
+            ],
+            const SizedBox(width: 4),
+            Container(width: 1, height: 28, color: scheme.outlineVariant),
+            const SizedBox(width: 4),
+            FloatingActionButton.small(
+              heroTag: 'filter-dock-add',
+              onPressed: onAdd,
+              tooltip: 'Add item',
+              child: const Icon(Icons.add),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// One dock filter button: icon over label, tinted while its type is active.
+class _DockButton extends StatelessWidget {
+  const _DockButton({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final foreground =
+        selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
+    return Tooltip(
+      message: selected ? 'Show all items' : 'Show $label only',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: selected ? scheme.primaryContainer : Colors.transparent,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 18, color: foreground),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: foreground,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

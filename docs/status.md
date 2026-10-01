@@ -139,6 +139,17 @@ successfully on Android.
 - **Riverpod** — feature-scoped providers, no god-provider
 - **Material 3** — clean password-manager theme (indigo seed)
 - **Responsive** — works on phone and tablet layouts
+- **Floating type dock** — a bottom dock with Logins / Cards / Identities /
+  2FA filters (single-select; tap the active one to clear) plus the Add
+  item button; combines AND-style with search, says "No results found."
+  when a filter empties the list, and resets on lock
+- **Favicon disk cache** — icons are downloaded once, in the background and
+  silently (single-flight, ≤4 concurrent, no snackbar), into
+  `<support>/favicons/<fnv1a(domain)>.png` and served from disk afterwards —
+  no refresh needed for an icon to appear. Failures keep the monogram
+  without retrying until the next list load; honour the Website icons
+  toggle (no download at all when off); domain-hashed file names so the
+  cache never spells out which sites the vault holds
 
 ---
 
@@ -268,11 +279,11 @@ These features are designed but not yet built.
 | Authenticator TOTP (RFC 4226/6238/4648 vectors) | 21 | ✅ All pass |
 | Core version | 1 | ✅ Pass |
 
-### Flutter (88 tests)
+### Flutter (96 tests)
 | Category | Tests | Status |
 |---|---|---|
 | UI, vault flow, clipboard, settings persistence | 17 | ✅ All pass |
-| Vault favicon / record list widgets | 10 | ✅ All pass |
+| Vault favicon / record list widgets | 13 | ✅ All pass |
 | Autofill save (capture, update, new, discard) | 6 | ✅ All pass |
 | Autofill identity save | 14 | ✅ All pass |
 | Autofill generate-password bridge | 4 | ✅ All pass |
@@ -283,6 +294,7 @@ These features are designed but not yet built.
 | Record editor (card form + authenticator) | 11 | ✅ All pass |
 | Record detail (authenticator code tile) | 4 | ✅ All pass |
 | Authenticator code widget (countdown/rollover/copy) | 8 | ✅ All pass |
+| Floating dock type filters | 5 | ✅ All pass |
 
 ### Android unit tests (70 tests)
 | Category | Tests | Status |
@@ -325,7 +337,7 @@ flutter test integration_test -d <device-id> --no-uninstall
 ```bash
 # Flutter
 flutter analyze          # 0 issues
-flutter test             # 88 pass
+flutter test             # 96 pass
 flutter build apk --debug
 flutter build apk --release
 

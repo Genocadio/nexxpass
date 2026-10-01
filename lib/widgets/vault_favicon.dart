@@ -1,6 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../features/settings/providers/settings_provider.dart';
+import '../services/favicon_cache.dart';
 
 const Map<String, String> _knownServices = {
   'spotify': 'spotify.com',
@@ -85,6 +88,11 @@ String? extractDomain(String? url, {String? title}) {
 }
 
 /// A widget that displays a website favicon with automatic fallback to a monogram avatar.
+///
+/// The image is served from [FaviconCache]'s disk copy whenever one exists;
+/// otherwise the monogram shows while a background download runs and the
+/// revision listener repaints the moment it lands — no refresh, no spinner
+/// and no announcement.
 class VaultFavicon extends ConsumerWidget {
   final String? url;
   final String title;
@@ -114,28 +122,37 @@ class VaultFavicon extends ConsumerWidget {
       return monogram;
     }
 
-    final faviconUrl =
-        'https://www.google.com/s2/favicons?domain=$domain&sz=128';
+    // Kick the idempotent, single-flight resolve (disk probe → silent
+    // background download). The body only touches synchronous guards before
+    // handing off, so calling it from build() schedules no rebuild itself;
+    // the revision listener below is what repaints when something lands.
+    FaviconCache.instance.request(domain);
 
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(borderRadius),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Image.network(
-        faviconUrl,
-        width: size,
-        height: size,
-        fit: BoxFit.contain,
-        errorBuilder: (context, error, stackTrace) => monogram,
-        loadingBuilder: (context, child, loadingProgress) {
-          if (loadingProgress == null) return child;
+    return ValueListenableBuilder<int>(
+      valueListenable: FaviconCache.instance.revision,
+      builder: (context, _, _) {
+        final cached = FaviconCache.instance.cachedPath(domain);
+        if (cached == null) {
+          // Still downloading (or failed): the monogram stands in silently.
           return monogram;
-        },
-      ),
+        }
+        return Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(borderRadius),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Image.file(
+            File(cached),
+            width: size,
+            height: size,
+            fit: BoxFit.contain,
+            errorBuilder: (context, error, stackTrace) => monogram,
+          ),
+        );
+      },
     );
   }
 }

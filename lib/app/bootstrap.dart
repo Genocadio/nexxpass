@@ -1,0 +1,107 @@
+import 'package:flutter/material.dart';
+
+import '../core/constants/settings_store.dart';
+import '../core/rust/frb_generated.dart';
+import '../features/autofill/autofill_bridge.dart';
+import 'app.dart';
+import 'theme.dart';
+
+/// Startup gate around [NexxPassApp].
+///
+/// `main()` used to `await SettingsStore.init()` and `RustLib.init()` before
+/// the first `runApp`, so a slow (or wedged) plugin/native load left the user
+/// staring at a blank launch screen with no way out but a force kill. This
+/// widget renders a frame immediately, performs the same initialization behind
+/// a spinner, and — if it does not finish in time — offers a retry instead of
+/// hanging. The initializer stays idempotent: [registerAutofillBridgeHandler]
+/// simply replaces its handler, and `RustLib.init`/`SettingsStore.init` are
+/// safe to call again after a failure.
+class NexxPassBootstrap extends StatefulWidget {
+  const NexxPassBootstrap({super.key});
+
+  @override
+  State<NexxPassBootstrap> createState() => _NexxPassBootstrapState();
+}
+
+class _NexxPassBootstrapState extends State<NexxPassBootstrap> {
+  static const _settingsTimeout = Duration(seconds: 10);
+  static const _rustTimeout = Duration(seconds: 30);
+
+  bool _ready = false;
+  bool _booting = false;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _boot();
+  }
+
+  Future<void> _boot() async {
+    if (_booting) return;
+    setState(() {
+      _booting = true;
+      _failed = false;
+    });
+    try {
+      await SettingsStore.init().timeout(_settingsTimeout);
+      await RustLib.init().timeout(_rustTimeout);
+      // Serve autofill queries from the main engine's isolate so the
+      // AutofillService can reach the Rust bridge without a background engine.
+      registerAutofillBridgeHandler();
+      if (!mounted) return;
+      setState(() {
+        _ready = true;
+        _booting = false;
+      });
+    } catch (error) {
+      debugPrint('[Bootstrap] startup failed: ${error.runtimeType}');
+      if (!mounted) return;
+      setState(() {
+        _failed = true;
+        _booting = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_ready) return const NexxPassApp();
+    return MaterialApp(
+      title: 'NexxPass',
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.lightTheme,
+      darkTheme: AppTheme.darkTheme,
+      themeMode: ThemeMode.system,
+      home: Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_booting) ...[
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 24),
+                  const Text('Starting NexxPass…'),
+                ] else if (_failed) ...[
+                  const Icon(Icons.error_outline, size: 48),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'NexxPass could not finish starting up.',
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 24),
+                  FilledButton(
+                    onPressed: _boot,
+                    child: const Text('Try again'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

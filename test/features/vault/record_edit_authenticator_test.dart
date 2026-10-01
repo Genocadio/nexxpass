@@ -64,7 +64,7 @@ void main() {
     expect(find.widgetWithText(TextField, 'Authenticator key *'), findsOneWidget);
 
     await tester.enterText(
-        find.widgetWithText(TextField, 'Title *'), 'GitHub 2FA');
+        find.widgetWithText(TextField, 'Title (optional)'), 'GitHub 2FA');
     await tester.enterText(
         find.widgetWithText(TextField, 'Authenticator key *'),
         'otpauth://totp/GitHub:ada@example.com?secret=JBSWY3DPEHPK3PXP'
@@ -97,7 +97,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.enterText(
-        find.widgetWithText(TextField, 'Title *'), 'No key');
+        find.widgetWithText(TextField, 'Title (optional)'), 'No key');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
 
@@ -404,11 +404,11 @@ void main() {
     // Unchain: the title field comes back, so the record is standalone again.
     await tester.tap(find.byTooltip('Not linking — create a new entry'));
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(TextField, 'Title *'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Title (optional)'), findsOneWidget);
     expect(find.textContaining('2FA will be added to this entry'), findsNothing);
 
     await tester.enterText(
-        find.widgetWithText(TextField, 'Title *'), 'GitHub 2FA');
+        find.widgetWithText(TextField, 'Title (optional)'), 'GitHub 2FA');
     await tester.enterText(
         find.widgetWithText(TextField, 'Authenticator key *'),
         'JBSWY3DPEHPK3PXP');
@@ -418,6 +418,83 @@ void main() {
     final records = await fakeVault.listRecords();
     expect(records, hasLength(2));
     expect(records.map((r) => r.recordType), contains('authenticator'));
+    await unmount(tester);
+  });
+
+  testWidgets('choosing Authenticator opens the scanner by default',
+      (tester) async {
+    fakeQr.result = null;
+    await pumpEditor(tester);
+
+    expect(fakeQr.scanCount, 0);
+    await tester.tap(find.text('Authenticator'));
+    await tester.pumpAndSettle();
+
+    // Scanning is the default way in; backing out leaves the manual form.
+    expect(fakeQr.scanCount, 1);
+    expect(
+        find.widgetWithText(TextField, 'Authenticator key *'), findsOneWidget);
+    await unmount(tester);
+  });
+
+  testWidgets('a scan fills the title from the QR and saves without retyping',
+      (tester) async {
+    fakeQr.result =
+        'otpauth://totp/GitHub:ada@example.com?secret=JBSWY3DPEHPK3PXP'
+        '&issuer=GitHub';
+    await pumpEditor(tester);
+
+    await tester.tap(find.text('Authenticator'));
+    await tester.pumpAndSettle();
+
+    // Everything the code carries is captured: the link round-trips and the
+    // issuer stands in for the optional title.
+    expect(fakeQr.scanCount, 1);
+    expect(
+      tester
+          .widget<TextField>(find.widgetWithText(TextField, 'Title (optional)'))
+          .controller!
+          .text,
+      'GitHub',
+    );
+
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    final records = await fakeVault.listRecords();
+    expect(records.single.recordType, 'authenticator');
+    expect(records.single.title, 'GitHub');
+    final saved = await fakeVault.getRecord(records.single.uuid);
+    expect(saved.totpSecret,
+        contains('otpauth://totp/GitHub:ada@example.com?secret='));
+    await unmount(tester);
+  });
+
+  testWidgets('a bare scanned key saves with a fallback title',
+      (tester) async {
+    fakeQr.result = 'JBSWY3DPEHPK3PXP';
+    await pumpEditor(tester);
+
+    await tester.tap(find.text('Authenticator'));
+    await tester.pumpAndSettle();
+
+    // A bare base32 key carries no issuer/account, so the title is left for
+    // the user — and when they don't supply one, Save names the entry itself.
+    expect(fakeQr.scanCount, 1);
+    expect(
+      tester
+          .widget<TextField>(find.widgetWithText(TextField, 'Title (optional)'))
+          .controller!
+          .text,
+      isEmpty,
+    );
+
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    final records = await fakeVault.listRecords();
+    expect(records.single.recordType, 'authenticator');
+    expect(records.single.title, 'Authenticator');
     await unmount(tester);
   });
 

@@ -25,11 +25,15 @@ final filteredRecordsProvider = Provider<List<rust.RecordListItem>>((ref) {
   return records.where((r) {
     if (type != null) {
       // The 2FA filter means "show everything with a code": standalone
-      // authenticators *and* logins with a linked key. Other filters stay
-      // type-exact — a 2FA login is still a login.
-      final matches = type == 'authenticator'
-          ? hasTwoFactor(r)
-          : r.recordType == type;
+      // authenticators *and* logins with a linked key. The Logins filter is
+      // where a 2FA entry lives, too — a standalone authenticator is still an
+      // account you sign in to, and the 2FA filter is what narrows the list
+      // down to just the code-carrying entries. Other filters stay type-exact.
+      final matches = switch (type) {
+        'authenticator' => hasTwoFactor(r),
+        'login' => r.recordType == 'login' || r.recordType == 'authenticator',
+        _ => r.recordType == type,
+      };
       if (!matches) return false;
     }
     if (query.isEmpty) return true;

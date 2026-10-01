@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/rust/api/core.dart' as rust;
+import '../../../core/rust/api/totp.dart' as rust_totp;
 import '../../../services/qr_scanner.dart';
 import '../../../services/totp_service.dart';
 import '../../../services/vault_service.dart';
@@ -91,6 +92,11 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   bool _saving = false;
   String? _errorMessage;
   rust.Record? _existingRecord;
+
+  // Scanning is the default way in for a new 2FA entry: the first time the
+  // authenticator kind is selected the camera opens on its own. The flag keeps
+  // that from re-firing if the user switches kinds back and forth.
+  bool _authenticatorScanTriggered = false;
 
   @override
   void initState() {
@@ -185,14 +191,68 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     }
   }
 
+  /// Switches the editor's kind.
+  ///
+  /// Choosing *Authenticator* for a new record starts the camera without the
+  /// user hunting for a scan button — a 2FA code almost always arrives as a
+  /// QR code. Backing out of the scanner leaves the manual form, which is the
+  /// fallback (paste the link, or type the base32 key).
+  void _onKindChanged(Set<_RecordKind> selection) {
+    setState(() {
+      _kind = selection.first;
+      // Linking is an authenticator-only path; changing the kind abandons it
+      // so Save acts on what the segment says.
+      if (_kind != _RecordKind.authenticator) _linkTarget = null;
+    });
+    if (_kind == _RecordKind.authenticator &&
+        widget.uuid == null &&
+        !_authenticatorScanTriggered) {
+      _authenticatorScanTriggered = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _scanQrCode();
+      });
+    }
+  }
+
   /// Opens the camera scanner; a decoded `otpauth://…` link or base32 key
   /// lands in the 2FA field exactly as if it had been pasted, so validation
   /// and the live preview behave identically for both inputs.
+  ///
+  /// The scan also supplies the title when the user has not named the entry:
+  /// the decoded setup already carries the issuer and account, so asking the
+  /// user to retype what the QR code just said would be busywork. The title
+  /// stays editable and remains optional to save.
   Future<void> _scanQrCode() async {
     final scanned = await QrScanner.instance.scan(context);
     if (scanned == null || !mounted) return;
-    setState(() => _totpCtrl.text = scanned.trim());
+    final input = scanned.trim();
+    String? derivedTitle;
+    try {
+      final setup = await TotpService.instance.parseSetup(input);
+      if (setup.valid) derivedTitle = _titleForSetup(setup);
+    } catch (_) {
+      // A code that will not parse still lands in the field; the inline
+      // preview explains why it cannot be used, exactly like a paste.
+    }
+    if (!mounted) return;
+    setState(() {
+      _totpCtrl.text = input;
+      if (_titleCtrl.text.trim().isEmpty && derivedTitle != null) {
+        _titleCtrl.text = derivedTitle;
+      }
+    });
     _focusTotpField();
+  }
+
+  /// A display title derived from a parsed setup: the issuer when there is
+  /// one, otherwise the account, otherwise null (a bare base32 key carries no
+  /// name at all).
+  String? _titleForSetup(rust_totp.TotpSetup setup) {
+    final issuer = setup.issuer.trim();
+    if (issuer.isNotEmpty) return issuer;
+    final account = setup.account.trim();
+    if (account.isNotEmpty) return account;
+    return null;
   }
 
   /// Presents the list of linkable entries (logins with a site to fill) for
@@ -280,7 +340,10 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       await _saveLink();
       return;
     }
-    if (_titleCtrl.text.trim().isEmpty) {
+    // An authenticator's title is optional: when the user leaves it blank it is
+    // derived from the key's own issuer/account below. Every other kind still
+    // needs a name to be findable in the list.
+    if (_titleCtrl.text.trim().isEmpty && !_isAuthenticator) {
       setState(() => _errorMessage = 'Title is required.');
       return;
     }
@@ -301,6 +364,12 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           return;
         }
         totpValue = setup.stored;
+        // Fill in the title the scan may not have provided (e.g. a pasted
+        // link that arrived without an issuer, or a bare base32 key) so the
+        // saved entry never shows up nameless in the list.
+        if (_isAuthenticator && _titleCtrl.text.trim().isEmpty) {
+          _titleCtrl.text = _titleForSetup(setup) ?? 'Authenticator';
+        }
       }
     }
     // An authenticator has no sites to match — it is read, never offered.
@@ -494,12 +563,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                       icon: Icon(Icons.pin_outlined)),
                 ],
                 selected: {_kind},
-                onSelectionChanged: (selection) => setState(() {
-                  _kind = selection.first;
-                  // Linking is an authenticator-only path; changing the kind
-                  // abandons it so Save acts on what the segment says.
-                  if (_kind != _RecordKind.authenticator) _linkTarget = null;
-                }),
+                onSelectionChanged: _onKindChanged,
               ),
               const SizedBox(height: 16),
             ],
@@ -508,8 +572,11 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
             else
               TextField(
                 controller: _titleCtrl,
-                decoration: const InputDecoration(
-                    labelText: 'Title *', border: OutlineInputBorder()),
+                decoration: InputDecoration(
+                    labelText: _isAuthenticator
+                        ? 'Title (optional)'
+                        : 'Title *',
+                    border: const OutlineInputBorder()),
               ),
             const SizedBox(height: 12),
             if (_isCard)
@@ -657,7 +724,10 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 ? 'Authenticator key *'
                 : 'Authenticator (2FA)',
             border: const OutlineInputBorder(),
-            helperText: 'Paste an otpauth://… link or a base32 key, or scan a QR code',
+            helperText: _isAuthenticator
+                ? 'Scan a QR code, paste an otpauth://… link, or type the '
+                    'base32 key'
+                : 'Paste an otpauth://… link or a base32 key, or scan a QR code',
             suffixIcon: Row(
               mainAxisSize: MainAxisSize.min,
               children: [

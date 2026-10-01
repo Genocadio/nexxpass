@@ -56,6 +56,15 @@ successfully on Android.
   permission/unsupported errors explain themselves with the paste fallback.
   The scanner sits behind the swappable `QrScanner` service so widget tests
   never touch a camera
+- **Scan-first 2FA add & optional title** — selecting *Authenticator* for a
+  new record opens the scanner on its own (the first time only, so switching
+  kinds back and forth cannot re-fire it); backing out leaves the manual form
+  as the fallback (paste the link or type the base32 key). A successful scan
+  captures everything the code carries (the whole `otpauth://` URI round-trips,
+  so issuer, period, digits and algorithm are preserved) and derives the title
+  from the issuer/account when the user has not named the entry. The title is
+  **optional** for an authenticator: left blank, it is filled from the key at
+  save time and falls back to `Authenticator` for a bare base32 key
 - **Link 2FA to an existing entry** — both directions: a login's detail
   screen offers "Add 2FA" (opens the editor focused on the 2FA field via
   `?focus=totp`), and the authenticator editor's "Link to an existing entry"
@@ -73,6 +82,15 @@ successfully on Android.
 
 ### Security (Tasks 1–3)
 - **Auto-lock** — locks vault on background and inactivity (configurable 30s–10min)
+- **Resilient startup** — `main()` renders a frame immediately and runs the
+  settings + Rust-bridge initialization behind a bounded-timeout gate
+  (`NexxPassBootstrap`); a slow or wedged init shows a spinner and then a
+  *Try again* action instead of a blank screen that needs a force kill
+- **Biometric unlock resilience** — the unlock screen only raises the prompt
+  once the activity is stably resumed (never mid-transition when returning
+  from the phone lock screen), refuses to raise a second prompt while one is
+  in flight, and caps a single attempt at 60 s so a wedged prompt falls back
+  to the master-password form instead of spinning forever
 - **Clipboard auto-clear** — clears after 10–120s, only if clipboard still holds the value
 - **FLAG_SECURE** — blocks screenshots and app-switcher previews (default ON, toggleable)
 - **Sensitive clipboard** — marks clips as sensitive on Android 13+
@@ -161,9 +179,11 @@ successfully on Android.
 - **Responsive** — works on phone and tablet layouts
 - **Floating type dock** — a bottom dock with Logins / Cards / Identities /
   2FA filters (single-select; tap the active one to clear) plus the Add
-  item button; the 2FA filter shows linked logins and authenticators alike,
-  combines AND-style with search, says "No results found."
-  when a filter empties the list, and resets on lock
+  item button; the Logins filter includes 2FA entries (a standalone
+  authenticator is still something you sign in to), the 2FA filter narrows to
+  the code-carrying entries (linked logins and authenticators alike), both
+  combine AND-style with search, say "No results found." when a filter empties
+  the list, and reset on lock
 - **Favicon disk cache** — icons are downloaded once, in the background and
   silently (single-flight, ≤4 concurrent, no snackbar), into
   `<support>/favicons/<fnv1a(domain)>.png` and served from disk afterwards —
@@ -300,7 +320,7 @@ These features are designed but not yet built.
 | Authenticator TOTP (RFC 4226/6238/4648 vectors) | 21 | ✅ All pass |
 | Core version | 1 | ✅ Pass |
 
-### Flutter (109 tests)
+### Flutter (112 tests)
 | Category | Tests | Status |
 |---|---|---|
 | UI, vault flow, clipboard, settings persistence | 17 | ✅ All pass |
@@ -312,7 +332,7 @@ These features are designed but not yet built.
 | Autofill settings screen | 4 | ✅ All pass |
 | Autofill conflict dialog | 3 | ✅ All pass |
 | Autofill card conflict | 2 | ✅ All pass |
-| Record editor (card form + authenticator + QR/link flow) | 18 | ✅ All pass |
+| Record editor (card form + authenticator + QR/link flow) | 20 | ✅ All pass |
 | Record detail (authenticator code tile + Add 2FA) | 7 | ✅ All pass |
 | Authenticator code widget (countdown/rollover/copy) | 8 | ✅ All pass |
 | Floating dock type filters (incl. linked-2FA filter/badge) | 8 | ✅ All pass |
@@ -358,7 +378,7 @@ flutter test integration_test -d <device-id> --no-uninstall
 ```bash
 # Flutter
 flutter analyze          # 0 issues
-flutter test             # 109 pass
+flutter test             # 112 pass
 flutter build apk --debug
 flutter build apk --release
 

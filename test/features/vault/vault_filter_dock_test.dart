@@ -145,10 +145,10 @@ void main() {
 
     await tester.enterText(find.byType(TextField).at(0), 'git');
     await tester.pumpAndSettle();
-    // Search runs over the type-filtered subset: the 2FA record matches
-    // "git" but is a different type, so the Logins filter keeps it out.
+    // Search runs over the type-filtered subset. Logins includes 2FA
+    // entries, so both "git" matches survive the filter.
     expect(find.text('GitHub'), findsOneWidget);
-    expect(find.text('GitHub 2FA'), findsNothing);
+    expect(find.text('GitHub 2FA'), findsOneWidget);
   });
 
   testWidgets('the 2FA filter shows linked logins alongside authenticators',
@@ -165,16 +165,20 @@ void main() {
     expect(find.text('Visa'), findsNothing);
   });
 
-  testWidgets('a linked login still shows under the Logins filter',
+  testWidgets('the Logins filter includes standalone 2FA entries',
       (tester) async {
     await pumpHome(tester);
 
     await tester.tap(find.text('Logins'));
     await tester.pumpAndSettle();
 
+    // A 2FA entry is still something you sign in to, so it appears alongside
+    // logins; the 2FA filter is what narrows the list to code-carrying
+    // entries only. Cards stay out.
     expect(find.text('Dropbox'), findsOneWidget);
     expect(find.text('GitHub'), findsOneWidget);
-    expect(find.text('GitHub 2FA'), findsNothing);
+    expect(find.text('GitHub 2FA'), findsOneWidget);
+    expect(find.text('Visa'), findsNothing);
   });
 
   testWidgets('rows with 2FA enabled wear the pin badge',

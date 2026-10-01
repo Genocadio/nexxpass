@@ -42,7 +42,34 @@ class FakeTotpService extends TotpService {
     if (rejectWith != null) {
       return _setup(valid: false, stored: trimmed, error: rejectWith);
     }
-    return _setup(valid: true, stored: trimmed);
+    // Enough of the real parser to exercise the UI: an `otpauth://` link
+    // carries its issuer/account, a bare key carries neither.
+    final issuer = _issuerOf(trimmed);
+    final account = _accountOf(trimmed);
+    return _setup(
+      valid: true,
+      stored: trimmed,
+      issuer: issuer,
+      account: account,
+    );
+  }
+
+  static String _issuerOf(String input) {
+    if (!input.toLowerCase().startsWith('otpauth://')) return '';
+    return Uri.tryParse(input)?.queryParameters['issuer'] ?? '';
+  }
+
+  static String _accountOf(String input) {
+    if (!input.toLowerCase().startsWith('otpauth://')) return '';
+    final uri = Uri.tryParse(input);
+    if (uri == null) return '';
+    // Path shape: /totp/Issuer:account — the account is what follows the
+    // optional issuer prefix.
+    final segments = uri.pathSegments;
+    if (segments.length < 2) return '';
+    final label = segments[1];
+    final colon = label.indexOf(':');
+    return colon >= 0 ? label.substring(colon + 1) : label;
   }
 
   @override
@@ -76,6 +103,8 @@ class FakeTotpService extends TotpService {
     required bool valid,
     required String stored,
     String? error,
+    String issuer = '',
+    String account = '',
   }) {
     return TotpSetup(
       valid: valid,
@@ -84,8 +113,8 @@ class FakeTotpService extends TotpService {
       period: 30,
       digits: 6,
       algorithm: 'SHA1',
-      issuer: '',
-      account: '',
+      issuer: issuer,
+      account: account,
     );
   }
 }

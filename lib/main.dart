@@ -1,8 +1,6 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'app/app.dart';
-import 'core/constants/settings_store.dart';
-import 'core/rust/frb_generated.dart';
+import 'app/bootstrap.dart';
 import 'features/autofill/autofill_bridge.dart';
 
 /// Background-engine entrypoint used by the Android AutofillService.
@@ -25,16 +23,15 @@ import 'features/autofill/autofill_bridge.dart';
 @pragma('vm:entry-point')
 Future<void> autofillMain() => runAutofillBridge();
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  await SettingsStore.init();
-  await RustLib.init();
-  // Serve autofill queries from the main engine's isolate so the
-  // AutofillService can reach the Rust bridge without a background engine.
-  registerAutofillBridgeHandler();
+  // Startup initialization (settings + Rust bridge) is deferred into
+  // [NexxPassBootstrap] so the launch can never hang on a blank screen: the
+  // first frame renders a spinner, and a timeout turns into a retry instead of
+  // a force-kill. See `lib/app/bootstrap.dart`.
   runApp(
     const ProviderScope(
-      child: NexxPassApp(),
+      child: NexxPassBootstrap(),
     ),
   );
 }

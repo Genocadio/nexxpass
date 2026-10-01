@@ -21,10 +21,20 @@ class UnlockScreen extends ConsumerStatefulWidget {
 }
 
 class _UnlockScreenState extends ConsumerState<UnlockScreen> {
+  /// A hard ceiling on one biometric attempt. The native prompt is expected
+  /// to answer well before this; if it does not (a wedged prompt, a keyguard
+  /// transition that never resolved), the attempt fails cleanly and the master
+  /// password path stays usable instead of spinning forever.
+  static const _biometricTimeout = Duration(seconds: 60);
+
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
   String? _errorMessage;
   bool _biometricAttempted = false;
+
+  /// Guards against a second prompt being raised while one is in flight — two
+  /// concurrent BiometricPrompts confuse each other and neither resolves.
+  bool _biometricInFlight = false;
 
   @override
   void initState() {
@@ -40,8 +50,35 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
     super.dispose();
   }
 
-  Future<void> _maybeAutoPromptBiometric() async {
+  /// Waits until the activity is actually resumed, then lets one frame render.
+  ///
+  /// Returning from the phone lock screen leaves the activity `inactive` for a
+  /// beat, and a prompt raised during that transition can never complete —
+  /// which is what wedged the unlock spinner until a force kill. Returns false
+  /// when the app is still transitioning or has gone back to the background, so
+  /// no prompt is raised and the master-password form (and the manual
+  /// quick-unlock button) stay available.
+  Future<bool> _waitForResume() async {
+    // Yield once so a freshly-pushed route finishes its own frame first.
     await Future<void>.delayed(Duration.zero);
+    for (var i = 0; i < 20; i++) {
+      if (!mounted) return false;
+      final state = WidgetsBinding.instance.lifecycleState;
+      if (state == null || state == AppLifecycleState.resumed) {
+        // Frame-based, not a wall-clock delay: the resume transition renders
+        // at least one frame before the prompt borrows the Activity.
+        await WidgetsBinding.instance.endOfFrame;
+        return mounted;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    return false;
+  }
+
+  Future<void> _maybeAutoPromptBiometric() async {
+    // Do not raise the prompt mid-transition (e.g. just back from the phone
+    // lock screen); wait for a stable resumed state first.
+    if (!await _waitForResume()) return;
     if (!mounted) return;
     final isUnlocked = await VaultService.instance.isUnlockedAsync();
     if (isUnlocked) {
@@ -61,6 +98,8 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
   }
 
   Future<void> _attemptBiometricUnlock() async {
+    if (_biometricInFlight) return;
+    _biometricInFlight = true;
     ref.read(authLoadingProvider.notifier).state = true;
     setState(() => _errorMessage = null);
 
@@ -72,10 +111,12 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
         throw const BiometricInvalidatedException(
             'No stored quick-unlock enrolment.');
       }
-      final secret = await service.unlock(
-        iv: meta.gcmIv,
-        wrappedSecret: meta.wrappedSecret,
-      );
+      final secret = await service
+          .unlock(
+            iv: meta.gcmIv,
+            wrappedSecret: meta.wrappedSecret,
+          )
+          .timeout(_biometricTimeout);
       // 2) Hand S to the Rust core which opens the session and zeroizes S.
       try {
         await VaultService.instance.unlockWithBiometricSecret(secret);
@@ -85,6 +126,13 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
         } catch (_) {}
       }
       await _onUnlocked();
+    } on TimeoutException {
+      // The prompt never answered. Free the UI so the user can fall back to
+      // the master password rather than staring at a stuck spinner.
+      if (mounted) {
+        setState(() => _errorMessage =
+            'Biometric unlock did not complete. Enter your master password.');
+      }
     } on BiometricInvalidatedException catch (e) {
       // Keystore key is dead — tear the enrolment down cleanly.
       await _teardownInvalidated();
@@ -104,6 +152,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
     } on VaultError catch (e) {
       if (mounted) setState(() => _errorMessage = e.userMessage);
     } finally {
+      _biometricInFlight = false;
       ref.read(authLoadingProvider.notifier).state = false;
     }
   }

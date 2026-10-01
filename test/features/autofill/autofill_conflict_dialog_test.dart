@@ -23,13 +23,15 @@ void main() {
     fakeVault = FakeVaultService(hasVault: true);
     await fakeVault.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
     await fakeVault.addRecord(
-      const rust.NewRecord(
+      rust.NewRecord(
         title: 'google.com',
         username: 'test@gmail.com',
         password: existingPassword,
         url: 'https://google.com',
         tags: ['web'],
-      ),
+          recordType: rust.RecordType.login,
+          card: null,
+          uris: const <rust.RecordUri>[],),
     );
     VaultService.instance = fakeVault;
 

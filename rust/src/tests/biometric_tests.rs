@@ -48,6 +48,7 @@ mod tests {
             url: None,
             notes: None,
             tags: vec![],
+            ..Default::default()
         }
     }
 

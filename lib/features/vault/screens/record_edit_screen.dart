@@ -5,6 +5,36 @@ import '../../../services/vault_service.dart';
 import '../../../core/errors/vault_errors.dart';
 import '../providers/vault_provider.dart';
 
+/// Which sort of record the screen is editing.
+///
+/// A login and a card do not share a single field — a login has a username and
+/// a password, a card has a number, a code and an expiry — so the form shows
+/// the fields the chosen type actually has rather than a union of both.
+enum _RecordKind { login, card }
+
+/// The match modes a URI entry can use, in the order they are offered.
+///
+/// These are the same strings the Rust matcher parses, so a mode added here
+/// without a case in `UriMatchMode` would be silently rejected at match time.
+const _kMatchModes = <String>[
+  'domain',
+  'host',
+  'exact',
+  'startsWith',
+  'never',
+  'regex',
+];
+
+String _matchModeLabel(String mode) => switch (mode) {
+      'domain' => 'Domain — subdomains included',
+      'host' => 'Host — exact hostname',
+      'exact' => 'Exact — whole URL',
+      'startsWith' => 'Starts with',
+      'never' => 'Never match',
+      'regex' => 'Regular expression',
+      _ => mode,
+    };
+
 class RecordEditScreen extends ConsumerStatefulWidget {
   /// UUID of the record to edit, or null for a new record.
   final String? uuid;
@@ -18,8 +48,21 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   final _titleCtrl = TextEditingController();
   final _usernameCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
-  final _urlCtrl = TextEditingController();
   final _notesCtrl = TextEditingController();
+
+  // Card fields.
+  final _cardholderCtrl = TextEditingController();
+  final _cardNumberCtrl = TextEditingController();
+  final _cardCodeCtrl = TextEditingController();
+  final _brandCtrl = TextEditingController();
+  final _expMonthCtrl = TextEditingController();
+  final _expYearCtrl = TextEditingController();
+  bool _obscureCode = true;
+
+  // The record's URI list, edited as rows rather than a single URL field.
+  final List<_UriRow> _uris = [];
+
+  _RecordKind _kind = _RecordKind.login;
   bool _obscurePassword = true;
   bool _showGenerator = false;
   bool _saving = false;
@@ -37,10 +80,17 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     _titleCtrl.dispose();
     _usernameCtrl.dispose();
     _passwordCtrl.dispose();
-    _urlCtrl.dispose();
     _notesCtrl.dispose();
+    _cardholderCtrl.dispose();
+    _cardNumberCtrl.dispose();
+    _cardCodeCtrl.dispose();
+    _brandCtrl.dispose();
+    _expMonthCtrl.dispose();
+    _expYearCtrl.dispose();
     super.dispose();
   }
+
+  bool get _isCard => _kind == _RecordKind.card;
 
   Future<void> _loadRecord() async {
     try {
@@ -51,8 +101,24 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         _titleCtrl.text = rec.title;
         _usernameCtrl.text = rec.username;
         _passwordCtrl.text = rec.password;
-        _urlCtrl.text = rec.url ?? '';
         _notesCtrl.text = rec.notes ?? '';
+        _kind = rec.recordType == rust.RecordType.card ? _RecordKind.card : _RecordKind.login;
+        final card = rec.card;
+        if (card != null) {
+          _cardholderCtrl.text = card.cardholderName;
+          _cardNumberCtrl.text = card.number;
+          _cardCodeCtrl.text = card.code;
+          _brandCtrl.text = card.brand ?? '';
+          _expMonthCtrl.text = card.expMonth?.toString() ?? '';
+          _expYearCtrl.text = card.expYear?.toString() ?? '';
+        }
+        // Prefer the stored URI list; fall back to the single url field for a
+        // record written before per-URI matching existed.
+        if (rec.uris.isNotEmpty) {
+          _uris.addAll(rec.uris.map((u) => _UriRow.fromRecord(u)));
+        } else if ((rec.url ?? '').isNotEmpty) {
+          _uris.add(_UriRow(uri: rec.url!, matchMode: 'domain', pattern: ''));
+        }
       });
     } catch (_) {}
   }
@@ -64,36 +130,112 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     });
   }
 
+  /// Validates the form and turns it into a `CardData`, or null for a login.
+  ///
+  /// The number is required, because a card record without one can never be
+  /// matched or filled — and the month range is checked here rather than
+  /// relying on the vault to reject it, so the user is told why.
+  rust.CardData? _buildCard() {
+    final number = _cardNumberCtrl.text.replaceAll(RegExp(r'[\s-]'), '');
+    if (number.isEmpty) {
+      setState(() => _errorMessage = 'Card number is required.');
+      return null;
+    }
+    if (!RegExp(r'^\d{12,19}$').hasMatch(number)) {
+      setState(() => _errorMessage = 'Card number must be 12-19 digits.');
+      return null;
+    }
+    final month = int.tryParse(_expMonthCtrl.text.trim());
+    if (_expMonthCtrl.text.trim().isNotEmpty && (month == null || month < 1 || month > 12)) {
+      setState(() => _errorMessage = 'Expiry month must be 1-12.');
+      return null;
+    }
+    final year = int.tryParse(_expYearCtrl.text.trim());
+    if (_expYearCtrl.text.trim().isNotEmpty && (year == null || year < 1000 || year > 9999)) {
+      setState(() => _errorMessage = 'Expiry year must be a four-digit year.');
+      return null;
+    }
+    if (_cardCodeCtrl.text.isNotEmpty &&
+        !RegExp(r'^\d{3,4}$').hasMatch(_cardCodeCtrl.text.trim())) {
+      setState(() => _errorMessage = 'Security code must be 3-4 digits.');
+      return null;
+    }
+    return rust.CardData(
+      cardholderName: _cardholderCtrl.text.trim(),
+      number: number,
+      expMonth: month,
+      expYear: year,
+      code: _cardCodeCtrl.text.trim(),
+      brand: _brandCtrl.text.trim().isEmpty ? null : _brandCtrl.text.trim(),
+    );
+  }
+
+  /// The URI rows, dropping blanks and rejecting a regex row that will not
+  /// compile.
+  List<rust.RecordUri>? _buildUris() {
+    final out = <rust.RecordUri>[];
+    for (final row in _uris) {
+      final uri = row.uri.trim();
+      if (uri.isEmpty) continue;
+      if (row.matchMode == 'regex' && row.pattern.trim().isEmpty) {
+        setState(() => _errorMessage = 'A regular-expression URI needs a pattern.');
+        return null;
+      }
+      out.add(rust.RecordUri(
+        uri: uri,
+        matchMode: row.matchMode,
+        pattern: row.matchMode == 'regex' ? row.pattern.trim() : '',
+      ));
+    }
+    return out;
+  }
+
   Future<void> _save() async {
     if (_titleCtrl.text.trim().isEmpty) {
       setState(() => _errorMessage = 'Title is required.');
       return;
     }
+    final uris = _buildUris();
+    if (uris == null) return;
+    final card = _isCard ? _buildCard() : null;
+    if (_isCard && card == null) return;
+
     setState(() { _saving = true; _errorMessage = null; });
 
     try {
       if (widget.uuid == null) {
         await VaultService.instance.addRecord(rust.NewRecord(
           title: _titleCtrl.text.trim(),
-          username: _usernameCtrl.text.trim(),
-          password: _passwordCtrl.text,
-          url: _urlCtrl.text.trim().isEmpty ? null : _urlCtrl.text.trim(),
+          username: _isCard ? '' : _usernameCtrl.text.trim(),
+          password: _isCard ? '' : _passwordCtrl.text,
+          // A card's `url` is a display convenience; matching runs off `uris`.
+          url: uris.isNotEmpty ? uris.first.uri : null,
           notes: _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
-          tags: [],
+          tags: const [],
+          recordType: _isCard ? rust.RecordType.card : rust.RecordType.login,
+          card: card,
+          uris: uris,
         ));
       } else {
         final existing = _existingRecord!;
         await VaultService.instance.updateRecord(rust.Record(
           uuid: existing.uuid,
           title: _titleCtrl.text.trim(),
-          username: _usernameCtrl.text.trim(),
-          password: _passwordCtrl.text,
-          url: _urlCtrl.text.trim().isEmpty ? null : _urlCtrl.text.trim(),
+          username: _isCard ? '' : _usernameCtrl.text.trim(),
+          password: _isCard ? '' : _passwordCtrl.text,
+          url: uris.isNotEmpty ? uris.first.uri : null,
           notes: _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
           totpSecret: existing.totpSecret,
           tags: existing.tags,
           createdAt: existing.createdAt,
           updatedAt: existing.updatedAt,
+          recordType:
+              _isCard ? rust.RecordType.card : rust.RecordType.login,
+          // Switching kinds must not leave the old kind's data behind: a login
+          // converted to a card keeps no password, and a card converted back
+          // keeps no number.
+          card: card,
+          uris: uris,
         ));
       }
       final records = await VaultService.instance.listRecords();
@@ -107,12 +249,26 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     }
   }
 
+  // ── URI rows ────────────────────────────────────────────────────────────
+
+  void _addUri() {
+    setState(() {
+      _uris.add(_UriRow(uri: '', matchMode: 'domain', pattern: ''));
+    });
+  }
+
+  void _removeUriAt(int index) {
+    setState(() => _uris.removeAt(index));
+  }
+
   @override
   Widget build(BuildContext context) {
     final isNew = widget.uuid == null;
     return Scaffold(
       appBar: AppBar(
-        title: Text(isNew ? 'Add password' : 'Edit password'),
+        title: Text(isNew
+            ? (_isCard ? 'Add card' : 'Add password')
+            : (_isCard ? 'Edit card' : 'Edit password')),
         actions: [
           if (_saving)
             const Padding(
@@ -129,55 +285,34 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (widget.uuid == null) ...[
+              SegmentedButton<_RecordKind>(
+                segments: const [
+                  ButtonSegment(
+                      value: _RecordKind.login, label: Text('Login')),
+                  ButtonSegment(
+                      value: _RecordKind.card,
+                      label: Text('Payment card'),
+                      icon: Icon(Icons.credit_card)),
+                ],
+                selected: {_kind},
+                onSelectionChanged: (selection) =>
+                    setState(() => _kind = selection.first),
+              ),
+              const SizedBox(height: 16),
+            ],
             TextField(
               controller: _titleCtrl,
               decoration: const InputDecoration(
                   labelText: 'Title *', border: OutlineInputBorder()),
             ),
             const SizedBox(height: 12),
-            TextField(
-              controller: _usernameCtrl,
-              decoration: const InputDecoration(
-                  labelText: 'Username / Email', border: OutlineInputBorder()),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _passwordCtrl,
-              obscureText: _obscurePassword,
-              decoration: InputDecoration(
-                labelText: 'Password',
-                border: const OutlineInputBorder(),
-                suffixIcon: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      icon: Icon(_obscurePassword
-                          ? Icons.visibility_off
-                          : Icons.visibility),
-                      onPressed: () =>
-                          setState(() => _obscurePassword = !_obscurePassword),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.auto_fix_high),
-                      tooltip: 'Generate password',
-                      onPressed: () =>
-                          setState(() => _showGenerator = !_showGenerator),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            if (_showGenerator) ...[
-              const SizedBox(height: 8),
-              _InlinePasswordGenerator(onUse: _useGeneratedPassword),
-            ],
-            const SizedBox(height: 12),
-            TextField(
-              controller: _urlCtrl,
-              keyboardType: TextInputType.url,
-              decoration: const InputDecoration(
-                  labelText: 'URL (optional)', border: OutlineInputBorder()),
-            ),
+            if (_isCard)
+              _buildCardFields()
+            else
+              _buildLoginFields(),
+            const SizedBox(height: 20),
+            _buildUriSection(),
             const SizedBox(height: 12),
             TextField(
               controller: _notesCtrl,
@@ -197,6 +332,241 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       ),
     );
   }
+
+  Widget _buildLoginFields() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          controller: _usernameCtrl,
+          decoration: const InputDecoration(
+              labelText: 'Username / Email', border: OutlineInputBorder()),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _passwordCtrl,
+          obscureText: _obscurePassword,
+          decoration: InputDecoration(
+            labelText: 'Password',
+            border: const OutlineInputBorder(),
+            suffixIcon: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  icon: Icon(_obscurePassword
+                      ? Icons.visibility_off
+                      : Icons.visibility),
+                  onPressed: () =>
+                      setState(() => _obscurePassword = !_obscurePassword),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.auto_fix_high),
+                  tooltip: 'Generate password',
+                  onPressed: () =>
+                      setState(() => _showGenerator = !_showGenerator),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_showGenerator) ...[
+          const SizedBox(height: 8),
+          _InlinePasswordGenerator(onUse: _useGeneratedPassword),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildCardFields() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          controller: _cardholderCtrl,
+          decoration: const InputDecoration(
+              labelText: 'Name on card', border: OutlineInputBorder()),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _cardNumberCtrl,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(
+            labelText: 'Card number *',
+            border: OutlineInputBorder(),
+            helperText: 'Spaces are removed when saved',
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _cardCodeCtrl,
+                keyboardType: TextInputType.number,
+                obscureText: _obscureCode,
+                decoration: InputDecoration(
+                  labelText: 'Security code',
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    icon: Icon(_obscureCode
+                        ? Icons.visibility_off
+                        : Icons.visibility),
+                    onPressed: () =>
+                        setState(() => _obscureCode = !_obscureCode),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: TextField(
+                controller: _brandCtrl,
+                decoration: const InputDecoration(
+                    labelText: 'Brand (optional)',
+                    border: OutlineInputBorder()),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _expMonthCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                    labelText: 'Expiry month', border: OutlineInputBorder()),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: TextField(
+                controller: _expYearCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                    labelText: 'Expiry year', border: OutlineInputBorder()),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildUriSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Expanded(
+              child: Text('Where this record applies',
+                  style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+            TextButton.icon(
+              onPressed: _addUri,
+              icon: const Icon(Icons.add),
+              label: const Text('Add'),
+            ),
+          ],
+        ),
+        Text(
+          _uris.isEmpty
+              ? 'No sites or apps listed: this record is only matched by title.'
+              : 'Each entry is matched under its own rule. A native app is '
+                  'identified by androidapp://com.example.app.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 8),
+        for (var i = 0; i < _uris.length; i++) _buildUriRow(i, _uris[i]),
+      ],
+    );
+  }
+
+  Widget _buildUriRow(int index, _UriRow row) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: TextFormField(
+                  initialValue: row.uri,
+                  decoration: const InputDecoration(
+                    labelText: 'URL or app',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  keyboardType: TextInputType.url,
+                  onChanged: (v) => row.uri = v,
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.delete_outline),
+                tooltip: 'Remove',
+                onPressed: () => _removeUriAt(index),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  initialValue: row.matchMode,
+                  isDense: true,
+                  decoration: const InputDecoration(
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  items: [
+                    for (final mode in _kMatchModes)
+                      DropdownMenuItem(
+                          value: mode, child: Text(_matchModeLabel(mode))),
+                  ],
+                  onChanged: (v) => setState(() {
+                    row.matchMode = v ?? 'domain';
+                  }),
+                ),
+              ),
+              if (row.matchMode == 'regex') ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextFormField(
+                    initialValue: row.pattern,
+                    decoration: const InputDecoration(
+                      labelText: 'Pattern',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    onChanged: (v) => row.pattern = v,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One editable URI entry.
+class _UriRow {
+  _UriRow({required this.uri, required this.matchMode, required this.pattern});
+
+  factory _UriRow.fromRecord(rust.RecordUri record) => _UriRow(
+        uri: record.uri,
+        matchMode: record.matchMode,
+        pattern: record.pattern,
+      );
+
+  String uri;
+  String matchMode;
+  String pattern;
 }
 
 /// Inline password generator widget used inside RecordEditScreen.

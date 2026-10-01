@@ -38,38 +38,46 @@ void main() {
     await service.unlockVault(masterBytes());
 
     final records = <rust.NewRecord>[
-      const rust.NewRecord(
+      rust.NewRecord(
         title: 'com.example.logintesta',
         username: 'appuser-a',
         password: 'AppPass-A-123',
         url: null,
         notes: 'Captured from com.example.logintesta',
         tags: ['autofill'],
-      ),
-      const rust.NewRecord(
+          recordType: rust.RecordType.login,
+          card: null,
+          uris: const <rust.RecordUri>[],),
+      rust.NewRecord(
         title: 'com.example.logintestb',
         username: 'appuser-b',
         password: 'AppPass-B-456',
         url: null,
         notes: 'Captured from com.example.logintestb',
         tags: ['autofill'],
-      ),
-      const rust.NewRecord(
+          recordType: rust.RecordType.login,
+          card: null,
+          uris: const <rust.RecordUri>[],),
+      rust.NewRecord(
         title: 'saucedemo.com',
         username: 'webuser',
         password: 'WebPass-789',
         url: 'https://saucedemo.com/login',
         notes: null,
         tags: ['autofill'],
-      ),
-      const rust.NewRecord(
+          recordType: rust.RecordType.login,
+          card: null,
+          uris: const <rust.RecordUri>[],),
+      rust.NewRecord(
         title: 'GitHub',
         username: 'ghuser',
         password: 'GhPass-321',
         url: 'https://github.com/login',
         notes: null,
         tags: ['autofill'],
-      ),
+          recordType: rust.RecordType.login,
+          card: null,
+          uris: const <rust.RecordUri>[],),
     ];
     for (final record in records) {
       await service.addRecord(record);

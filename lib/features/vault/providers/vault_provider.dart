@@ -14,7 +14,10 @@ final filteredRecordsProvider = Provider<List<rust.RecordListItem>>((ref) {
   if (query.isEmpty) return records;
   return records.where((r) {
     return r.title.toLowerCase().contains(query) ||
-        r.username.toLowerCase().contains(query);
+        r.username.toLowerCase().contains(query) ||
+        // A card's username is empty, so the brand is the only list-visible
+        // field left to search on.
+        (r.cardBrand ?? '').toLowerCase().contains(query);
   }).toList();
 });
 

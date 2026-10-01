@@ -38,9 +38,38 @@ use crate::vault::manifest::{
 use crate::vault::records::{
     decrypt_record, decrypt_record_v2, encrypt_record, encrypt_record_v2, RecordPlaintext,
 };
+use crate::vault::records as stored;
 use crate::vault::state::{self, SessionOrigin, VaultSession};
 
 // ── Shared data types exposed to Dart ────────────────────────────────────────
+
+/// What a record holds, so the autofill layer knows which fields to offer it on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RecordType {
+    #[default]
+    Login,
+    Card,
+}
+
+/// One website/app a record is associated with, plus how to match it.
+#[derive(Debug, Clone)]
+pub struct RecordUri {
+    pub uri: String,
+    /// `"domain"`, `"host"`, `"exact"`, `"startsWith"`, `"never"`, `"regex"`.
+    pub match_mode: String,
+    pub pattern: String,
+}
+
+/// Credit-card details.
+#[derive(Debug, Clone, Default)]
+pub struct CardData {
+    pub cardholder_name: String,
+    pub number: String,
+    pub exp_month: Option<i64>,
+    pub exp_year: Option<i64>,
+    pub code: String,
+    pub brand: Option<String>,
+}
 
 /// A full password record as seen by the Flutter layer.
 #[derive(Debug, Clone)]
@@ -55,10 +84,16 @@ pub struct Record {
     pub tags: Vec<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    pub record_type: RecordType,
+    pub card: Option<CardData>,
+    pub uris: Vec<RecordUri>,
 }
 
 /// Data required to create a new record.
-#[derive(Debug, Clone)]
+///
+/// [`Default`] is an empty login record, so callers only spell out the fields
+/// they care about via `..Default::default()`.
+#[derive(Debug, Clone, Default)]
 pub struct NewRecord {
     pub title: String,
     pub username: String,
@@ -66,6 +101,9 @@ pub struct NewRecord {
     pub url: Option<String>,
     pub notes: Option<String>,
     pub tags: Vec<String>,
+    pub record_type: RecordType,
+    pub card: Option<CardData>,
+    pub uris: Vec<RecordUri>,
 }
 
 /// Summary used for the list view (no sensitive fields).
@@ -75,6 +113,10 @@ pub struct RecordListItem {
     pub title: String,
     pub username: String,
     pub updated_at: i64,
+    /// `"login"` or `"card"`, so a list screen can tell the two apart without
+    /// decrypting anything.
+    pub record_type: String,
+    pub card_brand: Option<String>,
 }
 
 /// Password generator options from the Flutter layer.
@@ -106,6 +148,105 @@ pub struct PasswordStrengthReport {
     pub score: i32,
     pub crack_time_display: String,
     pub feedback: Option<String>,
+}
+
+// ── Record <-> stored plaintext conversion ───────────────────────────────────
+
+fn parse_uri_match_mode(raw: &str) -> stored::UriMatchMode {
+    use stored::UriMatchMode;
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "host" => UriMatchMode::Host,
+        "exact" => UriMatchMode::Exact,
+        "startswith" => UriMatchMode::StartsWith,
+        "never" => UriMatchMode::Never,
+        "regex" => UriMatchMode::Regex,
+        _ => UriMatchMode::Domain,
+    }
+}
+
+fn uri_match_mode_name(m: stored::UriMatchMode) -> &'static str {
+    use stored::UriMatchMode;
+    match m {
+        UriMatchMode::Domain => "domain",
+        UriMatchMode::Host => "host",
+        UriMatchMode::Exact => "exact",
+        UriMatchMode::StartsWith => "startsWith",
+        UriMatchMode::Never => "never",
+        UriMatchMode::Regex => "regex",
+    }
+}
+
+fn to_stored_uris(uris: &[RecordUri]) -> Vec<stored::RecordUri> {
+    uris
+        .iter()
+        // A `regex` entry carries its pattern instead of a URI, so an entry
+        // with an empty `uri` is still meaningful when it has a pattern.
+        .filter(|u| !u.uri.trim().is_empty() || !u.pattern.trim().is_empty())
+        .map(|u| stored::RecordUri {
+            uri: u.uri.trim().to_string(),
+            match_mode: parse_uri_match_mode(&u.match_mode),
+            pattern: u.pattern.clone(),
+        })
+        .collect()
+}
+
+fn from_stored_uris(uris: &[stored::RecordUri]) -> Vec<RecordUri> {
+    uris
+        .iter()
+        .map(|u| RecordUri {
+            uri: u.uri.clone(),
+            match_mode: uri_match_mode_name(u.match_mode).to_string(),
+            pattern: u.pattern.clone(),
+        })
+        .collect()
+}
+
+fn to_stored_card(card: &Option<CardData>) -> Option<stored::CardData> {
+    card.as_ref().map(|c| stored::CardData {
+        cardholder_name: c.cardholder_name.clone(),
+        number: c.number.clone(),
+        exp_month: c.exp_month.map(|m| m as u32),
+        exp_year: c.exp_year.map(|y| y as u32),
+        code: c.code.clone(),
+        brand: c.brand.clone(),
+    })
+}
+
+fn from_stored_card(card: &Option<stored::CardData>) -> Option<CardData> {
+    card.as_ref().map(|c| CardData {
+        cardholder_name: c.cardholder_name.clone(),
+        number: c.number.clone(),
+        exp_month: c.exp_month.map(|m| m as i64),
+        exp_year: c.exp_year.map(|y| y as i64),
+        code: c.code.clone(),
+        brand: c.brand.clone(),
+    })
+}
+
+/// Build the public `Record` view of a stored record.
+///
+/// `uris` reports [`RecordPlaintext::effective_uris`], so a legacy single-`url`
+/// record and one carrying a retired `Captured from <pkg>` note both surface
+/// every URI they actually answer to.
+fn record_from_plaintext(pt: &RecordPlaintext) -> Record {
+    Record {
+        uuid: pt.uuid.clone(),
+        title: pt.title.clone(),
+        username: pt.username.clone(),
+        password: pt.password.clone(),
+        url: pt.url.clone(),
+        notes: pt.notes.clone(),
+        totp_secret: pt.totp_secret.clone(),
+        tags: pt.tags.clone(),
+        created_at: pt.created_at,
+        updated_at: pt.updated_at,
+        record_type: match pt.record_type {
+            stored::RecordType::Card => RecordType::Card,
+            stored::RecordType::Login => RecordType::Login,
+        },
+        card: from_stored_card(&pt.card),
+        uris: from_stored_uris(&pt.effective_uris()),
+    }
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -472,6 +613,14 @@ pub fn is_unlocked() -> bool {
 // ── Record CRUD ───────────────────────────────────────────────────────────────
 
 /// List all records (title + username only) for the list view.
+
+fn record_type_name(rt: stored::RecordType) -> &'static str {
+    match rt {
+        stored::RecordType::Card => "card",
+        stored::RecordType::Login => "login",
+    }
+}
+
 pub fn list_records() -> Result<Vec<RecordListItem>, NexxError> {
     state::with_session(|session| {
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
@@ -486,6 +635,8 @@ pub fn list_records() -> Result<Vec<RecordListItem>, NexxError> {
                 title: s.plaintext.title.clone(),
                 username: s.plaintext.username.clone(),
                 updated_at: s.plaintext.updated_at,
+                record_type: record_type_name(s.plaintext.record_type).to_string(),
+                card_brand: s.plaintext.card.as_ref().and_then(|c| c.brand.clone()),
             })
             .collect())
     })
@@ -505,18 +656,7 @@ pub fn get_record(uuid: String) -> Result<Record, NexxError> {
             .ok_or(NexxError::RecordNotFound)?
             .plaintext;
 
-        Ok(Record {
-            uuid: pt.uuid.clone(),
-            title: pt.title.clone(),
-            username: pt.username.clone(),
-            password: pt.password.clone(),
-            url: pt.url.clone(),
-            notes: pt.notes.clone(),
-            totp_secret: pt.totp_secret.clone(),
-            tags: pt.tags.clone(),
-            created_at: pt.created_at,
-            updated_at: pt.updated_at,
-        })
+        Ok(record_from_plaintext(&pt))
     })
 }
 
@@ -542,6 +682,12 @@ pub fn add_record(record: NewRecord) -> Result<String, NexxError> {
             tags: record.tags.clone(),
             created_at: now,
             updated_at: now,
+            record_type: match record.record_type {
+                RecordType::Card => stored::RecordType::Card,
+                RecordType::Login => stored::RecordType::Login,
+            },
+            card: to_stored_card(&record.card),
+            uris: to_stored_uris(&record.uris),
         };
 
         if header_is_v2(&header) {
@@ -612,6 +758,12 @@ pub fn update_record(record: Record) -> Result<(), NexxError> {
             tags: record.tags.clone(),
             created_at: record.created_at,
             updated_at: now,
+            record_type: match record.record_type {
+                RecordType::Card => stored::RecordType::Card,
+                RecordType::Login => stored::RecordType::Login,
+            },
+            card: to_stored_card(&record.card),
+            uris: to_stored_uris(&record.uris),
         };
 
         if header_is_v2(&header) {
@@ -1159,6 +1311,10 @@ pub fn estimate_strength(password: String) -> Result<PasswordStrengthReport, Nex
 
 // ── Autofill (Task 4) ───────────────────────────────────────────────────────
 
+/// Scheme prefix marking a stored URI as an Android app identity rather than a
+/// website. Mirrors the `androidapp://` convention 1Password and Bitwarden use.
+const ANDROID_APP_SCHEME: &str = "androidapp://";
+
 /// A record summary suitable for autofill (no password — fetched separately).
 #[derive(Debug, Clone)]
 pub struct AutofillRecord {
@@ -1170,6 +1326,12 @@ pub struct AutofillRecord {
     /// The autofill service uses it to rank datasets so the best match is
     /// offered first instead of vault order.
     pub match_score: i32,
+    /// `"login"` or `"card"`. The service only offers a card on a form it has
+    /// classified as a card form, and never a login on one.
+    pub record_type: String,
+    /// Card brand, when this is a card. Lets the service label a chip without
+    /// decrypting the number.
+    pub card_brand: Option<String>,
 }
 
 /// Return records matching a domain and/or Android package name, best match
@@ -1190,10 +1352,12 @@ pub struct AutofillRecord {
 ///   label at a lower rank.
 /// - **Notes**: only a low-rank fallback, and only when the record's own URL
 ///   does not disagree with the query.
-/// - **Package** (native apps, no queried domain): exact `Captured from
-///   <package>` notes rank highest, then the package string in title/URL,
-///   then — only when the record's URL agrees — the app label extracted from
-///   the package ("com.spotify.music" → "spotify").
+/// - **URIs**: the primary path. Every entry on the record is matched
+///   independently, each under its own match mode, and the best one wins.
+/// - **Package** (native apps, no queried domain): an `androidapp://` URI for the package
+///   URI ranks highest, then the package string in title/URL, then — only when
+///   the record's URL agrees — the app label extracted from the package
+///   ("com.spotify.music" → "spotify").
 ///
 /// When `domain` is non-empty the request identifies itself as a website, and
 /// `package` is ignored entirely: the app that *delivered* a page (browser,
@@ -1205,6 +1369,7 @@ pub struct AutofillRecord {
 pub fn fill_records_for_domain(
     domain: String,
     package: String,
+    form_kind: String,
 ) -> Result<Vec<AutofillRecord>, NexxError> {
     let normalised_domain = if domain.is_empty() {
         String::new()
@@ -1213,6 +1378,12 @@ pub fn fill_records_for_domain(
     };
     let pkg_lower = package.trim().to_lowercase();
     let pkg_label = extract_package_label(&pkg_lower);
+
+    // Which record types this form may be offered. The service decides from
+    // the parsed form: a card form never shows logins, and a login form never
+    // shows cards. "any" keeps the pre-cards behaviour (logins only).
+    let want_logins = form_kind != "card";
+    let want_cards = form_kind == "card" || form_kind == "any";
 
     state::with_session(|session| {
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
@@ -1224,40 +1395,70 @@ pub fn fill_records_for_domain(
         for s in &stored {
             let pt = &s.plaintext;
 
-            // A record that declares its own URL and whose URL disagrees with
-            // the queried site is never offered for that site: a title or note
-            // must not override a disagreeing domain. Without this, a
-            // credential captured from a browser package could match every
-            // domain that browser visits whenever browser detection fails to
-            // drop the package.
-            let url_disagrees = match pt.url.as_ref() {
-                Some(url) => {
-                    let record_domain = normalise_domain(url);
-                    !record_domain.is_empty()
-                        && !normalised_domain.is_empty()
-                        && domain_match_score(url, &normalised_domain) == 0
-                }
-                None => false,
-            };
+            let is_card = pt.record_type == stored::RecordType::Card;
+            if (is_card && !want_cards) || (!is_card && !want_logins) {
+                continue;
+            }
 
             let mut score = 0i32;
 
+            // ── Per-URI matching (the primary path) ───────────────────────────
+            // Every URI the record declares is evaluated under its own match
+            // mode, and the best score wins. A record with no URI entries at
+            // all is not excluded here — the title/notes fallbacks below still
+            // apply to it, which is what keeps pre-`uris` records matching.
+            let uris = pt.effective_uris();
+            for entry in &uris {
+                score = score.max(uri_entry_score(entry, &normalised_domain, &pkg_lower));
+            }
+
+            let any_uri_matches = score > 0;
+            // Whether this record *declared* an identity, as opposed to merely
+            // having one derived from its url field. `effective_uris`
+            // synthesises a URI from `url` for records that declare none.
+            //
+            // The two are not interchangeable, because a url and a package
+            // answer different questions: a url says which **site** a record is
+            // for, a package says which **app** it belongs to. A record whose
+            // url is example.com must never be offered on github.com, however
+            // its notes read — so on a website request the url vetoes. But that
+            // same url says nothing about which app may have the credential,
+            // and the url/label agreement fallback exists precisely to pair a
+            // record's site with its app. So on a package-only request the url
+            // does not veto; only a declared `uris` entry or a legacy
+            // `Captured from <package>` note does.
+            let declared_identity = !pt.uris.is_empty() || pt.captured_package().is_some();
+            let identity_to_enforce = if normalised_domain.is_empty() {
+                declared_identity
+            } else {
+                !uris.is_empty()
+            };
+            // A hard no: the record's identity is explicit and none of it
+            // matched, so a title or note must not offer it somewhere else. A
+            // record with no identity at all still falls back to title/notes,
+            // which is how legacy records keep working.
+            let request_has_identity = !normalised_domain.is_empty() || !pkg_lower.is_empty();
+            let uri_disagrees = identity_to_enforce && !any_uri_matches && request_has_identity;
+
+            // A card that has declared no identity is still offered on a card
+            // form — a saved card is normally reused somewhere it was never
+            // saved for. One that *did* declare one keeps the strict rule
+            // above.
+            if is_card && !any_uri_matches && !declared_identity {
+                score = SCORE_CARD_UNSCOPED;
+            }
+
             // ── Domain matching (browser autofill) ───────────────────────────
-            if !normalised_domain.is_empty() {
-                if let Some(ref url) = pt.url {
-                    score = score.max(domain_match_score(url, &normalised_domain));
+            if !is_card && !normalised_domain.is_empty() && !uri_disagrees {
+                // A package-shaped title names a native app, not a site —
+                // domain-matching it would offer a native app's credential
+                // on e.g. "example.com" (extract_domain_label reads the
+                // vendor segment out of "com.example.app").
+                if !looks_like_package(&pt.title) {
+                    score = score.max(title_match_score(&pt.title, &normalised_domain));
                 }
-                if !url_disagrees {
-                    // A package-shaped title names a native app, not a site —
-                    // domain-matching it would offer a native app's credential
-                    // on e.g. "example.com" (extract_domain_label reads the
-                    // vendor segment out of "com.example.app").
-                    if !looks_like_package(&pt.title) {
-                        score = score.max(title_match_score(&pt.title, &normalised_domain));
-                    }
-                    if let Some(ref notes) = pt.notes {
-                        score = score.max(notes_match_score(notes, &normalised_domain));
-                    }
+                if let Some(ref notes) = pt.notes {
+                    score = score.max(notes_match_score(notes, &normalised_domain));
                 }
             }
 
@@ -1266,7 +1467,7 @@ pub fn fill_records_for_domain(
             // domain alone, and honouring a package alongside a domain would
             // let one captured login follow the user across every site that
             // app (or browser) touches.
-            if !url_disagrees && !pkg_lower.is_empty() && normalised_domain.is_empty() {
+            if !is_card && !uri_disagrees && !pkg_lower.is_empty() && normalised_domain.is_empty() {
                 score = score.max(package_match_score(pt, &pkg_lower, &pkg_label));
             }
 
@@ -1277,6 +1478,11 @@ pub fn fill_records_for_domain(
                     username: pt.username.clone(),
                     url: pt.url.clone(),
                     match_score: score,
+                    record_type: match pt.record_type {
+                        stored::RecordType::Card => "card".to_string(),
+                        stored::RecordType::Login => "login".to_string(),
+                    },
+                    card_brand: pt.card.as_ref().and_then(|c| c.brand.clone()),
                 });
             }
         }
@@ -1288,6 +1494,79 @@ pub fn fill_records_for_domain(
                 .then_with(|| a.title.cmp(&b.title))
         });
         Ok(matches)
+    })
+}
+
+/// One card field's decrypted value, for the autofill service to place into a
+/// single `AutofillId`.
+///
+/// The service fetches these one at a time, like [`fill_record_password`], so a
+/// card is only decrypted after the user picks it.
+#[derive(Debug, Clone)]
+pub struct CardFieldValue {
+    pub value: Vec<u8>,
+}
+
+/// The secret parts of a card, decrypted together in one call so the service
+/// does not round-trip to Rust once per field.
+///
+/// `expiry` is pre-joined as `MMYY` because that is what a combined expiry field
+/// wants; `expiry_month` / `expiry_year` carry the parts for forms that ask for
+/// them separately.
+#[derive(Debug, Clone)]
+pub struct CardSecrets {
+    pub cardholder_name: Vec<u8>,
+    pub number: Vec<u8>,
+    pub code: Vec<u8>,
+    pub expiry_month: String,
+    pub expiry_year: String,
+}
+
+/// Decrypt the card details of one record.
+///
+/// Requires an unlocked session and a record whose type is `Card`; anything
+/// else is [`NexxError::RecordNotFound`] rather than an empty card, so a bug in
+/// the caller cannot silently fill a login form with blank card fields.
+///
+/// The caller MUST zero every returned buffer after use.
+pub fn fill_record_card(uuid: String) -> Result<CardSecrets, NexxError> {
+    state::with_session(|session| {
+        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        let rows = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+
+        let pt = rows
+            .into_iter()
+            .find(|s| s.plaintext.uuid == uuid)
+            .ok_or(NexxError::RecordNotFound)?
+            .plaintext;
+
+        let card = match pt.card {
+            Some(ref c) if pt.record_type == stored::RecordType::Card => c,
+            _ => return Err(NexxError::RecordNotFound),
+        };
+
+        let month = card
+            .exp_month
+            .filter(|m| (1..=12).contains(m))
+            .map(|m| format!("{:02}", m))
+            .unwrap_or_default();
+        // Two-digit year: card expiry fields never take four digits, and a
+        // `textFilter`-style numeric input rejects them.
+        let year = card
+            .exp_year
+            .filter(|y| (1000..=9999).contains(y))
+            .map(|y| format!("{:02}", y % 100))
+            .unwrap_or_default();
+
+        Ok(CardSecrets {
+            cardholder_name: card.cardholder_name.as_bytes().to_vec(),
+            number: card.number.as_bytes().to_vec(),
+            code: card.code.as_bytes().to_vec(),
+            expiry_month: month,
+            expiry_year: year,
+        })
     })
 }
 
@@ -1314,6 +1593,11 @@ pub fn fill_record_password(uuid: String) -> Result<Vec<u8>, NexxError> {
         Ok(pt.password.as_bytes().to_vec())
     })
 }
+
+/// A card that declares no URI still has to be offered: a saved card is almost
+/// always reused at a merchant the user has never saved before, which is the
+/// whole point of storing one. It ranks below a URI-matched card.
+const SCORE_CARD_UNSCOPED: i32 = 30;
 
 /// Strip scheme, userinfo, port, path and query from a URL or domain string,
 /// returning a lowercased host suitable for matching.
@@ -1420,6 +1704,121 @@ const SCORE_PACKAGE_TEXT: i32 = 85;
 const SCORE_PACKAGE_LABEL_URL: i32 = 60;
 /// URL-less record whose title contains the app label as a whole word.
 const SCORE_PACKAGE_LABEL_TITLE: i32 = 50;
+
+/// A whole-URI string match — the strongest form of agreement there is.
+const SCORE_URI_EXACT: i32 = 100;
+/// A `StartsWith` URI entry covered the request.
+const SCORE_URI_PREFIX: i32 = 95;
+/// A `Regex` URI entry matched the request.
+const SCORE_URI_REGEX: i32 = 90;
+/// A `Host` URI entry's host equals the queried host.
+const SCORE_URI_HOST: i32 = 88;
+
+/// True when a URI entry is an Android app identity (`androidapp://com.foo`).
+fn is_android_uri(uri: &str) -> bool {
+    uri.trim().to_ascii_lowercase().starts_with(ANDROID_APP_SCHEME)
+}
+
+/// Drop a leading `http(s)://` and any trailing slashes, changing nothing else.
+fn strip_scheme(value: &str) -> String {
+    let s = value.trim();
+    let s = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"))
+        .unwrap_or(s);
+    s.trim_end_matches('/').to_string()
+}
+
+/// Score one URI entry against the request, honouring its match mode.
+///
+/// Returns 0 for "no match". A [`stored::UriMatchMode::Never`] entry is a hard
+/// deny: it scores 0 no matter what, and — because the caller treats *any*
+/// declared-URI mismatch as a disagreement — a record whose only entries are
+/// denials is never offered on that site.
+fn uri_entry_score(entry: &stored::RecordUri, domain: &str, package: &str) -> i32 {
+    use stored::UriMatchMode;
+
+    // A denial is unconditional: it outranks every other entry on the record.
+    if entry.match_mode == UriMatchMode::Never {
+        return 0;
+    }
+
+    let uri = entry.value().trim();
+    if uri.is_empty() {
+        return 0;
+    }
+
+    // An app identity only ever matches an app request (no domain), and a
+    // website only ever matches a website request. Mixing them is the leak
+    // that would otherwise let an app's credential follow the user onto the web.
+    if is_android_uri(uri) {
+        if !domain.is_empty() || package.is_empty() {
+            return 0;
+        }
+        let pkg = uri[ANDROID_APP_SCHEME.len()..].trim().to_ascii_lowercase();
+        if pkg.is_empty() {
+            return 0;
+        }
+        return if pkg == package { SCORE_EXACT_HOST } else { 0 };
+    }
+
+    if domain.is_empty() {
+        return 0;
+    }
+
+    match entry.match_mode {
+        UriMatchMode::Never => 0,
+        UriMatchMode::Exact => {
+            // The strictest comparison: the stored URI must be the request,
+            // once a scheme prefix and a trailing slash are discounted. No
+            // port stripping and no registrable-domain or subdomain widening,
+            // so `cdn.example.com` and `a.shop.example.com` are *different*
+            // sites from `shop.example.com`.
+            //
+            // Note the caller has already normalised the request host, so
+            // `exact` cannot tell `www.shop.example.com` from
+            // `shop.example.com`: the autofill service forwards a host, not
+            // the full URL. Distinguishing those needs a full-URL request.
+            let saved = strip_scheme(uri);
+            let query = strip_scheme(domain);
+            if !saved.is_empty() && saved == query {
+                SCORE_URI_EXACT
+            } else {
+                0
+            }
+        }
+        UriMatchMode::Host => {
+            let saved = normalise_domain(uri);
+            let query = normalise_domain(domain);
+            if !saved.is_empty() && saved == query {
+                SCORE_URI_HOST
+            } else {
+                0
+            }
+        }
+        UriMatchMode::StartsWith => {
+            if domain.starts_with(uri) {
+                SCORE_URI_PREFIX
+            } else {
+                0
+            }
+        }
+        UriMatchMode::Regex => {
+            match regex::Regex::new(&format!("(?i)^{}$", entry.pattern)) {
+                Ok(re) => {
+                    if re.is_match(domain) {
+                        SCORE_URI_REGEX
+                    } else {
+                        0
+                    }
+                }
+                // An unparseable pattern must never widen what is offered.
+                Err(_) => 0,
+            }
+        }
+        UriMatchMode::Domain => domain_match_score(uri, domain),
+    }
+}
 
 /// Rank how well a saved URL/domain `record_str` matches the queried host.
 ///

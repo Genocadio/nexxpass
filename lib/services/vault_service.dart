@@ -85,7 +85,21 @@ abstract class VaultService {
   ///
   /// Only non-sensitive fields are returned (no passwords). Requires an
   /// unlocked session.
-  Future<List<rust.AutofillRecord>> fillRecordsForDomain(String domain, String package);
+  ///
+  /// [formKind] is `"login"`, `"card"` or `"any"` and decides which kind of
+  /// record the caller's form may be offered.
+  Future<List<rust.AutofillRecord>> fillRecordsForDomain(
+    String domain,
+    String package,
+    String formKind,
+  );
+
+  /// Decrypt one card record's details, after the user has picked it.
+  ///
+  /// Throws for anything that is not a card record, so a caller bug cannot
+  /// silently produce a dataset full of blanks. The caller MUST discard the
+  /// returned buffers after use.
+  Future<rust.CardSecrets> fillRecordCard(String uuid);
 
   /// Fetch the decrypted password for a single record.
   ///
@@ -410,9 +424,26 @@ class RustVaultService extends VaultService {
   // ── Autofill (Task 4) ─────────────────────────────────────────────────────
 
   @override
-  Future<List<rust.AutofillRecord>> fillRecordsForDomain(String domain, String package) async {
+  Future<List<rust.AutofillRecord>> fillRecordsForDomain(
+    String domain,
+    String package,
+    String formKind,
+  ) async {
     try {
-      return await rust.fillRecordsForDomain(domain: domain, package: package);
+      return await rust.fillRecordsForDomain(
+        domain: domain,
+        package: package,
+        formKind: formKind,
+      );
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<rust.CardSecrets> fillRecordCard(String uuid) async {
+    try {
+      return await rust.fillRecordCard(uuid: uuid);
     } catch (e) {
       throw _mapError(e);
     }

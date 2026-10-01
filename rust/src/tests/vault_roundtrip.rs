@@ -73,6 +73,7 @@ mod tests {
             url: Some("https://github.com".to_string()),
             notes: None,
             tags: vec!["dev".to_string()],
+            ..Default::default()
         })
         .expect("add_record");
 
@@ -117,6 +118,7 @@ mod tests {
             url: None,
             notes: Some("test note".to_string()),
             tags: vec![],
+            ..Default::default()
         })
         .expect("add");
 
@@ -160,6 +162,7 @@ mod tests {
             url: None,
             notes: None,
             tags: vec![],
+            ..Default::default()
         })
         .expect("add");
 

@@ -63,6 +63,16 @@ class NexxPassAutofillService : AutofillService() {
         const val EXTRA_SEARCH_DOMAIN = "com.nexxserve.nexxpass.EXTRA_SEARCH_DOMAIN"
 
         /**
+         * Which kind of record the search screen may list: `"login"` or
+         * `"card"`. A payment form's search screen shows cards only, so a
+         * username is never displayed next to a card number field.
+         */
+        const val EXTRA_SEARCH_FORM_KIND = "com.nexxserve.nexxpass.EXTRA_SEARCH_FORM_KIND"
+
+        /** `recordType` value the bridge reports for a card record. */
+        private const val CARD_RECORD_TYPE = "card"
+
+        /**
          * Upper bound on credential datasets built for one fill request.
          *
          * Every dataset carries a decrypted password (the framework cannot
@@ -354,6 +364,18 @@ class NexxPassAutofillService : AutofillService() {
                 return null
             }
 
+            // A payment form and a login form are never offered each other's
+            // records: one screen yields one kind of suggestion. The card
+            // number anchors the payment form, so a screen holding both an
+            // account form and a payment form resolves to the payment form and
+            // the rest of the page is declared unfillable.
+            val card = parseCard(structure)
+            if (card != null) {
+                return buildCardFillResponseForStructure(
+                    context, structure, inlineRequest, engine, card, isCompatMode
+                )
+            }
+
             val login = parseLogin(structure) ?: return null
             val distinctUsernames = login.usernameIds
             val distinctPasswords = login.passwordIds
@@ -482,7 +504,15 @@ class NexxPassAutofillService : AutofillService() {
             // strip instead of the dropdown under the field.  Paired with Gboard's
             // own `InlineSuggestionRenderService: measuredSize=...` lines it proves
             // the chip was both offered and rendered.
-            Log.i(TAG, "buildDataset: title=$displayTitle, inline=${inlinePresentation != null}")
+            //
+            // The record's title is deliberately not logged: it is vault content,
+            // not a field count, and logcat is readable by any app holding the
+            // READ_LOGS-adjacent diagnostics permission on older releases.
+            Log.i(
+                TAG,
+                "buildDataset: inline=${inlinePresentation != null}, " +
+                    "userFields=${usernameIds.size}, pwFields=${passwordIds.size}"
+            )
 
             for (id in usernameIds) {
                 builder.setValue(id, AutofillValue.forText(username))
@@ -502,6 +532,236 @@ class NexxPassAutofillService : AutofillService() {
         }
 
         /**
+         * Build a FillResponse for a card form.
+         *
+         * The card mirror of [buildFillResponseForStructure], with two
+         * differences that are not incidental:
+         *
+         *  - `formKind` is `"card"`, so the vault returns cards and only cards;
+         *    a login record is never decrypted for a payment form.
+         *  - no "Generate password" row: a generated string is not a card
+         *    number, and offering it on a payment form invites a failed order.
+         */
+        private fun buildCardFillResponseForStructure(
+            context: Context,
+            structure: AssistStructure,
+            inlineRequest: InlineSuggestionsRequest?,
+            engine: FlutterEngine,
+            card: ParsedCard,
+            isCompatMode: Boolean
+        ): FillResponse? {
+            val packageName = structure.activityComponent?.packageName ?: ""
+            val fillableIds = card.fillableIds
+            if (fillableIds.isEmpty()) return null
+
+            val domain = card.domain.ifEmpty { extractDomain(structure) }
+            val matchTarget = AutofillMatchTarget.packageFor(
+                domain,
+                packageName,
+                AutofillMatchTarget.isBrowserPackage(context, packageName)
+            )
+            val raw = queryBridge(
+                engine,
+                "fillForPackage",
+                mapOf<String, Any?>(
+                    "domain" to domain,
+                    "package" to matchTarget,
+                    "formKind" to "card"
+                )
+            )
+
+            // Belt and braces: the vault already filters by form kind, but a
+            // login record must never reach a dataset builder here even if a
+            // future bridge drops that argument.
+            val records = decodeRecords(raw)
+                .filter { it["recordType"] == CARD_RECORD_TYPE }
+                .take(MAX_RECORD_DATASETS)
+            Log.i(
+                TAG,
+                "buildCardFillResponseForStructure: pkg=$packageName, domain=$domain, " +
+                    "cards=${records.size}, compat=$isCompatMode"
+            )
+
+            val responseBuilder = FillResponse.Builder()
+            val specs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                inlineRequest?.inlinePresentationSpecs
+            } else null
+            val searchSpec = if (!specs.isNullOrEmpty()) specs.last() else null
+            val recordSpecCount = (specs?.size ?: 0) - 1
+
+            var specIndex = 0
+            for (record in records) {
+                val spec = if (specIndex < recordSpecCount) specs!![specIndex++] else null
+                buildCardDataset(context, spec, engine, record, card)?.let {
+                    responseBuilder.addDataset(it)
+                }
+            }
+
+            buildSearchDataset(context, searchSpec, domain, fillableIds, "card")?.let {
+                responseBuilder.addDataset(it)
+            }
+
+            if (card.ignoredIds.isNotEmpty()) {
+                responseBuilder.setIgnoredIds(*card.ignoredIds.toTypedArray())
+            }
+
+            attachCardSaveInfo(responseBuilder, card, isCompatMode)
+
+            return responseBuilder.build()
+        }
+
+        /**
+         * Build one dataset holding a card's fields, or `null` when the record
+         * has no number to offer.
+         *
+         * Nothing is fetched until here: the vault returns display fields with
+         * the match list, and the number, code and expiry arrive only for the
+         * record the user is about to fill.
+         */
+        fun buildCardDataset(
+            context: Context,
+            inlineSpec: InlinePresentationSpec?,
+            engine: FlutterEngine,
+            record: Map<String, Any?>,
+            card: ParsedCard
+        ): Dataset? {
+            val uuid = record["uuid"] as? String ?: return null
+            val title = record["title"] as? String ?: ""
+            val brand = record["cardBrand"] as? String ?: ""
+            val displayTitle = title.ifEmpty { brand.ifEmpty { "NexxPass" } }
+            val displaySubtitle = if (brand.isNotEmpty()) brand else "Saved card"
+
+            val presentation = RemoteViews(context.packageName, R.layout.autofill_dataset_item).apply {
+                setTextViewText(R.id.autofill_title, displayTitle)
+                setTextViewText(R.id.autofill_subtitle, displaySubtitle)
+            }
+
+            val inlinePresentation =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && inlineSpec != null) {
+                    val attributionPendingIntent = PendingIntent.getActivity(
+                        context,
+                        uuid.hashCode(),
+                        Intent(context, MainActivity::class.java),
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                    )
+                    buildInlinePresentation(
+                        context, inlineSpec, displayTitle, brand, attributionPendingIntent
+                    )
+                } else null
+
+            val builder = Dataset.Builder(presentation)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && inlinePresentation != null) {
+                builder.setInlinePresentation(inlinePresentation)
+            }
+
+            val secrets = fetchCard(engine, uuid) ?: return null
+            val number = secrets.digits("number")
+            if (number.isEmpty()) {
+                Log.w(TAG, "buildCardDataset: no card number, dropping dataset")
+                return null
+            }
+
+            var filled = 0
+            for ((id, target) in card.targets) {
+                val value = cardValueFor(target, secrets, number) ?: continue
+                builder.setValue(id, value)
+                filled++
+            }
+            // Field *counts* only. A card's title, number, code and holder name
+            // are all vault content, so none of them reach the log.
+            Log.i(
+                TAG,
+                "buildCardDataset: fields=$filled/${card.targets.size}, " +
+                    "inline=${inlinePresentation != null}"
+            )
+            return builder.build()
+        }
+
+        /**
+         * The `AutofillValue` for one card field, or `null` when the record has
+         * nothing for it — an empty card field is left for the user rather than
+         * blanked.
+         */
+        private fun cardValueFor(
+            target: CardTarget,
+            secrets: Map<String, Any?>,
+            number: String
+        ): AutofillValue? {
+            val text = when (target.role) {
+                CardFieldClassifier.CardRole.NUMBER -> number
+                // Spacing is how humans write a card number and a CVV; the
+                // field is numeric and many apps reject anything else.
+                CardFieldClassifier.CardRole.CODE -> secrets.digits("code")
+                CardFieldClassifier.CardRole.CARDHOLDER -> secrets.text("cardholderName")
+                CardFieldClassifier.CardRole.BRAND -> secrets.text("cardBrand")
+                // One field, two values: MM + YY, the shape a single expiry
+                // input wants.
+                CardFieldClassifier.CardRole.EXPIRY_DATE -> {
+                    val month = secrets.expiryMonth()
+                    val year = secrets.expiryYear()
+                    if (month == null || year == null) "" else
+                        month.toString().padStart(2, '0') + year.toString().takeLast(2)
+                }
+                CardFieldClassifier.CardRole.EXPIRY_MONTH -> secrets.expiryMonth()?.toString().orEmpty()
+                CardFieldClassifier.CardRole.EXPIRY_YEAR -> secrets.expiryYear()?.toString().orEmpty()
+                CardFieldClassifier.CardRole.IGNORE -> ""
+            }
+            if (text.isEmpty()) return null
+
+            // A dropdown has to be filled by adapter index: the framework drops
+            // a value the list does not contain.
+            if (target.autofillType == android.view.View.AUTOFILL_TYPE_LIST) {
+                return listValueFor(target, text)
+            }
+            return AutofillValue.forText(text)
+        }
+
+        private fun listValueFor(target: CardTarget, text: String): AutofillValue? {
+            val options = target.options
+            if (options.isEmpty()) return null
+            val index = when (target.role) {
+                CardFieldClassifier.CardRole.EXPIRY_MONTH ->
+                    CardFieldClassifier.monthListIndex(
+                        text.toIntOrNull() ?: return null, options.size
+                    )
+                CardFieldClassifier.CardRole.EXPIRY_YEAR ->
+                    CardFieldClassifier.yearListIndex(
+                        text.toIntOrNull() ?: return null, options
+                    )
+                else -> options.indexOfFirst { it == text }.takeIf { it >= 0 }
+            } ?: return null
+            return AutofillValue.forList(index)
+        }
+
+        /** Decrypts one card record through the bridge. */
+        @Suppress("UNCHECKED_CAST")
+        fun fetchCard(engine: FlutterEngine, uuid: String): Map<String, Any?>? {
+            val raw = queryBridge(
+                engine, "fillCard", mapOf<String, Any?>("uuid" to uuid), PASSWORD_TIMEOUT_MS
+            )
+            val map = raw as? Map<*, *> ?: return null
+            return map as Map<String, Any?>
+        }
+
+        private fun Map<String, Any?>.text(key: String): String = (this[key] as? String).orEmpty()
+
+        /** Reads a secret, keeping only digits. */
+        private fun Map<String, Any?>.digits(key: String): String =
+            text(key).filter { it.isDigit() }
+
+        private fun Map<String, Any?>.expiryMonth(): Int? = when (val raw = this["expiryMonth"]) {
+            is Number -> raw.toInt()
+            is String -> raw.trim().toIntOrNull()
+            else -> null
+        }
+
+        private fun Map<String, Any?>.expiryYear(): Int? = when (val raw = this["expiryYear"]) {
+            is Number -> raw.toInt()
+            is String -> raw.trim().toIntOrNull()
+            else -> null
+        }
+
+        /**
          * A dataset that opens the vault search instead of filling directly.
          *
          * Android cannot build datasets lazily: every candidate password is
@@ -515,10 +775,12 @@ class NexxPassAutofillService : AutofillService() {
             context: Context,
             inlineSpec: InlinePresentationSpec?,
             domain: String,
-            fillableIds: List<AutofillId>
+            fillableIds: List<AutofillId>,
+            formKind: String = "login"
         ): Dataset? {
             if (fillableIds.isEmpty()) return null
-            val subtitle = if (domain.isNotEmpty()) "Find a login for $domain" else "Find a saved login"
+            val noun = if (formKind == "card") "card" else "login"
+            val subtitle = if (domain.isNotEmpty()) "Find a $noun for $domain" else "Find a saved $noun"
             val presentation = RemoteViews(context.packageName, R.layout.autofill_dataset_item).apply {
                 setTextViewText(R.id.autofill_title, "Search NexxPass")
                 setTextViewText(R.id.autofill_subtitle, subtitle)
@@ -531,7 +793,7 @@ class NexxPassAutofillService : AutofillService() {
             val dropdownSender = PendingIntent.getActivity(
                 context,
                 dropdownToken.hashCode(),
-                searchIntent(context, dropdownToken, domain),
+                searchIntent(context, dropdownToken, domain, formKind),
                 authenticatingPendingIntentFlags()
             ).intentSender
 
@@ -542,7 +804,7 @@ class NexxPassAutofillService : AutofillService() {
                 val inlineSender = PendingIntent.getActivity(
                     context,
                     inlineToken.hashCode() + 1,
-                    searchIntent(context, inlineToken, domain),
+                    searchIntent(context, inlineToken, domain, formKind),
                     authenticatingPendingIntentFlags()
                 )
                 // Deliberately shorter than the dropdown subtitle: a chip with
@@ -564,11 +826,17 @@ class NexxPassAutofillService : AutofillService() {
             return builder.build()
         }
 
-        private fun searchIntent(context: Context, token: String, domain: String): Intent =
+        private fun searchIntent(
+            context: Context,
+            token: String,
+            domain: String,
+            formKind: String = "login"
+        ): Intent =
             Intent(context, AutofillSearchActivity::class.java).apply {
                 action = ACTION_SEARCH_AND_FILL
                 putExtra(AutofillLaunchGuard.EXTRA_TOKEN, token)
                 putExtra(EXTRA_SEARCH_DOMAIN, domain)
+                putExtra(EXTRA_SEARCH_FORM_KIND, formKind)
             }
 
         /**
@@ -729,6 +997,45 @@ class NexxPassAutofillService : AutofillService() {
             return true
         }
 
+        /**
+         * Attach a credit-card `SaveInfo` so a submitted payment form can be
+         * captured.
+         *
+         * Mirrors [attachSaveInfo] for logins, with the same two deliberate
+         * rules: nothing is attached in compatibility mode, and only the card
+         * *number* is required. Every other card field is optional, because a
+         * checkout form that asks for nothing but a number is still worth
+         * saving and a form that asks for all of it must not be blocked by the
+         * one field the user skipped. This matches Bitwarden's
+         * `AutofillPartition.Card`.
+         */
+        fun attachCardSaveInfo(
+            responseBuilder: FillResponse.Builder,
+            card: ParsedCard,
+            isCompatMode: Boolean = false
+        ): Boolean {
+            if (isCompatMode) {
+                Log.i(TAG, "attachCardSaveInfo: skipped (compatibility mode)")
+                return false
+            }
+            val required = card.numberIds
+            if (required.isEmpty()) return false
+            val optional = card.optionalIds
+            val saveInfoBuilder = SaveInfo.Builder(
+                SaveInfo.SAVE_DATA_TYPE_CREDIT_CARD,
+                required.toTypedArray()
+            )
+            if (optional.isNotEmpty()) {
+                saveInfoBuilder.setOptionalIds(optional.toTypedArray())
+            }
+            responseBuilder.setSaveInfo(saveInfoBuilder.build())
+            Log.i(
+                TAG,
+                "attachCardSaveInfo: required=${required.size}, optional=${optional.size}"
+            )
+            return true
+        }
+
         @Suppress("UNCHECKED_CAST")
         fun zeroList(list: List<*>) {
             try {
@@ -757,6 +1064,50 @@ class NexxPassAutofillService : AutofillService() {
         )
 
         /**
+         * What kind of form a screen holds, and the fields of it.
+         *
+         * A screen is one kind or the other: a payment form never offers a
+         * login, and a login form never offers a card. `Login` and `Card` are
+         * mutually exclusive, which is what lets every downstream step — the
+         * vault query, the dataset, the save prompt — ask for the right fields
+         * without re-parsing the structure.
+         */
+        sealed interface ParsedForm {
+            val domain: String
+            val ignoredIds: List<AutofillId>
+            /** Every id the user may fill on this screen. */
+            val fillableIds: List<AutofillId>
+
+            data class Login(val parsed: ParsedLogin) : ParsedForm {
+                override val domain: String get() = parsed.domain
+                override val ignoredIds: List<AutofillId> get() = parsed.ignoredIds
+                override val fillableIds: List<AutofillId>
+                    get() = (parsed.usernameIds + parsed.passwordIds).distinct()
+            }
+
+            data class Card(val parsed: ParsedCard) : ParsedForm {
+                override val domain: String get() = parsed.domain
+                override val ignoredIds: List<AutofillId> get() = parsed.ignoredIds
+                override val fillableIds: List<AutofillId> get() = parsed.fillableIds
+            }
+        }
+
+        /**
+         * Parse a screen as either a card form or a login form.
+         *
+         * The card is checked first because its anchor — a card number — is
+         * the one field that appears on a payment form and nowhere else. A
+         * checkout page carrying both an account form and a payment form
+         * therefore resolves to the payment form, with the account form left
+         * among [ParsedCard.ignoredIds] so no dataset can reach it.
+         */
+        fun parseForm(structure: AssistStructure): ParsedForm? {
+            parseCard(structure)?.let { return ParsedForm.Card(it) }
+            parseLogin(structure)?.let { return ParsedForm.Login(it) }
+            return null
+        }
+
+        /**
          * Parse a screen the way Bitwarden/KeePassDX do: only a login form
          * (password + paired username, or a focused identifier on step 1),
          * grouped so a page holding several forms fills exactly one of them.
@@ -766,17 +1117,7 @@ class NexxPassAutofillService : AutofillService() {
          * than the page that embedded it.
          */
         fun parseLogin(structure: AssistStructure): ParsedLogin? {
-            val snapshots = mutableListOf<LoginFormParser.FieldSnapshot>()
-            val idsByKey = linkedMapOf<String, AutofillId>()
-            for (i in 0 until structure.windowNodeCount) {
-                collectSnapshots(
-                    structure.getWindowNodeAt(i).rootViewNode,
-                    snapshots,
-                    idsByKey,
-                    inheritedDomain = null,
-                    path = listOf(i)
-                )
-            }
+            val (snapshots, idsByKey) = collectStructure(structure)
             val selection = LoginFormParser.selectForm(snapshots) ?: return null
             val usernameIds = selection.usernameKeys.mapNotNull { idsByKey[it] }.distinct()
             val passwordIds = selection.passwordKeys.mapNotNull { idsByKey[it] }.distinct()
@@ -798,6 +1139,106 @@ class NexxPassAutofillService : AutofillService() {
             return ParsedLogin(usernameIds, passwordIds, domain, ignoredIds)
         }
 
+        /** Walks every window once, returning the fields and their `AutofillId`s. */
+        private fun collectStructure(
+            structure: AssistStructure
+        ): Pair<List<LoginFormParser.FieldSnapshot>, Map<String, AutofillId>> {
+            val snapshots = mutableListOf<LoginFormParser.FieldSnapshot>()
+            val idsByKey = linkedMapOf<String, AutofillId>()
+            for (i in 0 until structure.windowNodeCount) {
+                collectSnapshots(
+                    structure.getWindowNodeAt(i).rootViewNode,
+                    snapshots,
+                    idsByKey,
+                    inheritedDomain = null,
+                    path = listOf(i)
+                )
+            }
+            return snapshots to idsByKey
+        }
+
+        /** One fillable card field: its role and everything needed to fill it. */
+        data class CardTarget(
+            val role: CardFieldClassifier.CardRole,
+            /** `View.AUTOFILL_TYPE_*`: 1 text, 2 list. 0 when untyped. */
+            val autofillType: Int,
+            /** Adapter entries, for a list field. Empty for text fields. */
+            val options: List<String>,
+        )
+
+        data class ParsedCard(
+            /** Every fillable card field, keyed by id. */
+            val targets: Map<AutofillId, CardTarget>,
+            /**
+             * The card number fields. Only these are required for a save
+             * request — a checkout page asks for the name and expiry on its
+             * own, and Bitwarden's `AutofillPartition.Card` requires the
+             * number alone.
+             */
+            val numberIds: List<AutofillId>,
+            /** Card fields other than the number: filled when set, saved when filled. */
+            val optionalIds: List<AutofillId>,
+            /** Web domain of the selected form ("" for native apps). */
+            val domain: String = "",
+            /** Text-entry ids outside the selected form; declared unfillable. */
+            val ignoredIds: List<AutofillId> = emptyList(),
+        ) {
+            val fillableIds: List<AutofillId> get() = targets.keys.toList()
+        }
+
+        /**
+         * Parse a screen as a card form, or return `null` when it is not one.
+         *
+         * Shares its field walk with [parseLogin] so a page holding both an
+         * account form and a payment form is read once and split into two
+         * disjoint selections: the caller offers cards for this screen, and
+         * logins for the other, never a mix.
+         */
+        fun parseCard(structure: AssistStructure): ParsedCard? {
+            val (snapshots, idsByKey) = collectStructure(structure)
+            val selection = CardFormParser.selectForm(snapshots) ?: return null
+
+            val byKey = snapshots.associateBy { it.key }
+            val selectedKeys = selection.selectedKeys.toSet()
+            val targets = linkedMapOf<AutofillId, CardTarget>()
+            fun add(keys: List<String>, role: CardFieldClassifier.CardRole) {
+                for (key in keys) {
+                    val id = idsByKey[key] ?: continue
+                    val snapshot = byKey[key] ?: continue
+                    targets[id] = CardTarget(
+                        role = role,
+                        autofillType = snapshot.autofillType,
+                        options = snapshot.autofillOptions,
+                    )
+                }
+            }
+            add(selection.numberKeys, CardFieldClassifier.CardRole.NUMBER)
+            add(selection.cardholderKeys, CardFieldClassifier.CardRole.CARDHOLDER)
+            add(selection.expiryDateKeys, CardFieldClassifier.CardRole.EXPIRY_DATE)
+            add(selection.expiryMonthKeys, CardFieldClassifier.CardRole.EXPIRY_MONTH)
+            add(selection.expiryYearKeys, CardFieldClassifier.CardRole.EXPIRY_YEAR)
+            add(selection.codeKeys, CardFieldClassifier.CardRole.CODE)
+            add(selection.brandKeys, CardFieldClassifier.CardRole.BRAND)
+            if (targets.isEmpty()) return null
+
+            val numberIds = selection.numberKeys.mapNotNull { idsByKey[it] }.distinct()
+            val optionalIds = (selection.selectedKeys - selection.numberKeys.toSet())
+                .mapNotNull { idsByKey[it] }
+                .filter { it in targets }
+                .distinct()
+            val ignoredIds = idsByKey
+                .filterKeys { it !in selectedKeys }
+                .values
+                .toList()
+            val domain = snapshots
+                .filter { it.key in selectedKeys }
+                .mapNotNull { it.webDomain }
+                .firstOrNull()
+                ?: snapshots.mapNotNull { it.webDomain }.firstOrNull()
+                ?: ""
+            return ParsedCard(targets, numberIds, optionalIds, domain, ignoredIds)
+        }
+
         private fun collectSnapshots(
             node: AssistStructure.ViewNode,
             out: MutableList<LoginFormParser.FieldSnapshot>,
@@ -811,7 +1252,9 @@ class NexxPassAutofillService : AutofillService() {
                 ?: inheritedDomain
             if (node.visibility == android.view.View.VISIBLE) {
                 val autofillId = node.autofillId
-                if (autofillId != null && isTextEntry(node)) {
+                // Spinners (month/year pickers) are not text entries but are
+                // card fields, and only reachable through autofillOptions.
+                if (autofillId != null && (isTextEntry(node) || isListEntry(node))) {
                     val key = autofillId.toString()
                     idsByKey[key] = autofillId
                     val html = node.htmlInfo
@@ -831,6 +1274,10 @@ class NexxPassAutofillService : AutofillService() {
                             htmlId = htmlAttr("id"),
                             htmlAutocomplete = htmlAttr("autocomplete"),
                             isFocused = node.isFocused,
+                            autofillType = node.autofillType,
+                            autofillOptions = node.autofillOptions
+                                ?.map { it.toString() }
+                                .orEmpty(),
                             path = path,
                             webDomain = webDomain,
                         )
@@ -841,7 +1288,6 @@ class NexxPassAutofillService : AutofillService() {
                 collectSnapshots(node.getChildAt(i), out, idsByKey, webDomain, path + i)
             }
         }
-
         fun isTextEntry(node: AssistStructure.ViewNode): Boolean {
             // Only nodes the Android autofill framework has typed as text are candidates.
             // inputType alone is not reliable — inputType != 0 is true for search bars,
@@ -857,6 +1303,18 @@ class NexxPassAutofillService : AutofillService() {
                 ?.second
                 ?.lowercase()
             return !AutofillFieldClassifier.isNonTextHtmlType(type)
+        }
+
+        /**
+         * Whether a node is a dropdown, i.e. one the framework expects to be
+         * filled by adapter index rather than by text.
+         */
+        fun isListEntry(node: AssistStructure.ViewNode): Boolean {
+            if (node.autofillType != android.view.View.AUTOFILL_TYPE_LIST) return false
+            if (!node.autofillOptions.isNullOrEmpty()) return true
+            // WebView <select>: the framework leaves the type unset, so the
+            // HTML tag is the only thing that says "this is a list".
+            return node.htmlInfo?.tag?.lowercase() == "select"
         }
 
         /**
@@ -934,6 +1392,83 @@ class NexxPassAutofillService : AutofillService() {
             for (i in 0 until node.childCount) {
                 collectValuesForIds(node.getChildAt(i), usernameIds, passwordIds, onUsername, onPassword)
             }
+        }
+
+        /**
+         * The value a filled field holds, or `null`.
+         *
+         * Spinners are the reason this exists: a month picker reports its
+         * selection as an *index* into `autofillOptions`, not as text, so
+         * reading only `autofillValue` would capture "3" for March's fourth
+         * position. Falling back to the option at that index turns it back
+         * into the month the user actually chose.
+         */
+        fun capturedValueOf(node: AssistStructure.ViewNode): String? {
+            node.autofillValue?.textValue?.toString()?.let { if (it.isNotBlank()) return it }
+            // A spinner holds no text value: `autofillValue` on such a node is
+            // null or empty, and what the user chose is the node's own text, so
+            // the fallback below is what actually reads a captured month or
+            // year. (Reading a numeric index here would capture "3" for the
+            // fourth position, not "April".)
+            if (node.autofillType == android.view.View.AUTOFILL_TYPE_LIST) {
+                node.text?.toString()?.let { if (it.isNotBlank()) return it }
+            }
+            node.text?.toString()?.let { if (it.isNotBlank()) return it }
+            return null
+        }
+
+        /** @see CardFieldClassifier.parseExpiry */
+        fun parseCardExpiry(raw: String): Pair<Int?, Int?> =
+            CardFieldClassifier.parseExpiry(raw)
+
+        /**
+         * Read a captured card out of a save request's structures.
+         *
+         * The number is digits only — a form may hand back `4111 1111 1111
+         * 1111` — and it is the one required field, so a form without one is
+         * not a card form and returns null. Expiry is split from either a
+         * combined field or separate month and year inputs.
+         */
+        fun collectCardValues(
+            node: AssistStructure.ViewNode,
+            targets: Map<AutofillId, CardTarget>,
+            into: MutableMap<String, String>
+        ): Boolean {
+            var foundNumber = false
+            val id = node.autofillId
+            if (id != null && targets.containsKey(id)) {
+                val value = capturedValueOf(node)
+                if (!value.isNullOrBlank()) {
+                    when (targets[id]?.role) {
+                        CardFieldClassifier.CardRole.NUMBER -> {
+                            into["number"] = value.filter { it.isDigit() }
+                            foundNumber = into["number"]?.isNotEmpty() == true
+                        }
+                        CardFieldClassifier.CardRole.CODE ->
+                            into.putIfAbsent("code", value.filter { it.isDigit() })
+                        CardFieldClassifier.CardRole.CARDHOLDER ->
+                            into.putIfAbsent("cardholderName", value)
+                        CardFieldClassifier.CardRole.EXPIRY_DATE ->
+                            into.putIfAbsent("expiry", value)
+                        CardFieldClassifier.CardRole.EXPIRY_MONTH -> {
+                            val (m, y) = parseCardExpiry(value)
+                            if (m != null) into.putIfAbsent("expiryMonth", m.toString())
+                            if (y != null) into.putIfAbsent("expiryYear", y.toString())
+                        }
+                        CardFieldClassifier.CardRole.EXPIRY_YEAR ->
+                            CardFieldClassifier.parseYearOnly(value)?.let { year ->
+                                into.putIfAbsent("expiryYear", year.toString())
+                            }
+                        CardFieldClassifier.CardRole.BRAND ->
+                            into.putIfAbsent("brand", value)
+                        else -> Unit
+                    }
+                }
+            }
+            for (i in 0 until node.childCount) {
+                foundNumber = collectCardValues(node.getChildAt(i), targets, into) || foundNumber
+            }
+            return foundNumber
         }
     }
 
@@ -1034,8 +1569,13 @@ class NexxPassAutofillService : AutofillService() {
         var password = ""
         val usernameIds = mutableSetOf<AutofillId>()
         val passwordIds = mutableSetOf<AutofillId>()
+        // Card fields, collected the same way across every context so a
+        // two-page checkout (details, then payment) is captured whole.
+        var cardTargets: Map<AutofillId, Companion.CardTarget> = emptyMap()
+        val cardValues = mutableMapOf<String, String>()
 
-        // Scan all contexts (step-1 identifier + step-2 password).
+        // Scan all contexts (step-1 identifier + step-2 password, or step-1
+        // address + step-2 payment).
         for (fillContext in contexts) {
             val structure = fillContext.structure
             if (packageName.isEmpty()) {
@@ -1044,13 +1584,33 @@ class NexxPassAutofillService : AutofillService() {
             if (domain.isEmpty()) {
                 domain = extractDomain(structure)
             }
+            parseCard(structure)?.let { parsed ->
+                // Merge: later contexts may add the fields an earlier one did
+                // not have, and the first context to name a field keeps it.
+                cardTargets = cardTargets + parsed.targets
+            }
             parseLogin(structure)?.let { parsed ->
                 usernameIds.addAll(parsed.usernameIds)
                 passwordIds.addAll(parsed.passwordIds)
             }
         }
 
-        if (passwordIds.isEmpty()) {
+        // A card save takes precedence over a login save: a checkout page has
+        // both, and the payment details are what the SaveInfo was attached for.
+        val isCardSave = cardTargets.isNotEmpty()
+        if (isCardSave) {
+            for (fillContext in contexts) {
+                for (i in 0 until fillContext.structure.windowNodeCount) {
+                    collectCardValues(
+                        fillContext.structure.getWindowNodeAt(i).rootViewNode,
+                        cardTargets,
+                        cardValues
+                    )
+                }
+            }
+        }
+
+        if (isCardSave.not() && passwordIds.isEmpty()) {
             callback.onSuccess()
             return
         }
@@ -1073,7 +1633,16 @@ class NexxPassAutofillService : AutofillService() {
             return
         }
 
-        if (password.isEmpty()) {
+        // The number is the one card field without which there is nothing to
+        // store; a save request that carries no number is dropped rather than
+        // persisted as a nameless card.
+        if (isCardSave && cardValues["number"].isNullOrEmpty()) {
+            Log.i(TAG, "onSaveRequest: card save with no number, discarding")
+            callback.onSuccess()
+            return
+        }
+
+        if (!isCardSave && password.isEmpty()) {
             callback.onSuccess()
             return
         }
@@ -1091,7 +1660,45 @@ class NexxPassAutofillService : AutofillService() {
             AutofillMatchTarget.isBrowserPackage(this, packageName)
         )
 
-        Log.i(TAG, "onSaveRequest: pkg=$packageName, domain=$domain, hasPw=${password.isNotEmpty()}")
+        Log.i(
+            TAG,
+            "onSaveRequest: pkg=$packageName, domain=$domain, card=$isCardSave, " +
+                "hasPw=${password.isNotEmpty()}"
+        )
+
+        // A combined expiry field is authoritative; separate month and year
+        // inputs have already been split into the two parts.
+        if (isCardSave) {
+            val combined = cardValues.remove("expiry")
+            if (combined != null) {
+                val (month, year) = parseCardExpiry(combined)
+                if (month != null) cardValues["expiryMonth"] = month.toString()
+                if (year != null) cardValues["expiryYear"] = year.toString()
+            }
+        }
+
+        val captureArgs: Map<String, Any?> = if (isCardSave) {
+            mapOf(
+                "title" to title,
+                "url" to url,
+                "package" to captureTarget,
+                "card" to true,
+                "cardNumber" to cardValues["number"].orEmpty(),
+                "cardholderName" to cardValues["cardholderName"].orEmpty(),
+                "expMonth" to cardValues["expiryMonth"].orEmpty(),
+                "expYear" to cardValues["expiryYear"].orEmpty(),
+                "cardCode" to cardValues["code"].orEmpty(),
+                "cardBrand" to cardValues["brand"].orEmpty(),
+            )
+        } else {
+            mapOf(
+                "title" to title,
+                "username" to username,
+                "password" to password,
+                "url" to url,
+                "package" to captureTarget,
+            )
+        }
 
         executor.execute {
             try {
@@ -1101,13 +1708,7 @@ class NexxPassAutofillService : AutofillService() {
                 } else false
 
                 if (unlocked && engine != null) {
-                    val args = mapOf<String, Any?>(
-                        "title" to title,
-                        "username" to username,
-                        "password" to password,
-                        "url" to url,
-                        "package" to captureTarget
-                    )
+                    val args = captureArgs
                     val map = queryBridge(
                         engine,
                         "saveCredential",
@@ -1124,9 +1725,7 @@ class NexxPassAutofillService : AutofillService() {
                                 map["existing"] as? Map<*, *>
                             )
                             if (!launchSaveConfirm(confirmation, callback)) {
-                                savePendingCredential(
-                                    title, username, password, url, captureTarget
-                                )
+                                savePendingCredential(captureArgs)
                                 callback.onSuccess()
                             }
                         }
@@ -1134,15 +1733,13 @@ class NexxPassAutofillService : AutofillService() {
                         // engine not answering, …): queue the capture instead
                         // of silently dropping the user's credential.
                         map?.get("success") != true -> {
-                            savePendingCredential(
-                                title, username, password, url, captureTarget
-                            )
+                            savePendingCredential(captureArgs)
                             callback.onSuccess()
                         }
                         else -> callback.onSuccess()
                     }
                 } else {
-                    savePendingCredential(title, username, password, url, captureTarget)
+                    savePendingCredential(captureArgs)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         val sender = createSaveUnlockIntentSender()
                         if (sender != null) {
@@ -1246,19 +1843,21 @@ class NexxPassAutofillService : AutofillService() {
         }
     }
 
-    private fun savePendingCredential(
-        title: String,
-        username: String,
-        pass: String,
-        url: String,
-        pkg: String
-    ) {
+    /**
+     * Queue a capture that could not be written yet, so the user's entry
+     * survives a locked vault or a bridge that is not answering.
+     *
+     * Takes the same map the bridge was called with, so a queued card keeps its
+     * number, expiry and code and replays through the identical code path
+     * rather than a login-shaped approximation of it.
+     */
+    private fun savePendingCredential(args: Map<String, Any?>) {
         val json = JSONObject().apply {
-            put("title", title)
-            put("username", username)
-            put("password", pass)
-            put("url", url)
-            put("package", pkg)
+            for ((key, value) in args) {
+                if (value is String && value.isNotEmpty()) put(key, value)
+                else if (value is Boolean && value) put(key, value)
+                else if (value is Number) put(key, value)
+            }
             put("timestamp", System.currentTimeMillis())
         }
         // Use encrypted storage so plaintext passwords are not persisted to disk.

@@ -47,6 +47,29 @@ class AutofillSearchActivity : Activity() {
 
     companion object {
         private const val TAG = "AutofillSearch"
+
+        /**
+         * Set when the picker was opened by the accessibility fallback rather
+         * than by an autofill fill response.
+         *
+         * The two paths differ in how a value is delivered: an autofill pick
+         * hands a [Dataset] back to the framework, while an accessibility pick
+         * writes into the fields itself, because there is no structure for the
+         * framework to apply anything to.
+         */
+        const val EXTRA_ACCESSIBILITY_PICK = "com.nexxserve.nexxpass.ACCESSIBILITY_PICK"
+        const val EXTRA_ACCESSIBILITY_FORM = "com.nexxserve.nexxpass.ACCESSIBILITY_FORM"
+        const val EXTRA_ACCESSIBILITY_PACKAGE = "com.nexxserve.nexxpass.ACCESSIBILITY_PACKAGE"
+        const val EXTRA_ACCESSIBILITY_TOKEN = "com.nexxserve.nexxpass.ACCESSIBILITY_TOKEN"
+
+        /**
+         * True when this launch carries the accessibility service's nonce, which
+         * only a process that has the service running can produce.
+         */
+        private fun isTrustedAccessibilityLaunch(intent: Intent): Boolean {
+            val token = intent.getStringExtra(EXTRA_ACCESSIBILITY_TOKEN)
+            return token != null && token == AccessibilityAutofillService.currentToken()
+        }
     }
 
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -61,12 +84,29 @@ class AutofillSearchActivity : Activity() {
     private var engine: FlutterEngine? = null
     private var usernameIds: List<AutofillId> = emptyList()
     private var passwordIds: List<AutofillId> = emptyList()
+    private var cardTargets: Map<AutofillId, NexxPassAutofillService.Companion.CardTarget>? = null
+    private var formKind: String = "login"
     private var lockedDialog: AlertDialog? = null
+
+    /** The form the accessibility service detected, when this is an a11y pick. */
+    private var accessibilityForm: AccessibilityForm? = null
+    private val accessibilityPick: Boolean
+        get() = intent.getBooleanExtra(EXTRA_ACCESSIBILITY_PICK, false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        if (savedInstanceState == null &&
+        // The a11y path is launched by our own notification, not by the
+        // framework, so there is no launch token to check — but the activity is
+        // exported, and an exported activity that lists the vault must still
+        // refuse a launch that did not come from the service.
+        if (accessibilityPick) {
+            if (!isTrustedAccessibilityLaunch(intent)) {
+                Log.w(TAG, "Rejected accessibility pick: launch did not come from the service")
+                finishCanceled()
+                return
+            }
+        } else if (savedInstanceState == null &&
             !AutofillLaunchGuard.consume(intent.getStringExtra(AutofillLaunchGuard.EXTRA_TOKEN))
         ) {
             Log.w(TAG, "Rejected launch: missing or invalid launch token")
@@ -87,17 +127,56 @@ class AutofillSearchActivity : Activity() {
         emptyView = findViewById(R.id.autofill_search_empty)
 
         val domain = intent.getStringExtra(NexxPassAutofillService.EXTRA_SEARCH_DOMAIN).orEmpty()
-        subtitleView.text =
-            if (domain.isNotEmpty()) "Sign in to $domain" else "Pick a saved login"
+        val noun = if (accessibilityPick) {
+            intent.getStringExtra(EXTRA_ACCESSIBILITY_FORM)
+        } else {
+            intent.getStringExtra(NexxPassAutofillService.EXTRA_SEARCH_FORM_KIND)
+        }?.takeIf { it == "card" } ?: "login"
+        subtitleView.text = when {
+            domain.isNotEmpty() && noun == "card" -> "Pay at $domain"
+            domain.isNotEmpty() -> "Sign in to $domain"
+            noun == "card" -> "Pick a saved card"
+            else -> "Pick a saved login"
+        }
 
-        val structure = readAssistStructure()
-        val login = structure?.let { NexxPassAutofillService.parseLogin(it) }
-        usernameIds = login?.usernameIds.orEmpty()
-        passwordIds = login?.passwordIds.orEmpty()
-        if (usernameIds.isEmpty() && passwordIds.isEmpty()) {
-            Log.w(TAG, "No fillable login fields in the search request")
-            finishCanceled()
-            return
+        if (accessibilityPick) {
+            // The fields come from the service's last detection, not from an
+            // AssistStructure, so there is nothing to parse here. A form that
+            // has since been dismissed is not fillable and the pick is refused
+            // rather than applied to whatever happens to be on screen.
+            val form = AccessibilityFormQueue.peek()
+            if (form == null || form.formKind != noun) {
+                Log.w(TAG, "No pending accessibility form for this pick")
+                finishCanceled()
+                return
+            }
+            accessibilityForm = form
+            formKind = noun
+        } else run {
+            val structure = readAssistStructure()
+            // Which kind of form the user came from decides both the fields to
+            // fill and the records to list, so a payment form's search screen
+            // shows cards and a login form's shows logins — never a mix.
+            formKind = intent.getStringExtra(NexxPassAutofillService.EXTRA_SEARCH_FORM_KIND)
+                ?.takeIf { it == "card" } ?: "login"
+
+            val form = structure?.let { NexxPassAutofillService.parseForm(it) }
+            cardTargets = (form as? NexxPassAutofillService.Companion.ParsedForm.Card)?.parsed?.targets
+            val login = (form as? NexxPassAutofillService.Companion.ParsedForm.Login)?.parsed
+            usernameIds = login?.usernameIds.orEmpty()
+            passwordIds = login?.passwordIds.orEmpty()
+
+            val cardFields = cardTargets.orEmpty().keys
+            if (formKind == "card" && cardFields.isEmpty()) {
+                Log.w(TAG, "No fillable card fields in the search request")
+                finishCanceled()
+                return
+            }
+            if (formKind != "card" && usernameIds.isEmpty() && passwordIds.isEmpty()) {
+                Log.w(TAG, "No fillable login fields in the search request")
+                finishCanceled()
+                return
+            }
         }
 
         filterInput.addTextChangedListener(object : TextWatcher {
@@ -149,13 +228,17 @@ class AutofillSearchActivity : Activity() {
                 return@execute
             }
             val raw = NexxPassAutofillService.queryBridge(obtained, "listRecords", null)
+            // The bridge returns every record; keep only the kind this form
+            // accepts so a username is never shown next to a card number.
             val records = decodeRecords(raw)
+                .filter { it["recordType"] == if (formKind == "card") "card" else "login" }
             post {
                 allRecords = records
+                val noun = if (formKind == "card") "card" else "login"
                 subtitleView.text = if (records.isEmpty()) {
-                    "No saved logins yet"
+                    if (formKind == "card") "No saved cards yet" else "No saved logins yet"
                 } else {
-                    "${records.size} saved login${if (records.size == 1) "" else "s"}"
+                    "${records.size} saved $noun${if (records.size == 1) "" else "s"}"
                 }
                 applyFilter()
             }
@@ -173,17 +256,40 @@ class AutofillSearchActivity : Activity() {
                 post { showLocked() }
                 return@execute
             }
-            val dataset = NexxPassAutofillService.buildDataset(
-                this,
-                inlineSpec = null,
-                engine = selectedEngine,
-                record = record,
-                usernameIds = usernameIds,
-                passwordIds = passwordIds
-            )
+            if (accessibilityPick) {
+                fillViaAccessibility(selectedEngine, record)
+                return@execute
+            }
+            val targets = cardTargets
+            val dataset = if (formKind == "card" && targets != null) {
+                NexxPassAutofillService.buildCardDataset(
+                    this,
+                    inlineSpec = null,
+                    engine = selectedEngine,
+                    record = record,
+                    card = NexxPassAutofillService.Companion.ParsedCard(
+                        targets = targets,
+                        numberIds = targets.keys.toList(),
+                        optionalIds = emptyList(),
+                    ),
+                )
+            } else {
+                NexxPassAutofillService.buildDataset(
+                    this,
+                    inlineSpec = null,
+                    engine = selectedEngine,
+                    record = record,
+                    usernameIds = usernameIds,
+                    passwordIds = passwordIds
+                )
+            }
             post {
                 if (dataset == null) {
-                    subtitleView.text = "Could not fill that login"
+                    subtitleView.text = if (formKind == "card") {
+                        "Could not fill that card"
+                    } else {
+                        "Could not fill that login"
+                    }
                     return@post
                 }
                 setResult(
@@ -195,6 +301,67 @@ class AutofillSearchActivity : Activity() {
         }
     }
 
+    /**
+     * Fills a record into a form found through the accessibility tree.
+     *
+     * There is no `Dataset` to return here: the framework is not the one asking,
+     * so it has no structure to apply anything to. The values are fetched the
+     * same lazy way — one bridge call for the whole record, only after the user
+     * has picked it — and then written into the fields directly.
+     */
+    private fun fillViaAccessibility(engine: FlutterEngine, record: Map<String, String>) {
+        val uuid = record["uuid"] ?: return
+        val values: Map<String, String> = if (formKind == "card") {
+            val card = NexxPassAutofillService.fetchCard(engine, uuid) ?: return
+            // A combined `MMYY` is what a single expiry field wants; the split
+            // values are what separate month/year fields want. Only non-empty
+            // ones are offered, so a card with no code leaves that field alone.
+            val month = card.digits("expiryMonth")
+            val year = card.digits("expiryYear")
+            mapOf(
+                "cardNumber" to card.digits("number"),
+                "cardholderName" to card.text("cardholderName"),
+                "expDate" to month + year,
+                "expMonth" to month,
+                "expYear" to year,
+                "cardCode" to card.digits("code"),
+            ).filterValues { it.isNotEmpty() }
+        } else {
+            val password = NexxPassAutofillService.fetchPassword(engine, uuid) ?: return
+            val filled = mutableMapOf<String, String>()
+            record["username"]?.takeIf { it.isNotEmpty() }?.let { filled["username"] = it }
+            if (password.isNotEmpty()) filled["password"] = password
+            filled
+        }
+        post {
+            if (values.isNullOrEmpty()) {
+                subtitleView.text = "Could not fill that ${if (formKind == "card") "card" else "login"}"
+                return@post
+            }
+            val service = AccessibilityAutofillService.current()
+            if (service == null) {
+                subtitleView.text = "Turn on the NexxPass accessibility service to fill"
+                return@post
+            }
+            // Node actions must be issued on the main thread, which is where
+            // `post` already runs.
+            val result = AccessibilityFillApplier.fill(service) { target -> values[target] }
+            AccessibilityFormQueue.clear()
+            if (result.filled.isEmpty()) {
+                subtitleView.text = "That form is no longer on screen"
+                return@post
+            }
+            // A partially applied form is not a failure worth hiding: the fields
+            // that were filled stay filled and the user is told what was not.
+            if (!result.complete) {
+                subtitleView.text = "Filled ${result.filled.size} of " +
+                    "${result.filled.size + result.failed.size} fields"
+            }
+            setResult(RESULT_OK)
+            finish()
+        }
+    }
+
     private fun applyFilter() {
         val query = filterInput.text?.toString()?.trim()?.lowercase().orEmpty()
         val filtered = if (query.isEmpty()) {
@@ -202,17 +369,19 @@ class AutofillSearchActivity : Activity() {
         } else {
             allRecords.filter { record ->
                 (record["title"] ?: "").lowercase().contains(query) ||
-                    (record["username"] ?: "").lowercase().contains(query)
+                    (record["username"] ?: "").lowercase().contains(query) ||
+                    (record["cardBrand"] ?: "").lowercase().contains(query)
             }
         }
         listView.adapter = SearchAdapter(filtered)
+        val noun = if (formKind == "card") "card" else "login"
         when {
             allRecords.isEmpty() -> {
-                emptyView.text = "No saved logins yet"
+                emptyView.text = if (formKind == "card") "No saved cards yet" else "No saved logins yet"
                 emptyView.visibility = View.VISIBLE
             }
             filtered.isEmpty() -> {
-                emptyView.text = "No matching logins"
+                emptyView.text = if (formKind == "card") "No matching cards" else "No matching logins"
                 emptyView.visibility = View.VISIBLE
             }
             else -> emptyView.visibility = View.GONE
@@ -235,8 +404,27 @@ class AutofillSearchActivity : Activity() {
         subtitleView.text = message
     }
 
-    private fun finishCanceled() {
-        setResult(RESULT_CANCELED)
+    /** A value from a bridge map, or "" when it is absent or not a string. */
+    private fun Map<String, Any?>.text(key: String): String = (this[key] as? String).orEmpty()
+
+    /**
+     * A numeric value from a bridge map with the separators removed.
+     *
+     * The same treatment the dataset builder applies: a card number arriving
+     * with spaces or dashes still has to be typed into a field that validates
+     * digits, and an expiry is read as one value whether it was stored as a
+     * number or a zero-padded string.
+     */
+    private fun Map<String, Any?>.digits(key: String): String {
+        val raw = when (val value = this[key]) {
+            is String -> value
+            is Number -> value.toString()
+            else -> ""
+        }
+        return raw.filter { it.isDigit() }
+    }
+
+    private fun finishCanceled() {        setResult(RESULT_CANCELED)
         finish()
     }
 
@@ -254,6 +442,8 @@ class AutofillSearchActivity : Activity() {
                     "uuid" to (entry["uuid"] as? String ?: ""),
                     "title" to (entry["title"] as? String ?: ""),
                     "username" to (entry["username"] as? String ?: ""),
+                    "recordType" to (entry["recordType"] as? String ?: "login"),
+                    "cardBrand" to (entry["cardBrand"] as? String ?: ""),
                 )
             }
             .filter { (it["uuid"] ?: "").isNotEmpty() }
@@ -281,7 +471,12 @@ class AutofillSearchActivity : Activity() {
             val text1 = view.findViewById<TextView>(android.R.id.text1)
             val text2 = view.findViewById<TextView>(android.R.id.text2)
             text1.text = record["title"].orEmpty().ifEmpty { "NexxPass" }
-            text2.text = record["username"].orEmpty().ifEmpty { "Saved login" }
+            // Cards have no username; the brand is what identifies one.
+            text2.text = if (formKind == "card") {
+                record["cardBrand"].orEmpty().ifEmpty { "Saved card" }
+            } else {
+                record["username"].orEmpty().ifEmpty { "Saved login" }
+            }
             return view
         }
     }

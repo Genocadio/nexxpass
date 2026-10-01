@@ -24,6 +24,7 @@ internal object LoginFormParser {
     private const val TYPE_TEXT_VARIATION_PERSON_NAME = 0x00000060
     private const val TYPE_TEXT_VARIATION_POSTAL_ADDRESS = 0x00000070
     private const val TYPE_TEXT_VARIATION_FILTER = 0x000000b0
+    private const val TYPE_AUTOFILL_TEXT = 0x01
 
     enum class Role {
         IGNORE,
@@ -45,6 +46,15 @@ internal object LoginFormParser {
         val htmlId: String? = null,
         val htmlAutocomplete: String? = null,
         val isFocused: Boolean = false,
+        /**
+         * `View.AUTOFILL_TYPE_*` of the node, or 0 when the framework did not
+         * type it. Month/year spinners arrive as `AUTOFILL_TYPE_LIST` (2) and
+         * carry their choices in [autofillOptions]; they are collected so
+         * [CardFormParser] can see them, and ignored here.
+         */
+        val autofillType: Int = 0,
+        /** The node's `autofillOptions`, as strings. Empty for text fields. */
+        val autofillOptions: List<String> = emptyList(),
         /**
          * Position of the node in the window tree (child index per level).
          * Used to group fields into forms — see [selectForm].
@@ -259,6 +269,9 @@ internal object LoginFormParser {
     }
 
     private fun shouldIgnore(field: FieldSnapshot): Boolean {
+        // Spinners, dates and toggles are collected for [CardFormParser] but
+        // are never credential fields, and a month dropdown is not a username.
+        if (field.autofillType != 0 && field.autofillType != TYPE_AUTOFILL_TEXT) return true
         if (AutofillFieldClassifier.isNonTextHtmlType(field.htmlType)) return true
         val htmlType = field.htmlType?.lowercase()
         if (htmlType == "search" || htmlType == "url" || htmlType == "tel") return true

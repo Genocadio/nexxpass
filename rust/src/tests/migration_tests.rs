@@ -16,7 +16,7 @@ mod tests {
         KDF_ID_ARGON2ID, SLOT_TYPE_ANDROID_KEYSTORE, SLOT_TYPE_MASTER_PASSWORD,
     };
     use crate::vault::manifest::{encrypt_manifest, Manifest, ManifestEntry};
-    use crate::vault::records::{encrypt_record, RecordPlaintext};
+    use crate::vault::records::{encrypt_record, RecordPlaintext, RecordType};
     use rand::rngs::OsRng;
     use rand::RngCore;
     use tempfile::NamedTempFile;
@@ -49,6 +49,9 @@ mod tests {
             tags: vec!["tag".to_string()],
             created_at: 100,
             updated_at: 200,
+            record_type: RecordType::Login,
+            card: None,
+            uris: vec![],
         }
     }
 
@@ -315,6 +318,7 @@ mod tests {
             url: None,
             notes: None,
             tags: vec![],
+            ..Default::default()
         })
         .expect("add after migration");
         assert_eq!(get_record(new_uuid.clone()).expect("get").password, "newpw");

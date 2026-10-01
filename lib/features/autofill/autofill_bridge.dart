@@ -59,6 +59,8 @@ Future<Object?> _handleAutofillCall(MethodCall call) async {
       final uuid = _argString(call.arguments, 'uuid');
       if (uuid.isEmpty) return const <int>[];
       return VaultService.instance.fillRecordPassword(uuid);
+    case 'fillCard':
+      return _fillCard(call.arguments);
     case 'generatePassword':
       return _generatePassword(call.arguments);
     case 'saveCredential':
@@ -110,11 +112,21 @@ Future<Object?> _handleAutofillCall(MethodCall call) async {
 
 /// Builds the dataset list (never passwords) for a fill request.
 ///
-/// `fillForPackage` is invoked only when the vault is unlocked. Returns:
-/// `{'unlocked': bool, 'records': [{'uuid', 'title', 'username'}, ...]}`.
+/// `fillForPackage` is invoked only when the vault is unlocked. `formKind` is
+/// `"login"`, `"card"` or `"any"`, and decides which *kind* of record may be
+/// offered — a card form never sees logins and a login form never sees cards.
+/// Returns:
+/// `{'unlocked': bool, 'records': [{'uuid', 'title', 'username',
+/// 'recordType', 'cardBrand'}, ...]}`.
 Future<Map<String, Object?>> _recordsForPackage(Object? arguments) async {
   final domain = _argString(arguments, 'domain');
   final package = _argString(arguments, 'package');
+  final formKind = _argString(arguments, 'formKind');
+  final kind = switch (formKind) {
+    'card' => 'card',
+    'any' => 'any',
+    _ => 'login',
+  };
 
   final unlocked = await VaultService.instance.isUnlockedAsync();
   if (!unlocked) {
@@ -130,7 +142,11 @@ Future<Map<String, Object?>> _recordsForPackage(Object? arguments) async {
   List<rust.AutofillRecord> matches = [];
   if (domain.isNotEmpty || package.isNotEmpty) {
     try {
-      matches = await VaultService.instance.fillRecordsForDomain(domain, package);
+      matches = await VaultService.instance.fillRecordsForDomain(
+        domain,
+        package,
+        kind,
+      );
     } catch (_) {}
   }
 
@@ -142,16 +158,61 @@ Future<Map<String, Object?>> _recordsForPackage(Object? arguments) async {
           'uuid': record.uuid,
           'title': record.title,
           'username': record.username,
+          'recordType': record.recordType,
+          'cardBrand': record.cardBrand,
         },
     ],
   };
 }
 
-/// Lists every saved login (uuid + non-secret display fields) for the vault
+/// Decrypts one card record's details, after the user has picked it.
+///
+/// Returns the four values a card form can ask for, plus the expiry split so a
+/// form with separate month/year inputs can be filled without re-parsing
+/// `MMYY`. Never returns anything for a record that is not a card.
+Future<Map<String, Object?>> _fillCard(Object? arguments) async {
+  final uuid = _argString(arguments, 'uuid');
+  if (uuid.isEmpty) {
+    return const <String, Object?>{};
+  }
+  final unlocked = await VaultService.instance.isUnlockedAsync();
+  if (!unlocked) return const <String, Object?>{};
+  try {
+    final secrets = await VaultService.instance.fillRecordCard(uuid);
+    try {
+      return {
+        'cardholderName': String.fromCharCodes(secrets.cardholderName),
+        'number': String.fromCharCodes(secrets.number),
+        'code': String.fromCharCodes(secrets.code),
+        'expiryMonth': secrets.expiryMonth,
+        'expiryYear': secrets.expiryYear,
+        // A combined `MMYY` field is the common case and wants the two joined.
+        'expiry': '${secrets.expiryMonth}${secrets.expiryYear}',
+      };
+    } finally {
+      // The decoded strings are immutable and cannot be cleared, but the
+      // buffers they were read out of are ours to wipe, and they hold the same
+      // PAN and code in a form a heap scan would find long after the fill.
+      for (final buffer in <Uint8List>[
+        secrets.cardholderName,
+        secrets.number,
+        secrets.code,
+      ]) {
+        buffer.fillRange(0, buffer.length, 0);
+      }
+    }
+  } catch (_) {
+    return const <String, Object?>{};
+  }
+}
+
+/// Lists every saved record (uuid + non-secret display fields) for the vault
 /// search screen behind the fill popup's "Search NexxPass" row.
 ///
-/// Passwords are still fetched one at a time via `fillPassword`, and only
-/// after the user has picked a record — the list itself never touches them.
+/// `recordType` and `cardBrand` let the caller separate logins from cards so a
+/// payment form's search screen never lists a username. Secrets are still
+/// fetched one at a time via `fillPassword` / `fillCard`, and only after the
+/// user has picked a record — the list itself never touches them.
 Future<Map<String, Object?>> _listRecords() async {
   final unlocked = await VaultService.instance.isUnlockedAsync();
   if (!unlocked) {
@@ -169,6 +230,8 @@ Future<Map<String, Object?>> _listRecords() async {
           'uuid': item.uuid,
           'title': item.title,
           'username': item.username,
+          'recordType': item.recordType,
+          'cardBrand': item.cardBrand,
         },
     ],
   };
@@ -210,15 +273,39 @@ String _argString(Object? arguments, String key) {
   return (arguments[key] as String?) ?? '';
 }
 
-/// Finds the record a captured login would collide with (same username on the
-/// same site). Returns null when nothing in the vault matches.
+/// Finds the record a capture would collide with.
+///
+/// Logins collide on username + site, because that is what a second capture of
+/// the same form repeats. Cards have no username — they are stored with an
+/// empty one — so matching them on `item.username` would never fire and every
+/// re-capture of the same card would append another copy. A card is therefore
+/// identified by its number, which is only available from the full record, so
+/// the candidate list is narrowed by kind and title first and only those are
+/// decrypted.
 Future<rust.RecordListItem?> _findExistingMatch({
   required String recordTitle,
   required String username,
   required String url,
+  required bool isCard,
+  required String cardNumber,
 }) async {
   final existingItems = await VaultService.instance.listRecords();
+  if (isCard) {
+    if (cardNumber.isEmpty) return null;
+    for (final item in existingItems) {
+      if (item.recordType != 'card') continue;
+      if (item.title.toLowerCase() != recordTitle.toLowerCase()) continue;
+      try {
+        final full = await VaultService.instance.getRecord(item.uuid);
+        if (full.card?.number == cardNumber) return item;
+      } catch (_) {
+        // A record that will not decrypt cannot be a match.
+      }
+    }
+    return null;
+  }
   for (final item in existingItems) {
+    if (item.recordType == 'card') continue;
     if (username.isNotEmpty &&
         item.username.toLowerCase() == username.toLowerCase()) {
       if (item.title.toLowerCase() == recordTitle.toLowerCase() ||
@@ -250,8 +337,21 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
   final url = _argString(arguments, 'url');
   final package = _argString(arguments, 'package');
   final action = _argString(arguments, 'action');
+  final isCard = _argBool(arguments, 'card');
 
-  if (password.isEmpty) {
+  // A card has no password and a login has no card number, so the two shapes
+  // are validated separately rather than by a shared non-empty check.
+  final cardNumber = _argString(arguments, 'cardNumber');
+  final cardholder = _argString(arguments, 'cardholderName');
+  final expMonth = _argString(arguments, 'expMonth');
+  final expYear = _argString(arguments, 'expYear');
+  final cardCode = _argString(arguments, 'cardCode');
+
+  if (isCard) {
+    if (cardNumber.isEmpty) {
+      return {'success': false, 'error': 'Empty card number'};
+    }
+  } else if (password.isEmpty) {
     return {'success': false, 'error': 'Empty password'};
   }
 
@@ -264,7 +364,23 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
       ? title
       : (url.isNotEmpty
           ? url
-          : (package.isNotEmpty ? package : 'Saved Login'));
+          : (package.isNotEmpty
+              ? package
+              : (isCard ? 'Saved card' : 'Saved Login')));
+
+  // A native capture is identified by its package as a first-class URI, not by
+  // a "Captured from <pkg>" note: a note is not matchable, and the Rust
+  // matcher reads the URI list.
+  final uris = <rust.RecordUri>[
+    if (url.isNotEmpty)
+      rust.RecordUri(uri: url, matchMode: 'domain', pattern: ''),
+    if (package.isNotEmpty)
+      rust.RecordUri(
+        uri: 'androidapp://$package',
+        matchMode: 'domain',
+        pattern: '',
+      ),
+  ];
 
   final capture = <String, dynamic>{
     'title': recordTitle,
@@ -272,17 +388,42 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
     'password': password,
     'url': url,
     'package': package,
+    if (isCard) ...{
+      'card': true,
+      'cardNumber': cardNumber,
+      'cardholderName': cardholder,
+      'expMonth': expMonth,
+      'expYear': expYear,
+      'cardCode': cardCode,
+    },
   };
 
+  final cardData = isCard
+      ? rust.CardData(
+          cardholderName: cardholder,
+          number: cardNumber,
+          expMonth: _parseIntOrNull(expMonth),
+          expYear: _parseIntOrNull(expYear),
+          code: cardCode,
+          brand: _argString(arguments, 'cardBrand').isEmpty
+              ? null
+              : _argString(arguments, 'cardBrand'),
+        )
+      : null;
+
+  // Cards are matched on their number, not a username: two cards for the same
+  // merchant can share a holder name, and the number is what identifies one.
   final match = await _findExistingMatch(
     recordTitle: recordTitle,
     username: username,
     url: url,
+    isCard: isCard,
+    cardNumber: cardNumber,
   );
 
   if (match != null && action != 'new') {
     if (action != 'update') {
-      // A login for this site already exists. Report the collision and let
+      // A record for this site already exists. Report the collision and let
       // the caller ask the user before anything is written.
       final existing = await VaultService.instance.getRecord(match.uuid);
       return {
@@ -292,23 +433,32 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
           'uuid': existing.uuid,
           'title': existing.title,
           'username': existing.username,
+          'recordType': existing.recordType == rust.RecordType.card
+              ? 'card'
+              : 'login',
         },
         'capture': capture,
       };
     }
 
     final existing = await VaultService.instance.getRecord(match.uuid);
+    // Keep the existing record's identity unless this capture adds to it: a
+    // second capture of the same site should not drop a URI it already had.
+    final mergedUris = existing.uris.isEmpty ? uris : existing.uris;
     final updated = rust.Record(
       uuid: existing.uuid,
       title: existing.title,
-      username: username.isNotEmpty ? username : existing.username,
-      password: password,
+      username: isCard ? existing.username : username,
+      password: isCard ? existing.password : password,
       url: existing.url ?? (url.isNotEmpty ? url : null),
       notes: existing.notes,
       totpSecret: existing.totpSecret,
       tags: existing.tags,
       createdAt: existing.createdAt,
       updatedAt: existing.updatedAt,
+      recordType: isCard ? rust.RecordType.card : existing.recordType,
+      card: isCard ? cardData : existing.card,
+      uris: mergedUris,
     );
     await VaultService.instance.updateRecord(updated);
     return {'success': true, 'updated': true, 'uuid': match.uuid};
@@ -318,12 +468,26 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
       username: username,
       password: password,
       url: url.isNotEmpty ? url : null,
-      notes: package.isNotEmpty ? 'Captured from $package' : null,
+      notes: null,
       tags: const ['autofill'],
+      recordType: isCard ? rust.RecordType.card : rust.RecordType.login,
+      card: cardData,
+      uris: uris,
     );
     final uuid = await VaultService.instance.addRecord(newRec);
     return {'success': true, 'updated': false, 'uuid': uuid};
   }
+}
+
+int? _parseIntOrNull(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+  return int.tryParse(trimmed);
+}
+
+bool _argBool(Object? arguments, String key) {
+  if (arguments is! Map) return false;
+  return arguments[key] == true;
 }
 
 /// Applies the user's decision to a capture previously reported as needing

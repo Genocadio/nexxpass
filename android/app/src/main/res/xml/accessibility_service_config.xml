@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Fill fallback for apps that expose no virtual views.
+
+  `canRetrieveWindowContent` is the whole point of this service: it is what lets
+  NexxPass read a window's node tree, and an app that draws its own form offers
+  the autofill framework nothing, so this is the only way to see those fields.
+
+  The cost is real and has to be stated plainly: this permission lets the
+  service read the text of every screen on the device, so it is off by default
+  and only the user can turn it on. `accessibilityEventTypes` narrows what is
+  delivered — window changes and field focus only, so no text-change or content
+  events reach the service at all — and the service additionally ignores its own
+  package, so it never observes the vault screens that list every record.
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeViewFocused"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/accessibility_fill_description"
+    android:notificationTimeout="200" />

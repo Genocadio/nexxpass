@@ -108,6 +108,27 @@
                 android:resource="@xml/autofill_service_config" />
         </service>
 
+        <!-- Fill fallback for apps that expose no virtual views. An AutofillService
+             only sees what an app publishes as virtual views, so an app that draws
+             its own form gets no dropdown at all; this service reads the
+             accessibility tree instead. It is off by default and only the user can
+             grant it, because canRetrieveWindowContent can read any screen. It
+             never fills without an explicit pick from the vault, and the picker it
+             opens is guarded by a per-process nonce so a forged launch cannot list
+             the vault. -->
+        <service
+            android:name=".autofill.AccessibilityAutofillService"
+            android:label="@string/accessibility_fill_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

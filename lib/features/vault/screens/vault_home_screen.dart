@@ -35,7 +35,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   Future<void> _loadRecords() async {
     try {
       final pending = await processPendingAutofillSaves();
-      // A capture that collides with an already-saved login is never written
+      // A capture that collides with an already-saved record is never written
       // silently: ask the user whether to update it in place first.
       for (final conflict in pending.conflicts) {
         if (!mounted) {
@@ -60,19 +60,25 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     } catch (_) {}
   }
 
-  /// Offers Update / Save as new / Discard for a captured login whose site
+  /// Offers Update / Save as new / Discard for a captured credential whose site
   /// already has a record, and only writes once the user has chosen.
   Future<void> _confirmConflict(AutofillSaveConflict conflict) async {
     final existingTitle = conflict.existing['title'] ?? '';
     final existingUsername = conflict.existing['username'] ?? '';
+    final isCard = conflict.existing['recordType'] == 'card';
+    // A card is identified by its number, which the collision check already
+    // compared; there is no username to quote back to the user.
+    final identified = isCard
+        ? 'for "$existingTitle"'
+        : 'for "$existingTitle" ($existingUsername)';
     final decision = await showDialog<String>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
-        title: const Text('Update saved login?'),
+        title: Text(isCard ? 'Update saved card?' : 'Update saved login?'),
         content: Text(
-          'A login for "$existingTitle" ($existingUsername) is already '
-          'saved. Update it with the newly captured password?',
+          'A ${isCard ? "card" : "login"} $identified is already saved. '
+          'Update it with the newly captured details?',
         ),
         actions: [
           TextButton(
@@ -153,7 +159,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
               onChanged: (q) =>
                   ref.read(searchQueryProvider.notifier).state = q,
               decoration: InputDecoration(
-                hintText: 'Search passwords…',
+                hintText: 'Search logins and cards…',
                 prefixIcon: const Icon(Icons.search),
                 border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(30)),
@@ -184,14 +190,31 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                       itemCount: records.length,
                       itemBuilder: (context, i) {
                         final rec = records[i];
+                        final isCard = rec.recordType == 'card';
                         return ListTile(
-                          leading: VaultFavicon(
-                            url: null,
-                            title: rec.title,
-                            size: 40,
-                          ),
+                          leading: isCard
+                              ? CircleAvatar(
+                                  backgroundColor: Theme.of(context)
+                                      .colorScheme
+                                      .secondaryContainer,
+                                  child: Icon(
+                                    Icons.credit_card,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSecondaryContainer,
+                                  ),
+                                )
+                              : VaultFavicon(
+                                  url: null,
+                                  title: rec.title,
+                                  size: 40,
+                                ),
                           title: Text(rec.title),
-                          subtitle: Text(rec.username),
+                          // A card has no username, and its number is
+                          // deliberately absent from the list summary, so the
+                          // brand is the only useful subtitle available here.
+                          subtitle: Text(
+                              isCard ? (rec.cardBrand ?? 'Payment card') : rec.username),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () =>
                               context.push('/vault/record/${rec.uuid}'),
@@ -205,7 +228,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => context.push('/vault/new'),
         icon: const Icon(Icons.add),
-        label: const Text('Add password'),
+        label: const Text('Add item'),
       ),
     );
   }
@@ -225,7 +248,7 @@ class _EmptyState extends StatelessWidget {
           const Icon(Icons.lock_open_outlined, size: 72, color: Colors.grey),
           const SizedBox(height: 16),
           Text(
-            isFiltered ? 'No results found.' : 'No passwords yet.',
+            isFiltered ? 'No results found.' : 'No items yet.',
             style: const TextStyle(fontSize: 18, color: Colors.grey),
           ),
           if (!isFiltered) ...[
@@ -233,7 +256,7 @@ class _EmptyState extends StatelessWidget {
             FilledButton.icon(
               onPressed: onAdd,
               icon: const Icon(Icons.add),
-              label: const Text('Add your first password'),
+              label: const Text('Add your first login or card'),
             ),
           ],
         ],

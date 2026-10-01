@@ -26,6 +26,9 @@ serde_json = "1"
 rusqlite = { version = "0.31", features = ["bundled"] }
 psl = "2.1.238"
 
+# URI match modes (`regex` URI entries)
+regex = "1"
+
 [dev-dependencies]
 tempfile = "3"
 

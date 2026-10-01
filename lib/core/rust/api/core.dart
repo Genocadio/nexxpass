@@ -8,9 +8,9 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `as_bytes`, `boot_time_ms`, `contains_word`, `db_path`, `domain_match_score`, `extract_domain_label`, `extract_package_label`, `generate`, `header_is_v2`, `is_generic_package_label`, `load_all_decrypted`, `looks_like_package`, `normalise_domain`, `notes_match_score`, `now_unix`, `package_match_score`, `registrable_domain`, `slot_aad`, `title_match_score`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `vault_db_path`, `verify_schema_consistency`, `verify_vault_integrity`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BiometricSecret`, `StoredRecord`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `as_bytes`, `boot_time_ms`, `contains_word`, `db_path`, `domain_match_score`, `extract_domain_label`, `extract_package_label`, `from_stored_card`, `from_stored_uris`, `generate`, `header_is_v2`, `is_android_uri`, `is_generic_package_label`, `load_all_decrypted`, `looks_like_package`, `normalise_domain`, `notes_match_score`, `now_unix`, `package_match_score`, `parse_uri_match_mode`, `record_from_plaintext`, `record_type_name`, `registrable_domain`, `slot_aad`, `strip_scheme`, `title_match_score`, `to_stored_card`, `to_stored_uris`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `uri_entry_score`, `uri_match_mode_name`, `vault_db_path`, `verify_schema_consistency`, `verify_vault_integrity`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BiometricSecret`, `CardFieldValue`, `StoredRecord`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Register (or update) the vault database path.
 Future<void> setDbPath({required String path}) =>
@@ -83,7 +83,6 @@ Future<void> lockVault() => RustLib.instance.api.crateApiCoreLockVault();
 /// Returns true if the vault is currently unlocked.
 Future<bool> isUnlocked() => RustLib.instance.api.crateApiCoreIsUnlocked();
 
-/// List all records (title + username only) for the list view.
 Future<List<RecordListItem>> listRecords() =>
     RustLib.instance.api.crateApiCoreListRecords();
 
@@ -283,19 +282,39 @@ Future<PasswordStrengthReport> estimateStrength({required String password}) =>
 ///   label at a lower rank.
 /// - **Notes**: only a low-rank fallback, and only when the record's own URL
 ///   does not disagree with the query.
-/// - **Package** (native apps): exact `Captured from <package>` notes rank
-///   highest, then the package string in title/URL, then — only when the
-///   record's URL agrees — the app label extracted from the package
+/// - **URIs**: the primary path. Every entry on the record is matched
+///   independently, each under its own match mode, and the best one wins.
+/// - **Package** (native apps, no queried domain): an `androidapp://` URI for the package
+///   URI ranks highest, then the package string in title/URL, then — only when
+///   the record's URL agrees — the app label extracted from the package
 ///   ("com.spotify.music" → "spotify").
+///
+/// When `domain` is non-empty the request identifies itself as a website, and
+/// `package` is ignored entirely: the app that *delivered* a page (browser,
+/// WebView host) says nothing about which site's credential may be filled —
+/// browsers change, sites stay. Package identity therefore exists only for
+/// native-app requests, which carry no domain.
 ///
 /// Both parameters are optional; pass empty string to skip that match type.
 Future<List<AutofillRecord>> fillRecordsForDomain({
   required String domain,
   required String package,
+  required String formKind,
 }) => RustLib.instance.api.crateApiCoreFillRecordsForDomain(
   domain: domain,
   package: package,
+  formKind: formKind,
 );
+
+/// Decrypt the card details of one record.
+///
+/// Requires an unlocked session and a record whose type is `Card`; anything
+/// else is [`NexxError::RecordNotFound`] rather than an empty card, so a bug in
+/// the caller cannot silently fill a login form with blank card fields.
+///
+/// The caller MUST zero every returned buffer after use.
+Future<CardSecrets> fillRecordCard({required String uuid}) =>
+    RustLib.instance.api.crateApiCoreFillRecordCard(uuid: uuid);
 
 /// Fetch the decrypted password for a single record.
 ///
@@ -326,12 +345,22 @@ class AutofillRecord {
   /// offered first instead of vault order.
   final int matchScore;
 
+  /// `"login"` or `"card"`. The service only offers a card on a form it has
+  /// classified as a card form, and never a login on one.
+  final String recordType;
+
+  /// Card brand, when this is a card. Lets the service label a chip without
+  /// decrypting the number.
+  final String? cardBrand;
+
   const AutofillRecord({
     required this.uuid,
     required this.title,
     required this.username,
     this.url,
     required this.matchScore,
+    required this.recordType,
+    this.cardBrand,
   });
 
   @override
@@ -340,7 +369,9 @@ class AutofillRecord {
       title.hashCode ^
       username.hashCode ^
       url.hashCode ^
-      matchScore.hashCode;
+      matchScore.hashCode ^
+      recordType.hashCode ^
+      cardBrand.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -351,7 +382,9 @@ class AutofillRecord {
           title == other.title &&
           username == other.username &&
           url == other.url &&
-          matchScore == other.matchScore;
+          matchScore == other.matchScore &&
+          recordType == other.recordType &&
+          cardBrand == other.cardBrand;
 }
 
 /// Non-secret biometric enrolment metadata, as stored in `biometric_meta`.
@@ -395,7 +428,94 @@ class BiometricMeta {
           backing == other.backing;
 }
 
+/// Credit-card details.
+class CardData {
+  final String cardholderName;
+  final String number;
+  final PlatformInt64? expMonth;
+  final PlatformInt64? expYear;
+  final String code;
+  final String? brand;
+
+  const CardData({
+    required this.cardholderName,
+    required this.number,
+    this.expMonth,
+    this.expYear,
+    required this.code,
+    this.brand,
+  });
+
+  static Future<CardData> default_() =>
+      RustLib.instance.api.crateApiCoreCardDataDefault();
+
+  @override
+  int get hashCode =>
+      cardholderName.hashCode ^
+      number.hashCode ^
+      expMonth.hashCode ^
+      expYear.hashCode ^
+      code.hashCode ^
+      brand.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CardData &&
+          runtimeType == other.runtimeType &&
+          cardholderName == other.cardholderName &&
+          number == other.number &&
+          expMonth == other.expMonth &&
+          expYear == other.expYear &&
+          code == other.code &&
+          brand == other.brand;
+}
+
+/// The secret parts of a card, decrypted together in one call so the service
+/// does not round-trip to Rust once per field.
+///
+/// `expiry` is pre-joined as `MMYY` because that is what a combined expiry field
+/// wants; `expiry_month` / `expiry_year` carry the parts for forms that ask for
+/// them separately.
+class CardSecrets {
+  final Uint8List cardholderName;
+  final Uint8List number;
+  final Uint8List code;
+  final String expiryMonth;
+  final String expiryYear;
+
+  const CardSecrets({
+    required this.cardholderName,
+    required this.number,
+    required this.code,
+    required this.expiryMonth,
+    required this.expiryYear,
+  });
+
+  @override
+  int get hashCode =>
+      cardholderName.hashCode ^
+      number.hashCode ^
+      code.hashCode ^
+      expiryMonth.hashCode ^
+      expiryYear.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CardSecrets &&
+          runtimeType == other.runtimeType &&
+          cardholderName == other.cardholderName &&
+          number == other.number &&
+          code == other.code &&
+          expiryMonth == other.expiryMonth &&
+          expiryYear == other.expiryYear;
+}
+
 /// Data required to create a new record.
+///
+/// [`Default`] is an empty login record, so callers only spell out the fields
+/// they care about via `..Default::default()`.
 class NewRecord {
   final String title;
   final String username;
@@ -403,6 +523,9 @@ class NewRecord {
   final String? url;
   final String? notes;
   final List<String> tags;
+  final RecordType recordType;
+  final CardData? card;
+  final List<RecordUri> uris;
 
   const NewRecord({
     required this.title,
@@ -411,7 +534,13 @@ class NewRecord {
     this.url,
     this.notes,
     required this.tags,
+    required this.recordType,
+    this.card,
+    required this.uris,
   });
+
+  static Future<NewRecord> default_() =>
+      RustLib.instance.api.crateApiCoreNewRecordDefault();
 
   @override
   int get hashCode =>
@@ -420,7 +549,10 @@ class NewRecord {
       password.hashCode ^
       url.hashCode ^
       notes.hashCode ^
-      tags.hashCode;
+      tags.hashCode ^
+      recordType.hashCode ^
+      card.hashCode ^
+      uris.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -432,7 +564,10 @@ class NewRecord {
           password == other.password &&
           url == other.url &&
           notes == other.notes &&
-          tags == other.tags;
+          tags == other.tags &&
+          recordType == other.recordType &&
+          card == other.card &&
+          uris == other.uris;
 }
 
 /// Passphrase generator options from the Flutter layer.
@@ -548,6 +683,9 @@ class Record {
   final List<String> tags;
   final PlatformInt64 createdAt;
   final PlatformInt64 updatedAt;
+  final RecordType recordType;
+  final CardData? card;
+  final List<RecordUri> uris;
 
   const Record({
     required this.uuid,
@@ -560,6 +698,9 @@ class Record {
     required this.tags,
     required this.createdAt,
     required this.updatedAt,
+    required this.recordType,
+    this.card,
+    required this.uris,
   });
 
   @override
@@ -573,7 +714,10 @@ class Record {
       totpSecret.hashCode ^
       tags.hashCode ^
       createdAt.hashCode ^
-      updatedAt.hashCode;
+      updatedAt.hashCode ^
+      recordType.hashCode ^
+      card.hashCode ^
+      uris.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -589,7 +733,10 @@ class Record {
           totpSecret == other.totpSecret &&
           tags == other.tags &&
           createdAt == other.createdAt &&
-          updatedAt == other.updatedAt;
+          updatedAt == other.updatedAt &&
+          recordType == other.recordType &&
+          card == other.card &&
+          uris == other.uris;
 }
 
 /// Summary used for the list view (no sensitive fields).
@@ -599,16 +746,28 @@ class RecordListItem {
   final String username;
   final PlatformInt64 updatedAt;
 
+  /// `"login"` or `"card"`, so a list screen can tell the two apart without
+  /// decrypting anything.
+  final String recordType;
+  final String? cardBrand;
+
   const RecordListItem({
     required this.uuid,
     required this.title,
     required this.username,
     required this.updatedAt,
+    required this.recordType,
+    this.cardBrand,
   });
 
   @override
   int get hashCode =>
-      uuid.hashCode ^ title.hashCode ^ username.hashCode ^ updatedAt.hashCode;
+      uuid.hashCode ^
+      title.hashCode ^
+      username.hashCode ^
+      updatedAt.hashCode ^
+      recordType.hashCode ^
+      cardBrand.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -618,5 +777,43 @@ class RecordListItem {
           uuid == other.uuid &&
           title == other.title &&
           username == other.username &&
-          updatedAt == other.updatedAt;
+          updatedAt == other.updatedAt &&
+          recordType == other.recordType &&
+          cardBrand == other.cardBrand;
+}
+
+/// What a record holds, so the autofill layer knows which fields to offer it on.
+enum RecordType {
+  login,
+  card;
+
+  static Future<RecordType> default_() =>
+      RustLib.instance.api.crateApiCoreRecordTypeDefault();
+}
+
+/// One website/app a record is associated with, plus how to match it.
+class RecordUri {
+  final String uri;
+
+  /// `"domain"`, `"host"`, `"exact"`, `"startsWith"`, `"never"`, `"regex"`.
+  final String matchMode;
+  final String pattern;
+
+  const RecordUri({
+    required this.uri,
+    required this.matchMode,
+    required this.pattern,
+  });
+
+  @override
+  int get hashCode => uri.hashCode ^ matchMode.hashCode ^ pattern.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RecordUri &&
+          runtimeType == other.runtimeType &&
+          uri == other.uri &&
+          matchMode == other.matchMode &&
+          pattern == other.pattern;
 }

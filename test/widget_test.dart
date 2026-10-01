@@ -194,7 +194,7 @@ void main() {
 
       // Landed on the vault home screen, empty vault.
       expect(find.text('NexxPass'), findsOneWidget);
-      expect(find.text('No passwords yet.'), findsOneWidget);
+      expect(find.text('No items yet.'), findsOneWidget);
     });
 
     testWidgets('Unlock with wrong password shows a generic error',
@@ -238,12 +238,14 @@ void main() {
       await tester.ensureVisible(find.byType(FilledButton));
       await tester.tap(find.byType(FilledButton));
       await tester.pumpAndSettle();
-      expect(find.text('No passwords yet.'), findsOneWidget);
+      expect(find.text('No items yet.'), findsOneWidget);
 
       // Open the new-record editor.
-      await tester.tap(find.text('Add password'));
+      await tester.tap(find.text('Add item'));
       await tester.pumpAndSettle();
-      expect(find.byType(TextField), findsNWidgets(5));
+      // Title, username, password, notes. The URI list is a separate section
+      // and starts empty, so a new login has no URI rows yet.
+      expect(find.byType(TextField), findsNWidgets(4));
 
       await tester.enterText(find.byType(TextField).at(0), 'GitHub');
       await tester.enterText(find.byType(TextField).at(1), 'user@example.com');
@@ -260,24 +262,30 @@ void main() {
         (WidgetTester tester) async {
       final fake = FakeVaultService(hasVault: true);
       await fake.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
-      await fake.addRecord(const rust.NewRecord(
+      await fake.addRecord(rust.NewRecord(
         title: 'GitHub',
         username: 'gh@example.com',
         password: 'pw-gh',
         tags: [],
-      ));
-      await fake.addRecord(const rust.NewRecord(
+          recordType: rust.RecordType.login,
+          card: null,
+          uris: const <rust.RecordUri>[],));
+      await fake.addRecord(rust.NewRecord(
         title: 'GitLab',
         username: 'gl@example.com',
         password: 'pw-gl',
         tags: [],
-      ));
-      await fake.addRecord(const rust.NewRecord(
+          recordType: rust.RecordType.login,
+          card: null,
+          uris: const <rust.RecordUri>[],));
+      await fake.addRecord(rust.NewRecord(
         title: 'StackOverflow',
         username: 'so@example.com',
         password: 'pw-so',
         tags: [],
-      ));
+          recordType: rust.RecordType.login,
+          card: null,
+          uris: const <rust.RecordUri>[],));
       VaultService.instance = fake;
 
       // Pump the vault home screen directly; records load from the fake.
@@ -324,7 +332,7 @@ void main() {
       await tester.ensureVisible(find.byType(FilledButton));
       await tester.tap(find.byType(FilledButton));
       await tester.pumpAndSettle();
-      expect(find.text('No passwords yet.'), findsOneWidget);
+      expect(find.text('No items yet.'), findsOneWidget);
 
       // Background the app. Use the explicit state chain the framework expects;
 // the observer locks and redirects to /unlock.
@@ -352,7 +360,7 @@ void main() {
 
       expect(VaultService.instance.isUnlocked(), isTrue);
       expect(find.text('NexxPass'), findsOneWidget);
-      expect(find.text('No passwords yet.'), findsOneWidget);
+      expect(find.text('No items yet.'), findsOneWidget);
     });
   });
 

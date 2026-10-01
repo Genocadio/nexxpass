@@ -40,6 +40,7 @@ mod tests {
             url: None,
             notes: None,
             tags: vec![],
+            ..Default::default()
         })
         .expect("add");
         lock_vault().expect("lock");
@@ -210,7 +211,7 @@ mod tests {
         // for one UUID must refuse to decrypt under any other UUID/identity,
         // because the UUID is bound into the AEAD additional data
         // (build_record_aad = blake3(header) || uuid || version).
-        use crate::vault::records::{decrypt_record, encrypt_record, RecordPlaintext};
+        use crate::vault::records::{decrypt_record, encrypt_record, RecordPlaintext, RecordType};
 
         let dek = [0x42u8; 32];
         let header_bytes = b"NexxPass test header bytes for tamper test";
@@ -227,6 +228,9 @@ mod tests {
             tags: vec![],
             created_at: 42,
             updated_at: 42,
+            record_type: RecordType::Login,
+            card: None,
+            uris: vec![],
         };
 
         let (nonce, ciphertext, _) =

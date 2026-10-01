@@ -43,7 +43,9 @@ void main() {
           username: 'test@nexxpass.dev',
           password: 'test-password-123',
           tags: const ['integration'],
-        ),
+          recordType: rust.RecordType.login,
+          card: null,
+          uris: const <rust.RecordUri>[],),
       );
 
       final record = await rust.getRecord(uuid: uuid);

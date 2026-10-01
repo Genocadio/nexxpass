@@ -43,6 +43,8 @@ class FakeVaultService extends VaultService {
           title: r.title,
           username: r.username,
           updatedAt: r.updatedAt,
+          recordType: r.recordType == rust.RecordType.card ? 'card' : 'login',
+          cardBrand: r.card?.brand,
         ),
       )
       .toList();
@@ -103,6 +105,12 @@ class FakeVaultService extends VaultService {
         tags: record.tags,
         createdAt: now,
         updatedAt: now,
+        // A card capture stored through the fake must stay a card, or a test
+        // cannot tell a "no duplicate written" result from "the collision was
+        // never recognised because the record lost its type on the way in".
+        recordType: record.recordType,
+        card: record.card,
+        uris: record.uris,
       ),
     );
     return uuid;
@@ -242,12 +250,24 @@ class FakeVaultService extends VaultService {
   // ── Autofill (Task 4) ─────────────────────────────────────────────────────
 
   @override
-  Future<List<rust.AutofillRecord>> fillRecordsForDomain(String domain, String package) async {
+  Future<List<rust.AutofillRecord>> fillRecordsForDomain(
+    String domain,
+    String package,
+    String formKind,
+  ) async {
     if (!_isUnlocked) throw const VaultLockedError();
     final normalised = domain.isNotEmpty ? _normaliseDomain(domain) : '';
     final pkgLower = package.trim().toLowerCase();
+    // The real matcher never offers a login on a card form or a card on a
+    // login form; the fake keeps that contract so a test cannot pass here and
+    // fail against Rust.
+    final wantLogins = formKind != 'card';
+    final wantCards = formKind == 'card' || formKind == 'any';
     return _records
         .where((r) {
+          if (r.recordType == rust.RecordType.card ? !wantCards : !wantLogins) {
+            return false;
+          }
           // Domain match (browser).
           if (normalised.isNotEmpty && r.url != null) {
             final urlNorm = _normaliseDomain(r.url!);
@@ -276,8 +296,30 @@ class FakeVaultService extends VaultService {
               // Ranking is computed by the Rust matcher; this fake only models
               // which records match, so a neutral score is enough.
               matchScore: 0,
+              recordType: r.recordType == rust.RecordType.card ? 'card' : 'login',
+              cardBrand: r.card?.brand,
             ))
         .toList();
+  }
+
+  @override
+  Future<rust.CardSecrets> fillRecordCard(String uuid) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    final idx = _records.indexWhere((r) => r.uuid == uuid);
+    if (idx < 0) throw const RecordNotFoundError();
+    final card = _records[idx].card;
+    if (_records[idx].recordType != rust.RecordType.card || card == null) {
+      throw const RecordNotFoundError();
+    }
+    return rust.CardSecrets(
+      cardholderName: Uint8List.fromList(card.cardholderName.codeUnits),
+      number: Uint8List.fromList(card.number.codeUnits),
+      // Already zero-padded strings: the bridge hands the combined `MMYY` to
+      // the native side, so the fake keeps that exact shape.
+      expiryMonth: (card.expMonth ?? 0).toString().padLeft(2, '0'),
+      expiryYear: (card.expYear ?? 0).toString(),
+      code: Uint8List.fromList(card.code.codeUnits),
+    );
   }
 
   @override

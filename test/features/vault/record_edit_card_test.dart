@@ -1,0 +1,193 @@
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nexxpass/core/rust/api/core.dart' as rust;
+import 'package:nexxpass/features/vault/screens/record_edit_screen.dart';
+import 'package:nexxpass/services/vault_service.dart';
+
+import '../../helpers/vault_service_fake.dart';
+
+void main() {
+  late FakeVaultService fakeVault;
+
+  setUp(() async {
+    fakeVault = FakeVaultService(hasVault: true);
+    await fakeVault.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
+    VaultService.instance = fakeVault;
+  });
+
+  Future<void> pumpEditor(WidgetTester tester, {String? uuid}) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(home: RecordEditScreen(uuid: uuid)),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('a new card keeps its number, expiry and per-URI modes',
+      (tester) async {
+    await pumpEditor(tester);
+
+    await tester.tap(find.text('Payment card'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.widgetWithText(TextField, 'Title *'), 'Visa');
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Name on card'), 'ADA LOVELACE');
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Card number *'), '4111 1111 1111 1111');
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Security code'), '123');
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Brand (optional)'), 'Visa');
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Expiry month'), '3');
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Expiry year'), '2029');
+
+    // One web URI plus one native app URI, each with its own match mode. The
+    // card form is taller than the test viewport, so each control is scrolled
+    // into view before it is tapped.
+    Future<void> tapVisible(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    await tapVisible(find.text('Add'));
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'URL or app').first,
+        'https://shop.example.com');
+    await tapVisible(find.text('Add'));
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'URL or app').last,
+        'androidapp://com.example.shop');
+    await tapVisible(find.text('Domain — subdomains included').last);
+    await tapVisible(find.text('Exact — whole URL').last);
+
+    await tapVisible(find.text('Save'));
+
+    final records = await fakeVault.listRecords();
+    expect(records.length, 1);
+    expect(records.single.recordType, 'card');
+
+    final saved = await fakeVault.getRecord(records.single.uuid);
+    expect(saved.card!.cardholderName, 'ADA LOVELACE');
+    // Spaces are stripped so the stored number matches a captured one.
+    expect(saved.card!.number, '4111111111111111');
+    expect(saved.card!.expMonth, 3);
+    expect(saved.card!.expYear, 2029);
+    expect(saved.card!.code, '123');
+    expect(saved.card!.brand, 'Visa');
+    expect(saved.uris.map((u) => u.matchMode).toList(), ['domain', 'exact']);
+    // A card carries no login credentials.
+    expect(saved.username, isEmpty);
+    expect(saved.password, isEmpty);
+  });
+
+  testWidgets('a bad card number is rejected before anything is written',
+      (tester) async {
+    await pumpEditor(tester);
+    await tester.tap(find.text('Payment card'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.widgetWithText(TextField, 'Title *'), 'Bad');
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Card number *'), '4111');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('12-19 digits'), findsOneWidget);
+    expect(await fakeVault.listRecords(), isEmpty);
+  });
+
+  testWidgets('a card number is required', (tester) async {
+    await pumpEditor(tester);
+    await tester.tap(find.text('Payment card'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.widgetWithText(TextField, 'Title *'), 'Empty');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Card number is required'), findsOneWidget);
+    expect(await fakeVault.listRecords(), isEmpty);
+  });
+
+  testWidgets('editing a card loads its fields and leaves the type intact',
+      (tester) async {
+    final uuid = await fakeVault.addRecord(rust.NewRecord(
+      title: 'Visa',
+      username: '',
+      password: '',
+      url: 'https://shop.example.com',
+      tags: const [],
+      recordType: rust.RecordType.card,
+      card: const rust.CardData(
+        cardholderName: 'ADA LOVELACE',
+        number: '4111111111111111',
+        expMonth: 3,
+        expYear: 2029,
+        code: '123',
+        brand: 'Visa',
+      ),
+      uris: const [
+        rust.RecordUri(
+            uri: 'https://shop.example.com', matchMode: 'domain', pattern: ''),
+      ],
+    ));
+
+    await pumpEditor(tester, uuid: uuid);
+
+    // A stored card opens straight into the card form, with no kind switcher.
+    expect(find.text('Edit card'), findsOneWidget);
+    expect(find.text('Payment card'), findsNothing);
+    expect(
+      tester
+          .widget<TextField>(find.widgetWithText(TextField, 'Card number *'))
+          .controller!
+          .text,
+      '4111111111111111',
+    );
+
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Security code'), '456');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    final saved = await fakeVault.getRecord(uuid);
+    expect(saved.recordType, rust.RecordType.card);
+    expect(saved.card!.code, '456');
+    // The URI list is preserved, not collapsed to the url field.
+    expect(saved.uris.single.uri, 'https://shop.example.com');
+  });
+
+  testWidgets('a legacy login with only a url shows one editable URI',
+      (tester) async {
+    final uuid = await fakeVault.addRecord(rust.NewRecord(
+      title: 'github.com',
+      username: 'ada',
+      password: 'hunter2',
+      url: 'https://github.com',
+      tags: const [],
+      recordType: rust.RecordType.login,
+      card: null,
+      uris: const [],
+    ));
+
+    await pumpEditor(tester, uuid: uuid);
+
+    expect(find.text('Edit password'), findsOneWidget);
+    expect(
+      tester
+          .widget<TextFormField>(
+              find.widgetWithText(TextFormField, 'URL or app'))
+          .initialValue,
+      'https://github.com',
+    );
+  });
+}

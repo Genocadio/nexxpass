@@ -40,6 +40,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BiometricMeta dco_decode_box_autoadd_biometric_meta(dynamic raw);
 
   @protected
+  CardData dco_decode_box_autoadd_card_data(dynamic raw);
+
+  @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
   NewRecord dco_decode_box_autoadd_new_record(dynamic raw);
 
   @protected
@@ -53,6 +59,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Record dco_decode_box_autoadd_record(dynamic raw);
+
+  @protected
+  CardData dco_decode_card_data(dynamic raw);
+
+  @protected
+  CardSecrets dco_decode_card_secrets(dynamic raw);
 
   @protected
   double dco_decode_f_64(dynamic raw);
@@ -82,6 +94,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RecordListItem> dco_decode_list_record_list_item(dynamic raw);
 
   @protected
+  List<RecordUri> dco_decode_list_record_uri(dynamic raw);
+
+  @protected
   NewRecord dco_decode_new_record(dynamic raw);
 
   @protected
@@ -92,6 +107,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BiometricMeta? dco_decode_opt_box_autoadd_biometric_meta(dynamic raw);
+
+  @protected
+  CardData? dco_decode_opt_box_autoadd_card_data(dynamic raw);
+
+  @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
 
   @protected
   PassphraseGeneratorOptions dco_decode_passphrase_generator_options(
@@ -109,6 +130,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RecordListItem dco_decode_record_list_item(dynamic raw);
+
+  @protected
+  RecordType dco_decode_record_type(dynamic raw);
+
+  @protected
+  RecordUri dco_decode_record_uri(dynamic raw);
 
   @protected
   int dco_decode_u_16(dynamic raw);
@@ -137,6 +164,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  CardData sse_decode_box_autoadd_card_data(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
   NewRecord sse_decode_box_autoadd_new_record(SseDeserializer deserializer);
 
   @protected
@@ -152,6 +185,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Record sse_decode_box_autoadd_record(SseDeserializer deserializer);
+
+  @protected
+  CardData sse_decode_card_data(SseDeserializer deserializer);
+
+  @protected
+  CardSecrets sse_decode_card_secrets(SseDeserializer deserializer);
 
   @protected
   double sse_decode_f_64(SseDeserializer deserializer);
@@ -187,6 +226,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<RecordUri> sse_decode_list_record_uri(SseDeserializer deserializer);
+
+  @protected
   NewRecord sse_decode_new_record(SseDeserializer deserializer);
 
   @protected
@@ -199,6 +241,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BiometricMeta? sse_decode_opt_box_autoadd_biometric_meta(
     SseDeserializer deserializer,
   );
+
+  @protected
+  CardData? sse_decode_opt_box_autoadd_card_data(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
   PassphraseGeneratorOptions sse_decode_passphrase_generator_options(
@@ -220,6 +268,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RecordListItem sse_decode_record_list_item(SseDeserializer deserializer);
+
+  @protected
+  RecordType sse_decode_record_type(SseDeserializer deserializer);
+
+  @protected
+  RecordUri sse_decode_record_uri(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_16(SseDeserializer deserializer);
@@ -252,6 +306,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_card_data(
+    CardData self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_i_64(
+    PlatformInt64 self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_new_record(
     NewRecord self,
     SseSerializer serializer,
@@ -271,6 +337,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_record(Record self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_card_data(CardData self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_card_secrets(CardSecrets self, SseSerializer serializer);
 
   @protected
   void sse_encode_f_64(double self, SseSerializer serializer);
@@ -312,6 +384,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_record_uri(
+    List<RecordUri> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_new_record(NewRecord self, SseSerializer serializer);
 
   @protected
@@ -323,6 +401,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_biometric_meta(
     BiometricMeta? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_card_data(
+    CardData? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_64(
+    PlatformInt64? self,
     SseSerializer serializer,
   );
 
@@ -352,6 +442,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     RecordListItem self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_record_type(RecordType self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_record_uri(RecordUri self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_16(int self, SseSerializer serializer);

@@ -27,6 +27,25 @@
 > | P1-7 health check | ❌ open |
 > | §5 verification plan | ⚠️ partly — native-app fill, cold start, search row + pick-to-fill, no-match rows, generate-password fill, Chrome 149 fill (match + no-match) and a new-login autosave are verified on the `NexxPassTest` emulator; multi-form page, save conflict/username-less matrix, other browsers and API 26/27 pass still open |
 
+> **2026-09-30, session 3 (cards, per-URI matching, accessibility fallback):**
+>
+> | Finding | State |
+> |---|---|
+> | P0-4 notes as identity | ✅ fixed — and the fix now distinguishes a *synthesised* identity from a *declared* one. A record's `url` is a statement about which **site** it is for, so on a website request a disagreeing url vetoes the title/notes fallback. It says nothing about which **app** may hold the credential, so on a package-only request only a declared `uris` entry or a legacy `Captured from <pkg>` note vetoes. Conflating the two either leaked a site-scoped record into an unrelated app, or broke every record whose website domain agreed with its app's label. |
+> | P1-4 app identity guessed | ✅ fixed — the `uris` model in §4 is built. `RecordUri` carries `uri` + `matchMode` + `pattern`, with `domain` (registrable, `psl`-backed), `host`, `exact`, `startsWith`, `never` and `regex`. A native capture is stored as `androidapp://<package>` rather than a "Captured from …" note, and the note is still read on the way in so older vaults match unchanged. |
+> | P1-6 duplicate detection | ✅ fixed for cards, ⚠️ for logins — a card has no username to match on, so the collision check compares the **number** (narrowing candidates by kind and title first, and only then decrypting). Logins still match on username + title, and a card capture can no longer be confused with a login because the check is kind-aware. |
+> | Credit cards | ✅ new — `RecordType::Card` + `CardData`, a card-only search path, `CardFieldClassifier` / `CardFormParser` (payment-container grouping, so a checkout page's login half never offers cards), digit-filtered PAN/CVV fill, combined `MMYY`, month/year spinner fills by adapter index, and `SaveInfo.SAVE_DATA_TYPE_CREDIT_CARD` with the number as the only required field. Cards are fetched lazily through `fillCard`, only after a pick. |
+> | Custom-view apps | ✅ new — `AccessibilityAutofillService` reads the node tree the autofill framework never receives, reuses the *same* two classifiers so the two paths cannot disagree about what a form is, and offers the record picker. Nothing is written until the user picks; the exported picker is gated on a per-process nonce. See §8 for the permission cost. |
+>
+> Still open: P0-5 (capped at 8 datasets), P1-3 in-app onboarding/health check,
+> P1-5 (username-less and change-password autosave), P1-7, and the on-device
+> verification rows in §5.
+>
+> **Known regression risk worth naming:** the `giftCardCode` heuristic from
+> Bitwarden also matches a gift-card balance field. A payment form anchored on a
+> real card number is unaffected, which is why the number is required before a
+> form is treated as a card at all.
+
 > **2026-09-30, session 2:** identity rule reworked to the Bitwarden model
 > (domain-only for web, package-only for native apps, browsers never identity) —
 > enforced in `AutofillMatchTarget` *and* in `fill_records_for_domain`; added
@@ -434,3 +453,73 @@ Suggestion ranking then falls out naturally: `Exact` (100) > `Host` (90) >
   <https://1password.com/blog/1password-product-enhancements-smarter-autofill-phishing-prevention>
 - Android Developers — *Integrate Credential Manager with your credential
   provider* (passkeys): <https://developer.android.com/identity/sign-in/credential-provider>
+
+---
+
+## 8. Credit cards, and what the accessibility fallback costs
+
+### 8.1 Why cards are a separate record type
+
+A login and a card are not the same record with extra fields. They match
+differently (a card is identified by its number, a login by its username), they
+are offered on different forms, and — most importantly — a card has no password
+and a login has no number, so a combined shape would leave the vault holding
+credentials that can never be validated. `RecordType::Card` + `CardData` keeps
+the two apart at the storage layer, and `form_kind` keeps them apart at the
+matcher, which refuses to offer a card on a login form and a login on a payment
+form.
+
+The parser requires a **card-number field** before treating a screen as
+payment. That single requirement is what stops the `giftCardCode` heuristic (inherited
+from Bitwarden) from turning a gift-card balance field into a payment form, and
+it is also why `SaveInfo` requires only the number: a form the parser has already
+identified as payment needs no second opinion about which field is the identity.
+
+Card fields are filled with the separators stripped, because a field that
+validates digits rejects `4111 1111 1111 1111`. A single expiry field gets the
+combined `MMYY`; separate month/year spinners are filled by adapter index rather
+than by text, since a spinner's value is a position, not a string.
+
+Secrets follow the same rule as passwords: a card's number, code and holder name
+are fetched one record at a time through `fillCard`, only after the user picks
+it, and the byte buffers that carry them across the bridge are wiped in a
+`finally` immediately after they are decoded.
+
+### 8.2 The accessibility fallback, and why it is off by default
+
+`AutofillService` receives whatever an app publishes as virtual views. An app
+that draws its own form — a canvas, a native WebView, a Compose surface that
+does not publish — publishes nothing, and the user gets no dropdown at all. This
+is not a NexxPass bug; it is the shape of the framework API. Bitwarden solves it
+with an `AccessibilityService`.
+
+So does NexxPass now. `AccessibilityAutofillService` reads the node tree,
+reuses `LoginFormParser.classify` and `CardFieldClassifier.classify` — the same
+functions the autofill path uses, so the two mechanisms cannot disagree about
+what a password field is — and offers the existing record picker when it finds a
+form. The user always picks; nothing is written otherwise.
+
+The permission is the reason this is opt-in and off by default:
+
+- `canRetrieveWindowContent` lets the service read the text of **any screen on
+  the device**. That is a much broader capability than "fill a login", and a
+  user who grants it has granted something larger than the feature's name
+  suggests. The service description in Settings says so in as many words.
+- The picker activity is exported (the framework's `PendingIntent` needs it),
+  so an untrusted launch could otherwise list the vault. A per-process random
+  nonce, issued by the service and checked by the activity, is what separates a
+  genuine pick from a forged one.
+- Mitigations that are in place, so the blast radius is not simply "reads
+  everything": only `typeWindowStateChanged` and `typeViewFocused` are
+  requested, so no text-change or content events reach the service at all; the
+  service ignores its own package, so it never observes the vault screens that
+  list every record; the tree walk is depth-bounded, because a service that is
+  always on must not be able to be made to recurse without limit; and no node
+  handle is retained — nodes go stale when the event returns, so the form is
+  remembered as a fingerprint and the tree is re-walked at fill time.
+
+What this fallback does **not** do is choose a record on its own, offer anything
+on a screen it has not classified as a form, or write a value the user did not
+pick. Those are the three things an accessibility-based fill must never do, and
+the last of them is enforced by the fact that the only entry point to a write is
+a tap in the picker.

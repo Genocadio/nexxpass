@@ -91,13 +91,15 @@ void main() {
 
       // Add initial record
       await fakeVault.addRecord(
-        const rust.NewRecord(
+        rust.NewRecord(
           title: 'google.com',
           username: 'test@gmail.com',
           password: 'old-password-123',
           url: 'https://google.com',
           tags: ['web'],
-        ),
+          recordType: rust.RecordType.login,
+          card: null,
+          uris: const <rust.RecordUri>[],),
       );
       expect((await fakeVault.listRecords()).length, 1);
 
@@ -148,13 +150,15 @@ void main() {
       await fakeVault.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
 
       await fakeVault.addRecord(
-        const rust.NewRecord(
+        rust.NewRecord(
           title: 'google.com',
           username: 'test@gmail.com',
           password: 'old-password-123',
           url: 'https://google.com',
           tags: ['web'],
-        ),
+          recordType: rust.RecordType.login,
+          card: null,
+          uris: const <rust.RecordUri>[],),
       );
 
       final capture = {
@@ -185,13 +189,15 @@ void main() {
       await fakeVault.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
 
       await fakeVault.addRecord(
-        const rust.NewRecord(
+        rust.NewRecord(
           title: 'google.com',
           username: 'test@gmail.com',
           password: 'old-password-123',
           url: 'https://google.com',
           tags: ['web'],
-        ),
+          recordType: rust.RecordType.login,
+          card: null,
+          uris: const <rust.RecordUri>[],),
       );
 
       // Queue a capture taken while the vault was locked.

@@ -73,7 +73,7 @@ void main() {
       // Biometric path ran and the vault opened without typing a password.
       expect(bio.unlockCalls, 1);
       expect(vault.isUnlocked(), isTrue);
-      expect(find.text('No passwords yet.'), findsOneWidget);
+      expect(find.text('No items yet.'), findsOneWidget);
     });
 
     testWidgets('does not auto-unlock when re-verification is required',

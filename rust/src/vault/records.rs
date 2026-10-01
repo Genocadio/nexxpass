@@ -22,8 +22,95 @@ use crate::errors::NexxError;
 use crate::vault::crypto::{decrypt_with_dek, encrypt_with_dek};
 use crate::vault::header::header_config_bytes;
 
+/// What a record is for. Drives which autofill fields it may be offered on.
+///
+/// Fieldless, so there is nothing secret to zeroise; it only has to satisfy the
+/// `Zeroize` bound required by [`RecordPlaintext`]'s derive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum RecordType {
+    #[default]
+    Login,
+    Card,
+}
+
+impl Zeroize for RecordType {
+    fn zeroize(&mut self) {
+        // No secret material.
+    }
+}
+
+/// Credit-card details. Never offered outside a form that looks like a card
+/// form; see [`RecordType::Card`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct CardData {
+    pub cardholder_name: String,
+    pub number: String,
+    pub exp_month: Option<u32>,
+    pub exp_year: Option<u32>,
+    /// CVV / CVC / CID.
+    pub code: String,
+    pub brand: Option<String>,
+}
+
+/// How a stored URI is compared against the site requesting a fill.
+///
+/// Fieldless, so there is nothing secret to zeroise; see [`RecordType`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum UriMatchMode {
+    /// Host, then parent/child host, then the registrable domain (eTLD+1).
+    #[default]
+    Domain,
+    /// Host (with port only when both sides carry one).
+    Host,
+    /// Whole-URI string equality.
+    Exact,
+    /// The stored URI is a prefix of the request URI.
+    StartsWith,
+    /// Never offered. A hard deny the user controls.
+    Never,
+    /// `match_mode` holds a regular expression; the request URI must match it
+    /// in full (case-insensitive).
+    Regex,
+}
+
+impl Zeroize for UriMatchMode {
+    fn zeroize(&mut self) {
+        // No secret material.
+    }
+}
+
+/// One website or app a record is associated with.
+///
+/// A record holds many of these so a single login can cover `site.com`,
+/// `m.site.com` and `androidapp://com.site.app` without the user saving it
+/// three times.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct RecordUri {
+    pub uri: String,
+    #[serde(default)]
+    pub match_mode: UriMatchMode,
+    /// Only meaningful for [`UriMatchMode::Regex`].
+    #[serde(default)]
+    pub pattern: String,
+}
+
+impl RecordUri {
+    /// The URI this entry matches against, as a plain string.
+    pub fn value(&self) -> &str {
+        if self.match_mode == UriMatchMode::Regex && !self.pattern.is_empty() {
+            &self.pattern
+        } else {
+            &self.uri
+        }
+    }
+}
+
 /// All record fields. Serialised to JSON then encrypted.
-#[derive(Debug, Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+///
+/// Every field added after v1 carries `#[serde(default)]`, so a v1 ciphertext
+/// written before this struct existed deserialises unchanged — the format is
+/// additive and needs no migration.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct RecordPlaintext {
     pub uuid: String,
     pub title: String,
@@ -35,6 +122,88 @@ pub struct RecordPlaintext {
     pub tags: Vec<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    #[serde(default)]
+    pub record_type: RecordType,
+    #[serde(default)]
+    pub card: Option<CardData>,
+    #[serde(default)]
+    pub uris: Vec<RecordUri>,
+}
+
+/// Prefix used by the pre-`uris` autofill capture to stash the Android package
+/// a credential was captured from. Retired as a storage mechanism; still read so
+/// older records keep matching (see [`RecordPlaintext::effective_uris`]).
+pub const CAPTURED_FROM_PREFIX: &str = "Captured from ";
+
+impl RecordPlaintext {
+    /// Every URI this record answers to, with legacy records upgraded in place.
+    ///
+    /// Two legacy shapes are folded in so nothing stops matching after this
+    /// change:
+    ///
+    ///  1. `url` — the original single-URI field, promoted to a `Domain` entry.
+    ///  2. A `Captured from <package>` note — the old package-identity hack,
+    ///     promoted to an `androidapp://<package>` entry.
+    pub fn effective_uris(&self) -> Vec<RecordUri> {
+        let mut out = self.uris.clone();
+        if out.is_empty() {
+            if let Some(url) = self.url.as_ref().filter(|u| !u.trim().is_empty()) {
+                out.push(RecordUri {
+                    uri: url.clone(),
+                    match_mode: UriMatchMode::Domain,
+                    pattern: String::new(),
+                });
+            }
+        }
+        let known: Vec<String> = out.iter().map(|u| u.uri.clone()).collect();
+        if let Some(pkg) = self.captured_package() {
+            let android_uri = format!("androidapp://{}", pkg);
+            if !known.iter().any(|k| k.eq_ignore_ascii_case(&android_uri)) {
+                out.push(RecordUri {
+                    uri: android_uri,
+                    match_mode: UriMatchMode::Domain,
+                    pattern: String::new(),
+                });
+            }
+        }
+        out
+    }
+
+    /// The Android package this record was captured from, if the legacy
+    /// `Captured from <package>` note is present.
+    pub fn captured_package(&self) -> Option<String> {
+        let notes = self.notes.as_ref()?;
+        let start = notes.find(CAPTURED_FROM_PREFIX)?;
+        let pkg = notes[start + CAPTURED_FROM_PREFIX.len()..]
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim();
+        if pkg.is_empty() || !pkg.contains('.') {
+            return None;
+        }
+        Some(pkg.to_string())
+    }
+
+    /// Strip the legacy capture note, keeping any other note text the user has.
+    pub fn without_capture_note(&self) -> Option<String> {
+        let notes = self.notes.as_ref()?;
+        let start = notes.find(CAPTURED_FROM_PREFIX)?;
+        let mut out = String::new();
+        let (before, rest) = notes.split_at(start);
+        out.push_str(before);
+        out.push_str(
+            rest.split_once('\n')
+                .map(|(_, after)| after)
+                .unwrap_or(""),
+        );
+        let trimmed = out.trim().to_string();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        }
+    }
 }
 
 /// A summary view of a record (UUID + display fields only), for the list view.

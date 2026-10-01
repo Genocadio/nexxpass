@@ -15,7 +15,7 @@ mod tests {
     };
     use crate::vault::manifest::{padded_manifest_len, MANIFEST_PAD_MIN, MANIFEST_PAD_STEP};
     use crate::vault::records::{
-        decrypt_record_v2, encrypt_record_v2, padded_record_len, RecordPlaintext,
+        decrypt_record_v2, encrypt_record_v2, padded_record_len, RecordPlaintext, RecordType,
         RECORD_NONCE_SIZE, RECORD_PAD_MIN, RECORD_PAD_STEP, RECORD_TAG_SIZE,
     };
     use rand::rngs::OsRng;
@@ -53,6 +53,9 @@ mod tests {
             tags: vec!["a".to_string()],
             created_at: 1,
             updated_at: 2,
+            record_type: RecordType::Login,
+            card: None,
+            uris: vec![],
         }
     }
 

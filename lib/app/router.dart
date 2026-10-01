@@ -74,7 +74,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             path: 'record/:uuid/edit',
             builder: (context, state) {
               final uuid = state.pathParameters['uuid']!;
-              return RecordEditScreen(uuid: uuid);
+              // `?focus=totp` opens the editor with the 2FA field focused —
+              // the detail screen's "Add 2FA" action.
+              final focusTotp = state.uri.queryParameters['focus'] == 'totp';
+              return RecordEditScreen(uuid: uuid, focusTotp: focusTotp);
             },
           ),
           GoRoute(

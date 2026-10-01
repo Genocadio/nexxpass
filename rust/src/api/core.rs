@@ -151,6 +151,12 @@ pub struct RecordListItem {
     /// screen can tell them apart without decrypting anything.
     pub record_type: String,
     pub card_brand: Option<String>,
+
+    /// Whether this record carries a 2FA key, so a list screen can show the
+    /// 2FA badge (and the 2FA filter can match linked logins) without
+    /// decrypting the secret itself — a boolean leaks nothing the list view
+    /// does not already imply for an authenticator record.
+    pub has_totp: bool,
 }
 
 /// Password generator options from the Flutter layer.
@@ -752,6 +758,11 @@ pub fn list_records() -> Result<Vec<RecordListItem>, NexxError> {
                     updated_at: s.plaintext.updated_at,
                     record_type: record_type_name(s.plaintext.record_type).to_string(),
                     card_brand: s.plaintext.card.as_ref().and_then(|c| c.brand.clone()),
+                    has_totp: s
+                        .plaintext
+                        .totp_secret
+                        .as_deref()
+                        .is_some_and(|k| !k.is_empty()),
                 }
             })
             .collect())

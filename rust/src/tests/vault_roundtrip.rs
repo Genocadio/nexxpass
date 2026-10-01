@@ -104,6 +104,52 @@ mod tests {
         lock_vault().expect("lock");
     }
 
+    /// The list projection's `has_totp` flag drives the 2FA filter and the
+    /// row badge, so it must track the stored key for every record type and
+    /// clear again when the key is removed.
+    #[test]
+    fn test_list_reports_has_totp() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(path.clone());
+        create_vault(path.clone(), b"pw1234567890".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"pw1234567890".to_vec()).expect("unlock");
+
+        // A login with 2FA linked, and one without.
+        let with_2fa = add_record(NewRecord {
+            title: "GitHub".to_string(),
+            username: "ada@example.com".to_string(),
+            password: "pw".to_string(),
+            totp_secret: Some("JBSWY3DPEHPK3PXP".to_string()),
+            ..Default::default()
+        })
+        .expect("add with 2fa");
+        let without = add_record(NewRecord {
+            title: "Plain".to_string(),
+            username: "bob@example.com".to_string(),
+            password: "pw".to_string(),
+            ..Default::default()
+        })
+        .expect("add without");
+
+        let flag = |uuid: &str| {
+            let list = list_records().expect("list");
+            list.iter()
+                .find(|r| r.uuid == uuid)
+                .expect("record in list")
+                .has_totp
+        };
+        assert!(flag(&with_2fa), "a login with a linked key reports 2FA");
+        assert!(!flag(&without), "a login without a key reports none");
+
+        // Removing the key clears the flag on the next listing.
+        let mut rec = get_record(with_2fa.clone()).expect("get");
+        rec.totp_secret = None;
+        update_record(rec).expect("update");
+        assert!(!flag(&with_2fa), "clearing the key clears the flag");
+
+        lock_vault().expect("lock");
+    }
+
     #[test]
     fn test_records_persist_across_restart() {
         let (_tmp, path) = temp_db_path();

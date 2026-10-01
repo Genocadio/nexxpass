@@ -11,6 +11,11 @@ final searchQueryProvider = StateProvider<String>((ref) => '');
 /// `'identity'` or `'authenticator'`; null shows everything.
 final recordTypeFilterProvider = StateProvider<String?>((ref) => null);
 
+/// Whether a list row carries 2FA — a standalone authenticator, or any other
+/// record with a linked key.
+bool hasTwoFactor(rust.RecordListItem r) =>
+    r.recordType == 'authenticator' || r.hasTotp;
+
 /// Filtered records: the dock's type filter and the search query, ANDed.
 final filteredRecordsProvider = Provider<List<rust.RecordListItem>>((ref) {
   final records = ref.watch(recordsProvider);
@@ -18,7 +23,15 @@ final filteredRecordsProvider = Provider<List<rust.RecordListItem>>((ref) {
   final type = ref.watch(recordTypeFilterProvider);
 
   return records.where((r) {
-    if (type != null && r.recordType != type) return false;
+    if (type != null) {
+      // The 2FA filter means "show everything with a code": standalone
+      // authenticators *and* logins with a linked key. Other filters stay
+      // type-exact — a 2FA login is still a login.
+      final matches = type == 'authenticator'
+          ? hasTwoFactor(r)
+          : r.recordType == type;
+      if (!matches) return false;
+    }
     if (query.isEmpty) return true;
     return r.title.toLowerCase().contains(query) ||
         r.username.toLowerCase().contains(query) ||

@@ -2006,6 +2006,7 @@ impl SseDecode for crate::api::core::RecordListItem {
         let mut var_updatedAt = <i64>::sse_decode(deserializer);
         let mut var_recordType = <String>::sse_decode(deserializer);
         let mut var_cardBrand = <Option<String>>::sse_decode(deserializer);
+        let mut var_hasTotp = <bool>::sse_decode(deserializer);
         return crate::api::core::RecordListItem {
             uuid: var_uuid,
             title: var_title,
@@ -2013,6 +2014,7 @@ impl SseDecode for crate::api::core::RecordListItem {
             updated_at: var_updatedAt,
             record_type: var_recordType,
             card_brand: var_cardBrand,
+            has_totp: var_hasTotp,
         };
     }
 }
@@ -2548,6 +2550,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::core::RecordListItem {
             self.updated_at.into_into_dart().into_dart(),
             self.record_type.into_into_dart().into_dart(),
             self.card_brand.into_into_dart().into_dart(),
+            self.has_totp.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -3012,6 +3015,7 @@ impl SseEncode for crate::api::core::RecordListItem {
         <i64>::sse_encode(self.updated_at, serializer);
         <String>::sse_encode(self.record_type, serializer);
         <Option<String>>::sse_encode(self.card_brand, serializer);
+        <bool>::sse_encode(self.has_totp, serializer);
     }
 }
 

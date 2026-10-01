@@ -29,6 +29,17 @@ void main() {
       card: null,
       uris: const [],
     ));
+    // A login with 2FA linked to it: filterable as 2FA *and* as a login.
+    await fakeVault.addRecord(rust.NewRecord(
+      title: 'Dropbox',
+      username: 'ada@example.com',
+      password: 'pw',
+      totpSecret: 'JBSWY3DPEHPK3PXP',
+      tags: const [],
+      recordType: rust.RecordType.login,
+      card: null,
+      uris: const [],
+    ));
     await fakeVault.addRecord(rust.NewRecord(
       title: 'Visa',
       username: '',
@@ -121,9 +132,8 @@ void main() {
 
     expect(find.text('No results found.'), findsOneWidget);
     expect(find.text('No items yet.'), findsNothing);
-  });
-
-  testWidgets('the type filter combines with the search box', (tester) async {
+  });  testWidgets('the type filter combines with the search box',
+      (tester) async {
     await pumpHome(tester);
 
     await tester.tap(find.text('Logins'));
@@ -139,6 +149,47 @@ void main() {
     // "git" but is a different type, so the Logins filter keeps it out.
     expect(find.text('GitHub'), findsOneWidget);
     expect(find.text('GitHub 2FA'), findsNothing);
+  });
+
+  testWidgets('the 2FA filter shows linked logins alongside authenticators',
+      (tester) async {
+    await pumpHome(tester);
+
+    await tester.tap(find.text('2FA'));
+    await tester.pumpAndSettle();
+
+    // Standalone authenticator and the linked login, nothing else.
+    expect(find.text('GitHub 2FA'), findsOneWidget);
+    expect(find.text('Dropbox'), findsOneWidget);
+    expect(find.text('GitHub'), findsNothing);
+    expect(find.text('Visa'), findsNothing);
+  });
+
+  testWidgets('a linked login still shows under the Logins filter',
+      (tester) async {
+    await pumpHome(tester);
+
+    await tester.tap(find.text('Logins'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Dropbox'), findsOneWidget);
+    expect(find.text('GitHub'), findsOneWidget);
+    expect(find.text('GitHub 2FA'), findsNothing);
+  });
+
+  testWidgets('rows with 2FA enabled wear the pin badge',
+      (tester) async {
+    await pumpHome(tester);
+
+    // Scoped by tooltip: the dock's 2FA button and the authenticator row's
+    // leading avatar share the pin glyph, but only row badges say this.
+    final badges = find.byTooltip('2FA enabled');
+    // The linked login plus the standalone authenticator.
+    expect(badges, findsNWidgets(2));
+
+    await tester.tap(find.text('Cards'));
+    await tester.pumpAndSettle();
+    expect(badges, findsNothing);
   });
 
   testWidgets('the dock offers every filter and the add button', (tester) async {

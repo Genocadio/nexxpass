@@ -251,7 +251,30 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                           // brand is the only useful subtitle available here.
                           subtitle: Text(
                               isCard ? (rec.cardBrand ?? 'Payment card') : rec.username),
-                          trailing: const Icon(Icons.chevron_right),
+                          // 2FA reads on every entry that has it — a linked
+                          // login wears the same badge as a standalone
+                          // authenticator, so enabled entries never hide
+                          // under a different type.
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (hasTwoFactor(rec))
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 4),
+                                  child: Tooltip(
+                                    message: '2FA enabled',
+                                    child: Icon(
+                                      Icons.pin_outlined,
+                                      size: 18,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .tertiary,
+                                    ),
+                                  ),
+                                ),
+                              const Icon(Icons.chevron_right),
+                            ],
+                          ),
                           onTap: () =>
                               context.push('/vault/record/${rec.uuid}'),
                         );

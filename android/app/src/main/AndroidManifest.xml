@@ -2,6 +2,13 @@
     <!-- Biometric unlock (Task 3): USE_FINGERPRINT covers older devices. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.USE_FINGERPRINT" />
+    <!-- Camera for scanning authenticator QR codes. Not required as a
+         feature: a device without a camera still runs the app and can paste
+         an otpauth:// link instead. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
     <!-- Package visibility (Android 11+): isBrowserPackage() probes
          `queryIntentActivities(VIEW https://…, CATEGORY_BROWSABLE)` to decide
          whether a package names a browser. Without this declaration the query

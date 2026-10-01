@@ -158,4 +158,70 @@ void main() {
     expect(fakeTotp.generatedFor, isEmpty);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('a login with no 2FA offers an "Add 2FA" action',
+      (tester) async {
+    final uuid = await fakeVault.addRecord(rust.NewRecord(
+      title: 'Plain',
+      username: 'ada',
+      password: 'hunter2',
+      tags: const [],
+      recordType: rust.RecordType.login,
+      card: null,
+      uris: const [],
+    ));
+
+    await pumpDetail(tester, uuid);
+
+    expect(find.text('Add 2FA'), findsOneWidget);
+    expect(
+      find.text('Link an authenticator code to this entry'),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a login that already has 2FA is never offered it again',
+      (tester) async {
+    final uuid = await fakeVault.addRecord(rust.NewRecord(
+      title: 'GitHub',
+      username: 'ada',
+      password: 'hunter2',
+      totpSecret: 'JBSWY3DPEHPK3PXP',
+      tags: const [],
+      recordType: rust.RecordType.login,
+      card: null,
+      uris: const [],
+    ));
+
+    await pumpDetail(tester, uuid);
+
+    expect(find.text('Add 2FA'), findsNothing);
+    expect(find.text('Authenticator code'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a card is never offered 2FA', (tester) async {
+    final uuid = await fakeVault.addRecord(rust.NewRecord(
+      title: 'Visa',
+      username: '',
+      password: '',
+      tags: const [],
+      recordType: rust.RecordType.card,
+      card: const rust.CardData(
+        cardholderName: 'ADA LOVELACE',
+        number: '4111111111111111',
+        expMonth: 3,
+        expYear: 2029,
+        code: '123',
+        brand: 'Visa',
+      ),
+      uris: const [],
+    ));
+
+    await pumpDetail(tester, uuid);
+
+    expect(find.text('Add 2FA'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
 }

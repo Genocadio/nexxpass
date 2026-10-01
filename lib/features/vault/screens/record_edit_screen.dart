@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/rust/api/core.dart' as rust;
+import '../../../services/qr_scanner.dart';
 import '../../../services/totp_service.dart';
 import '../../../services/vault_service.dart';
 import '../../../core/errors/vault_errors.dart';
@@ -41,7 +42,16 @@ String _matchModeLabel(String mode) => switch (mode) {
 class RecordEditScreen extends ConsumerStatefulWidget {
   /// UUID of the record to edit, or null for a new record.
   final String? uuid;
-  const RecordEditScreen({super.key, required this.uuid});
+
+  /// Opens with the 2FA field focused and scrolled into view — the detail
+  /// screen's "Add 2FA" action on an existing entry.
+  final bool focusTotp;
+
+  const RecordEditScreen({
+    super.key,
+    required this.uuid,
+    this.focusTotp = false,
+  });
 
   @override
   ConsumerState<RecordEditScreen> createState() => _RecordEditScreenState();
@@ -56,6 +66,12 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   // Authenticator key: an otpauth:// link or a bare base32 secret. Shared by
   // a login (optional 2FA) and an authenticator-only record (required).
   final _totpCtrl = TextEditingController();
+  final _totpFocus = FocusNode();
+  final _totpFieldKey = GlobalKey();
+
+  // Set when a brand-new authenticator is being attached to an existing
+  // entry instead of becoming its own record; null means "standalone".
+  rust.RecordListItem? _linkTarget;
 
   // Card fields.
   final _cardholderCtrl = TextEditingController();
@@ -79,7 +95,14 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.uuid != null) _loadRecord();
+    if (widget.uuid != null) {
+      _loadRecord();
+    }
+    if (widget.focusTotp) {
+      // Wait for the field to exist (the record load rebuilds the form),
+      // then focus and scroll the 2FA input so "Add 2FA" lands on it.
+      WidgetsBinding.instance.addPostFrameCallback((_) => _focusTotpField());
+    }
   }
 
   @override
@@ -95,6 +118,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     _expMonthCtrl.dispose();
     _expYearCtrl.dispose();
     _totpCtrl.dispose();
+    _totpFocus.dispose();
     super.dispose();
   }
 
@@ -144,6 +168,49 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       _passwordCtrl.text = password;
       _showGenerator = false;
     });
+  }
+
+  /// Focuses and reveals the 2FA input, whether it sits in the login form or
+  /// the narrower authenticator form.
+  void _focusTotpField() {
+    if (!mounted) return;
+    _totpFocus.requestFocus();
+    final ctx = _totpFieldKey.currentContext;
+    if (ctx != null) {
+      Scrollable.ensureVisible(
+        ctx,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  /// Opens the camera scanner; a decoded `otpauth://…` link or base32 key
+  /// lands in the 2FA field exactly as if it had been pasted, so validation
+  /// and the live preview behave identically for both inputs.
+  Future<void> _scanQrCode() async {
+    final scanned = await QrScanner.instance.scan(context);
+    if (scanned == null || !mounted) return;
+    setState(() => _totpCtrl.text = scanned.trim());
+    _focusTotpField();
+  }
+
+  /// Presents the list of linkable entries (logins with a site to fill) for
+  /// attaching a new authenticator to an existing record.
+  Future<void> _pickLinkTarget() async {
+    final records = await VaultService.instance.listRecords();
+    if (!mounted) return;
+    final linkable =
+        records.where((r) => r.recordType == 'login').toList();
+    final picked = await showDialog<rust.RecordListItem>(
+      context: context,
+      builder: (ctx) => _LinkTargetPicker(records: linkable),
+    );
+    if (picked != null && mounted) {
+      setState(() => _linkTarget = picked);
+      // The standalone title is the target's — nothing to type here.
+      if (_titleCtrl.text.trim().isEmpty) _titleCtrl.text = picked.title;
+    }
   }
 
   /// Validates the form and turns it into a `CardData`, or null for a login.
@@ -207,6 +274,12 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   }
 
   Future<void> _save() async {
+    // Linking writes the key into an existing entry: its title (and every
+    // other field) stays as it is, so the form's title is not consulted.
+    if (_linkTarget != null) {
+      await _saveLink();
+      return;
+    }
     if (_titleCtrl.text.trim().isEmpty) {
       setState(() => _errorMessage = 'Title is required.');
       return;
@@ -293,6 +366,77 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     }
   }
 
+  /// Attaches the 2FA key to the chosen existing entry.
+  ///
+  /// The target record is fetched fresh and only its `totpSecret` changes:
+  /// linking must never rewrite the title, password or URIs the user chose
+  /// when they saved that entry. A target that already carries a key asks
+  /// first — the old code stops working the moment it is replaced.
+  Future<void> _saveLink() async {
+    final target = _linkTarget!;
+    final input = _totpCtrl.text.trim();
+    if (input.isEmpty) {
+      setState(() => _errorMessage = 'An authenticator needs its key.');
+      return;
+    }
+    final setup = await TotpService.instance.parseSetup(input);
+    if (!setup.valid) {
+      setState(() => _errorMessage = setup.error);
+      return;
+    }
+
+    final existing = await VaultService.instance.getRecord(target.uuid);
+    if (!mounted) return;
+    if ((existing.totpSecret ?? '').isNotEmpty) {
+      final replace = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Replace existing 2FA?'),
+          content: Text(
+              '"${target.title}" already has an authenticator key. Replace it?'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Replace')),
+          ],
+        ),
+      );
+      if (replace != true) return;
+    }
+    if (!mounted) return;
+
+    setState(() { _saving = true; _errorMessage = null; });
+    try {
+      await VaultService.instance.updateRecord(rust.Record(
+        uuid: existing.uuid,
+        title: existing.title,
+        username: existing.username,
+        password: existing.password,
+        url: existing.url,
+        notes: existing.notes,
+        totpSecret: setup.stored,
+        tags: existing.tags,
+        createdAt: existing.createdAt,
+        updatedAt: existing.updatedAt,
+        recordType: existing.recordType,
+        card: existing.card,
+        identity: existing.identity,
+        uris: existing.uris,
+      ));
+      final records = await VaultService.instance.listRecords();
+      if (!mounted) return;
+      ref.read(recordsProvider.notifier).state = records;
+      Navigator.of(context).pop();
+    } on VaultError catch (e) {
+      setState(() => _errorMessage = e.userMessage);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   // ── URI rows ────────────────────────────────────────────────────────────
 
   void _addUri() {
@@ -350,16 +494,23 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                       icon: Icon(Icons.pin_outlined)),
                 ],
                 selected: {_kind},
-                onSelectionChanged: (selection) =>
-                    setState(() => _kind = selection.first),
+                onSelectionChanged: (selection) => setState(() {
+                  _kind = selection.first;
+                  // Linking is an authenticator-only path; changing the kind
+                  // abandons it so Save acts on what the segment says.
+                  if (_kind != _RecordKind.authenticator) _linkTarget = null;
+                }),
               ),
               const SizedBox(height: 16),
             ],
-            TextField(
-              controller: _titleCtrl,
-              decoration: const InputDecoration(
-                  labelText: 'Title *', border: OutlineInputBorder()),
-            ),
+            if (_linkTarget != null)
+              _buildLinkChip()
+            else
+              TextField(
+                controller: _titleCtrl,
+                decoration: const InputDecoration(
+                    labelText: 'Title *', border: OutlineInputBorder()),
+              ),
             const SizedBox(height: 12),
             if (_isCard)
               _buildCardFields()
@@ -437,13 +588,49 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     );
   }
 
-  /// An authenticator-only record: a title (above), its key, and notes.
+  /// An authenticator-only record: a title (above), its key, and notes —
+  /// plus the offer to attach the key to an existing entry instead of
+  /// creating a standalone record.
   Widget _buildAuthenticatorFields() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (_linkTarget == null) ...[
+          OutlinedButton.icon(
+            onPressed: _pickLinkTarget,
+            icon: const Icon(Icons.link),
+            label: const Text('Link to an existing entry'),
+          ),
+          const SizedBox(height: 12),
+        ],
         _buildTotpSection(),
       ],
+    );
+  }
+
+  /// The entry a new authenticator is being attached to, with an unchain
+  /// button that returns the form to standalone mode.
+  Widget _buildLinkChip() {
+    final target = _linkTarget!;
+    return Card(
+      margin: EdgeInsets.zero,
+      child: ListTile(
+        leading: const Icon(Icons.link),
+        title: Text(target.title),
+        subtitle: Text(
+          target.username.isEmpty
+              ? '2FA will be added to this entry'
+              : '${target.username} — 2FA will be added to this entry',
+        ),
+        trailing: IconButton(
+          icon: const Icon(Icons.close),
+          tooltip: 'Not linking — create a new entry',
+          onPressed: () => setState(() {
+            _linkTarget = null;
+            _titleCtrl.clear();
+          }),
+        ),
+      ),
     );
   }
 
@@ -462,20 +649,31 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         TextField(
+          key: _totpFieldKey,
           controller: _totpCtrl,
+          focusNode: _totpFocus,
           decoration: InputDecoration(
             labelText: _isAuthenticator
                 ? 'Authenticator key *'
                 : 'Authenticator (2FA)',
             border: const OutlineInputBorder(),
-            helperText: 'Paste an otpauth://… link or a base32 key',
-            suffixIcon: _totpCtrl.text.isNotEmpty
-                ? IconButton(
+            helperText: 'Paste an otpauth://… link or a base32 key, or scan a QR code',
+            suffixIcon: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.qr_code_scanner),
+                  tooltip: 'Scan QR code',
+                  onPressed: _scanQrCode,
+                ),
+                if (_totpCtrl.text.isNotEmpty)
+                  IconButton(
                     icon: const Icon(Icons.clear),
                     tooltip: 'Remove authenticator',
                     onPressed: () => setState(() => _totpCtrl.clear()),
-                  )
-                : null,
+                  ),
+              ],
+            ),
           ),
           onChanged: (_) => setState(() {}),
         ),
@@ -660,6 +858,97 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Picker of existing logins to attach a new authenticator key to.
+///
+/// Only logins are offered: a card never gains a key, an identity has no
+/// editor, and an authenticator record already *is* a 2FA entry. A target
+/// that already carries a key is marked, because picking it means replacing
+/// that key after a confirmation.
+class _LinkTargetPicker extends StatefulWidget {
+  const _LinkTargetPicker({required this.records});
+
+  final List<rust.RecordListItem> records;
+
+  @override
+  State<_LinkTargetPicker> createState() => _LinkTargetPickerState();
+}
+
+class _LinkTargetPickerState extends State<_LinkTargetPicker> {
+  final _queryCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _queryCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final query = _queryCtrl.text.trim().toLowerCase();
+    final matches = widget.records.where((r) {
+      if (query.isEmpty) return true;
+      return r.title.toLowerCase().contains(query) ||
+          r.username.toLowerCase().contains(query);
+    }).toList();
+
+    return AlertDialog(
+      title: const Text('Link 2FA to…'),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _queryCtrl,
+              decoration: const InputDecoration(
+                hintText: 'Search entries…',
+                prefixIcon: Icon(Icons.search),
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 8),
+            if (matches.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('No entries match.'),
+              )
+            else
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: matches.length,
+                  itemBuilder: (context, i) {
+                    final r = matches[i];
+                    return ListTile(
+                      dense: true,
+                      title: Text(r.title),
+                      subtitle: r.username.isEmpty ? null : Text(r.username),
+                      trailing: r.hasTotp
+                          ? const Tooltip(
+                              message: 'Already has 2FA — linking replaces it',
+                              child: Icon(Icons.pin_outlined, size: 18),
+                            )
+                          : null,
+                      onTap: () => Navigator.pop(context, r),
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+      ],
     );
   }
 }

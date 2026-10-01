@@ -177,6 +177,15 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
                 stored: rec.totpSecret!,
                 onCopied: (code) =>
                     _copyToClipboard('Authenticator code', code),
+              )
+            else if (rec.recordType == rust.RecordType.login)
+              // Not yet linked: offer 2FA on the entry the user already has
+              // rather than making them create a separate authenticator.
+              // Cards are excluded — the editor never gives a card a key.
+              _AddTotpTile(
+                onPressed: () => context
+                    .push('/vault/record/${widget.uuid}/edit?focus=totp')
+                    .then((_) => _loadRecord()),
               ),
             if (rec.url != null && rec.url!.isNotEmpty)
               _FieldTile(label: 'URL', value: rec.url!),
@@ -231,6 +240,30 @@ class _TotpTile extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Call-to-action on a login with no 2FA yet: opens the editor with the
+/// authenticator field focused, so linking a key is one scan away.
+class _AddTotpTile extends StatelessWidget {
+  final VoidCallback onPressed;
+  const _AddTotpTile({required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      child: ListTile(
+        leading: Icon(
+          Icons.pin_outlined,
+          color: Theme.of(context).colorScheme.primary,
+        ),
+        title: const Text('Add 2FA'),
+        subtitle: const Text('Link an authenticator code to this entry'),
+        trailing: const Icon(Icons.add_circle_outline),
+        onTap: onPressed,
       ),
     );
   }

@@ -5,15 +5,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexxpass/core/rust/api/core.dart' as rust;
 import 'package:nexxpass/features/vault/screens/record_edit_screen.dart';
+import 'package:nexxpass/services/qr_scanner.dart';
 import 'package:nexxpass/services/totp_service.dart';
 import 'package:nexxpass/services/vault_service.dart';
 
+import '../../helpers/qr_scanner_fake.dart';
 import '../../helpers/totp_service_fake.dart';
 import '../../helpers/vault_service_fake.dart';
 
 void main() {
   late FakeVaultService fakeVault;
   late FakeTotpService fakeTotp;
+  late FakeQrScanner fakeQr;
 
   setUp(() async {
     fakeVault = FakeVaultService(hasVault: true);
@@ -22,10 +25,13 @@ void main() {
     VaultService.instance = fakeVault;
     fakeTotp = FakeTotpService();
     TotpService.instance = fakeTotp;
+    fakeQr = FakeQrScanner();
+    QrScanner.instance = fakeQr;
   });
 
   tearDown(() {
     TotpService.instance = RustTotpService();
+    QrScanner.instance = const CameraQrScanner();
   });
 
   Future<void> pumpEditor(WidgetTester tester, {String? uuid}) async {
@@ -201,6 +207,243 @@ void main() {
     final saved = await fakeVault.getRecord(uuid);
     expect(saved.totpSecret, 'JBSWY3DPEHPK3PXP');
     expect(saved.password, 'rotated');
+    await unmount(tester);
+  });
+
+  testWidgets('the scan button fills the 2FA field from a decoded QR code',
+      (tester) async {
+    fakeQr.result =
+        'otpauth://totp/GitHub:ada@example.com?secret=JBSWY3DPEHPK3PXP'
+        '&issuer=GitHub';
+    await pumpEditor(tester);
+
+    await tester.tap(find.byTooltip('Scan QR code'));
+    await tester.pumpAndSettle();
+
+    expect(fakeQr.scanCount, 1);
+    // The scanned link lands in the field and previews like a paste.
+    expect(
+      tester
+          .widget<TextField>(
+              find.widgetWithText(TextField, 'Authenticator (2FA)'))
+          .controller!
+          .text,
+      contains('otpauth://totp/GitHub'),
+    );
+    expect(find.text('123 456'), findsOneWidget);
+
+    await tester.enterText(find.widgetWithText(TextField, 'Title *'), 'GitHub');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    final saved = await fakeVault.getRecord((await fakeVault.listRecords()).single.uuid);
+    expect(saved.totpSecret, contains('otpauth://totp/GitHub'));
+    await unmount(tester);
+  });
+
+  testWidgets('backing out of the scanner leaves the field untouched',
+      (tester) async {
+    fakeQr.result = null;
+    await pumpEditor(tester);
+
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Title *'), 'Nothing scanned');
+    await tester.tap(find.byTooltip('Scan QR code'));
+    await tester.pumpAndSettle();
+
+    expect(fakeQr.scanCount, 1);
+    expect(
+      tester
+          .widget<TextField>(
+              find.widgetWithText(TextField, 'Authenticator (2FA)'))
+          .controller!
+          .text,
+      isEmpty,
+    );
+    await unmount(tester);
+  });
+
+  testWidgets('a new authenticator can be linked to an existing login',
+      (tester) async {
+    final loginUuid = await fakeVault.addRecord(rust.NewRecord(
+      title: 'GitHub',
+      username: 'ada@example.com',
+      password: 'hunter2',
+      tags: const [],
+      recordType: rust.RecordType.login,
+      card: null,
+      uris: const [],
+    ));
+
+    await pumpEditor(tester);
+    await tester.tap(find.text('Authenticator'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Link to an existing entry'));
+    await tester.pumpAndSettle();
+    expect(find.text('Link 2FA to…'), findsOneWidget);
+
+    await tester.tap(find.text('GitHub'));
+    await tester.pumpAndSettle();
+    // The target replaces the title input: linking never retitles the entry.
+    expect(find.widgetWithText(TextField, 'Title *'), findsNothing);
+    expect(find.textContaining('2FA will be added to this entry'), findsOneWidget);
+
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Authenticator key *'),
+        'JBSWY3DPEHPK3PXP');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    // No second record was created — the key went into the login itself.
+    final records = await fakeVault.listRecords();
+    expect(records, hasLength(1));
+    expect(records.single.uuid, loginUuid);
+    final saved = await fakeVault.getRecord(loginUuid);
+    expect(saved.totpSecret, 'JBSWY3DPEHPK3PXP');
+    expect(saved.username, 'ada@example.com');
+    expect(saved.password, 'hunter2');
+    expect(saved.recordType, rust.RecordType.login);
+    await unmount(tester);
+  });
+
+  testWidgets('linking requires a key before it saves', (tester) async {
+    await fakeVault.addRecord(rust.NewRecord(
+      title: 'GitHub',
+      username: 'ada',
+      password: 'hunter2',
+      tags: const [],
+      recordType: rust.RecordType.login,
+      card: null,
+      uris: const [],
+    ));
+
+    await pumpEditor(tester);
+    await tester.tap(find.text('Authenticator'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Link to an existing entry'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('GitHub'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('An authenticator needs its key.'), findsOneWidget);
+    final saved = await fakeVault.getRecord((await fakeVault.listRecords()).single.uuid);
+    expect(saved.totpSecret, isNull);
+    await unmount(tester);
+  });
+
+  testWidgets('linking onto a record that already has 2FA asks before replacing',
+      (tester) async {
+    final loginUuid = await fakeVault.addRecord(rust.NewRecord(
+      title: 'GitHub',
+      username: 'ada',
+      password: 'hunter2',
+      totpSecret: 'OLDSW3DPEHPK3PXP',
+      tags: const [],
+      recordType: rust.RecordType.login,
+      card: null,
+      uris: const [],
+    ));
+
+    await pumpEditor(tester);
+    await tester.tap(find.text('Authenticator'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Link to an existing entry'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('GitHub'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Authenticator key *'),
+        'JBSWY3DPEHPK3PXP');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Replace existing 2FA?'), findsOneWidget);
+    // Declining changes nothing.
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    var saved = await fakeVault.getRecord(loginUuid);
+    expect(saved.totpSecret, 'OLDSW3DPEHPK3PXP');
+
+    // Accepting swaps in the new key, still without a second record.
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Replace'));
+    await tester.pumpAndSettle();
+    saved = await fakeVault.getRecord(loginUuid);
+    expect(saved.totpSecret, 'JBSWY3DPEHPK3PXP');
+    expect(await fakeVault.listRecords(), hasLength(1));
+    await unmount(tester);
+  });
+
+  testWidgets('the link picker can be abandoned back to a standalone entry',
+      (tester) async {
+    await fakeVault.addRecord(rust.NewRecord(
+      title: 'GitHub',
+      username: 'ada',
+      password: 'hunter2',
+      tags: const [],
+      recordType: rust.RecordType.login,
+      card: null,
+      uris: const [],
+    ));
+
+    await pumpEditor(tester);
+    await tester.tap(find.text('Authenticator'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Link to an existing entry'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('GitHub'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('2FA will be added to this entry'), findsOneWidget);
+
+    // Unchain: the title field comes back, so the record is standalone again.
+    await tester.tap(find.byTooltip('Not linking — create a new entry'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextField, 'Title *'), findsOneWidget);
+    expect(find.textContaining('2FA will be added to this entry'), findsNothing);
+
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Title *'), 'GitHub 2FA');
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Authenticator key *'),
+        'JBSWY3DPEHPK3PXP');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    final records = await fakeVault.listRecords();
+    expect(records, hasLength(2));
+    expect(records.map((r) => r.recordType), contains('authenticator'));
+    await unmount(tester);
+  });
+
+  testWidgets('the focus flag opens the 2FA field focused', (tester) async {
+    final uuid = await fakeVault.addRecord(rust.NewRecord(
+      title: 'GitHub',
+      username: 'ada',
+      password: 'hunter2',
+      tags: const [],
+      recordType: rust.RecordType.login,
+      card: null,
+      uris: const [],
+    ));
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: RecordEditScreen(uuid: uuid, focusTotp: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final field = tester.widget<TextField>(
+        find.widgetWithText(TextField, 'Authenticator (2FA)'));
+    expect(field.focusNode!.hasFocus, isTrue);
     await unmount(tester);
   });
 }

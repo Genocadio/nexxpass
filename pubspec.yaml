@@ -41,6 +41,9 @@ dependencies:
     path: rust_builder
   path_provider: ^2.1.4
   shared_preferences: ^2.2.2
+  # Camera QR scanning for authenticator setup (Android only; iOS keys are a
+  # future-platform concern).
+  mobile_scanner: ^7.4.2
 
 
 dev_dependencies:

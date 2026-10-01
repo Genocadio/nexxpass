@@ -48,6 +48,26 @@ successfully on Android.
   Excluded from **every** autofill form kind (it would otherwise fall into
   the login bucket) and `fill_record_password` now rejects non-login records,
   matching the card/identity guards
+- **QR code scanning** — the 2FA field's scan button opens a full-screen
+  camera scanner (`mobile_scanner`, QR-only decode, torch toggle, reticle)
+  whose result fills the field exactly like a paste, so validation and the
+  live preview are unchanged. `CAMERA` permission is declared with
+  `required="false"` (a camera-less device still runs and can paste), and
+  permission/unsupported errors explain themselves with the paste fallback.
+  The scanner sits behind the swappable `QrScanner` service so widget tests
+  never touch a camera
+- **Link 2FA to an existing entry** — both directions: a login's detail
+  screen offers "Add 2FA" (opens the editor focused on the 2FA field via
+  `?focus=totp`), and the authenticator editor's "Link to an existing entry"
+  picker attaches a new key to a chosen login instead of creating a
+  standalone record — only `totpSecret` is written, title/password/URIs stay
+  untouched, replacing an existing key asks first, and unlinking restores
+  the standalone form
+- **2FA visibility** — `RecordListItem` carries a `has_totp` projection flag
+  (Rust-side, boolean only — no secret material), the 2FA dock filter matches
+  linked logins alongside authenticators, and every row with 2FA enabled
+  wears a pin badge, so enabled entries read as enabled everywhere rather
+  than only under the separate Authenticator type
 - **No format migration** — reuses the reserved `totp_secret` field; purely
   additive (`docs/vault-format.md` §8.5 note)
 
@@ -141,7 +161,8 @@ successfully on Android.
 - **Responsive** — works on phone and tablet layouts
 - **Floating type dock** — a bottom dock with Logins / Cards / Identities /
   2FA filters (single-select; tap the active one to clear) plus the Add
-  item button; combines AND-style with search, says "No results found."
+  item button; the 2FA filter shows linked logins and authenticators alike,
+  combines AND-style with search, says "No results found."
   when a filter empties the list, and resets on lock
 - **Favicon disk cache** — icons are downloaded once, in the background and
   silently (single-flight, ≤4 concurrent, no snackbar), into
@@ -265,10 +286,10 @@ These features are designed but not yet built.
 
 ## 🧪 Test Coverage
 
-### Rust (128 tests)
+### Rust (129 tests)
 | Category | Tests | Status |
 |---|---|---|
-| Vault create/unlock + record CRUD | 6 | ✅ All pass |
+| Vault create/unlock + record CRUD | 7 | ✅ All pass |
 | Tamper detection | 7 | ✅ All pass |
 | Biometric unlock | 11 | ✅ All pass |
 | Autofill matching & ranking | 43 | ✅ All pass |
@@ -279,7 +300,7 @@ These features are designed but not yet built.
 | Authenticator TOTP (RFC 4226/6238/4648 vectors) | 21 | ✅ All pass |
 | Core version | 1 | ✅ Pass |
 
-### Flutter (96 tests)
+### Flutter (109 tests)
 | Category | Tests | Status |
 |---|---|---|
 | UI, vault flow, clipboard, settings persistence | 17 | ✅ All pass |
@@ -291,10 +312,10 @@ These features are designed but not yet built.
 | Autofill settings screen | 4 | ✅ All pass |
 | Autofill conflict dialog | 3 | ✅ All pass |
 | Autofill card conflict | 2 | ✅ All pass |
-| Record editor (card form + authenticator) | 11 | ✅ All pass |
-| Record detail (authenticator code tile) | 4 | ✅ All pass |
+| Record editor (card form + authenticator + QR/link flow) | 18 | ✅ All pass |
+| Record detail (authenticator code tile + Add 2FA) | 7 | ✅ All pass |
 | Authenticator code widget (countdown/rollover/copy) | 8 | ✅ All pass |
-| Floating dock type filters | 5 | ✅ All pass |
+| Floating dock type filters (incl. linked-2FA filter/badge) | 8 | ✅ All pass |
 
 ### Android unit tests (70 tests)
 | Category | Tests | Status |
@@ -337,7 +358,7 @@ flutter test integration_test -d <device-id> --no-uninstall
 ```bash
 # Flutter
 flutter analyze          # 0 issues
-flutter test             # 96 pass
+flutter test             # 109 pass
 flutter build apk --debug
 flutter build apk --release
 
@@ -347,7 +368,7 @@ cd android && ./gradlew :app:testDebugUnitTest   # 70 pass
 # Rust
 cd rust && cargo fmt --check
 cd rust && cargo clippy --all-targets --all-features -- -D warnings  # clean
-cd rust && cargo test    # 128 pass
+cd rust && cargo test    # 129 pass
 ```
 
 ---

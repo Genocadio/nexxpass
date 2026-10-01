@@ -62,6 +62,9 @@ class FakeVaultService extends VaultService {
             updatedAt: r.updatedAt,
             recordType: _recordTypeName(r.recordType),
             cardBrand: r.card?.brand,
+            // Same rule as the Rust projection: a non-empty key means the
+            // record carries 2FA, whatever its type.
+            hasTotp: (r.totpSecret ?? '').isNotEmpty,
           );
         },
       )

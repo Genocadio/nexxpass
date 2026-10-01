@@ -889,6 +889,12 @@ class RecordListItem {
   final String recordType;
   final String? cardBrand;
 
+  /// Whether this record carries a 2FA key, so a list screen can show the
+  /// 2FA badge (and the 2FA filter can match linked logins) without
+  /// decrypting the secret itself — a boolean leaks nothing the list view
+  /// does not already imply for an authenticator record.
+  final bool hasTotp;
+
   const RecordListItem({
     required this.uuid,
     required this.title,
@@ -896,6 +902,7 @@ class RecordListItem {
     required this.updatedAt,
     required this.recordType,
     this.cardBrand,
+    required this.hasTotp,
   });
 
   @override
@@ -905,7 +912,8 @@ class RecordListItem {
       username.hashCode ^
       updatedAt.hashCode ^
       recordType.hashCode ^
-      cardBrand.hashCode;
+      cardBrand.hashCode ^
+      hasTotp.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -917,7 +925,8 @@ class RecordListItem {
           username == other.username &&
           updatedAt == other.updatedAt &&
           recordType == other.recordType &&
-          cardBrand == other.cardBrand;
+          cardBrand == other.cardBrand &&
+          hasTotp == other.hasTotp;
 }
 
 /// What a record holds, so the autofill layer knows which fields to offer it on.

@@ -1935,8 +1935,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RecordListItem dco_decode_record_list_item(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return RecordListItem(
       uuid: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
@@ -1944,6 +1944,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       updatedAt: dco_decode_i_64(arr[3]),
       recordType: dco_decode_String(arr[4]),
       cardBrand: dco_decode_opt_String(arr[5]),
+      hasTotp: dco_decode_bool(arr[6]),
     );
   }
 
@@ -2566,6 +2567,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_updatedAt = sse_decode_i_64(deserializer);
     var var_recordType = sse_decode_String(deserializer);
     var var_cardBrand = sse_decode_opt_String(deserializer);
+    var var_hasTotp = sse_decode_bool(deserializer);
     return RecordListItem(
       uuid: var_uuid,
       title: var_title,
@@ -2573,6 +2575,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       updatedAt: var_updatedAt,
       recordType: var_recordType,
       cardBrand: var_cardBrand,
+      hasTotp: var_hasTotp,
     );
   }
 
@@ -3121,6 +3124,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_64(self.updatedAt, serializer);
     sse_encode_String(self.recordType, serializer);
     sse_encode_opt_String(self.cardBrand, serializer);
+    sse_encode_bool(self.hasTotp, serializer);
   }
 
   @protected

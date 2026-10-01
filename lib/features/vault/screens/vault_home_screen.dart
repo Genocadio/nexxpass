@@ -191,8 +191,26 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                       itemBuilder: (context, i) {
                         final rec = records[i];
                         final isCard = rec.recordType == 'card';
+                        // An authenticator is a 2FA entry, not a credential:
+                        // its own icon keeps it visually distinct from logins
+                        // (its subtitle is the Rust-projected "Issuer
+                        // (account)" label, so `username` needs no branch).
+                        final isAuthenticator =
+                            rec.recordType == 'authenticator';
                         return ListTile(
-                          leading: isCard
+                          leading: isAuthenticator
+                              ? CircleAvatar(
+                                  backgroundColor: Theme.of(context)
+                                      .colorScheme
+                                      .tertiaryContainer,
+                                  child: Icon(
+                                    Icons.pin_outlined,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onTertiaryContainer,
+                                  ),
+                                )
+                              : isCard
                               ? CircleAvatar(
                                   backgroundColor: Theme.of(context)
                                       .colorScheme

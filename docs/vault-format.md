@@ -312,6 +312,16 @@ aad = blake3(header_bytes[0..28]) || rid_le_u64
 
 - `rid` is a stable per-record row id (autoincrement; never reused). Malformed
   `rid`/envelope is rejected.
+- **Authenticator fields.** `totp_secret` is `null`, a bare RFC 4648 base32
+  key, or a full `otpauth://totp/...` URI — issuer/label, period, digits and
+  algorithm travel with the link, so a non-default setup round-trips exactly
+  as pasted. A record whose `record_type` is `Authenticator` is a standalone
+  2FA entry (title + key only, no username/password) and is never offered on
+  any autofill form kind. Both additions post-date this spec's `record_json`
+  listing (like `card`, `identity` and `uris`) and are additive for current
+  readers — no migration. Forward-compat caveat: a build that predates the
+  `Authenticator` variant cannot deserialize a record carrying it, the same
+  caveat that applied when `Card` and `Identity` were introduced.
 - The length prefix makes padding reversible; trailing zeros are ignored after
   `json_len`.
 - **Padding buckets:** `padded_len = max(512, round_up(4 + json_len, 256))`.

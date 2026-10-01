@@ -35,6 +35,10 @@ pub enum RecordType {
     /// high-sensitivity government identifiers. Offered only on a form the
     /// service has classified as an identity form.
     Identity,
+    /// A standalone 2FA entry: an authenticator key with no username or
+    /// password of its own. Never offered on any autofill form — it holds a
+    /// code to read, not a credential to fill.
+    Authenticator,
 }
 
 impl Zeroize for RecordType {

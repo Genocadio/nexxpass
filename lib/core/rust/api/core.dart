@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `as_bytes`, `boot_time_ms`, `contains_word`, `db_path`, `domain_match_score`, `extract_domain_label`, `extract_package_label`, `from_stored_card`, `from_stored_identity`, `from_stored_uris`, `generate`, `header_is_v2`, `is_android_uri`, `is_generic_package_label`, `join_address`, `load_all_decrypted`, `looks_like_package`, `normalise_domain`, `notes_match_score`, `now_unix`, `package_match_score`, `parse_uri_match_mode`, `record_from_plaintext`, `record_type_name`, `registrable_domain`, `slot_aad`, `strip_scheme`, `title_match_score`, `to_stored_card`, `to_stored_identity`, `to_stored_uris`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `uri_entry_score`, `uri_match_mode_name`, `vault_db_path`, `verify_schema_consistency`, `verify_vault_integrity`
+// These functions are ignored because they are not marked as `pub`: `as_bytes`, `authenticator_subtitle`, `boot_time_ms`, `contains_word`, `db_path`, `domain_match_score`, `extract_domain_label`, `extract_package_label`, `from_stored_card`, `from_stored_identity`, `from_stored_uris`, `generate`, `header_is_v2`, `is_android_uri`, `is_generic_package_label`, `join_address`, `load_all_decrypted`, `looks_like_package`, `normalise_domain`, `notes_match_score`, `now_unix`, `package_match_score`, `parse_uri_match_mode`, `record_from_plaintext`, `record_type_name`, `registrable_domain`, `slot_aad`, `strip_scheme`, `title_match_score`, `to_stored_card`, `to_stored_identity`, `to_stored_uris`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `uri_entry_score`, `uri_match_mode_name`, `vault_db_path`, `verify_schema_consistency`, `verify_vault_integrity`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BiometricSecret`, `CardFieldValue`, `StoredRecord`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
@@ -83,6 +83,18 @@ Future<void> lockVault() => RustLib.instance.api.crateApiCoreLockVault();
 /// Returns true if the vault is currently unlocked.
 Future<bool> isUnlocked() => RustLib.instance.api.crateApiCoreIsUnlocked();
 
+/// The decrypted list of every record, for a view that does not need secrets.
+///
+/// Two record types project a different value into `RecordListItem::username`
+/// so the list never renders a blank subtitle, because this is a view model:
+/// the stored record is untouched, and a caller that wants the real field
+/// reads [`get_record`].
+///
+///  - **Identity** keeps its email in `identity.email` rather than in
+///    `username` (see [`crate::vault::records::IdentityData`]); the email —
+///    or the name, when there is no email — stands in here.
+///  - **Authenticator** has no username at all; its `otpauth://` label
+///    ("Issuer (account)") is projected instead.
 Future<List<RecordListItem>> listRecords() =>
     RustLib.instance.api.crateApiCoreListRecords();
 
@@ -333,8 +345,11 @@ Future<Map<String, Uint8List>> fillRecordIdentity({required String uuid}) =>
 
 /// Fetch the decrypted password for a single record.
 ///
-/// Requires an unlocked session. The caller (Kotlin autofill service) MUST
-/// zero the returned bytes after use.
+/// Requires an unlocked session and a record whose type is `Login`; anything
+/// else is [`NexxError::RecordNotFound`] rather than an empty password,
+/// matching the guards on `fill_record_card` / `fill_record_identity` — a
+/// card, identity or authenticator record is never a password source.
+/// The caller (Kotlin autofill service) MUST zero the returned bytes after use.
 ///
 /// This is only called from the Kotlin autofill service after the user
 /// explicitly selects a dataset — never proactively.
@@ -631,6 +646,9 @@ class NewRecord {
   final String password;
   final String? url;
   final String? notes;
+
+  /// Bare base32 key or full `otpauth://` URI; `None` means no 2FA.
+  final String? totpSecret;
   final List<String> tags;
   final RecordType recordType;
   final CardData? card;
@@ -643,6 +661,7 @@ class NewRecord {
     required this.password,
     this.url,
     this.notes,
+    this.totpSecret,
     required this.tags,
     required this.recordType,
     this.card,
@@ -660,6 +679,7 @@ class NewRecord {
       password.hashCode ^
       url.hashCode ^
       notes.hashCode ^
+      totpSecret.hashCode ^
       tags.hashCode ^
       recordType.hashCode ^
       card.hashCode ^
@@ -676,6 +696,7 @@ class NewRecord {
           password == other.password &&
           url == other.url &&
           notes == other.notes &&
+          totpSecret == other.totpSecret &&
           tags == other.tags &&
           recordType == other.recordType &&
           card == other.card &&
@@ -863,8 +884,8 @@ class RecordListItem {
   final String username;
   final PlatformInt64 updatedAt;
 
-  /// `"login"`, `"card"` or `"identity"`, so a list screen can tell them
-  /// apart without decrypting anything.
+  /// `"login"`, `"card"`, `"identity"` or `"authenticator"`, so a list
+  /// screen can tell them apart without decrypting anything.
   final String recordType;
   final String? cardBrand;
 
@@ -903,7 +924,11 @@ class RecordListItem {
 enum RecordType {
   login,
   card,
-  identity;
+  identity,
+
+  /// A standalone 2FA entry — an authenticator key with no username or
+  /// password. Appended last so existing variant indices stay stable.
+  authenticator;
 
   static Future<RecordType> default_() =>
       RustLib.instance.api.crateApiCoreRecordTypeDefault();

@@ -4,6 +4,7 @@
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
 import 'api/core.dart';
+import 'api/totp.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -160,7 +161,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RecordUri dco_decode_record_uri(dynamic raw);
 
   @protected
+  TotpCode dco_decode_totp_code(dynamic raw);
+
+  @protected
+  TotpSetup dco_decode_totp_setup(dynamic raw);
+
+  @protected
   int dco_decode_u_16(dynamic raw);
+
+  @protected
+  int dco_decode_u_32(dynamic raw);
 
   @protected
   int dco_decode_u_8(dynamic raw);
@@ -326,7 +336,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RecordUri sse_decode_record_uri(SseDeserializer deserializer);
 
   @protected
+  TotpCode sse_decode_totp_code(SseDeserializer deserializer);
+
+  @protected
+  TotpSetup sse_decode_totp_setup(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_u_16(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_u_32(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_8(SseDeserializer deserializer);
@@ -533,7 +552,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_record_uri(RecordUri self, SseSerializer serializer);
 
   @protected
+  void sse_encode_totp_code(TotpCode self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_totp_setup(TotpSetup self, SseSerializer serializer);
+
+  @protected
   void sse_encode_u_16(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_8(int self, SseSerializer serializer);

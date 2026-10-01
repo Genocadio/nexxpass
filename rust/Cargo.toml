@@ -17,6 +17,11 @@ zeroize = { version = "1.7", features = ["derive"] }
 secrecy = { version = "0.8", features = ["serde"] }
 blake3 = "1"
 
+# Authenticator codes (RFC 6238 TOTP over RFC 4226 HOTP)
+hmac = "0.12"
+sha1 = "0.10"
+sha2 = "0.10"
+
 # Identity & Serialisation
 uuid = { version = "1", features = ["v4"] }
 serde = { version = "1", features = ["derive"] }

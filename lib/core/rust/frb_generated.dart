@@ -4,6 +4,7 @@
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
 import 'api/core.dart';
+import 'api/totp.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -68,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -179092671;
+  int get rustContentHash => -1473516427;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -133,6 +134,11 @@ abstract class RustLibApi extends BaseApi {
     required PasswordGeneratorOptions opts,
   });
 
+  Future<TotpCode> crateApiTotpGenerateTotp({
+    required String stored,
+    required PlatformInt64 timestamp,
+  });
+
   Future<Record> crateApiCoreGetRecord({required String uuid});
 
   Future<IdentityData> crateApiCoreIdentityDataDefault();
@@ -155,6 +161,8 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<NewRecord> crateApiCoreNewRecordDefault();
+
+  Future<TotpSetup> crateApiTotpParseTotpSetup({required String input});
 
   Future<double> crateApiCorePassphraseEntropyBits({
     required int wordCount,
@@ -184,6 +192,10 @@ abstract class RustLibApi extends BaseApi {
   Future<void> crateApiCoreSetPinFallbackEnabled({required bool enabled});
 
   Future<void> crateApiCoreSetReverificationIntervalDays({required int days});
+
+  Future<TotpCode> crateApiTotpTotpCodeDefault();
+
+  Future<TotpSetup> crateApiTotpTotpSetupDefault();
 
   Future<void> crateApiCoreUnlockVault({
     required String dbPath,
@@ -698,6 +710,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "generate_password", argNames: ["opts"]);
 
   @override
+  Future<TotpCode> crateApiTotpGenerateTotp({
+    required String stored,
+    required PlatformInt64 timestamp,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(stored, serializer);
+          sse_encode_i_64(timestamp, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 17,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_totp_code,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiTotpGenerateTotpConstMeta,
+        argValues: [stored, timestamp],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTotpGenerateTotpConstMeta => const TaskConstMeta(
+    debugName: "generate_totp",
+    argNames: ["stored", "timestamp"],
+  );
+
+  @override
   Future<Record> crateApiCoreGetRecord({required String uuid}) {
     return handler.executeNormal(
       NormalTask(
@@ -707,7 +753,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 18,
             port: port_,
           );
         },
@@ -734,7 +780,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 18,
+            funcId: 19,
             port: port_,
           );
         },
@@ -761,7 +807,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 19,
+            funcId: 20,
             port: port_,
           );
         },
@@ -788,7 +834,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 20,
+            funcId: 21,
             port: port_,
           );
         },
@@ -815,7 +861,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 22,
             port: port_,
           );
         },
@@ -845,7 +891,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 23,
             port: port_,
           );
         },
@@ -872,7 +918,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 24,
             port: port_,
           );
         },
@@ -899,7 +945,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 25,
             port: port_,
           );
         },
@@ -931,7 +977,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 26,
             port: port_,
           );
         },
@@ -961,7 +1007,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 27,
             port: port_,
           );
         },
@@ -980,6 +1026,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "new_record_default", argNames: []);
 
   @override
+  Future<TotpSetup> crateApiTotpParseTotpSetup({required String input}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(input, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 28,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_totp_setup,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiTotpParseTotpSetupConstMeta,
+        argValues: [input],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTotpParseTotpSetupConstMeta =>
+      const TaskConstMeta(debugName: "parse_totp_setup", argNames: ["input"]);
+
+  @override
   Future<double> crateApiCorePassphraseEntropyBits({
     required int wordCount,
     required bool includeNumber,
@@ -993,7 +1067,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 29,
             port: port_,
           );
         },
@@ -1023,7 +1097,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 28,
+            funcId: 30,
             port: port_,
           );
         },
@@ -1050,7 +1124,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 29,
+            funcId: 31,
             port: port_,
           );
         },
@@ -1077,7 +1151,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 30,
+            funcId: 32,
             port: port_,
           );
         },
@@ -1104,7 +1178,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 31,
+            funcId: 33,
             port: port_,
           );
         },
@@ -1131,7 +1205,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 32,
+            funcId: 34,
             port: port_,
           );
         },
@@ -1172,7 +1246,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 33,
+            funcId: 35,
             port: port_,
           );
         },
@@ -1209,7 +1283,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 34,
+            funcId: 36,
             port: port_,
           );
         },
@@ -1237,7 +1311,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 35,
+            funcId: 37,
             port: port_,
           );
         },
@@ -1268,7 +1342,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 36,
+            funcId: 38,
             port: port_,
           );
         },
@@ -1290,6 +1364,60 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<TotpCode> crateApiTotpTotpCodeDefault() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 39,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_totp_code,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiTotpTotpCodeDefaultConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTotpTotpCodeDefaultConstMeta =>
+      const TaskConstMeta(debugName: "totp_code_default", argNames: []);
+
+  @override
+  Future<TotpSetup> crateApiTotpTotpSetupDefault() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 40,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_totp_setup,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiTotpTotpSetupDefaultConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTotpTotpSetupDefaultConstMeta =>
+      const TaskConstMeta(debugName: "totp_setup_default", argNames: []);
+
+  @override
   Future<void> crateApiCoreUnlockVault({
     required String dbPath,
     required List<int> masterPassword,
@@ -1303,7 +1431,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 37,
+            funcId: 41,
             port: port_,
           );
         },
@@ -1335,7 +1463,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 38,
+            funcId: 42,
             port: port_,
           );
         },
@@ -1366,7 +1494,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 39,
+            funcId: 43,
             port: port_,
           );
         },
@@ -1394,7 +1522,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 40,
+            funcId: 44,
             port: port_,
           );
         },
@@ -1651,19 +1779,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   NewRecord dco_decode_new_record(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return NewRecord(
       title: dco_decode_String(arr[0]),
       username: dco_decode_String(arr[1]),
       password: dco_decode_String(arr[2]),
       url: dco_decode_opt_String(arr[3]),
       notes: dco_decode_opt_String(arr[4]),
-      tags: dco_decode_list_String(arr[5]),
-      recordType: dco_decode_record_type(arr[6]),
-      card: dco_decode_opt_box_autoadd_card_data(arr[7]),
-      identity: dco_decode_opt_box_autoadd_identity_data(arr[8]),
-      uris: dco_decode_list_record_uri(arr[9]),
+      totpSecret: dco_decode_opt_String(arr[5]),
+      tags: dco_decode_list_String(arr[6]),
+      recordType: dco_decode_record_type(arr[7]),
+      card: dco_decode_opt_box_autoadd_card_data(arr[8]),
+      identity: dco_decode_opt_box_autoadd_identity_data(arr[9]),
+      uris: dco_decode_list_record_uri(arr[10]),
     );
   }
 
@@ -1850,7 +1979,47 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  TotpCode dco_decode_totp_code(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return TotpCode(
+      valid: dco_decode_bool(arr[0]),
+      error: dco_decode_String(arr[1]),
+      code: dco_decode_String(arr[2]),
+      period: dco_decode_u_32(arr[3]),
+      remaining: dco_decode_u_32(arr[4]),
+      digits: dco_decode_u_8(arr[5]),
+    );
+  }
+
+  @protected
+  TotpSetup dco_decode_totp_setup(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    return TotpSetup(
+      valid: dco_decode_bool(arr[0]),
+      error: dco_decode_String(arr[1]),
+      stored: dco_decode_String(arr[2]),
+      period: dco_decode_u_32(arr[3]),
+      digits: dco_decode_u_8(arr[4]),
+      algorithm: dco_decode_String(arr[5]),
+      issuer: dco_decode_String(arr[6]),
+      account: dco_decode_String(arr[7]),
+    );
+  }
+
+  @protected
   int dco_decode_u_16(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
+
+  @protected
+  int dco_decode_u_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as int;
   }
@@ -2180,6 +2349,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_password = sse_decode_String(deserializer);
     var var_url = sse_decode_opt_String(deserializer);
     var var_notes = sse_decode_opt_String(deserializer);
+    var var_totpSecret = sse_decode_opt_String(deserializer);
     var var_tags = sse_decode_list_String(deserializer);
     var var_recordType = sse_decode_record_type(deserializer);
     var var_card = sse_decode_opt_box_autoadd_card_data(deserializer);
@@ -2191,6 +2361,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       password: var_password,
       url: var_url,
       notes: var_notes,
+      totpSecret: var_totpSecret,
       tags: var_tags,
       recordType: var_recordType,
       card: var_card,
@@ -2436,9 +2607,57 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  TotpCode sse_decode_totp_code(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_valid = sse_decode_bool(deserializer);
+    var var_error = sse_decode_String(deserializer);
+    var var_code = sse_decode_String(deserializer);
+    var var_period = sse_decode_u_32(deserializer);
+    var var_remaining = sse_decode_u_32(deserializer);
+    var var_digits = sse_decode_u_8(deserializer);
+    return TotpCode(
+      valid: var_valid,
+      error: var_error,
+      code: var_code,
+      period: var_period,
+      remaining: var_remaining,
+      digits: var_digits,
+    );
+  }
+
+  @protected
+  TotpSetup sse_decode_totp_setup(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_valid = sse_decode_bool(deserializer);
+    var var_error = sse_decode_String(deserializer);
+    var var_stored = sse_decode_String(deserializer);
+    var var_period = sse_decode_u_32(deserializer);
+    var var_digits = sse_decode_u_8(deserializer);
+    var var_algorithm = sse_decode_String(deserializer);
+    var var_issuer = sse_decode_String(deserializer);
+    var var_account = sse_decode_String(deserializer);
+    return TotpSetup(
+      valid: var_valid,
+      error: var_error,
+      stored: var_stored,
+      period: var_period,
+      digits: var_digits,
+      algorithm: var_algorithm,
+      issuer: var_issuer,
+      account: var_account,
+    );
+  }
+
+  @protected
   int sse_decode_u_16(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getUint16();
+  }
+
+  @protected
+  int sse_decode_u_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getUint32();
   }
 
   @protected
@@ -2728,6 +2947,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.password, serializer);
     sse_encode_opt_String(self.url, serializer);
     sse_encode_opt_String(self.notes, serializer);
+    sse_encode_opt_String(self.totpSecret, serializer);
     sse_encode_list_String(self.tags, serializer);
     sse_encode_record_type(self.recordType, serializer);
     sse_encode_opt_box_autoadd_card_data(self.card, serializer);
@@ -2928,9 +3148,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_totp_code(TotpCode self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.valid, serializer);
+    sse_encode_String(self.error, serializer);
+    sse_encode_String(self.code, serializer);
+    sse_encode_u_32(self.period, serializer);
+    sse_encode_u_32(self.remaining, serializer);
+    sse_encode_u_8(self.digits, serializer);
+  }
+
+  @protected
+  void sse_encode_totp_setup(TotpSetup self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.valid, serializer);
+    sse_encode_String(self.error, serializer);
+    sse_encode_String(self.stored, serializer);
+    sse_encode_u_32(self.period, serializer);
+    sse_encode_u_8(self.digits, serializer);
+    sse_encode_String(self.algorithm, serializer);
+    sse_encode_String(self.issuer, serializer);
+    sse_encode_String(self.account, serializer);
+  }
+
+  @protected
   void sse_encode_u_16(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putUint16(self);
+  }
+
+  @protected
+  void sse_encode_u_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putUint32(self);
   }
 
   @protected

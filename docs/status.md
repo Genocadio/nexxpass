@@ -1,6 +1,6 @@
 # NexxPass — Feature Status
 
-> Last updated: September 18, 2026
+> Last updated: October 1, 2026
 > Build: Flutter 3.47.4, Rust stable, Android API 37
 
 This document tracks what is implemented, what works, what is partially done,
@@ -23,6 +23,33 @@ successfully on Android.
 - **Change master password** — re-wraps DEK, re-encrypts all records atomically
 - **Password generator** — 8–128 chars, configurable character classes, uniform distribution
 - **Password strength estimation** — zxcvbn-based, advisory only
+
+### Authenticator (2FA)
+- **RFC 6238 TOTP engine (Rust)** — HMAC-SHA1/256/512 (`hmac`/`sha1`/`sha2`),
+  RFC 4648 base32 decode, and `otpauth://totp/...` parsing (label issuer and
+  account, period, digits, algorithm all round-trip). Verified against the
+  RFC 4226 Appendix D, RFC 6238 Appendix B and RFC 4648 §10 known-answer
+  vectors; parse/validation errors never echo the input (it may be the key)
+- **Bridge API** — `parseTotpSetup` (edit-form validation, errors ride inside
+  the struct so no new error variants were needed) and `generateTotp`
+  (code + seconds remaining). Both are pure and work while the vault is
+  locked
+- **Live code + countdown** — `TotpCodeView` renders `123 456` with a
+  progress bar and `Ns` remaining. The bridge is hit once per step (on mount
+  and at rollover); the countdown ticks off the wall clock in Dart. Tap to
+  copy through the auto-clearing clipboard
+- **Field-level 2FA on logins** — the record editor's optional
+  "Authenticator (2FA)" section validates through the same Rust parser and
+  previews the live code with its time count before saving; paste an
+  `otpauth://` link or a bare base32 key
+- **Standalone Authenticator records** — new `RecordType::Authenticator`
+  (title + key only), its own segment in the editor, a distinct list icon and
+  an "Issuer (account)" subtitle projected from the `otpauth://` label.
+  Excluded from **every** autofill form kind (it would otherwise fall into
+  the login bucket) and `fill_record_password` now rejects non-login records,
+  matching the card/identity guards
+- **No format migration** — reuses the reserved `totp_secret` field; purely
+  additive (`docs/vault-format.md` §8.5 note)
 
 ### Security (Tasks 1–3)
 - **Auto-lock** — locks vault on background and inactivity (configurable 30s–10min)
@@ -227,29 +254,35 @@ These features are designed but not yet built.
 
 ## 🧪 Test Coverage
 
-### Rust (88 tests)
+### Rust (128 tests)
 | Category | Tests | Status |
 |---|---|---|
 | Vault create/unlock + record CRUD | 6 | ✅ All pass |
 | Tamper detection | 7 | ✅ All pass |
 | Biometric unlock | 11 | ✅ All pass |
-| Autofill matching & ranking | 24 | ✅ All pass |
+| Autofill matching & ranking | 43 | ✅ All pass |
 | Crypto known-answer (KAT) | 6 | ✅ All pass |
 | Password generator | 20 | ✅ All pass |
 | Format v2 (header/padding/envelope) | 7 | ✅ All pass |
 | v1 → v2 migration | 6 | ✅ All pass |
+| Authenticator TOTP (RFC 4226/6238/4648 vectors) | 21 | ✅ All pass |
 | Core version | 1 | ✅ Pass |
 
-### Flutter (49 tests)
+### Flutter (88 tests)
 | Category | Tests | Status |
 |---|---|---|
 | UI, vault flow, clipboard, settings persistence | 17 | ✅ All pass |
 | Vault favicon / record list widgets | 10 | ✅ All pass |
 | Autofill save (capture, update, new, discard) | 6 | ✅ All pass |
+| Autofill identity save | 14 | ✅ All pass |
 | Autofill generate-password bridge | 4 | ✅ All pass |
 | Biometric unlock (enroll, invalidation, settings) | 5 | ✅ All pass |
 | Autofill settings screen | 4 | ✅ All pass |
 | Autofill conflict dialog | 3 | ✅ All pass |
+| Autofill card conflict | 2 | ✅ All pass |
+| Record editor (card form + authenticator) | 11 | ✅ All pass |
+| Record detail (authenticator code tile) | 4 | ✅ All pass |
+| Authenticator code widget (countdown/rollover/copy) | 8 | ✅ All pass |
 
 ### Android unit tests (70 tests)
 | Category | Tests | Status |
@@ -292,7 +325,7 @@ flutter test integration_test -d <device-id> --no-uninstall
 ```bash
 # Flutter
 flutter analyze          # 0 issues
-flutter test             # 49 pass
+flutter test             # 88 pass
 flutter build apk --debug
 flutter build apk --release
 
@@ -302,7 +335,7 @@ cd android && ./gradlew :app:testDebugUnitTest   # 70 pass
 # Rust
 cd rust && cargo fmt --check
 cd rust && cargo clippy --all-targets --all-features -- -D warnings  # clean
-cd rust && cargo test    # 88 pass
+cd rust && cargo test    # 128 pass
 ```
 
 ---

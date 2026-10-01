@@ -243,9 +243,10 @@ void main() {
       // Open the new-record editor.
       await tester.tap(find.text('Add item'));
       await tester.pumpAndSettle();
-      // Title, username, password, notes. The URI list is a separate section
-      // and starts empty, so a new login has no URI rows yet.
-      expect(find.byType(TextField), findsNWidgets(4));
+      // Title, username, password, authenticator key, notes. The URI list is
+      // a separate section and starts empty, so a new login has no URI rows
+      // yet; the authenticator field is the optional 2FA input.
+      expect(find.byType(TextField), findsNWidgets(5));
 
       await tester.enterText(find.byType(TextField).at(0), 'GitHub');
       await tester.enterText(find.byType(TextField).at(1), 'user@example.com');

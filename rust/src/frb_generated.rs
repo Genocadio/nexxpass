@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -179092671;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1473516427;
 
 // Section: executor
 
@@ -587,6 +587,41 @@ fn wire__crate__api__core__generate_password_impl(
         },
     )
 }
+fn wire__crate__api__totp__generate_totp_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "generate_totp",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_stored = <String>::sse_decode(&mut deserializer);
+            let api_timestamp = <i64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok =
+                        Ok::<_, ()>(crate::api::totp::generate_totp(api_stored, api_timestamp))?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__core__get_record_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -907,6 +942,39 @@ fn wire__crate__api__core__new_record_default_impl(
             move |context| {
                 transform_result_sse::<_, ()>((move || {
                     let output_ok = Ok::<_, ()>(crate::api::core::NewRecord::default())?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__totp__parse_totp_setup_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "parse_totp_setup",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_input = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::totp::parse_totp_setup(api_input))?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -1248,6 +1316,70 @@ fn wire__crate__api__core__set_reverification_interval_days_impl(
             move |context| {
                 transform_result_sse::<_, crate::errors::NexxError>((move || {
                     let output_ok = crate::api::core::set_reverification_interval_days(api_days)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__totp__totp_code_default_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "totp_code_default",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::totp::TotpCode::default())?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__totp__totp_setup_default_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "totp_setup_default",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::totp::TotpSetup::default())?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -1651,6 +1783,7 @@ impl SseDecode for crate::api::core::NewRecord {
         let mut var_password = <String>::sse_decode(deserializer);
         let mut var_url = <Option<String>>::sse_decode(deserializer);
         let mut var_notes = <Option<String>>::sse_decode(deserializer);
+        let mut var_totpSecret = <Option<String>>::sse_decode(deserializer);
         let mut var_tags = <Vec<String>>::sse_decode(deserializer);
         let mut var_recordType = <crate::api::core::RecordType>::sse_decode(deserializer);
         let mut var_card = <Option<crate::api::core::CardData>>::sse_decode(deserializer);
@@ -1662,6 +1795,7 @@ impl SseDecode for crate::api::core::NewRecord {
             password: var_password,
             url: var_url,
             notes: var_notes,
+            totp_secret: var_totpSecret,
             tags: var_tags,
             record_type: var_recordType,
             card: var_card,
@@ -1900,6 +2034,7 @@ impl SseDecode for crate::api::core::RecordType {
             0 => crate::api::core::RecordType::Login,
             1 => crate::api::core::RecordType::Card,
             2 => crate::api::core::RecordType::Identity,
+            3 => crate::api::core::RecordType::Authenticator,
             _ => unreachable!("Invalid variant for RecordType: {}", inner),
         };
     }
@@ -1919,10 +2054,61 @@ impl SseDecode for crate::api::core::RecordUri {
     }
 }
 
+impl SseDecode for crate::api::totp::TotpCode {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_valid = <bool>::sse_decode(deserializer);
+        let mut var_error = <String>::sse_decode(deserializer);
+        let mut var_code = <String>::sse_decode(deserializer);
+        let mut var_period = <u32>::sse_decode(deserializer);
+        let mut var_remaining = <u32>::sse_decode(deserializer);
+        let mut var_digits = <u8>::sse_decode(deserializer);
+        return crate::api::totp::TotpCode {
+            valid: var_valid,
+            error: var_error,
+            code: var_code,
+            period: var_period,
+            remaining: var_remaining,
+            digits: var_digits,
+        };
+    }
+}
+
+impl SseDecode for crate::api::totp::TotpSetup {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_valid = <bool>::sse_decode(deserializer);
+        let mut var_error = <String>::sse_decode(deserializer);
+        let mut var_stored = <String>::sse_decode(deserializer);
+        let mut var_period = <u32>::sse_decode(deserializer);
+        let mut var_digits = <u8>::sse_decode(deserializer);
+        let mut var_algorithm = <String>::sse_decode(deserializer);
+        let mut var_issuer = <String>::sse_decode(deserializer);
+        let mut var_account = <String>::sse_decode(deserializer);
+        return crate::api::totp::TotpSetup {
+            valid: var_valid,
+            error: var_error,
+            stored: var_stored,
+            period: var_period,
+            digits: var_digits,
+            algorithm: var_algorithm,
+            issuer: var_issuer,
+            account: var_account,
+        };
+    }
+}
+
 impl SseDecode for u16 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         deserializer.cursor.read_u16::<NativeEndian>().unwrap()
+    }
+}
+
+impl SseDecode for u32 {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        deserializer.cursor.read_u32::<NativeEndian>().unwrap()
     }
 }
 
@@ -1965,56 +2151,60 @@ fn pde_ffi_dispatcher_primary_impl(
         }
         15 => wire__crate__api__core__generate_passphrase_impl(port, ptr, rust_vec_len, data_len),
         16 => wire__crate__api__core__generate_password_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__core__get_record_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__core__identity_data_default_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__core__init_app_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__core__is_unlocked_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__core__last_master_unlock_timestamp_impl(
+        17 => wire__crate__api__totp__generate_totp_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__core__get_record_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__core__identity_data_default_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__core__init_app_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__core__is_unlocked_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__core__last_master_unlock_timestamp_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        22 => wire__crate__api__core__list_records_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__core__load_biometric_meta_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__core__lock_vault_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__core__migrate_vault_to_v2_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__core__new_record_default_impl(port, ptr, rust_vec_len, data_len),
-        27 => {
+        23 => wire__crate__api__core__list_records_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__core__load_biometric_meta_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__core__lock_vault_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__core__migrate_vault_to_v2_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__core__new_record_default_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__totp__parse_totp_setup_impl(port, ptr, rust_vec_len, data_len),
+        29 => {
             wire__crate__api__core__passphrase_entropy_bits_impl(port, ptr, rust_vec_len, data_len)
         }
-        28 => wire__crate__api__core__pin_fallback_enabled_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__core__record_type_default_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__core__remove_biometric_slot_impl(port, ptr, rust_vec_len, data_len),
-        31 => {
+        30 => wire__crate__api__core__pin_fallback_enabled_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__core__record_type_default_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__core__remove_biometric_slot_impl(port, ptr, rust_vec_len, data_len),
+        33 => {
             wire__crate__api__core__requires_master_password_impl(port, ptr, rust_vec_len, data_len)
         }
-        32 => wire__crate__api__core__reverification_interval_days_impl(
+        34 => wire__crate__api__core__reverification_interval_days_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        33 => wire__crate__api__core__save_biometric_meta_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__core__set_db_path_impl(port, ptr, rust_vec_len, data_len),
-        35 => {
+        35 => wire__crate__api__core__save_biometric_meta_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__core__set_db_path_impl(port, ptr, rust_vec_len, data_len),
+        37 => {
             wire__crate__api__core__set_pin_fallback_enabled_impl(port, ptr, rust_vec_len, data_len)
         }
-        36 => wire__crate__api__core__set_reverification_interval_days_impl(
+        38 => wire__crate__api__core__set_reverification_interval_days_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        37 => wire__crate__api__core__unlock_vault_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__core__unlock_with_biometric_secret_impl(
+        39 => wire__crate__api__totp__totp_code_default_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__totp__totp_setup_default_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__core__unlock_vault_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__core__unlock_with_biometric_secret_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        39 => wire__crate__api__core__update_record_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__core__vault_exists_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__core__update_record_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__core__vault_exists_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2193,6 +2383,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::core::NewRecord {
             self.password.into_into_dart().into_dart(),
             self.url.into_into_dart().into_dart(),
             self.notes.into_into_dart().into_dart(),
+            self.totp_secret.into_into_dart().into_dart(),
             self.tags.into_into_dart().into_dart(),
             self.record_type.into_into_dart().into_dart(),
             self.card.into_into_dart().into_dart(),
@@ -2379,6 +2570,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::core::RecordType {
             Self::Login => 0.into_dart(),
             Self::Card => 1.into_dart(),
             Self::Identity => 2.into_dart(),
+            Self::Authenticator => 3.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -2407,6 +2599,50 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::core::RecordUri>
     for crate::api::core::RecordUri
 {
     fn into_into_dart(self) -> crate::api::core::RecordUri {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::totp::TotpCode {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.valid.into_into_dart().into_dart(),
+            self.error.into_into_dart().into_dart(),
+            self.code.into_into_dart().into_dart(),
+            self.period.into_into_dart().into_dart(),
+            self.remaining.into_into_dart().into_dart(),
+            self.digits.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::totp::TotpCode {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::totp::TotpCode> for crate::api::totp::TotpCode {
+    fn into_into_dart(self) -> crate::api::totp::TotpCode {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::totp::TotpSetup {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.valid.into_into_dart().into_dart(),
+            self.error.into_into_dart().into_dart(),
+            self.stored.into_into_dart().into_dart(),
+            self.period.into_into_dart().into_dart(),
+            self.digits.into_into_dart().into_dart(),
+            self.algorithm.into_into_dart().into_dart(),
+            self.issuer.into_into_dart().into_dart(),
+            self.account.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::totp::TotpSetup {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::totp::TotpSetup>
+    for crate::api::totp::TotpSetup
+{
+    fn into_into_dart(self) -> crate::api::totp::TotpSetup {
         self
     }
 }
@@ -2610,6 +2846,7 @@ impl SseEncode for crate::api::core::NewRecord {
         <String>::sse_encode(self.password, serializer);
         <Option<String>>::sse_encode(self.url, serializer);
         <Option<String>>::sse_encode(self.notes, serializer);
+        <Option<String>>::sse_encode(self.totp_secret, serializer);
         <Vec<String>>::sse_encode(self.tags, serializer);
         <crate::api::core::RecordType>::sse_encode(self.record_type, serializer);
         <Option<crate::api::core::CardData>>::sse_encode(self.card, serializer);
@@ -2794,6 +3031,7 @@ impl SseEncode for crate::api::core::RecordType {
                 crate::api::core::RecordType::Login => 0,
                 crate::api::core::RecordType::Card => 1,
                 crate::api::core::RecordType::Identity => 2,
+                crate::api::core::RecordType::Authenticator => 3,
                 _ => {
                     unimplemented!("");
                 }
@@ -2812,10 +3050,43 @@ impl SseEncode for crate::api::core::RecordUri {
     }
 }
 
+impl SseEncode for crate::api::totp::TotpCode {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.valid, serializer);
+        <String>::sse_encode(self.error, serializer);
+        <String>::sse_encode(self.code, serializer);
+        <u32>::sse_encode(self.period, serializer);
+        <u32>::sse_encode(self.remaining, serializer);
+        <u8>::sse_encode(self.digits, serializer);
+    }
+}
+
+impl SseEncode for crate::api::totp::TotpSetup {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.valid, serializer);
+        <String>::sse_encode(self.error, serializer);
+        <String>::sse_encode(self.stored, serializer);
+        <u32>::sse_encode(self.period, serializer);
+        <u8>::sse_encode(self.digits, serializer);
+        <String>::sse_encode(self.algorithm, serializer);
+        <String>::sse_encode(self.issuer, serializer);
+        <String>::sse_encode(self.account, serializer);
+    }
+}
+
 impl SseEncode for u16 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         serializer.cursor.write_u16::<NativeEndian>(self).unwrap();
+    }
+}
+
+impl SseEncode for u32 {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        serializer.cursor.write_u32::<NativeEndian>(self).unwrap();
     }
 }
 

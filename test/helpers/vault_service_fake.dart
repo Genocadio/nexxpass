@@ -70,6 +70,7 @@ class FakeVaultService extends VaultService {
   static String _recordTypeName(rust.RecordType type) {
     if (type == rust.RecordType.card) return 'card';
     if (type == rust.RecordType.identity) return 'identity';
+    if (type == rust.RecordType.authenticator) return 'authenticator';
     return 'login';
   }
 
@@ -125,7 +126,7 @@ class FakeVaultService extends VaultService {
         password: record.password,
         url: record.url,
         notes: record.notes,
-        totpSecret: null,
+        totpSecret: record.totpSecret,
         tags: record.tags,
         createdAt: now,
         updatedAt: now,

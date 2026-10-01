@@ -1,16 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/rust/api/core.dart' as rust;
+import '../../../services/totp_service.dart';
 import '../../../services/vault_service.dart';
 import '../../../core/errors/vault_errors.dart';
+import '../../../widgets/totp_code_view.dart';
 import '../providers/vault_provider.dart';
 
 /// Which sort of record the screen is editing.
 ///
 /// A login and a card do not share a single field — a login has a username and
 /// a password, a card has a number, a code and an expiry — so the form shows
-/// the fields the chosen type actually has rather than a union of both.
-enum _RecordKind { login, card }
+/// the fields the chosen type actually has rather than a union of both. An
+/// authenticator is narrower still: a title and a 2FA key, nothing else.
+enum _RecordKind { login, card, authenticator }
 
 /// The match modes a URI entry can use, in the order they are offered.
 ///
@@ -50,6 +53,10 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   final _passwordCtrl = TextEditingController();
   final _notesCtrl = TextEditingController();
 
+  // Authenticator key: an otpauth:// link or a bare base32 secret. Shared by
+  // a login (optional 2FA) and an authenticator-only record (required).
+  final _totpCtrl = TextEditingController();
+
   // Card fields.
   final _cardholderCtrl = TextEditingController();
   final _cardNumberCtrl = TextEditingController();
@@ -87,10 +94,12 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     _brandCtrl.dispose();
     _expMonthCtrl.dispose();
     _expYearCtrl.dispose();
+    _totpCtrl.dispose();
     super.dispose();
   }
 
   bool get _isCard => _kind == _RecordKind.card;
+  bool get _isAuthenticator => _kind == _RecordKind.authenticator;
 
   Future<void> _loadRecord() async {
     try {
@@ -102,7 +111,14 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         _usernameCtrl.text = rec.username;
         _passwordCtrl.text = rec.password;
         _notesCtrl.text = rec.notes ?? '';
-        _kind = rec.recordType == rust.RecordType.card ? _RecordKind.card : _RecordKind.login;
+        _kind = switch (rec.recordType) {
+          rust.RecordType.card => _RecordKind.card,
+          rust.RecordType.authenticator => _RecordKind.authenticator,
+          // Identity records have never been editable on this screen; they
+          // fall through to the login shape, exactly as before.
+          _ => _RecordKind.login,
+        };
+        _totpCtrl.text = rec.totpSecret ?? '';
         final card = rec.card;
         if (card != null) {
           _cardholderCtrl.text = card.cardholderName;
@@ -195,24 +211,51 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       setState(() => _errorMessage = 'Title is required.');
       return;
     }
-    final uris = _buildUris();
+    // A card never gains an authenticator here; for the other kinds the field
+    // is validated through the Rust parser so the message the user sees comes
+    // from the same code that will later generate the codes.
+    String? totpValue;
+    if (!_isCard) {
+      final input = _totpCtrl.text.trim();
+      if (_isAuthenticator && input.isEmpty) {
+        setState(() => _errorMessage = 'An authenticator needs its key.');
+        return;
+      }
+      if (input.isNotEmpty) {
+        final setup = await TotpService.instance.parseSetup(input);
+        if (!setup.valid) {
+          setState(() => _errorMessage = setup.error);
+          return;
+        }
+        totpValue = setup.stored;
+      }
+    }
+    // An authenticator has no sites to match — it is read, never offered.
+    final uris = _isAuthenticator ? <rust.RecordUri>[] : _buildUris();
     if (uris == null) return;
     final card = _isCard ? _buildCard() : null;
     if (_isCard && card == null) return;
 
     setState(() { _saving = true; _errorMessage = null; });
 
+    final recordType = switch (_kind) {
+      _RecordKind.login => rust.RecordType.login,
+      _RecordKind.card => rust.RecordType.card,
+      _RecordKind.authenticator => rust.RecordType.authenticator,
+    };
+
     try {
       if (widget.uuid == null) {
         await VaultService.instance.addRecord(rust.NewRecord(
           title: _titleCtrl.text.trim(),
-          username: _isCard ? '' : _usernameCtrl.text.trim(),
-          password: _isCard ? '' : _passwordCtrl.text,
+          username: _isCard || _isAuthenticator ? '' : _usernameCtrl.text.trim(),
+          password: _isCard || _isAuthenticator ? '' : _passwordCtrl.text,
           // A card's `url` is a display convenience; matching runs off `uris`.
           url: uris.isNotEmpty ? uris.first.uri : null,
           notes: _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
+          totpSecret: totpValue,
           tags: const [],
-          recordType: _isCard ? rust.RecordType.card : rust.RecordType.login,
+          recordType: recordType,
           card: card,
           uris: uris,
         ));
@@ -221,16 +264,17 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         await VaultService.instance.updateRecord(rust.Record(
           uuid: existing.uuid,
           title: _titleCtrl.text.trim(),
-          username: _isCard ? '' : _usernameCtrl.text.trim(),
-          password: _isCard ? '' : _passwordCtrl.text,
+          username: _isCard || _isAuthenticator ? '' : _usernameCtrl.text.trim(),
+          password: _isCard || _isAuthenticator ? '' : _passwordCtrl.text,
           url: uris.isNotEmpty ? uris.first.uri : null,
           notes: _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
-          totpSecret: existing.totpSecret,
+          // A card has no authenticator section, so an edit must not silently
+          // drop one it never displayed.
+          totpSecret: _isCard ? existing.totpSecret : totpValue,
           tags: existing.tags,
           createdAt: existing.createdAt,
           updatedAt: existing.updatedAt,
-          recordType:
-              _isCard ? rust.RecordType.card : rust.RecordType.login,
+          recordType: recordType,
           // Switching kinds must not leave the old kind's data behind: a login
           // converted to a card keeps no password, and a card converted back
           // keeps no number.
@@ -267,8 +311,16 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(isNew
-            ? (_isCard ? 'Add card' : 'Add password')
-            : (_isCard ? 'Edit card' : 'Edit password')),
+            ? (_isCard
+                ? 'Add card'
+                : _isAuthenticator
+                    ? 'Add authenticator'
+                    : 'Add password')
+            : (_isCard
+                ? 'Edit card'
+                : _isAuthenticator
+                    ? 'Edit authenticator'
+                    : 'Edit password')),
         actions: [
           if (_saving)
             const Padding(
@@ -287,13 +339,15 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           children: [
             if (widget.uuid == null) ...[
               SegmentedButton<_RecordKind>(
-                segments: const [
-                  ButtonSegment(
+                segments: const [                  ButtonSegment(
                       value: _RecordKind.login, label: Text('Login')),
                   ButtonSegment(
-                      value: _RecordKind.card,
-                      label: Text('Payment card'),
+                      value: _RecordKind.card, label: Text('Payment card'),
                       icon: Icon(Icons.credit_card)),
+                  ButtonSegment(
+                      value: _RecordKind.authenticator,
+                      label: Text('Authenticator'),
+                      icon: Icon(Icons.pin_outlined)),
                 ],
                 selected: {_kind},
                 onSelectionChanged: (selection) =>
@@ -309,10 +363,14 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
             const SizedBox(height: 12),
             if (_isCard)
               _buildCardFields()
+            else if (_isAuthenticator)
+              _buildAuthenticatorFields()
             else
               _buildLoginFields(),
-            const SizedBox(height: 20),
-            _buildUriSection(),
+            if (!_isAuthenticator) ...[
+              const SizedBox(height: 20),
+              _buildUriSection(),
+            ],
             const SizedBox(height: 12),
             TextField(
               controller: _notesCtrl,
@@ -372,6 +430,58 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         if (_showGenerator) ...[
           const SizedBox(height: 8),
           _InlinePasswordGenerator(onUse: _useGeneratedPassword),
+        ],
+        const SizedBox(height: 12),
+        _buildTotpSection(),
+      ],
+    );
+  }
+
+  /// An authenticator-only record: a title (above), its key, and notes.
+  Widget _buildAuthenticatorFields() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildTotpSection(),
+      ],
+    );
+  }
+
+  /// The authenticator input, shared by logins (an optional 2FA add-on) and
+  /// authenticator-only records (the whole point of the record).
+  ///
+  /// A field supports the authenticator option rather than the record always
+  /// growing a separate one: paste an `otpauth://…` link or a base32 key and
+  /// the live code with its countdown appears underneath, so the time count is
+  /// visible before saving. An invalid setup renders its reason inline through
+  /// TotpCodeView, and `_save` re-validates through the same Rust parser
+  /// via TotpService.
+  Widget _buildTotpSection() {
+    final input = _totpCtrl.text.trim();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          controller: _totpCtrl,
+          decoration: InputDecoration(
+            labelText: _isAuthenticator
+                ? 'Authenticator key *'
+                : 'Authenticator (2FA)',
+            border: const OutlineInputBorder(),
+            helperText: 'Paste an otpauth://… link or a base32 key',
+            suffixIcon: _totpCtrl.text.isNotEmpty
+                ? IconButton(
+                    icon: const Icon(Icons.clear),
+                    tooltip: 'Remove authenticator',
+                    onPressed: () => setState(() => _totpCtrl.clear()),
+                  )
+                : null,
+          ),
+          onChanged: (_) => setState(() {}),
+        ),
+        if (input.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          TotpCodeView(stored: input),
         ],
       ],
     );

@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/rust/api/core.dart' as rust;
 import '../../../services/vault_service.dart';
 import '../../../services/clipboard_service.dart';
+import '../../../widgets/totp_code_view.dart';
 import '../../../widgets/vault_favicon.dart';
 import '../providers/vault_provider.dart';
 
@@ -148,20 +149,38 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
               ),
               child: Text(_copyConfirmation!),
             ),
-          _FieldTile(
-            label: 'Username',
-            value: rec.username,
-            onCopy: () => _copyToClipboard('Username', rec.username),
-          ),
-          _PasswordTile(
-            password: rec.password,
-            visible: _passwordVisible,
-            onToggleVisibility: () =>
-                setState(() => _passwordVisible = !_passwordVisible),
-            onCopy: () => _copyToClipboard('Password', rec.password),
-          ),
-          if (rec.url != null && rec.url!.isNotEmpty)
-            _FieldTile(label: 'URL', value: rec.url!),
+          if (rec.recordType == rust.RecordType.authenticator) ...[
+            // An authenticator-only record: the code *is* the content, so it
+            // leads, large, where a login would show its username.
+            if ((rec.totpSecret ?? '').isNotEmpty)
+              _TotpTile(
+                stored: rec.totpSecret!,
+                large: true,
+                onCopied: (code) =>
+                    _copyToClipboard('Authenticator code', code),
+              ),
+          ] else ...[
+            _FieldTile(
+              label: 'Username',
+              value: rec.username,
+              onCopy: () => _copyToClipboard('Username', rec.username),
+            ),
+            _PasswordTile(
+              password: rec.password,
+              visible: _passwordVisible,
+              onToggleVisibility: () =>
+                  setState(() => _passwordVisible = !_passwordVisible),
+              onCopy: () => _copyToClipboard('Password', rec.password),
+            ),
+            if ((rec.totpSecret ?? '').isNotEmpty)
+              _TotpTile(
+                stored: rec.totpSecret!,
+                onCopied: (code) =>
+                    _copyToClipboard('Authenticator code', code),
+              ),
+            if (rec.url != null && rec.url!.isNotEmpty)
+              _FieldTile(label: 'URL', value: rec.url!),
+          ],
           if (rec.notes != null && rec.notes!.isNotEmpty)
             _FieldTile(label: 'Notes', value: rec.notes!),
           if (rec.tags.isNotEmpty)
@@ -175,6 +194,43 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// A record's live 2FA code: the countdown view inside a card, wired to the
+/// screen's copy-confirmation banner like every other secret here.
+class _TotpTile extends StatelessWidget {
+  final String stored;
+  final bool large;
+  final ValueChanged<String> onCopied;
+  const _TotpTile({
+    required this.stored,
+    required this.onCopied,
+    this.large = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Authenticator code',
+                style:
+                    const TextStyle(fontSize: 12, color: Colors.grey)),
+            const SizedBox(height: 4),
+            TotpCodeView(
+              stored: stored,
+              large: large,
+              onCopied: onCopied,
+            ),
+          ],
+        ),
       ),
     );
   }

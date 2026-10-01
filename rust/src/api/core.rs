@@ -50,6 +50,9 @@ pub enum RecordType {
     Login,
     Card,
     Identity,
+    /// A standalone 2FA entry — an authenticator key with no username or
+    /// password. Appended last so existing variant indices stay stable.
+    Authenticator,
 }
 
 /// One website/app a record is associated with, plus how to match it.
@@ -128,6 +131,8 @@ pub struct NewRecord {
     pub password: String,
     pub url: Option<String>,
     pub notes: Option<String>,
+    /// Bare base32 key or full `otpauth://` URI; `None` means no 2FA.
+    pub totp_secret: Option<String>,
     pub tags: Vec<String>,
     pub record_type: RecordType,
     pub card: Option<CardData>,
@@ -142,8 +147,8 @@ pub struct RecordListItem {
     pub title: String,
     pub username: String,
     pub updated_at: i64,
-    /// `"login"`, `"card"` or `"identity"`, so a list screen can tell them
-    /// apart without decrypting anything.
+    /// `"login"`, `"card"`, `"identity"` or `"authenticator"`, so a list
+    /// screen can tell them apart without decrypting anything.
     pub record_type: String,
     pub card_brand: Option<String>,
 }
@@ -319,6 +324,7 @@ fn record_from_plaintext(pt: &RecordPlaintext) -> Record {
             stored::RecordType::Card => RecordType::Card,
             stored::RecordType::Identity => RecordType::Identity,
             stored::RecordType::Login => RecordType::Login,
+            stored::RecordType::Authenticator => RecordType::Authenticator,
         },
         card: from_stored_card(&pt.card),
         identity: from_stored_identity(&pt.identity),
@@ -689,25 +695,27 @@ pub fn is_unlocked() -> bool {
 
 // ── Record CRUD ───────────────────────────────────────────────────────────────
 
-/// List all records (title + username only) for the list view.
-
 fn record_type_name(rt: stored::RecordType) -> &'static str {
     match rt {
         stored::RecordType::Card => "card",
         stored::RecordType::Identity => "identity",
         stored::RecordType::Login => "login",
+        stored::RecordType::Authenticator => "authenticator",
     }
 }
 
 /// The decrypted list of every record, for a view that does not need secrets.
 ///
-/// An identity record keeps its email in `identity.email` rather than in
-/// `username` (see [`crate::vault::records::IdentityData`]), so
-/// `RecordListItem::username` would be empty for one and the list would render
-/// a blank subtitle. The email — or the name, when there is no email — is
-/// projected into that field here instead, because this is a view model: the
-/// stored record is untouched, and a caller that wants the real field reads
-/// [`get_record`].
+/// Two record types project a different value into `RecordListItem::username`
+/// so the list never renders a blank subtitle, because this is a view model:
+/// the stored record is untouched, and a caller that wants the real field
+/// reads [`get_record`].
+///
+///  - **Identity** keeps its email in `identity.email` rather than in
+///    `username` (see [`crate::vault::records::IdentityData`]); the email —
+///    or the name, when there is no email — stands in here.
+///  - **Authenticator** has no username at all; its `otpauth://` label
+///    ("Issuer (account)") is projected instead.
 pub fn list_records() -> Result<Vec<RecordListItem>, NexxError> {
     state::with_session(|session| {
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
@@ -718,8 +726,8 @@ pub fn list_records() -> Result<Vec<RecordListItem>, NexxError> {
         Ok(stored
             .into_iter()
             .map(|s| {
-                let is_identity =
-                    s.plaintext.record_type == stored::RecordType::Identity;
+                let is_identity = s.plaintext.record_type == stored::RecordType::Identity;
+                let is_authenticator = s.plaintext.record_type == stored::RecordType::Authenticator;
                 let subtitle = if is_identity {
                     s.plaintext
                         .identity
@@ -732,6 +740,8 @@ pub fn list_records() -> Result<Vec<RecordListItem>, NexxError> {
                             }
                         })
                         .unwrap_or_default()
+                } else if is_authenticator {
+                    authenticator_subtitle(s.plaintext.totp_secret.as_deref())
                 } else {
                     s.plaintext.username.clone()
                 };
@@ -746,6 +756,22 @@ pub fn list_records() -> Result<Vec<RecordListItem>, NexxError> {
             })
             .collect())
     })
+}
+
+/// The list subtitle for an authenticator record: `Issuer (account)` from
+/// the stored `otpauth://` label, falling back to whichever half exists and
+/// finally to a generic word — a bare base32 key carries no label at all.
+fn authenticator_subtitle(totp_secret: Option<&str>) -> String {
+    let parsed = totp_secret.and_then(|stored| crate::vault::totp::parse_stored(stored).ok());
+    match parsed {
+        Some(setup) => match (setup.issuer.is_empty(), setup.account.is_empty()) {
+            (false, false) => format!("{} ({})", setup.issuer, setup.account),
+            (false, true) => setup.issuer,
+            (true, false) => setup.account,
+            (true, true) => "Authenticator".to_string(),
+        },
+        None => "Authenticator".to_string(),
+    }
 }
 
 /// Get a full record by UUID.
@@ -784,7 +810,7 @@ pub fn add_record(record: NewRecord) -> Result<String, NexxError> {
             password: record.password.clone(),
             url: record.url.clone(),
             notes: record.notes.clone(),
-            totp_secret: None,
+            totp_secret: record.totp_secret.clone(),
             tags: record.tags.clone(),
             created_at: now,
             updated_at: now,
@@ -792,6 +818,7 @@ pub fn add_record(record: NewRecord) -> Result<String, NexxError> {
                 RecordType::Card => stored::RecordType::Card,
                 RecordType::Identity => stored::RecordType::Identity,
                 RecordType::Login => stored::RecordType::Login,
+                RecordType::Authenticator => stored::RecordType::Authenticator,
             },
             card: to_stored_card(&record.card),
             identity: to_stored_identity(&record.identity),
@@ -870,6 +897,7 @@ pub fn update_record(record: Record) -> Result<(), NexxError> {
                 RecordType::Card => stored::RecordType::Card,
                 RecordType::Identity => stored::RecordType::Identity,
                 RecordType::Login => stored::RecordType::Login,
+                RecordType::Authenticator => stored::RecordType::Authenticator,
             },
             card: to_stored_card(&record.card),
             identity: to_stored_identity(&record.identity),
@@ -1509,6 +1537,13 @@ pub fn fill_records_for_domain(
 
             let is_card = pt.record_type == stored::RecordType::Card;
             let is_identity = pt.record_type == stored::RecordType::Identity;
+            // An authenticator record holds a code to *read*, never a
+            // credential to fill, so it is offered on no form kind. Without
+            // this it would fall through the card/identity tests below and be
+            // treated as a login (it has no card and no identity payload).
+            if pt.record_type == stored::RecordType::Authenticator {
+                continue;
+            }
             if (is_card && !want_cards)
                 || (is_identity && !want_identities)
                 || (!is_card && !is_identity && !want_logins)
@@ -1801,8 +1836,11 @@ fn join_address(id: &stored::IdentityData) -> String {
 
 /// Fetch the decrypted password for a single record.
 ///
-/// Requires an unlocked session. The caller (Kotlin autofill service) MUST
-/// zero the returned bytes after use.
+/// Requires an unlocked session and a record whose type is `Login`; anything
+/// else is [`NexxError::RecordNotFound`] rather than an empty password,
+/// matching the guards on `fill_record_card` / `fill_record_identity` — a
+/// card, identity or authenticator record is never a password source.
+/// The caller (Kotlin autofill service) MUST zero the returned bytes after use.
 ///
 /// This is only called from the Kotlin autofill service after the user
 /// explicitly selects a dataset — never proactively.
@@ -1818,6 +1856,10 @@ pub fn fill_record_password(uuid: String) -> Result<Vec<u8>, NexxError> {
             .find(|s| s.plaintext.uuid == uuid)
             .ok_or(NexxError::RecordNotFound)?
             .plaintext;
+
+        if pt.record_type != stored::RecordType::Login {
+            return Err(NexxError::RecordNotFound);
+        }
 
         Ok(pt.password.as_bytes().to_vec())
     })

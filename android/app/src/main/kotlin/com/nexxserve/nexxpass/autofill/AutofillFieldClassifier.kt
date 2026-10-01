@@ -96,6 +96,23 @@ internal object AutofillFieldClassifier {
      */
     private val USERNAME_AUTOCOMPLETE = listOf("username", "email")
 
+    /**
+     * Whether an `inputType` declares an email address.
+     *
+     * Wider than [isUsernameInputType] on purpose: a plain `textEmailAddress`
+     * box is as much a personal-detail field as a login field, and
+     * [IdentityFieldClassifier] needs to tell it apart from a `text` box that
+     * merely happens to sit on a checkout page.
+     */
+    fun isEmailInputType(inputType: Int): Boolean =
+        inputType and TYPE_MASK_CLASS == TYPE_CLASS_TEXT &&
+            (inputType and TYPE_MASK_VARIATION) in EMAIL_INPUT_VARIATIONS
+
+    private val EMAIL_INPUT_VARIATIONS = listOf(
+        TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+        TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
+    )
+
     /** The HTML autocomplete token vocabulary for secrets (spec-defined words). */
     private val PASSWORD_AUTOCOMPLETE = listOf("password", "passwd", "pwd")
 

@@ -72,16 +72,11 @@ class NexxPassAutofillService : AutofillService() {
         /** `recordType` value the bridge reports for a card record. */
         private const val CARD_RECORD_TYPE = "card"
 
-        /**
-         * Upper bound on credential datasets built for one fill request.
-         *
-         * Every dataset carries a decrypted password (the framework cannot
-         * build them lazily), so the cap bounds both the plaintext held in
-         * memory and the length of the dropdown. Bitwarden shows up to 5
-         * inline suggestions and 20 dropdown rows; anything beyond the cap
-         * here is reachable through the "Search NexxPass" row.
-         */
-        private const val MAX_RECORD_DATASETS = 8
+        /** `recordType` value the bridge reports for a login record. */
+        private const val LOGIN_RECORD_TYPE = "login"
+
+        /** `recordType` / `formKind` value for a personal-details record. */
+        private const val IDENTITY_RECORD_TYPE = "identity"
 
         /**
          * Length of passwords offered by the "Generate password" row.
@@ -364,19 +359,23 @@ class NexxPassAutofillService : AutofillService() {
                 return null
             }
 
-            // A payment form and a login form are never offered each other's
-            // records: one screen yields one kind of suggestion. The card
-            // number anchors the payment form, so a screen holding both an
-            // account form and a payment form resolves to the payment form and
-            // the rest of the page is declared unfillable.
-            val card = parseCard(structure)
-            if (card != null) {
-                return buildCardFillResponseForStructure(
-                    context, structure, inlineRequest, engine, card, isCompatMode
+            // A payment form, a sign-in form and an address form are never
+            // offered each other's records: one screen yields one kind of
+            // suggestion. The card number anchors the payment form and the
+            // password anchors the sign-in form, so a screen holding an account
+            // form, an address form and a payment form resolves to the payment
+            // form and the rest of the page is declared unfillable.
+            val form = parseForm(structure) ?: return null
+            when (form) {
+                is ParsedForm.Card -> return buildCardFillResponseForStructure(
+                    context, structure, inlineRequest, engine, form.parsed, isCompatMode
                 )
+                is ParsedForm.Identity -> return buildIdentityFillResponseForStructure(
+                    context, structure, inlineRequest, engine, form.parsed, isCompatMode
+                )
+                is ParsedForm.Login -> Unit
             }
-
-            val login = parseLogin(structure) ?: return null
+            val login = (form as ParsedForm.Login).parsed
             val distinctUsernames = login.usernameIds
             val distinctPasswords = login.passwordIds
             val fillableIds = (distinctUsernames + distinctPasswords).distinct()
@@ -399,8 +398,9 @@ class NexxPassAutofillService : AutofillService() {
             )
 
             // Rust returns best-match-first: exact host, then subdomain, then
-            // registrable domain, then title/notes heuristics.
-            val records = decodeRecords(raw).take(MAX_RECORD_DATASETS)
+            // registrable domain, then title/notes heuristics. The dropdown cap
+            // is 20 rows; the keyboard chip cap is applied separately below.
+            val records = decodeRecords(raw).take(AutofillDatasetLimits.MAX_DROPDOWN_DATASETS)
             Log.i(
                 TAG,
                 "buildFillResponseForStructure: pkg=$packageName, domain=$domain, " +
@@ -417,9 +417,13 @@ class NexxPassAutofillService : AutofillService() {
                 inlineRequest?.inlinePresentationSpecs
             } else null
             // Reserve the last spec for the search row, and the one before it
-            // for the generate row when it is present; records take the rest.
+            // for the generate row when it is present; records take the rest,
+            // up to the inline cap.
             val reservedSpecs = 1 + if (records.isEmpty() && distinctPasswords.isNotEmpty()) 1 else 0
-            val recordSpecCount = (specs?.size ?: 0) - reservedSpecs
+            val recordSpecCount = AutofillDatasetLimits.inlineSpecCount(
+                specs?.size ?: 0,
+                hasReservedExtra = reservedSpecs == 2
+            )
 
             var specIndex = 0
             for (record in records) {
@@ -575,7 +579,7 @@ class NexxPassAutofillService : AutofillService() {
             // future bridge drops that argument.
             val records = decodeRecords(raw)
                 .filter { it["recordType"] == CARD_RECORD_TYPE }
-                .take(MAX_RECORD_DATASETS)
+                .take(AutofillDatasetLimits.MAX_DROPDOWN_DATASETS)
             Log.i(
                 TAG,
                 "buildCardFillResponseForStructure: pkg=$packageName, domain=$domain, " +
@@ -587,7 +591,7 @@ class NexxPassAutofillService : AutofillService() {
                 inlineRequest?.inlinePresentationSpecs
             } else null
             val searchSpec = if (!specs.isNullOrEmpty()) specs.last() else null
-            val recordSpecCount = (specs?.size ?: 0) - 1
+            val recordSpecCount = AutofillDatasetLimits.inlineSpecCount(specs?.size ?: 0)
 
             var specIndex = 0
             for (record in records) {
@@ -608,6 +612,186 @@ class NexxPassAutofillService : AutofillService() {
             attachCardSaveInfo(responseBuilder, card, isCompatMode)
 
             return responseBuilder.build()
+        }
+
+        /**
+         * Build a FillResponse for an identity form.
+         *
+         * The identity mirror of [buildCardFillResponseForStructure], with one
+         * deliberate difference: **no "Generate password" row**, and no card
+         * row. A generated string is not a postal code, and offering a saved
+         * card's number on a shipping form invites a failed order.
+         */
+        private fun buildIdentityFillResponseForStructure(
+            context: Context,
+            structure: AssistStructure,
+            inlineRequest: InlineSuggestionsRequest?,
+            engine: FlutterEngine,
+            identity: ParsedIdentity,
+            isCompatMode: Boolean
+        ): FillResponse? {
+            val packageName = structure.activityComponent?.packageName ?: ""
+            val fillableIds = identity.fillableIds
+            if (fillableIds.isEmpty()) return null
+
+            val domain = identity.domain.ifEmpty { extractDomain(structure) }
+            val matchTarget = AutofillMatchTarget.packageFor(
+                domain,
+                packageName,
+                AutofillMatchTarget.isBrowserPackage(context, packageName)
+            )
+            val raw = queryBridge(
+                engine,
+                "fillForPackage",
+                mapOf<String, Any?>(
+                    "domain" to domain,
+                    "package" to matchTarget,
+                    "formKind" to IDENTITY_RECORD_TYPE
+                )
+            )
+
+            // Belt and braces, as for cards: the vault already filters by form
+            // kind, but a login or card record must never reach a dataset
+            // builder here even if a future bridge drops that argument.
+            val records = decodeRecords(raw)
+                .filter { it["recordType"] == IDENTITY_RECORD_TYPE }
+                .take(AutofillDatasetLimits.MAX_DROPDOWN_DATASETS)
+            Log.i(
+                TAG,
+                "buildIdentityFillResponseForStructure: pkg=$packageName, domain=$domain, " +
+                    "identities=${records.size}, compat=$isCompatMode"
+            )
+
+            val responseBuilder = FillResponse.Builder()
+            val specs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                inlineRequest?.inlinePresentationSpecs
+            } else null
+            val searchSpec = if (!specs.isNullOrEmpty()) specs.last() else null
+            val recordSpecCount = AutofillDatasetLimits.inlineSpecCount(specs?.size ?: 0)
+
+            var specIndex = 0
+            for (record in records) {
+                val spec = if (specIndex < recordSpecCount) {
+                    specs!![specIndex++]
+                } else {
+                    null
+                }
+                buildIdentityDataset(context, spec, engine, record, identity)?.let {
+                    responseBuilder.addDataset(it)
+                }
+            }
+
+            buildSearchDataset(context, searchSpec, domain, fillableIds, IDENTITY_RECORD_TYPE)
+                ?.let { responseBuilder.addDataset(it) }
+
+            if (identity.ignoredIds.isNotEmpty()) {
+                responseBuilder.setIgnoredIds(*identity.ignoredIds.toTypedArray())
+            }
+
+            attachIdentitySaveInfo(responseBuilder, identity, isCompatMode)
+
+            return responseBuilder.build()
+        }
+
+        /**
+         * Build one dataset holding a record's personal details, or `null`
+         * when the record has nothing this form can use.
+         *
+         * Nothing is fetched until here: the vault returns display fields with
+         * the match list, and the name, address and identifiers arrive only for
+         * the record the user is about to fill.
+         */
+        fun buildIdentityDataset(
+            context: Context,
+            inlineSpec: InlinePresentationSpec?,
+            engine: FlutterEngine,
+            record: Map<String, Any?>,
+            identity: ParsedIdentity
+        ): Dataset? {
+            val uuid = record["uuid"] as? String ?: return null
+            val title = record["title"] as? String ?: ""
+
+            val presentation = RemoteViews(context.packageName, R.layout.autofill_dataset_item).apply {
+                setTextViewText(R.id.autofill_title, title.ifEmpty { "NexxPass" })
+                setTextViewText(R.id.autofill_subtitle, "Personal details")
+            }
+
+            val inlinePresentation =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && inlineSpec != null) {
+                    val attributionPendingIntent = PendingIntent.getActivity(
+                        context,
+                        uuid.hashCode(),
+                        Intent(context, MainActivity::class.java),
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                    )
+                    buildInlinePresentation(
+                        context, inlineSpec, title.ifEmpty { "NexxPass" }, "Personal details",
+                        attributionPendingIntent
+                    )
+                } else null
+
+            val builder = Dataset.Builder(presentation)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && inlinePresentation != null) {
+                builder.setInlinePresentation(inlinePresentation)
+            }
+
+            val secrets = fetchIdentity(engine, uuid) ?: return null
+            if (secrets.isEmpty()) {
+                Log.w(TAG, "buildIdentityDataset: no identity values, dropping dataset")
+                return null
+            }
+
+            var filled = 0
+            for ((id, target) in identity.targets) {
+                val value = identityValueFor(target, secrets) ?: continue
+                builder.setValue(id, value)
+                filled++
+            }
+            // Field *counts* only. A record's title, name, address and
+            // identifiers are all vault content, so none of them reach the log.
+            Log.i(
+                TAG,
+                "buildIdentityDataset: fields=$filled/${identity.targets.size}, " +
+                    "inline=${inlinePresentation != null}"
+            )
+            return builder.build()
+        }
+
+        /**
+         * The `AutofillValue` for one identity field, or `null` when the record
+         * has nothing for it — an empty field is left for the user rather than
+         * blanked, which is the difference between "I have no phone number
+         * saved" and "I just erased the one you typed".
+         */
+        private fun identityValueFor(
+            target: IdentityTarget,
+            secrets: Map<String, String>
+        ): AutofillValue? {
+            val text = secrets[target.role.secretKey]?.takeIf { it.isNotBlank() } ?: return null
+            // A country or state dropdown has to be filled by adapter index:
+            // the framework drops a value the list does not contain.
+            if (target.autofillType == android.view.View.AUTOFILL_TYPE_LIST) {
+                val index = target.options.indexOfFirst { it.trim() == text }
+                    .takeIf { it >= 0 }
+                    ?: return null
+                return AutofillValue.forList(index)
+            }
+            return AutofillValue.forText(text)
+        }
+
+        /** Decrypts one identity record through the bridge. */
+        fun fetchIdentity(engine: FlutterEngine, uuid: String): Map<String, String>? {
+            val raw = queryBridge(
+                engine, "fillIdentity", mapOf<String, Any?>("uuid" to uuid), PASSWORD_TIMEOUT_MS
+            )
+            @Suppress("UNCHECKED_CAST")
+            val map = raw as? Map<*, *> ?: return null
+            return map.entries
+                .mapNotNull { (key, value) ->
+                    val text = value as? String ?: return@mapNotNull null
+                    (key as? String)?.let { it to text }
+                }
+                .toMap()
         }
 
         /**
@@ -1036,6 +1220,55 @@ class NexxPassAutofillService : AutofillService() {
             return true
         }
 
+        /**
+         * Attach a personal-details `SaveInfo` so a submitted address or
+         * signup form can be captured.
+         *
+         * The third mirror of [attachSaveInfo], and the only one with **no
+         * required fields**. An identity form's identity is spread across
+         * several boxes, none of which is decisive: a form asking for a name
+         * and a city is a perfectly good address form, and requiring either
+         * would suppress the save prompt on a page that asked for exactly what
+         * it asked for. Bitwarden's `AutofillPartition.Identity` requires no
+         * field either, for the same reason.
+         *
+         * Compatibility mode is skipped for the same reason as the other two:
+         * a browser that obfuscates structure values would otherwise persist
+         * masked strings as an address.
+         */
+        fun attachIdentitySaveInfo(
+            responseBuilder: FillResponse.Builder,
+            identity: ParsedIdentity,
+            isCompatMode: Boolean = false
+        ): Boolean {
+            if (isCompatMode) {
+                Log.i(TAG, "attachIdentitySaveInfo: skipped (compatibility mode)")
+                return false
+            }
+            val optional = identity.optionalIds
+            if (optional.isEmpty()) return false
+            // `SaveInfo.Builder` takes required ids first, and an identity
+            // form has none — so one filler id is required, then the real
+            // fields are all optional. The filler is an id that is already
+            // inside the form, and `setOptionalIds` covers it, so it never
+            // gates the save.
+            val filler = optional.first()
+            val rest = optional.drop(1)
+            val saveInfoBuilder = SaveInfo.Builder(
+                SaveInfo.SAVE_DATA_TYPE_EMAIL_ADDRESS,
+                arrayOf(filler)
+            )
+            if (rest.isNotEmpty()) {
+                saveInfoBuilder.setOptionalIds(rest.toTypedArray())
+            }
+            responseBuilder.setSaveInfo(saveInfoBuilder.build())
+            Log.i(
+                TAG,
+                "attachIdentitySaveInfo: optional=${optional.size}"
+            )
+            return true
+        }
+
         @Suppress("UNCHECKED_CAST")
         fun zeroList(list: List<*>) {
             try {
@@ -1067,44 +1300,126 @@ class NexxPassAutofillService : AutofillService() {
          * What kind of form a screen holds, and the fields of it.
          *
          * A screen is one kind or the other: a payment form never offers a
-         * login, and a login form never offers a card. `Login` and `Card` are
-         * mutually exclusive, which is what lets every downstream step — the
-         * vault query, the dataset, the save prompt — ask for the right fields
-         * without re-parsing the structure.
+         * login, a login form never offers a card, and neither ever offers
+         * personal details. The variants are mutually exclusive, which is what
+         * lets every downstream step — the vault query, the dataset, the save
+         * prompt — ask for the right fields without re-parsing the structure.
          */
         sealed interface ParsedForm {
             val domain: String
             val ignoredIds: List<AutofillId>
             /** Every id the user may fill on this screen. */
             val fillableIds: List<AutofillId>
+            /** The `formKind` the vault expects for this variant. */
+            val formKind: String
 
             data class Login(val parsed: ParsedLogin) : ParsedForm {
                 override val domain: String get() = parsed.domain
                 override val ignoredIds: List<AutofillId> get() = parsed.ignoredIds
                 override val fillableIds: List<AutofillId>
                     get() = (parsed.usernameIds + parsed.passwordIds).distinct()
+                override val formKind: String get() = LOGIN_RECORD_TYPE
             }
 
             data class Card(val parsed: ParsedCard) : ParsedForm {
                 override val domain: String get() = parsed.domain
                 override val ignoredIds: List<AutofillId> get() = parsed.ignoredIds
                 override val fillableIds: List<AutofillId> get() = parsed.fillableIds
+                override val formKind: String get() = CARD_RECORD_TYPE
+            }
+
+            data class Identity(val parsed: ParsedIdentity) : ParsedForm {
+                override val domain: String get() = parsed.domain
+                override val ignoredIds: List<AutofillId> get() = parsed.ignoredIds
+                override val fillableIds: List<AutofillId> get() = parsed.fillableIds
+                override val formKind: String get() = IDENTITY_RECORD_TYPE
             }
         }
 
         /**
-         * Parse a screen as either a card form or a login form.
+         * Parse a screen as a card form, a login form, or an identity form, and
+         * return the one the user is actually in.
          *
-         * The card is checked first because its anchor — a card number — is
-         * the one field that appears on a payment form and nowhere else. A
-         * checkout page carrying both an account form and a payment form
-         * therefore resolves to the payment form, with the account form left
-         * among [ParsedCard.ignoredIds] so no dataset can reach it.
+         * ## Why this is a competition, not a ladder
+         *
+         * A checkout page holds a payment form, a shipping address and often a
+         * sign-in box at once. Deciding the kind by *priority* — card, then
+         * login, then identity — reads the tree once and is then wrong for the
+         * rest of the user's session: focus the "Street address" box and a card
+         * number ten fields away still wins, so the address being typed is
+         * declared unfillable and no identity record is offered.
+         *
+         * Instead every parser runs, and the one whose fields include the
+         * **focused** field wins. That is the user's statement of intent, and it
+         * moves with them across the page, which is how Bitwarden selects too.
+         * The safety property is unchanged: exactly one kind is returned, and
+         * every other field on the screen stays in `ignoredIds`, so no dataset
+         * can reach it.
+         *
+         * Each parser still resolves *within* its own kind first — focused
+         * container, then sole group, then tree order — so a page with two
+         * address forms fills the one being typed into. This only decides
+         * between kinds.
+         *
+         * The field walk is shared: one [collectStructure] feeds all three
+         * parsers, so a mixed page is read once rather than three times.
          */
         fun parseForm(structure: AssistStructure): ParsedForm? {
-            parseCard(structure)?.let { return ParsedForm.Card(it) }
-            parseLogin(structure)?.let { return ParsedForm.Login(it) }
-            return null
+            val (snapshots, idsByKey) = collectStructure(structure)
+            if (snapshots.isEmpty()) return null
+
+            val login = LoginFormParser.selectForm(snapshots)?.let { buildParsedLogin(it, snapshots, idsByKey) }
+            val card = CardFormParser.selectForm(snapshots)?.let { buildParsedCard(it, snapshots, idsByKey) }
+            val identity = IdentityFormParser.selectForm(snapshots)
+                ?.let { buildParsedIdentity(it, snapshots, idsByKey) }
+
+            val keyOrder = snapshots.withIndex().associate { (index, snapshot) -> snapshot.key to index }
+            val focusedKey = snapshots.firstOrNull { it.isFocused }?.key
+            // Three candidates, each already resolved to one container by its
+            // own parser, competing on focus and then anchors.
+            val candidates = listOfNotNull(
+                login?.let {
+                    FormPartitionSelector.Candidate(
+                        kind = FormPartitionSelector.Kind.LOGIN,
+                        fillableKeys = it.usernameIds.mapNotNull { id -> id.toString() } +
+                            it.passwordIds.mapNotNull { id -> id.toString() },
+                        decisiveKeys = it.passwordIds.mapNotNull { id -> id.toString() },
+                        order = keyOrder[it.passwordIds.firstOrNull()?.toString()]
+                            ?: keyOrder[it.usernameIds.firstOrNull()?.toString()]
+                            ?: 0,
+                    )
+                },
+                card?.let {
+                    FormPartitionSelector.Candidate(
+                        kind = FormPartitionSelector.Kind.CARD,
+                        fillableKeys = it.fillableIds.map { id -> id.toString() },
+                        decisiveKeys = it.numberIds.map { id -> id.toString() },
+                        order = keyOrder[it.numberIds.firstOrNull()?.toString()] ?: 0,
+                    )
+                },
+                identity?.let {
+                    // No decisive keys, deliberately. A name, a postcode and a
+                    // phone each open an identity form, a billing form and a
+                    // newsletter signup, so none of them is evidence of one
+                    // kind over another. Identity therefore competes on size
+                    // alone, which is what stops a two-field footer from
+                    // displacing a real login form.
+                    FormPartitionSelector.Candidate(
+                        kind = FormPartitionSelector.Kind.IDENTITY,
+                        fillableKeys = it.fillableIds.map { id -> id.toString() },
+                        order = keyOrder[it.fillableIds.firstOrNull()?.toString()] ?: 0,
+                    )
+                },
+            )
+
+            return when (FormPartitionSelector.choose(candidates, focusedKey)) {
+                FormPartitionSelector.Kind.LOGIN -> login?.let { ParsedForm.Login(it) }
+                FormPartitionSelector.Kind.CARD -> card?.let { ParsedForm.Card(it) }
+                FormPartitionSelector.Kind.IDENTITY -> identity?.let { ParsedForm.Identity(it) }
+                null -> login?.let { ParsedForm.Login(it) }
+                    ?: card?.let { ParsedForm.Card(it) }
+                    ?: identity?.let { ParsedForm.Identity(it) }
+            }
         }
 
         /**
@@ -1119,6 +1434,20 @@ class NexxPassAutofillService : AutofillService() {
         fun parseLogin(structure: AssistStructure): ParsedLogin? {
             val (snapshots, idsByKey) = collectStructure(structure)
             val selection = LoginFormParser.selectForm(snapshots) ?: return null
+            return buildParsedLogin(selection, snapshots, idsByKey)
+        }
+
+        /**
+         * Turn a [LoginFormParser] selection into ids, over an existing walk.
+         *
+         * Split out of [parseLogin] so [parseForm] can run all three parsers
+         * over one shared field walk.
+         */
+        private fun buildParsedLogin(
+            selection: LoginFormParser.LoginSelection,
+            snapshots: List<LoginFormParser.FieldSnapshot>,
+            idsByKey: Map<String, AutofillId>
+        ): ParsedLogin? {
             val usernameIds = selection.usernameKeys.mapNotNull { idsByKey[it] }.distinct()
             val passwordIds = selection.passwordKeys.mapNotNull { idsByKey[it] }.distinct()
             if (usernameIds.isEmpty() && passwordIds.isEmpty()) return null
@@ -1151,7 +1480,8 @@ class NexxPassAutofillService : AutofillService() {
                     snapshots,
                     idsByKey,
                     inheritedDomain = null,
-                    path = listOf(i)
+                    path = listOf(i),
+                    inheritedLabel = null
                 )
             }
             return snapshots to idsByKey
@@ -1197,7 +1527,20 @@ class NexxPassAutofillService : AutofillService() {
         fun parseCard(structure: AssistStructure): ParsedCard? {
             val (snapshots, idsByKey) = collectStructure(structure)
             val selection = CardFormParser.selectForm(snapshots) ?: return null
+            return buildParsedCard(selection, snapshots, idsByKey)
+        }
 
+        /**
+         * Turn a [CardFormParser] selection into ids, over an existing walk.
+         *
+         * Split out of [parseCard] so [parseForm] can share one field walk
+         * across all three parsers.
+         */
+        private fun buildParsedCard(
+            selection: CardFormParser.CardSelection,
+            snapshots: List<LoginFormParser.FieldSnapshot>,
+            idsByKey: Map<String, AutofillId>
+        ): ParsedCard? {
             val byKey = snapshots.associateBy { it.key }
             val selectedKeys = selection.selectedKeys.toSet()
             val targets = linkedMapOf<AutofillId, CardTarget>()
@@ -1239,17 +1582,135 @@ class NexxPassAutofillService : AutofillService() {
             return ParsedCard(targets, numberIds, optionalIds, domain, ignoredIds)
         }
 
+        /** One fillable identity field: its role and how to write to it. */
+        data class IdentityTarget(
+            val role: IdentityFieldClassifier.IdentityRole,
+            /** `View.AUTOFILL_TYPE_*`: 1 text, 2 list. 0 when untyped. */
+            val autofillType: Int = 0,
+            /** Adapter entries, for a country/state dropdown. Empty for text. */
+            val options: List<String> = emptyList(),
+        )
+
+        data class ParsedIdentity(
+            /** Every fillable identity field, keyed by id. */
+            val targets: Map<AutofillId, IdentityTarget>,
+            /**
+             * The fields worth offering as save-optional.
+             *
+             * Nothing is required. An identity form has no single field whose
+             * absence means the form was not an identity form — that test
+             * already happened during classification — so requiring any of them
+             * would suppress the save prompt on a page that legitimately asked
+             * for nothing more than a name. Matches Bitwarden's
+             * `AutofillPartition.Identity`, which requires no field either.
+             */
+            val optionalIds: List<AutofillId>,
+            /** Web domain of the selected form ("" for native apps). */
+            val domain: String = "",
+            /** Text-entry ids outside the selected form; declared unfillable. */
+            val ignoredIds: List<AutofillId> = emptyList(),
+        ) {
+            val fillableIds: List<AutofillId> get() = targets.keys.toList()
+        }
+
+        /**
+         * Parse a screen as an identity form, or return `null` when it is not
+         * one.
+         *
+         * Shares its field walk with [parseCard] and [parseLogin] so a checkout
+         * holding an account, an address and a payment form is read once and
+         * split into disjoint selections.
+         */
+        fun parseIdentity(structure: AssistStructure): ParsedIdentity? {
+            val (snapshots, idsByKey) = collectStructure(structure)
+            val selection = IdentityFormParser.selectForm(snapshots) ?: return null
+            return buildParsedIdentity(selection, snapshots, idsByKey)
+        }
+
+        /**
+         * Turn an [IdentityFormParser] selection into ids, over an existing walk.
+         *
+         * Split out of [parseIdentity] so [parseForm] can share one field walk
+         * across all three parsers.
+         */
+        private fun buildParsedIdentity(
+            selection: IdentityFormParser.IdentitySelection,
+            snapshots: List<LoginFormParser.FieldSnapshot>,
+            idsByKey: Map<String, AutofillId>
+        ): ParsedIdentity? {
+            val byKey = snapshots.associateBy { it.key }
+            val selectedKeys = selection.selectedKeys.toSet()
+            val targets = linkedMapOf<AutofillId, IdentityTarget>()
+            for ((role, keys) in selection.targets) {
+                for (key in keys) {
+                    val id = idsByKey[key] ?: continue
+                    val snapshot = byKey[key] ?: continue
+                    targets[id] = IdentityTarget(
+                        role = role,
+                        autofillType = snapshot.autofillType,
+                        options = snapshot.autofillOptions,
+                    )
+                }
+            }
+            if (targets.isEmpty()) return null
+
+            val optionalIds = selection.savableTargets
+                .flatMap { it.second }
+                .mapNotNull { idsByKey[it] }
+                .filter { it in targets }
+                .distinct()
+            val ignoredIds = idsByKey
+                .filterKeys { it !in selectedKeys }
+                .values
+                .toList()
+            val domain = snapshots
+                .filter { it.key in selectedKeys }
+                .mapNotNull { it.webDomain }
+                .firstOrNull()
+                ?: snapshots.mapNotNull { it.webDomain }.firstOrNull()
+                ?: ""
+            return ParsedIdentity(targets, optionalIds, domain, ignoredIds)
+        }
+
         private fun collectSnapshots(
             node: AssistStructure.ViewNode,
             out: MutableList<LoginFormParser.FieldSnapshot>,
             idsByKey: MutableMap<String, AutofillId>,
             inheritedDomain: String?,
-            path: List<Int>
+            path: List<Int>,
+            /**
+             * Text of the closest `TextView` seen so far, in tree order.
+             *
+             * Android labels a field by putting a `TextView` above it inside
+             * the same container — that is what `TextInputLayout` does — and the
+             * framework reports that text on the `TextView`, not on the input.
+             * Carried down the walk so a native field with no hint, no
+             * `autofillId` suffix and no content description is still readable,
+             * which is the difference between filling a native app's checkout
+             * and not.
+             */
+            inheritedLabel: String?
         ) {
             val webDomain = node.webDomain
                 ?.let { cleanDomain(it) }
                 ?.takeIf { it.isNotEmpty() }
                 ?: inheritedDomain
+            // Only a static text node can be a label. A node that is itself an
+            // entry carries the *user's* content, which must never be fed to a
+            // classifier, so anything the framework typed as fillable — or
+            // anything with its own autofillId — is excluded. `isEditable` is
+            // not on ViewNode, so the autofillId check stands in for it.
+            val isStaticText = node.visibility == android.view.View.VISIBLE &&
+                !isTextEntry(node) &&
+                !isListEntry(node) &&
+                node.autofillId == null &&
+                node.htmlInfo == null &&
+                node.inputType == 0
+            val ownLabel = if (isStaticText) {
+                node.text?.toString()?.takeIf { it.isNotBlank() } ?: inheritedLabel
+            } else {
+                inheritedLabel
+            }
             if (node.visibility == android.view.View.VISIBLE) {
                 val autofillId = node.autofillId
                 // Spinners (month/year pickers) are not text entries but are
@@ -1269,6 +1730,7 @@ class NexxPassAutofillService : AutofillService() {
                             idEntry = node.idEntry,
                             hint = node.hint?.toString(),
                             contentDescription = node.contentDescription?.toString(),
+                            visibleLabel = ownLabel,
                             htmlType = htmlAttr("type"),
                             htmlName = htmlAttr("name"),
                             htmlId = htmlAttr("id"),
@@ -1285,7 +1747,9 @@ class NexxPassAutofillService : AutofillService() {
                 }
             }
             for (i in 0 until node.childCount) {
-                collectSnapshots(node.getChildAt(i), out, idsByKey, webDomain, path + i)
+                collectSnapshots(
+                    node.getChildAt(i), out, idsByKey, webDomain, path + i, ownLabel
+                )
             }
         }
         fun isTextEntry(node: AssistStructure.ViewNode): Boolean {
@@ -1470,6 +1934,34 @@ class NexxPassAutofillService : AutofillService() {
             }
             return foundNumber
         }
+
+        /**
+         * Collect the personal details the user actually typed, keyed by the
+         * same role names the vault writes back under.
+         *
+         * `putIfAbsent` throughout, so the first context to name a field wins
+         * and a re-submitted step cannot overwrite what step 1 captured.
+         *
+         * Returns nothing: an identity form has no decisive field, so the
+         * emptiness check happens once at the top level.
+         */
+        fun collectIdentityValues(
+            node: AssistStructure.ViewNode,
+            targets: Map<AutofillId, IdentityTarget>,
+            into: MutableMap<String, String>
+        ) {
+            val id = node.autofillId
+            if (id != null && targets.containsKey(id)) {
+                val value = capturedValueOf(node)
+                val role = targets[id]?.role
+                if (!value.isNullOrBlank() && role != null && role.secretKey.isNotEmpty()) {
+                    into.putIfAbsent(role.secretKey, value.trim())
+                }
+            }
+            for (i in 0 until node.childCount) {
+                collectIdentityValues(node.getChildAt(i), targets, into)
+            }
+        }
     }
 
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -1514,15 +2006,13 @@ class NexxPassAutofillService : AutofillService() {
             return
         }
 
-        val login = parseLogin(structure)
-        if (login == null) {
+        val form = parseForm(structure)
+        if (form == null) {
             callback.onSuccess(null)
             return
         }
-        val usernameIds = login.usernameIds
-        val passwordIds = login.passwordIds
 
-        val domain = extractDomain(structure)
+        val domain = form.domain.ifEmpty { extractDomain(structure) }
         val hasInlineReq = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             request.inlineSuggestionsRequest != null
         } else false
@@ -1530,12 +2020,17 @@ class NexxPassAutofillService : AutofillService() {
         // Remembered for the post-unlock rebuild in AutofillAuthActivity.
         AutofillSession.isCompatMode = isCompatMode(request)
 
-        Log.i(TAG, "onFillRequest: pkg=$packageName, domain=$domain, userFields=${usernameIds.size}, pwFields=${passwordIds.size}, inlineReq=$hasInlineReq, compat=${AutofillSession.isCompatMode}")
+        Log.i(
+            TAG,
+            "onFillRequest: pkg=$packageName, domain=$domain, kind=${form.formKind}, " +
+                "fields=${form.fillableIds.size}, inlineReq=$hasInlineReq, " +
+                "compat=${AutofillSession.isCompatMode}"
+        )
 
         executor.execute {
             if (cancellationSignal.isCanceled) return@execute
             try {
-                handleFill(request, packageName, domain, usernameIds.distinct(), passwordIds.distinct(), callback)
+                handleFill(request, form, callback)
             } catch (e: Exception) {
                 Log.e(TAG, "handleFill uncaught exception: ${e.message}", e)
                 callback.onSuccess(null)
@@ -1573,6 +2068,10 @@ class NexxPassAutofillService : AutofillService() {
         // two-page checkout (details, then payment) is captured whole.
         var cardTargets: Map<AutofillId, Companion.CardTarget> = emptyMap()
         val cardValues = mutableMapOf<String, String>()
+        // Identity fields, same reasoning: a two-step "contact, then address"
+        // signup is one record.
+        var identityTargets: Map<AutofillId, Companion.IdentityTarget> = emptyMap()
+        val identityValues = mutableMapOf<String, String>()
 
         // Scan all contexts (step-1 identifier + step-2 password, or step-1
         // address + step-2 payment).
@@ -1593,11 +2092,16 @@ class NexxPassAutofillService : AutofillService() {
                 usernameIds.addAll(parsed.usernameIds)
                 passwordIds.addAll(parsed.passwordIds)
             }
+            parseIdentity(structure)?.let { parsed ->
+                identityTargets = identityTargets + parsed.targets
+            }
         }
 
-        // A card save takes precedence over a login save: a checkout page has
-        // both, and the payment details are what the SaveInfo was attached for.
+        // A card save takes precedence over an identity save, which takes
+        // precedence over a login save: a checkout page has all three, and the
+        // SaveInfo that was attached names the one the user was filling.
         val isCardSave = cardTargets.isNotEmpty()
+        val isIdentitySave = !isCardSave && identityTargets.isNotEmpty()
         if (isCardSave) {
             for (fillContext in contexts) {
                 for (i in 0 until fillContext.structure.windowNodeCount) {
@@ -1609,8 +2113,19 @@ class NexxPassAutofillService : AutofillService() {
                 }
             }
         }
+        if (isIdentitySave) {
+            for (fillContext in contexts) {
+                for (i in 0 until fillContext.structure.windowNodeCount) {
+                    collectIdentityValues(
+                        fillContext.structure.getWindowNodeAt(i).rootViewNode,
+                        identityTargets,
+                        identityValues
+                    )
+                }
+            }
+        }
 
-        if (isCardSave.not() && passwordIds.isEmpty()) {
+        if (isCardSave.not() && isIdentitySave.not() && passwordIds.isEmpty()) {
             callback.onSuccess()
             return
         }
@@ -1642,7 +2157,15 @@ class NexxPassAutofillService : AutofillService() {
             return
         }
 
-        if (!isCardSave && password.isEmpty()) {
+        // An identity record with nothing in it is worse than no record: it
+        // would sit in the vault offering to fill blanks.
+        if (isIdentitySave && identityValues.isEmpty()) {
+            Log.i(TAG, "onSaveRequest: identity save with no values, discarding")
+            callback.onSuccess()
+            return
+        }
+
+        if (!isCardSave && !isIdentitySave && password.isEmpty()) {
             callback.onSuccess()
             return
         }
@@ -1663,7 +2186,7 @@ class NexxPassAutofillService : AutofillService() {
         Log.i(
             TAG,
             "onSaveRequest: pkg=$packageName, domain=$domain, card=$isCardSave, " +
-                "hasPw=${password.isNotEmpty()}"
+                "identity=$isIdentitySave, hasPw=${password.isNotEmpty()}"
         )
 
         // A combined expiry field is authoritative; separate month and year
@@ -1689,6 +2212,30 @@ class NexxPassAutofillService : AutofillService() {
                 "expYear" to cardValues["expiryYear"].orEmpty(),
                 "cardCode" to cardValues["code"].orEmpty(),
                 "cardBrand" to cardValues["brand"].orEmpty(),
+            )
+        } else if (isIdentitySave) {
+            mapOf(
+                "title" to title,
+                "url" to url,
+                "package" to captureTarget,
+                "identity" to true,
+                "identityFullName" to identityValues["full_name"].orEmpty(),
+                "identityEmail" to identityValues["email"].orEmpty(),
+                "identityGivenName" to identityValues["given_name"].orEmpty(),
+                "identityMiddleName" to identityValues["middle_name"].orEmpty(),
+                "identityFamilyName" to identityValues["family_name"].orEmpty(),
+                "identityStreetAddress" to identityValues["street_address"].orEmpty(),
+                "identityExtendedAddress" to identityValues["extended_address"].orEmpty(),
+                "identityFullAddress" to identityValues["full_address"].orEmpty(),
+                "identityLocality" to identityValues["locality"].orEmpty(),
+                "identityRegion" to identityValues["region"].orEmpty(),
+                "identityCountry" to identityValues["country"].orEmpty(),
+                "identityPostalCode" to identityValues["postal_code"].orEmpty(),
+                "identityPhone" to identityValues["phone"].orEmpty(),
+                "identityCompany" to identityValues["company"].orEmpty(),
+                "identitySsn" to identityValues["ssn"].orEmpty(),
+                "identityPassportNumber" to identityValues["passport_number"].orEmpty(),
+                "identityLicenseNumber" to identityValues["license_number"].orEmpty(),
             )
         } else {
             mapOf(
@@ -1869,12 +2416,22 @@ class NexxPassAutofillService : AutofillService() {
         super.onDestroy()
     }
 
+    /**
+     * Serve a parsed form: unlock, or build the real response.
+     *
+     * The whole [ParsedForm] is carried rather than a username/password pair
+     * because a payment or address form has neither, and the two decisions made
+     * here both need the kind:
+     *
+     *  - the *authentication* row needs the ids of the fields the user is
+     *    trying to fill, which are the form's own fields for every kind;
+     *  - the *SaveInfo* attached to that row must describe the same kind, or a
+     *    card form would be offered a "save password" prompt for its card
+     *    number.
+     */
     private fun handleFill(
         fillRequest: FillRequest,
-        packageName: String,
-        domain: String,
-        usernameIds: List<AutofillId>,
-        passwordIds: List<AutofillId>,
+        form: ParsedForm,
         callback: FillCallback
     ) {
         val engine = obtainEngine(this)
@@ -1885,14 +2442,14 @@ class NexxPassAutofillService : AutofillService() {
             // answer.  The engine is cached and warming in the background, so
             // the unlock this row leads to finds it ready.
             Log.w(TAG, "handleFill: bridge not ready, responding with unlock prompt")
-            respondUnlock(fillRequest, callback, usernameIds, passwordIds)
+            respondUnlock(fillRequest, callback, form)
             return
         }
 
         val unlocked = queryBridge(engine, "isUnlocked", null) as? Boolean ?: false
-        Log.i(TAG, "handleFill: engine ready, isUnlocked=$unlocked")
+        Log.i(TAG, "handleFill: engine ready, isUnlocked=$unlocked, kind=${form.formKind}")
         if (!unlocked) {
-            respondUnlock(fillRequest, callback, usernameIds, passwordIds)
+            respondUnlock(fillRequest, callback, form)
             return
         }
 
@@ -1906,21 +2463,22 @@ class NexxPassAutofillService : AutofillService() {
 
     /**
      * Return a fill response with no credentials but an "Unlock NexxPass"
-     * authentication row, plus SaveInfo so submitted credentials can still be
+     * authentication row, plus SaveInfo so a submitted form can still be
      * captured.
      *
-     * The authentication row is offered for username-only screens too (a
-     * "forgot password" email box is worth filling), but SaveInfo is not — see
-     * [attachSaveInfo].
+     * The row is offered for every form kind: a "forgot password" email box, a
+     * checkout address and a card number are all worth filling once the vault
+     * is open. SaveInfo is per-kind for the same reason — see [handleFill] —
+     * and follows the same two rules everywhere: nothing is attached in
+     * compatibility mode, because the framework hands over obfuscated values.
      */
     private fun respondUnlock(
         fillRequest: FillRequest,
         callback: FillCallback,
-        usernameIds: List<AutofillId>,
-        passwordIds: List<AutofillId>
+        form: ParsedForm
     ) {
         try {
-            val ids = (usernameIds + passwordIds).distinct().toTypedArray()
+            val ids = form.fillableIds.distinct().toTypedArray()
             if (ids.isEmpty()) {
                 callback.onSuccess(null)
                 return
@@ -1978,13 +2536,26 @@ class NexxPassAutofillService : AutofillService() {
                 responseBuilder.setAuthentication(ids, sender, presentation)
             }
 
-            attachSaveInfo(responseBuilder, usernameIds, passwordIds, AutofillSession.isCompatMode)
+            // SaveInfo describes the kind of record this form submits, so the
+            // prompt the framework raises after unlock is the matching one.
+            val saveInfoAttached = when (form) {
+                is ParsedForm.Login -> attachSaveInfo(
+                    responseBuilder,
+                    form.parsed.usernameIds,
+                    form.parsed.passwordIds,
+                    AutofillSession.isCompatMode,
+                )
+                is ParsedForm.Card ->
+                    attachCardSaveInfo(responseBuilder, form.parsed, AutofillSession.isCompatMode)
+                is ParsedForm.Identity ->
+                    attachIdentitySaveInfo(responseBuilder, form.parsed, AutofillSession.isCompatMode)
+            }
 
             // Locked state: exactly one "Unlock NexxPass" chip in the keyboard strip.
             Log.i(
                 TAG,
-                "respondUnlock: authIds=${ids.size}, inlineRequested=" +
-                    "${fillRequest.inlineSuggestionsRequest != null}, inlineAttached=$inlineAttached"
+                "respondUnlock: kind=${form.formKind}, authIds=${ids.size}, saveInfo=$saveInfoAttached, " +
+                    "inlineRequested=${fillRequest.inlineSuggestionsRequest != null}, inlineAttached=$inlineAttached"
             )
 
             callback.onSuccess(responseBuilder.build())

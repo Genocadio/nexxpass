@@ -47,6 +47,14 @@ internal object CardFormParser {
                 codeKeys.isNotEmpty()
     }
 
+    /**
+     * Classify one field, using every label a native app or a page can offer.
+     *
+     * The `TextView` label is folded into the accessible-label slot, so a
+     * native checkout labelling "Card number" as static text is classified the
+     * same as a WebView `<label>`, and neither can outrank an explicit
+     * `autofillHint` or `autocomplete` token.
+     */
     fun classify(field: FieldSnapshot): CardFieldClassifier.CardRole {
         val byName = CardFieldClassifier.classify(
             autofillHints = field.autofillHints,
@@ -56,7 +64,7 @@ internal object CardFormParser {
             htmlName = field.htmlName,
             htmlId = field.htmlId,
             htmlAutocomplete = field.htmlAutocomplete,
-            htmlLabel = field.contentDescription,
+            htmlLabel = field.contentDescription ?: field.visibleLabel,
         )
         if (byName != CardFieldClassifier.CardRole.IGNORE) return byName
         // A native month/year picker declares no hint, no id and no name: the
@@ -75,54 +83,13 @@ internal object CardFormParser {
      */
     fun selectForm(fields: List<FieldSnapshot>): CardSelection? {
         if (fields.isEmpty()) return null
-        if (fields.all { it.path.isEmpty() }) return select(fields)
-
-        val roles = fields.map { classify(it) }
-        val numberParents = fields.indices
-            .filter { roles[it] == CardFieldClassifier.CardRole.NUMBER }
-            .map { fields[it].path.dropLast(1) }
-        if (numberParents.isEmpty()) return null
-        if (numberParents.any { it.isEmpty() }) {
-            // The number sits directly under the window root: no container to
-            // group by, so the page is treated as one form.
-            return select(fields)
-        }
-
-        val groupKeys = fields.map { groupKeyOf(it.path, numberParents) }
-        val numberGroups = groupKeys.filter { it.isNotEmpty() }.toSet()
-        if (numberGroups.isEmpty()) return select(fields)
-
-        val focusedIndex = fields.indexOfFirst { it.isFocused }
-        val selectedKey = when {
-            focusedIndex >= 0 && groupKeys[focusedIndex] in numberGroups ->
-                groupKeys[focusedIndex]
-            numberGroups.size == 1 -> numberGroups.first()
-            // Several payment forms, none focused: first in tree order, so a
-            // suggestion still appears and only one form is filled.
-            else -> groupKeys.first { it in numberGroups }
-        }
-
-        val group = fields.filterIndexed { index, _ -> groupKeys[index] == selectedKey }
+        val numberKeys = fields
+            .filter { classify(it) == CardFieldClassifier.CardRole.NUMBER }
+            .map { it.key }
+            .toSet()
+        val group = FormContainers.selectGroup(fields) { it.key in numberKeys } ?: return null
         val selection = select(group) ?: return null
         return selection.copy(selectedKeys = group.map { it.key })
-    }
-
-    /**
-     * Deepest prefix of [path] that is also a prefix of some number field's
-     * *parent* path. Empty when the field is in no card form.
-     */
-    private fun groupKeyOf(path: List<Int>, numberParents: List<List<Int>>): List<Int> {
-        var key: List<Int> = emptyList()
-        for (length in 1..path.size) {
-            val prefix = path.subList(0, length)
-            if (numberParents.any { parent ->
-                    parent.size >= length && parent.subList(0, length) == prefix
-                }
-            ) {
-                key = prefix
-            }
-        }
-        return key
     }
 
     fun select(fields: List<FieldSnapshot>): CardSelection? {

@@ -49,6 +49,7 @@ pub enum RecordType {
     #[default]
     Login,
     Card,
+    Identity,
 }
 
 /// One website/app a record is associated with, plus how to match it.
@@ -71,6 +72,32 @@ pub struct CardData {
     pub brand: Option<String>,
 }
 
+/// Personal details for a checkout or account form.
+///
+/// Every field is a `String` rather than an `Option` so the Flutter layer can
+/// bind a text controller to it directly; an unset field is the empty string.
+#[derive(Debug, Clone, Default)]
+pub struct IdentityData {
+    pub email: String,
+    pub prefix: String,
+    pub full_name: String,
+    pub given_name: String,
+    pub middle_name: String,
+    pub family_name: String,
+    pub street_address: String,
+    pub extended_address: String,
+    pub full_address: String,
+    pub locality: String,
+    pub region: String,
+    pub country: String,
+    pub postal_code: String,
+    pub phone: String,
+    pub company: String,
+    pub ssn: String,
+    pub passport_number: String,
+    pub license_number: String,
+}
+
 /// A full password record as seen by the Flutter layer.
 #[derive(Debug, Clone)]
 pub struct Record {
@@ -86,6 +113,7 @@ pub struct Record {
     pub updated_at: i64,
     pub record_type: RecordType,
     pub card: Option<CardData>,
+    pub identity: Option<IdentityData>,
     pub uris: Vec<RecordUri>,
 }
 
@@ -103,6 +131,7 @@ pub struct NewRecord {
     pub tags: Vec<String>,
     pub record_type: RecordType,
     pub card: Option<CardData>,
+    pub identity: Option<IdentityData>,
     pub uris: Vec<RecordUri>,
 }
 
@@ -113,8 +142,8 @@ pub struct RecordListItem {
     pub title: String,
     pub username: String,
     pub updated_at: i64,
-    /// `"login"` or `"card"`, so a list screen can tell the two apart without
-    /// decrypting anything.
+    /// `"login"`, `"card"` or `"identity"`, so a list screen can tell them
+    /// apart without decrypting anything.
     pub record_type: String,
     pub card_brand: Option<String>,
 }
@@ -223,6 +252,52 @@ fn from_stored_card(card: &Option<stored::CardData>) -> Option<CardData> {
     })
 }
 
+fn to_stored_identity(id: &Option<IdentityData>) -> Option<stored::IdentityData> {
+    id.as_ref().map(|i| stored::IdentityData {
+        email: i.email.clone(),
+        prefix: i.prefix.clone(),
+        full_name: i.full_name.clone(),
+        given_name: i.given_name.clone(),
+        middle_name: i.middle_name.clone(),
+        family_name: i.family_name.clone(),
+        street_address: i.street_address.clone(),
+        extended_address: i.extended_address.clone(),
+        full_address: i.full_address.clone(),
+        locality: i.locality.clone(),
+        region: i.region.clone(),
+        country: i.country.clone(),
+        postal_code: i.postal_code.clone(),
+        phone: i.phone.clone(),
+        company: i.company.clone(),
+        ssn: i.ssn.clone(),
+        passport_number: i.passport_number.clone(),
+        license_number: i.license_number.clone(),
+    })
+}
+
+fn from_stored_identity(id: &Option<stored::IdentityData>) -> Option<IdentityData> {
+    id.as_ref().map(|i| IdentityData {
+        email: i.email.clone(),
+        prefix: i.prefix.clone(),
+        full_name: i.full_name.clone(),
+        given_name: i.given_name.clone(),
+        middle_name: i.middle_name.clone(),
+        family_name: i.family_name.clone(),
+        street_address: i.street_address.clone(),
+        extended_address: i.extended_address.clone(),
+        full_address: i.full_address.clone(),
+        locality: i.locality.clone(),
+        region: i.region.clone(),
+        country: i.country.clone(),
+        postal_code: i.postal_code.clone(),
+        phone: i.phone.clone(),
+        company: i.company.clone(),
+        ssn: i.ssn.clone(),
+        passport_number: i.passport_number.clone(),
+        license_number: i.license_number.clone(),
+    })
+}
+
 /// Build the public `Record` view of a stored record.
 ///
 /// `uris` reports [`RecordPlaintext::effective_uris`], so a legacy single-`url`
@@ -242,9 +317,11 @@ fn record_from_plaintext(pt: &RecordPlaintext) -> Record {
         updated_at: pt.updated_at,
         record_type: match pt.record_type {
             stored::RecordType::Card => RecordType::Card,
+            stored::RecordType::Identity => RecordType::Identity,
             stored::RecordType::Login => RecordType::Login,
         },
         card: from_stored_card(&pt.card),
+        identity: from_stored_identity(&pt.identity),
         uris: from_stored_uris(&pt.effective_uris()),
     }
 }
@@ -617,10 +694,20 @@ pub fn is_unlocked() -> bool {
 fn record_type_name(rt: stored::RecordType) -> &'static str {
     match rt {
         stored::RecordType::Card => "card",
+        stored::RecordType::Identity => "identity",
         stored::RecordType::Login => "login",
     }
 }
 
+/// The decrypted list of every record, for a view that does not need secrets.
+///
+/// An identity record keeps its email in `identity.email` rather than in
+/// `username` (see [`crate::vault::records::IdentityData`]), so
+/// `RecordListItem::username` would be empty for one and the list would render
+/// a blank subtitle. The email — or the name, when there is no email — is
+/// projected into that field here instead, because this is a view model: the
+/// stored record is untouched, and a caller that wants the real field reads
+/// [`get_record`].
 pub fn list_records() -> Result<Vec<RecordListItem>, NexxError> {
     state::with_session(|session| {
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
@@ -630,13 +717,32 @@ pub fn list_records() -> Result<Vec<RecordListItem>, NexxError> {
 
         Ok(stored
             .into_iter()
-            .map(|s| RecordListItem {
-                uuid: s.plaintext.uuid.clone(),
-                title: s.plaintext.title.clone(),
-                username: s.plaintext.username.clone(),
-                updated_at: s.plaintext.updated_at,
-                record_type: record_type_name(s.plaintext.record_type).to_string(),
-                card_brand: s.plaintext.card.as_ref().and_then(|c| c.brand.clone()),
+            .map(|s| {
+                let is_identity =
+                    s.plaintext.record_type == stored::RecordType::Identity;
+                let subtitle = if is_identity {
+                    s.plaintext
+                        .identity
+                        .as_ref()
+                        .map(|i| {
+                            if i.email.is_empty() {
+                                i.full_name.clone()
+                            } else {
+                                i.email.clone()
+                            }
+                        })
+                        .unwrap_or_default()
+                } else {
+                    s.plaintext.username.clone()
+                };
+                RecordListItem {
+                    uuid: s.plaintext.uuid.clone(),
+                    title: s.plaintext.title.clone(),
+                    username: subtitle,
+                    updated_at: s.plaintext.updated_at,
+                    record_type: record_type_name(s.plaintext.record_type).to_string(),
+                    card_brand: s.plaintext.card.as_ref().and_then(|c| c.brand.clone()),
+                }
             })
             .collect())
     })
@@ -684,9 +790,11 @@ pub fn add_record(record: NewRecord) -> Result<String, NexxError> {
             updated_at: now,
             record_type: match record.record_type {
                 RecordType::Card => stored::RecordType::Card,
+                RecordType::Identity => stored::RecordType::Identity,
                 RecordType::Login => stored::RecordType::Login,
             },
             card: to_stored_card(&record.card),
+            identity: to_stored_identity(&record.identity),
             uris: to_stored_uris(&record.uris),
         };
 
@@ -760,9 +868,11 @@ pub fn update_record(record: Record) -> Result<(), NexxError> {
             updated_at: now,
             record_type: match record.record_type {
                 RecordType::Card => stored::RecordType::Card,
+                RecordType::Identity => stored::RecordType::Identity,
                 RecordType::Login => stored::RecordType::Login,
             },
             card: to_stored_card(&record.card),
+            identity: to_stored_identity(&record.identity),
             uris: to_stored_uris(&record.uris),
         };
 
@@ -1380,10 +1490,12 @@ pub fn fill_records_for_domain(
     let pkg_label = extract_package_label(&pkg_lower);
 
     // Which record types this form may be offered. The service decides from
-    // the parsed form: a card form never shows logins, and a login form never
-    // shows cards. "any" keeps the pre-cards behaviour (logins only).
-    let want_logins = form_kind != "card";
+    // the parsed form: a card form never shows logins, an identity form never
+    // shows either, and neither of those ever shows on a login form. "any"
+    // keeps the pre-cards behaviour (logins only).
+    let want_logins = form_kind != "card" && form_kind != "identity";
     let want_cards = form_kind == "card" || form_kind == "any";
+    let want_identities = form_kind == "identity" || form_kind == "any";
 
     state::with_session(|session| {
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
@@ -1396,7 +1508,11 @@ pub fn fill_records_for_domain(
             let pt = &s.plaintext;
 
             let is_card = pt.record_type == stored::RecordType::Card;
-            if (is_card && !want_cards) || (!is_card && !want_logins) {
+            let is_identity = pt.record_type == stored::RecordType::Identity;
+            if (is_card && !want_cards)
+                || (is_identity && !want_identities)
+                || (!is_card && !is_identity && !want_logins)
+            {
                 continue;
             }
 
@@ -1440,16 +1556,21 @@ pub fn fill_records_for_domain(
             let request_has_identity = !normalised_domain.is_empty() || !pkg_lower.is_empty();
             let uri_disagrees = identity_to_enforce && !any_uri_matches && request_has_identity;
 
-            // A card that has declared no identity is still offered on a card
-            // form — a saved card is normally reused somewhere it was never
-            // saved for. One that *did* declare one keeps the strict rule
-            // above.
-            if is_card && !any_uri_matches && !declared_identity {
-                score = SCORE_CARD_UNSCOPED;
+            // A card or identity that has declared no identity of its own is
+            // still offered on a form of its kind — a saved card is normally
+            // reused somewhere it was never saved for, and personal details are
+            // reused on every checkout. One that *did* declare a URI keeps the
+            // strict rule above.
+            if !any_uri_matches && !declared_identity && (is_card || is_identity) {
+                score = if is_card {
+                    SCORE_CARD_UNSCOPED
+                } else {
+                    SCORE_IDENTITY_UNSCOPED
+                };
             }
 
             // ── Domain matching (browser autofill) ───────────────────────────
-            if !is_card && !normalised_domain.is_empty() && !uri_disagrees {
+            if !is_card && !is_identity && !normalised_domain.is_empty() && !uri_disagrees {
                 // A package-shaped title names a native app, not a site —
                 // domain-matching it would offer a native app's credential
                 // on e.g. "example.com" (extract_domain_label reads the
@@ -1467,7 +1588,7 @@ pub fn fill_records_for_domain(
             // domain alone, and honouring a package alongside a domain would
             // let one captured login follow the user across every site that
             // app (or browser) touches.
-            if !is_card && !uri_disagrees && !pkg_lower.is_empty() && normalised_domain.is_empty() {
+            if !is_card && !is_identity && !uri_disagrees && !pkg_lower.is_empty() && normalised_domain.is_empty() {
                 score = score.max(package_match_score(pt, &pkg_lower, &pkg_label));
             }
 
@@ -1478,10 +1599,7 @@ pub fn fill_records_for_domain(
                     username: pt.username.clone(),
                     url: pt.url.clone(),
                     match_score: score,
-                    record_type: match pt.record_type {
-                        stored::RecordType::Card => "card".to_string(),
-                        stored::RecordType::Login => "login".to_string(),
-                    },
+                    record_type: record_type_name(pt.record_type).to_string(),
                     card_brand: pt.card.as_ref().and_then(|c| c.brand.clone()),
                 });
             }
@@ -1570,6 +1688,117 @@ pub fn fill_record_card(uuid: String) -> Result<CardSecrets, NexxError> {
     })
 }
 
+/// One identity field's decrypted value, keyed by the role name the Android
+/// service uses (`"full_name"`, `"postal_code"`, …).
+///
+/// A map rather than a fixed struct: the Android side asks for the roles the
+/// form it is looking at actually has, and adding a field to [`IdentityData`]
+/// must not require a change here.
+pub type IdentitySecrets = std::collections::HashMap<String, Vec<u8>>;
+
+/// Role name → value, for every identity field that is set on this record.
+///
+/// Requires an unlocked session and a record whose type is `Identity`;
+/// anything else is [`NexxError::RecordNotFound`], for the same reason as
+/// [`fill_record_card`]: a caller bug must not silently fill a login form with
+/// blanks.
+///
+/// `full_address` is synthesised when the record has address parts but no
+/// pre-joined value, so a form with one multi-line box is filled from the
+/// individual fields without the user having to maintain a second copy.
+///
+/// The caller MUST zero every returned buffer after use.
+pub fn fill_record_identity(uuid: String) -> Result<IdentitySecrets, NexxError> {
+    state::with_session(|session| {
+        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        let rows = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+
+        let pt = rows
+            .into_iter()
+            .find(|s| s.plaintext.uuid == uuid)
+            .ok_or(NexxError::RecordNotFound)?
+            .plaintext;
+
+        let id = match pt.identity {
+            Some(ref i) if pt.record_type == stored::RecordType::Identity => i,
+            _ => return Err(NexxError::RecordNotFound),
+        };
+
+        // `given family` when the parts are known, else the stored whole name.
+        // A record the user typed as one "Full name" field still fills a
+        // first-name/last-name pair correctly.
+        let composed = || {
+            let given = id.given_name.trim();
+            let family = id.family_name.trim();
+            let joined = [given, family]
+                .iter()
+                .filter(|p| !p.is_empty())
+                .copied()
+                .collect::<Vec<_>>()
+                .join(" ");
+            if joined.is_empty() {
+                id.full_name.clone()
+            } else {
+                joined
+            }
+        };
+
+        let mut out: IdentitySecrets = std::collections::HashMap::new();
+        let mut put = |key: &str, value: String| {
+            if !value.trim().is_empty() {
+                out.insert(key.to_string(), value.into_bytes());
+            }
+        };
+        put("email", id.email.clone());
+        put("prefix", id.prefix.clone());
+        put("full_name", composed());
+        put("given_name", id.given_name.clone());
+        put("middle_name", id.middle_name.clone());
+        put("family_name", id.family_name.clone());
+        put("street_address", id.street_address.clone());
+        put("extended_address", id.extended_address.clone());
+        put(
+            "full_address",
+            if id.full_address.trim().is_empty() {
+                join_address(id)
+            } else {
+                id.full_address.clone()
+            },
+        );
+        put("locality", id.locality.clone());
+        put("region", id.region.clone());
+        put("country", id.country.clone());
+        put("postal_code", id.postal_code.clone());
+        put("phone", id.phone.clone());
+        put("company", id.company.clone());
+        put("ssn", id.ssn.clone());
+        put("passport_number", id.passport_number.clone());
+        put("license_number", id.license_number.clone());
+        Ok(out)
+    })
+}
+
+/// Join the stored address parts into one line for a multi-line address box.
+/// Commas only between parts that are actually set, so an unset line 2 does
+/// not leave a dangling separator.
+fn join_address(id: &stored::IdentityData) -> String {
+    [
+        id.street_address.as_str(),
+        id.extended_address.as_str(),
+        id.locality.as_str(),
+        id.region.as_str(),
+        id.postal_code.as_str(),
+        id.country.as_str(),
+    ]
+    .iter()
+    .map(|p| p.trim())
+    .filter(|p| !p.is_empty())
+    .collect::<Vec<_>>()
+    .join(", ")
+}
+
 /// Fetch the decrypted password for a single record.
 ///
 /// Requires an unlocked session. The caller (Kotlin autofill service) MUST
@@ -1598,6 +1827,13 @@ pub fn fill_record_password(uuid: String) -> Result<Vec<u8>, NexxError> {
 /// always reused at a merchant the user has never saved before, which is the
 /// whole point of storing one. It ranks below a URI-matched card.
 const SCORE_CARD_UNSCOPED: i32 = 30;
+
+/// Same reasoning as [`SCORE_CARD_UNSCOPED`] for personal details: a saved
+/// address is reused on every merchant, so scoping it to one URI would make it
+/// useless. Scored a little higher than an unscoped card because a form that
+/// asks for a name and postcode is far more often a plain shipping form than a
+/// payment form is a payment form.
+const SCORE_IDENTITY_UNSCOPED: i32 = 35;
 
 /// Strip scheme, userinfo, port, path and query from a URL or domain string,
 /// returning a lowercased host suitable for matching.

@@ -31,6 +31,10 @@ pub enum RecordType {
     #[default]
     Login,
     Card,
+    /// A reusable personal-details record: name, address, phone, and the
+    /// high-sensitivity government identifiers. Offered only on a form the
+    /// service has classified as an identity form.
+    Identity,
 }
 
 impl Zeroize for RecordType {
@@ -50,6 +54,51 @@ pub struct CardData {
     /// CVV / CVC / CID.
     pub code: String,
     pub brand: Option<String>,
+}
+
+/// Personal details for a checkout or account form.
+///
+/// Mirrors the field set of Bitwarden's `AutofillPartition.Identity`, with two
+/// deliberate differences:
+///
+///  - **Email lives here, not in `username`.** Bitwarden stores the address in
+///    the cipher's username and maps it back with `AutofillHint.Login.USERNAME`.
+///    Keeping it in `identity.email` means an identity record can hold a name
+///    and address without a login-shaped `username` sitting next to it.
+///  - **Phone is an identity field, not a login identifier.** Bitwarden
+///    classifies `phone` as `Login.USERNAME`; that turns every "contact us"
+///    form into a login form. Here it is `identity.phone`.
+///
+/// Everything is `#[serde(default)]` via [`RecordPlaintext`], so a vault
+/// written before this struct existed deserialises unchanged.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct IdentityData {
+    pub email: String,
+    /// Honourific / title ("Dr", "Mx").
+    pub prefix: String,
+    pub full_name: String,
+    pub given_name: String,
+    pub middle_name: String,
+    pub family_name: String,
+    /// Street line 1.
+    pub street_address: String,
+    /// Street line 2 — apartment, suite, unit.
+    pub extended_address: String,
+    /// Pre-joined "line1, line2, city, region, postcode" for forms that ask
+    /// for one multi-line box.
+    pub full_address: String,
+    pub locality: String,
+    pub region: String,
+    pub country: String,
+    pub postal_code: String,
+    pub phone: String,
+    pub company: String,
+    /// Social security number. Classified on narrow terms only — a false
+    /// positive here writes a government identifier where the user expected
+    /// some innocuous field.
+    pub ssn: String,
+    pub passport_number: String,
+    pub license_number: String,
 }
 
 /// How a stored URI is compared against the site requesting a fill.
@@ -126,6 +175,8 @@ pub struct RecordPlaintext {
     pub record_type: RecordType,
     #[serde(default)]
     pub card: Option<CardData>,
+    #[serde(default)]
+    pub identity: Option<IdentityData>,
     #[serde(default)]
     pub uris: Vec<RecordUri>,
 }

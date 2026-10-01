@@ -101,6 +101,14 @@ abstract class VaultService {
   /// returned buffers after use.
   Future<rust.CardSecrets> fillRecordCard(String uuid);
 
+  /// Decrypt one identity record's fields, after the user has picked it.
+  ///
+  /// Only the fields the record actually has are returned, keyed by the vault's
+  /// own field names (`full_name`, `postal_code`, …), so the caller fills what
+  /// exists and nothing else. Throws for anything that is not an identity
+  /// record. The caller MUST discard every returned buffer after use.
+  Future<Map<String, List<int>>> fillRecordIdentity(String uuid);
+
   /// Fetch the decrypted password for a single record.
   ///
   /// The caller MUST zero the returned bytes after use. Requires an
@@ -444,6 +452,15 @@ class RustVaultService extends VaultService {
   Future<rust.CardSecrets> fillRecordCard(String uuid) async {
     try {
       return await rust.fillRecordCard(uuid: uuid);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<Map<String, List<int>>> fillRecordIdentity(String uuid) async {
+    try {
+      return await rust.fillRecordIdentity(uuid: uuid);
     } catch (e) {
       throw _mapError(e);
     }

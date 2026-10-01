@@ -51,6 +51,7 @@ mod tests {
             updated_at: 200,
             record_type: RecordType::Login,
             card: None,
+            identity: None,
             uris: vec![],
         }
     }

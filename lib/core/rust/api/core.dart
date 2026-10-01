@@ -8,9 +8,9 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `as_bytes`, `boot_time_ms`, `contains_word`, `db_path`, `domain_match_score`, `extract_domain_label`, `extract_package_label`, `from_stored_card`, `from_stored_uris`, `generate`, `header_is_v2`, `is_android_uri`, `is_generic_package_label`, `load_all_decrypted`, `looks_like_package`, `normalise_domain`, `notes_match_score`, `now_unix`, `package_match_score`, `parse_uri_match_mode`, `record_from_plaintext`, `record_type_name`, `registrable_domain`, `slot_aad`, `strip_scheme`, `title_match_score`, `to_stored_card`, `to_stored_uris`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `uri_entry_score`, `uri_match_mode_name`, `vault_db_path`, `verify_schema_consistency`, `verify_vault_integrity`
+// These functions are ignored because they are not marked as `pub`: `as_bytes`, `boot_time_ms`, `contains_word`, `db_path`, `domain_match_score`, `extract_domain_label`, `extract_package_label`, `from_stored_card`, `from_stored_identity`, `from_stored_uris`, `generate`, `header_is_v2`, `is_android_uri`, `is_generic_package_label`, `join_address`, `load_all_decrypted`, `looks_like_package`, `normalise_domain`, `notes_match_score`, `now_unix`, `package_match_score`, `parse_uri_match_mode`, `record_from_plaintext`, `record_type_name`, `registrable_domain`, `slot_aad`, `strip_scheme`, `title_match_score`, `to_stored_card`, `to_stored_identity`, `to_stored_uris`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `uri_entry_score`, `uri_match_mode_name`, `vault_db_path`, `verify_schema_consistency`, `verify_vault_integrity`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BiometricSecret`, `CardFieldValue`, `StoredRecord`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Register (or update) the vault database path.
 Future<void> setDbPath({required String path}) =>
@@ -316,6 +316,21 @@ Future<List<AutofillRecord>> fillRecordsForDomain({
 Future<CardSecrets> fillRecordCard({required String uuid}) =>
     RustLib.instance.api.crateApiCoreFillRecordCard(uuid: uuid);
 
+/// Role name → value, for every identity field that is set on this record.
+///
+/// Requires an unlocked session and a record whose type is `Identity`;
+/// anything else is [`NexxError::RecordNotFound`], for the same reason as
+/// [`fill_record_card`]: a caller bug must not silently fill a login form with
+/// blanks.
+///
+/// `full_address` is synthesised when the record has address parts but no
+/// pre-joined value, so a form with one multi-line box is filled from the
+/// individual fields without the user having to maintain a second copy.
+///
+/// The caller MUST zero every returned buffer after use.
+Future<Map<String, Uint8List>> fillRecordIdentity({required String uuid}) =>
+    RustLib.instance.api.crateApiCoreFillRecordIdentity(uuid: uuid);
+
 /// Fetch the decrypted password for a single record.
 ///
 /// Requires an unlocked session. The caller (Kotlin autofill service) MUST
@@ -512,6 +527,100 @@ class CardSecrets {
           expiryYear == other.expiryYear;
 }
 
+/// Personal details for a checkout or account form.
+///
+/// Every field is a `String` rather than an `Option` so the Flutter layer can
+/// bind a text controller to it directly; an unset field is the empty string.
+class IdentityData {
+  final String email;
+  final String prefix;
+  final String fullName;
+  final String givenName;
+  final String middleName;
+  final String familyName;
+  final String streetAddress;
+  final String extendedAddress;
+  final String fullAddress;
+  final String locality;
+  final String region;
+  final String country;
+  final String postalCode;
+  final String phone;
+  final String company;
+  final String ssn;
+  final String passportNumber;
+  final String licenseNumber;
+
+  const IdentityData({
+    required this.email,
+    required this.prefix,
+    required this.fullName,
+    required this.givenName,
+    required this.middleName,
+    required this.familyName,
+    required this.streetAddress,
+    required this.extendedAddress,
+    required this.fullAddress,
+    required this.locality,
+    required this.region,
+    required this.country,
+    required this.postalCode,
+    required this.phone,
+    required this.company,
+    required this.ssn,
+    required this.passportNumber,
+    required this.licenseNumber,
+  });
+
+  static Future<IdentityData> default_() =>
+      RustLib.instance.api.crateApiCoreIdentityDataDefault();
+
+  @override
+  int get hashCode =>
+      email.hashCode ^
+      prefix.hashCode ^
+      fullName.hashCode ^
+      givenName.hashCode ^
+      middleName.hashCode ^
+      familyName.hashCode ^
+      streetAddress.hashCode ^
+      extendedAddress.hashCode ^
+      fullAddress.hashCode ^
+      locality.hashCode ^
+      region.hashCode ^
+      country.hashCode ^
+      postalCode.hashCode ^
+      phone.hashCode ^
+      company.hashCode ^
+      ssn.hashCode ^
+      passportNumber.hashCode ^
+      licenseNumber.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is IdentityData &&
+          runtimeType == other.runtimeType &&
+          email == other.email &&
+          prefix == other.prefix &&
+          fullName == other.fullName &&
+          givenName == other.givenName &&
+          middleName == other.middleName &&
+          familyName == other.familyName &&
+          streetAddress == other.streetAddress &&
+          extendedAddress == other.extendedAddress &&
+          fullAddress == other.fullAddress &&
+          locality == other.locality &&
+          region == other.region &&
+          country == other.country &&
+          postalCode == other.postalCode &&
+          phone == other.phone &&
+          company == other.company &&
+          ssn == other.ssn &&
+          passportNumber == other.passportNumber &&
+          licenseNumber == other.licenseNumber;
+}
+
 /// Data required to create a new record.
 ///
 /// [`Default`] is an empty login record, so callers only spell out the fields
@@ -525,6 +634,7 @@ class NewRecord {
   final List<String> tags;
   final RecordType recordType;
   final CardData? card;
+  final IdentityData? identity;
   final List<RecordUri> uris;
 
   const NewRecord({
@@ -536,6 +646,7 @@ class NewRecord {
     required this.tags,
     required this.recordType,
     this.card,
+    this.identity,
     required this.uris,
   });
 
@@ -552,6 +663,7 @@ class NewRecord {
       tags.hashCode ^
       recordType.hashCode ^
       card.hashCode ^
+      identity.hashCode ^
       uris.hashCode;
 
   @override
@@ -567,6 +679,7 @@ class NewRecord {
           tags == other.tags &&
           recordType == other.recordType &&
           card == other.card &&
+          identity == other.identity &&
           uris == other.uris;
 }
 
@@ -685,6 +798,7 @@ class Record {
   final PlatformInt64 updatedAt;
   final RecordType recordType;
   final CardData? card;
+  final IdentityData? identity;
   final List<RecordUri> uris;
 
   const Record({
@@ -700,6 +814,7 @@ class Record {
     required this.updatedAt,
     required this.recordType,
     this.card,
+    this.identity,
     required this.uris,
   });
 
@@ -717,6 +832,7 @@ class Record {
       updatedAt.hashCode ^
       recordType.hashCode ^
       card.hashCode ^
+      identity.hashCode ^
       uris.hashCode;
 
   @override
@@ -736,6 +852,7 @@ class Record {
           updatedAt == other.updatedAt &&
           recordType == other.recordType &&
           card == other.card &&
+          identity == other.identity &&
           uris == other.uris;
 }
 
@@ -746,8 +863,8 @@ class RecordListItem {
   final String username;
   final PlatformInt64 updatedAt;
 
-  /// `"login"` or `"card"`, so a list screen can tell the two apart without
-  /// decrypting anything.
+  /// `"login"`, `"card"` or `"identity"`, so a list screen can tell them
+  /// apart without decrypting anything.
   final String recordType;
   final String? cardBrand;
 
@@ -785,7 +902,8 @@ class RecordListItem {
 /// What a record holds, so the autofill layer knows which fields to offer it on.
 enum RecordType {
   login,
-  card;
+  card,
+  identity;
 
   static Future<RecordType> default_() =>
       RustLib.instance.api.crateApiCoreRecordTypeDefault();

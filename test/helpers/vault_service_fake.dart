@@ -36,18 +36,42 @@ class FakeVaultService extends VaultService {
   bool hasUnlockedViaBiometrics = false;
 
   /// Returns summaries of all records currently held by the fake vault.
+  ///
+  /// Mirrors the Rust `list_records` projection, including the two details a
+  /// test would otherwise be misled by: an identity record reports `'identity'`
+  /// rather than `'login'`, and its email (or name) stands in for the empty
+  /// login `username`. A fake that disagreed with the core here would report
+  /// "no duplicate written" for a capture the real vault has already refused
+  /// to write.
   List<rust.RecordListItem> get storedSummaries => _records
       .map(
-        (r) => rust.RecordListItem(
-          uuid: r.uuid,
-          title: r.title,
-          username: r.username,
-          updatedAt: r.updatedAt,
-          recordType: r.recordType == rust.RecordType.card ? 'card' : 'login',
-          cardBrand: r.card?.brand,
-        ),
+        (r) {
+          final isIdentity = r.recordType == rust.RecordType.identity;
+          final identity = r.identity;
+          final subtitle = isIdentity
+              ? (identity == null
+                  ? ''
+                  : (identity.email.isEmpty
+                        ? identity.fullName
+                        : identity.email))
+              : r.username;
+          return rust.RecordListItem(
+            uuid: r.uuid,
+            title: r.title,
+            username: subtitle,
+            updatedAt: r.updatedAt,
+            recordType: _recordTypeName(r.recordType),
+            cardBrand: r.card?.brand,
+          );
+        },
       )
       .toList();
+
+  static String _recordTypeName(rust.RecordType type) {
+    if (type == rust.RecordType.card) return 'card';
+    if (type == rust.RecordType.identity) return 'identity';
+    return 'login';
+  }
 
   @override
   bool isUnlocked() => _isUnlocked;
@@ -105,11 +129,13 @@ class FakeVaultService extends VaultService {
         tags: record.tags,
         createdAt: now,
         updatedAt: now,
-        // A card capture stored through the fake must stay a card, or a test
-        // cannot tell a "no duplicate written" result from "the collision was
-        // never recognised because the record lost its type on the way in".
+        // A card or identity capture stored through the fake must keep its
+        // type and its typed payload, or a test cannot tell "no duplicate
+        // written" from "the collision was never recognised because the record
+        // lost its type on the way in".
         recordType: record.recordType,
         card: record.card,
+        identity: record.identity,
         uris: record.uris,
       ),
     );
@@ -320,6 +346,53 @@ class FakeVaultService extends VaultService {
       expiryYear: (card.expYear ?? 0).toString(),
       code: Uint8List.fromList(card.code.codeUnits),
     );
+  }
+
+  @override
+  Future<Map<String, List<int>>> fillRecordIdentity(String uuid) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    final idx = _records.indexWhere((r) => r.uuid == uuid);
+    if (idx < 0) throw const RecordNotFoundError();
+    final identity = _records[idx].identity;
+    if (_records[idx].recordType != rust.RecordType.identity || identity == null) {
+      throw const RecordNotFoundError();
+    }
+    // Same shape as the Rust core: only the fields the record has, keyed by the
+    // vault's own names, with `full_address` synthesised from the parts.
+    final out = <String, List<int>>{};
+    void put(String key, String value) {
+      if (value.isNotEmpty) out[key] = value.codeUnits;
+    }
+
+    put('email', identity.email);
+    put('prefix', identity.prefix);
+    put('full_name', identity.fullName);
+    put('given_name', identity.givenName);
+    put('middle_name', identity.middleName);
+    put('family_name', identity.familyName);
+    put('street_address', identity.streetAddress);
+    put('extended_address', identity.extendedAddress);
+    put('locality', identity.locality);
+    put('region', identity.region);
+    put('country', identity.country);
+    put('postal_code', identity.postalCode);
+    put('phone', identity.phone);
+    put('company', identity.company);
+    put('ssn', identity.ssn);
+    put('passport_number', identity.passportNumber);
+    put('license_number', identity.licenseNumber);
+    final full = identity.fullAddress.isNotEmpty
+        ? identity.fullAddress
+        : <String>[
+            identity.streetAddress,
+            identity.extendedAddress,
+            identity.locality,
+            identity.region,
+            identity.postalCode,
+            identity.country,
+          ].where((p) => p.isNotEmpty).join('\n');
+    put('full_address', full);
+    return out;
   }
 
   @override

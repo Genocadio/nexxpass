@@ -25,6 +25,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   });
 
   @protected
+  Map<String, Uint8List> dco_decode_Map_String_list_prim_u_8_strict_None(
+    dynamic raw,
+  );
+
+  @protected
   String dco_decode_String(dynamic raw);
 
   @protected
@@ -44,6 +49,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  IdentityData dco_decode_box_autoadd_identity_data(dynamic raw);
 
   @protected
   NewRecord dco_decode_box_autoadd_new_record(dynamic raw);
@@ -76,6 +84,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
+  IdentityData dco_decode_identity_data(dynamic raw);
+
+  @protected
   IntegrityFailureKind dco_decode_integrity_failure_kind(dynamic raw);
 
   @protected
@@ -92,6 +103,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<RecordListItem> dco_decode_list_record_list_item(dynamic raw);
+
+  @protected
+  List<(String, Uint8List)> dco_decode_list_record_string_list_prim_u_8_strict(
+    dynamic raw,
+  );
 
   @protected
   List<RecordUri> dco_decode_list_record_uri(dynamic raw);
@@ -115,6 +131,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
 
   @protected
+  IdentityData? dco_decode_opt_box_autoadd_identity_data(dynamic raw);
+
+  @protected
   PassphraseGeneratorOptions dco_decode_passphrase_generator_options(
     dynamic raw,
   );
@@ -132,6 +151,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RecordListItem dco_decode_record_list_item(dynamic raw);
 
   @protected
+  (String, Uint8List) dco_decode_record_string_list_prim_u_8_strict(
+    dynamic raw,
+  );
+
+  @protected
   RecordType dco_decode_record_type(dynamic raw);
 
   @protected
@@ -145,6 +169,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void dco_decode_unit(dynamic raw);
+
+  @protected
+  Map<String, Uint8List> sse_decode_Map_String_list_prim_u_8_strict_None(
+    SseDeserializer deserializer,
+  );
 
   @protected
   String sse_decode_String(SseDeserializer deserializer);
@@ -168,6 +197,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  IdentityData sse_decode_box_autoadd_identity_data(
+    SseDeserializer deserializer,
+  );
 
   @protected
   NewRecord sse_decode_box_autoadd_new_record(SseDeserializer deserializer);
@@ -202,6 +236,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
 
   @protected
+  IdentityData sse_decode_identity_data(SseDeserializer deserializer);
+
+  @protected
   IntegrityFailureKind sse_decode_integrity_failure_kind(
     SseDeserializer deserializer,
   );
@@ -222,6 +259,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<RecordListItem> sse_decode_list_record_list_item(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<(String, Uint8List)> sse_decode_list_record_string_list_prim_u_8_strict(
     SseDeserializer deserializer,
   );
 
@@ -249,6 +291,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
+  IdentityData? sse_decode_opt_box_autoadd_identity_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PassphraseGeneratorOptions sse_decode_passphrase_generator_options(
     SseDeserializer deserializer,
   );
@@ -270,6 +317,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RecordListItem sse_decode_record_list_item(SseDeserializer deserializer);
 
   @protected
+  (String, Uint8List) sse_decode_record_string_list_prim_u_8_strict(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RecordType sse_decode_record_type(SseDeserializer deserializer);
 
   @protected
@@ -283,6 +335,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_decode_unit(SseDeserializer deserializer);
+
+  @protected
+  void sse_encode_Map_String_list_prim_u_8_strict_None(
+    Map<String, Uint8List> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
@@ -314,6 +372,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_identity_data(
+    IdentityData self,
     SseSerializer serializer,
   );
 
@@ -354,6 +418,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
+  void sse_encode_identity_data(IdentityData self, SseSerializer serializer);
+
+  @protected
   void sse_encode_integrity_failure_kind(
     IntegrityFailureKind self,
     SseSerializer serializer,
@@ -380,6 +447,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_record_list_item(
     List<RecordListItem> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_record_string_list_prim_u_8_strict(
+    List<(String, Uint8List)> self,
     SseSerializer serializer,
   );
 
@@ -417,6 +490,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_identity_data(
+    IdentityData? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_passphrase_generator_options(
     PassphraseGeneratorOptions self,
     SseSerializer serializer,
@@ -440,6 +519,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_record_list_item(
     RecordListItem self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_record_string_list_prim_u_8_strict(
+    (String, Uint8List) self,
     SseSerializer serializer,
   );
 

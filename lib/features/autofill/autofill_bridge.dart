@@ -61,6 +61,8 @@ Future<Object?> _handleAutofillCall(MethodCall call) async {
       return VaultService.instance.fillRecordPassword(uuid);
     case 'fillCard':
       return _fillCard(call.arguments);
+    case 'fillIdentity':
+      return _fillIdentity(call.arguments);
     case 'generatePassword':
       return _generatePassword(call.arguments);
     case 'saveCredential':
@@ -206,6 +208,38 @@ Future<Map<String, Object?>> _fillCard(Object? arguments) async {
   }
 }
 
+/// Returns the personal details an identity form can ask for, keyed by the
+/// vault's own field names (`full_name`, `postal_code`, …).
+///
+/// Only the fields the record actually has are returned, so a form with a
+/// single "Full name" box gets one key rather than nineteen blanks. Never
+/// returns anything for a record that is not an identity.
+Future<Map<String, Object?>> _fillIdentity(Object? arguments) async {
+  final uuid = _argString(arguments, 'uuid');
+  if (uuid.isEmpty) {
+    return const <String, Object?>{};
+  }
+  final unlocked = await VaultService.instance.isUnlockedAsync();
+  if (!unlocked) return const <String, Object?>{};
+  try {
+    final secrets = await VaultService.instance.fillRecordIdentity(uuid);
+    try {
+      return <String, Object?>{
+        for (final entry in secrets.entries)
+          entry.key: String.fromCharCodes(entry.value),
+      };
+    } finally {
+      // Same reasoning as `_fillCard`: the decoded strings cannot be cleared,
+      // but the buffers holding a passport or SSN in byte form are ours.
+      for (final buffer in secrets.values) {
+        buffer.fillRange(0, buffer.length, 0);
+      }
+    }
+  } catch (_) {
+    return const <String, Object?>{};
+  }
+}
+
 /// Lists every saved record (uuid + non-secret display fields) for the vault
 /// search screen behind the fill popup's "Search NexxPass" row.
 ///
@@ -287,7 +321,9 @@ Future<rust.RecordListItem?> _findExistingMatch({
   required String username,
   required String url,
   required bool isCard,
+  required bool isIdentity,
   required String cardNumber,
+  required rust.IdentityData? identity,
 }) async {
   final existingItems = await VaultService.instance.listRecords();
   if (isCard) {
@@ -298,6 +334,23 @@ Future<rust.RecordListItem?> _findExistingMatch({
       try {
         final full = await VaultService.instance.getRecord(item.uuid);
         if (full.card?.number == cardNumber) return item;
+      } catch (_) {
+        // A record that will not decrypt cannot be a match.
+      }
+    }
+    return null;
+  }
+  if (isIdentity) {
+    // The list gives only a title, so a candidate is narrowed to same-site
+    // identity records and then confirmed by decrypting one — the same shape
+    // as the card path, which compares numbers. Decrypting is bounded: these
+    // are the site's own identity records, and a save is a user action.
+    for (final item in existingItems) {
+      if (item.recordType != 'identity') continue;
+      if (item.title.toLowerCase() != recordTitle.toLowerCase()) continue;
+      try {
+        final full = await VaultService.instance.getRecord(item.uuid);
+        if (_identityMatches(full.identity, identity)) return item;
       } catch (_) {
         // A record that will not decrypt cannot be a match.
       }
@@ -318,7 +371,32 @@ Future<rust.RecordListItem?> _findExistingMatch({
   return null;
 }
 
-/// Persists a captured login.
+/// Whether two identities are the same person.
+///
+/// Any one strong identifier is enough: a form that asks for the address
+/// again rarely asks for the email, and requiring both would stack up a
+/// duplicate for every checkout the user completes. A weak-only match is
+/// refused, because two people share a postal code far more often than a name.
+bool _identityMatches(
+  rust.IdentityData? stored,
+  rust.IdentityData? captured,
+) {
+  if (stored == null || captured == null) return false;
+  bool same(String a, String b) =>
+      a.trim().toLowerCase() == b.trim().toLowerCase();
+  if (captured.email.isNotEmpty && same(stored.email, captured.email)) {
+    return true;
+  }
+  if (captured.fullName.isNotEmpty && same(stored.fullName, captured.fullName)) {
+    return true;
+  }
+  if (captured.ssn.isNotEmpty && same(stored.ssn, captured.ssn)) {
+    return true;
+  }
+  return false;
+}
+
+/// Persists a captured login, card, or identity.
 ///
 /// `action` carries the user's decision for a capture that collides with an
 /// existing record:
@@ -338,18 +416,26 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
   final package = _argString(arguments, 'package');
   final action = _argString(arguments, 'action');
   final isCard = _argBool(arguments, 'card');
+  final isIdentity = _argBool(arguments, 'identity');
 
-  // A card has no password and a login has no card number, so the two shapes
-  // are validated separately rather than by a shared non-empty check.
+  // A card has no password, a login has no card number, and an identity has
+  // neither — so the three shapes are validated separately rather than by a
+  // shared non-empty check that would accept the wrong one.
   final cardNumber = _argString(arguments, 'cardNumber');
   final cardholder = _argString(arguments, 'cardholderName');
   final expMonth = _argString(arguments, 'expMonth');
   final expYear = _argString(arguments, 'expYear');
   final cardCode = _argString(arguments, 'cardCode');
 
+  final identity = isIdentity ? _identityFromArguments(arguments) : null;
+
   if (isCard) {
     if (cardNumber.isEmpty) {
       return {'success': false, 'error': 'Empty card number'};
+    }
+  } else if (isIdentity) {
+    if (identity == null) {
+      return {'success': false, 'error': 'Empty identity'};
     }
   } else if (password.isEmpty) {
     return {'success': false, 'error': 'Empty password'};
@@ -366,7 +452,9 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
           ? url
           : (package.isNotEmpty
               ? package
-              : (isCard ? 'Saved card' : 'Saved Login')));
+              : (isCard
+                  ? 'Saved card'
+                  : (isIdentity ? 'Saved identity' : 'Saved Login'))));
 
   // A native capture is identified by its package as a first-class URI, not by
   // a "Captured from <pkg>" note: a note is not matchable, and the Rust
@@ -396,6 +484,9 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
       'expYear': expYear,
       'cardCode': cardCode,
     },
+    // Echoed verbatim so a `resolveAutofillSave` retry rebuilds the same
+    // identity instead of a login with an empty password.
+    if (identity != null) ..._identityCaptureArgs(arguments),
   };
 
   final cardData = isCard
@@ -418,7 +509,9 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
     username: username,
     url: url,
     isCard: isCard,
+    isIdentity: identity != null,
     cardNumber: cardNumber,
+    identity: identity,
   );
 
   if (match != null && action != 'new') {
@@ -433,9 +526,7 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
           'uuid': existing.uuid,
           'title': existing.title,
           'username': existing.username,
-          'recordType': existing.recordType == rust.RecordType.card
-              ? 'card'
-              : 'login',
+          'recordType': _recordTypeName(existing.recordType),
         },
         'capture': capture,
       };
@@ -445,19 +536,67 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
     // Keep the existing record's identity unless this capture adds to it: a
     // second capture of the same site should not drop a URI it already had.
     final mergedUris = existing.uris.isEmpty ? uris : existing.uris;
+    // Merging per field, not per record: updating the phone of one record must
+    // not wipe the name and address that same record already held.
+    final mergedIdentity = (identity != null && existing.identity != null)
+        ? rust.IdentityData(
+            email: _preferNew(identity.email, existing.identity!.email),
+            prefix: _preferNew(identity.prefix, existing.identity!.prefix),
+            fullName: _preferNew(identity.fullName, existing.identity!.fullName),
+            givenName:
+                _preferNew(identity.givenName, existing.identity!.givenName),
+            middleName:
+                _preferNew(identity.middleName, existing.identity!.middleName),
+            familyName:
+                _preferNew(identity.familyName, existing.identity!.familyName),
+            streetAddress: _preferNew(
+                identity.streetAddress,
+                existing.identity!.streetAddress,
+              ),
+            extendedAddress: _preferNew(
+                identity.extendedAddress,
+                existing.identity!.extendedAddress,
+              ),
+            fullAddress: _preferNew(
+                identity.fullAddress,
+                existing.identity!.fullAddress,
+              ),
+            locality: _preferNew(identity.locality, existing.identity!.locality),
+            region: _preferNew(identity.region, existing.identity!.region),
+            country: _preferNew(identity.country, existing.identity!.country),
+            postalCode:
+                _preferNew(identity.postalCode, existing.identity!.postalCode),
+            phone: _preferNew(identity.phone, existing.identity!.phone),
+            company: _preferNew(identity.company, existing.identity!.company),
+            ssn: _preferNew(identity.ssn, existing.identity!.ssn),
+            passportNumber: _preferNew(
+                identity.passportNumber,
+                existing.identity!.passportNumber,
+              ),
+            licenseNumber: _preferNew(
+              identity.licenseNumber,
+              existing.identity!.licenseNumber,
+            ),
+          )
+        : identity;
     final updated = rust.Record(
       uuid: existing.uuid,
       title: existing.title,
-      username: isCard ? existing.username : username,
-      password: isCard ? existing.password : password,
+      username: isCard || identity != null ? existing.username : username,
+      password: isCard || identity != null ? existing.password : password,
       url: existing.url ?? (url.isNotEmpty ? url : null),
       notes: existing.notes,
       totpSecret: existing.totpSecret,
       tags: existing.tags,
       createdAt: existing.createdAt,
       updatedAt: existing.updatedAt,
-      recordType: isCard ? rust.RecordType.card : existing.recordType,
+      recordType: isCard
+          ? rust.RecordType.card
+          : (identity != null
+                ? rust.RecordType.identity
+                : existing.recordType),
       card: isCard ? cardData : existing.card,
+      identity: mergedIdentity,
       uris: mergedUris,
     );
     await VaultService.instance.updateRecord(updated);
@@ -470,14 +609,91 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
       url: url.isNotEmpty ? url : null,
       notes: null,
       tags: const ['autofill'],
-      recordType: isCard ? rust.RecordType.card : rust.RecordType.login,
+      recordType: isCard
+          ? rust.RecordType.card
+          : (identity != null
+                ? rust.RecordType.identity
+                : rust.RecordType.login),
       card: cardData,
+      identity: identity,
       uris: uris,
     );
     final uuid = await VaultService.instance.addRecord(newRec);
     return {'success': true, 'updated': false, 'uuid': uuid};
   }
 }
+
+String _recordTypeName(rust.RecordType type) {
+  if (type == rust.RecordType.card) return 'card';
+  if (type == rust.RecordType.identity) return 'identity';
+  return 'login';
+}
+
+/// The captured identity, or `null` when every field is empty.
+///
+/// A capture of nothing is rejected rather than stored: Android requires a
+/// non-empty `SaveInfo` value, so an all-blank form means the form was
+/// misread, and an empty record is worse than no record.
+rust.IdentityData? _identityFromArguments(Object? arguments) {
+  final data = rust.IdentityData(
+    email: _argString(arguments, 'identityEmail'),
+    prefix: '',
+    fullName: _argString(arguments, 'identityFullName'),
+    givenName: _argString(arguments, 'identityGivenName'),
+    middleName: _argString(arguments, 'identityMiddleName'),
+    familyName: _argString(arguments, 'identityFamilyName'),
+    streetAddress: _argString(arguments, 'identityStreetAddress'),
+    extendedAddress: _argString(arguments, 'identityExtendedAddress'),
+    fullAddress: _argString(arguments, 'identityFullAddress'),
+    locality: _argString(arguments, 'identityLocality'),
+    region: _argString(arguments, 'identityRegion'),
+    country: _argString(arguments, 'identityCountry'),
+    postalCode: _argString(arguments, 'identityPostalCode'),
+    phone: _argString(arguments, 'identityPhone'),
+    company: _argString(arguments, 'identityCompany'),
+    ssn: _argString(arguments, 'identitySsn'),
+    passportNumber: _argString(arguments, 'identityPassportNumber'),
+    licenseNumber: _argString(arguments, 'identityLicenseNumber'),
+  );
+  final populated = [
+    data.email, data.fullName, data.givenName, data.middleName,
+    data.familyName, data.streetAddress, data.extendedAddress,
+    data.fullAddress, data.locality, data.region, data.country,
+    data.postalCode, data.phone, data.company, data.ssn,
+    data.passportNumber, data.licenseNumber,
+  ].where((value) => value.isNotEmpty).length;
+  // Two fields is the floor below which a "name" and a "phone" are as likely
+  // to be a newsletter signup as a person.
+  return populated < 2 ? null : data;
+}
+
+/// The identity fields to echo back in the `capture` map, for a retry.
+///
+/// `identity` must be a real `bool`, not the string `'true'`: the retry is
+/// re-parsed by the same code as the original capture, and a string would
+/// fail the identity check and be saved as a login with no password.
+Map<String, dynamic> _identityCaptureArgs(Object? arguments) {
+  const keys = [
+    'identityFullName', 'identityEmail', 'identityGivenName',
+    'identityMiddleName', 'identityFamilyName', 'identityStreetAddress',
+    'identityExtendedAddress', 'identityFullAddress', 'identityLocality',
+    'identityRegion', 'identityCountry', 'identityPostalCode', 'identityPhone',
+    'identityCompany', 'identitySsn', 'identityPassportNumber',
+    'identityLicenseNumber',
+  ];
+  return {
+    'identity': true,
+    for (final key in keys) key: _argString(arguments, key),
+  };
+}
+
+/// Keeps the capture's value, falling back to the stored one when blank.
+///
+/// A save usually carries a subset of the fields — Android only reports the
+/// ones the form actually had — so "empty" means "not captured", not "cleared".
+/// Overwriting with the empty value would delete a name the user did not retype.
+String _preferNew(String captured, String stored) =>
+    captured.trim().isEmpty ? stored : captured;
 
 int? _parseIntOrNull(String raw) {
   final trimmed = raw.trim();

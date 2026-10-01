@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 902621308;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -179092671;
 
 // Section: executor
 
@@ -414,6 +414,39 @@ fn wire__crate__api__core__fill_record_card_impl(
         },
     )
 }
+fn wire__crate__api__core__fill_record_identity_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "fill_record_identity",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_uuid = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::errors::NexxError>((move || {
+                    let output_ok = crate::api::core::fill_record_identity(api_uuid)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__core__fill_record_password_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -581,6 +614,38 @@ fn wire__crate__api__core__get_record_impl(
             move |context| {
                 transform_result_sse::<_, crate::errors::NexxError>((move || {
                     let output_ok = crate::api::core::get_record(api_uuid)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__core__identity_data_default_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "identity_data_default",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::core::IdentityData::default())?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -1326,6 +1391,14 @@ fn wire__crate__api__core__vault_exists_impl(
 
 // Section: dart2rust
 
+impl SseDecode for std::collections::HashMap<String, Vec<u8>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <Vec<(String, Vec<u8>)>>::sse_decode(deserializer);
+        return inner.into_iter().collect();
+    }
+}
+
 impl SseDecode for String {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1440,6 +1513,50 @@ impl SseDecode for i64 {
     }
 }
 
+impl SseDecode for crate::api::core::IdentityData {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_email = <String>::sse_decode(deserializer);
+        let mut var_prefix = <String>::sse_decode(deserializer);
+        let mut var_fullName = <String>::sse_decode(deserializer);
+        let mut var_givenName = <String>::sse_decode(deserializer);
+        let mut var_middleName = <String>::sse_decode(deserializer);
+        let mut var_familyName = <String>::sse_decode(deserializer);
+        let mut var_streetAddress = <String>::sse_decode(deserializer);
+        let mut var_extendedAddress = <String>::sse_decode(deserializer);
+        let mut var_fullAddress = <String>::sse_decode(deserializer);
+        let mut var_locality = <String>::sse_decode(deserializer);
+        let mut var_region = <String>::sse_decode(deserializer);
+        let mut var_country = <String>::sse_decode(deserializer);
+        let mut var_postalCode = <String>::sse_decode(deserializer);
+        let mut var_phone = <String>::sse_decode(deserializer);
+        let mut var_company = <String>::sse_decode(deserializer);
+        let mut var_ssn = <String>::sse_decode(deserializer);
+        let mut var_passportNumber = <String>::sse_decode(deserializer);
+        let mut var_licenseNumber = <String>::sse_decode(deserializer);
+        return crate::api::core::IdentityData {
+            email: var_email,
+            prefix: var_prefix,
+            full_name: var_fullName,
+            given_name: var_givenName,
+            middle_name: var_middleName,
+            family_name: var_familyName,
+            street_address: var_streetAddress,
+            extended_address: var_extendedAddress,
+            full_address: var_fullAddress,
+            locality: var_locality,
+            region: var_region,
+            country: var_country,
+            postal_code: var_postalCode,
+            phone: var_phone,
+            company: var_company,
+            ssn: var_ssn,
+            passport_number: var_passportNumber,
+            license_number: var_licenseNumber,
+        };
+    }
+}
+
 impl SseDecode for crate::errors::IntegrityFailureKind {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1502,6 +1619,18 @@ impl SseDecode for Vec<crate::api::core::RecordListItem> {
     }
 }
 
+impl SseDecode for Vec<(String, Vec<u8>)> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<(String, Vec<u8>)>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::core::RecordUri> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1525,6 +1654,7 @@ impl SseDecode for crate::api::core::NewRecord {
         let mut var_tags = <Vec<String>>::sse_decode(deserializer);
         let mut var_recordType = <crate::api::core::RecordType>::sse_decode(deserializer);
         let mut var_card = <Option<crate::api::core::CardData>>::sse_decode(deserializer);
+        let mut var_identity = <Option<crate::api::core::IdentityData>>::sse_decode(deserializer);
         let mut var_uris = <Vec<crate::api::core::RecordUri>>::sse_decode(deserializer);
         return crate::api::core::NewRecord {
             title: var_title,
@@ -1535,6 +1665,7 @@ impl SseDecode for crate::api::core::NewRecord {
             tags: var_tags,
             record_type: var_recordType,
             card: var_card,
+            identity: var_identity,
             uris: var_uris,
         };
     }
@@ -1635,6 +1766,17 @@ impl SseDecode for Option<i64> {
     }
 }
 
+impl SseDecode for Option<crate::api::core::IdentityData> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::core::IdentityData>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for crate::api::core::PassphraseGeneratorOptions {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1700,6 +1842,7 @@ impl SseDecode for crate::api::core::Record {
         let mut var_updatedAt = <i64>::sse_decode(deserializer);
         let mut var_recordType = <crate::api::core::RecordType>::sse_decode(deserializer);
         let mut var_card = <Option<crate::api::core::CardData>>::sse_decode(deserializer);
+        let mut var_identity = <Option<crate::api::core::IdentityData>>::sse_decode(deserializer);
         let mut var_uris = <Vec<crate::api::core::RecordUri>>::sse_decode(deserializer);
         return crate::api::core::Record {
             uuid: var_uuid,
@@ -1714,6 +1857,7 @@ impl SseDecode for crate::api::core::Record {
             updated_at: var_updatedAt,
             record_type: var_recordType,
             card: var_card,
+            identity: var_identity,
             uris: var_uris,
         };
     }
@@ -1739,6 +1883,15 @@ impl SseDecode for crate::api::core::RecordListItem {
     }
 }
 
+impl SseDecode for (String, Vec<u8>) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_field0 = <String>::sse_decode(deserializer);
+        let mut var_field1 = <Vec<u8>>::sse_decode(deserializer);
+        return (var_field0, var_field1);
+    }
+}
+
 impl SseDecode for crate::api::core::RecordType {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1746,6 +1899,7 @@ impl SseDecode for crate::api::core::RecordType {
         return match inner {
             0 => crate::api::core::RecordType::Login,
             1 => crate::api::core::RecordType::Card,
+            2 => crate::api::core::RecordType::Identity,
             _ => unreachable!("Invalid variant for RecordType: {}", inner),
         };
     }
@@ -1804,61 +1958,63 @@ fn pde_ffi_dispatcher_primary_impl(
         9 => wire__crate__api__core__enroll_biometric_slot_impl(port, ptr, rust_vec_len, data_len),
         10 => wire__crate__api__core__estimate_strength_impl(port, ptr, rust_vec_len, data_len),
         11 => wire__crate__api__core__fill_record_card_impl(port, ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__core__fill_record_password_impl(port, ptr, rust_vec_len, data_len),
-        13 => {
+        12 => wire__crate__api__core__fill_record_identity_impl(port, ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__core__fill_record_password_impl(port, ptr, rust_vec_len, data_len),
+        14 => {
             wire__crate__api__core__fill_records_for_domain_impl(port, ptr, rust_vec_len, data_len)
         }
-        14 => wire__crate__api__core__generate_passphrase_impl(port, ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__core__generate_password_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__core__get_record_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__core__init_app_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__core__is_unlocked_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__core__last_master_unlock_timestamp_impl(
+        15 => wire__crate__api__core__generate_passphrase_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__core__generate_password_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__core__get_record_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__core__identity_data_default_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__core__init_app_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__core__is_unlocked_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__core__last_master_unlock_timestamp_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        20 => wire__crate__api__core__list_records_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__core__load_biometric_meta_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__core__lock_vault_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__core__migrate_vault_to_v2_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__core__new_record_default_impl(port, ptr, rust_vec_len, data_len),
-        25 => {
+        22 => wire__crate__api__core__list_records_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__core__load_biometric_meta_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__core__lock_vault_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__core__migrate_vault_to_v2_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__core__new_record_default_impl(port, ptr, rust_vec_len, data_len),
+        27 => {
             wire__crate__api__core__passphrase_entropy_bits_impl(port, ptr, rust_vec_len, data_len)
         }
-        26 => wire__crate__api__core__pin_fallback_enabled_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__core__record_type_default_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__core__remove_biometric_slot_impl(port, ptr, rust_vec_len, data_len),
-        29 => {
+        28 => wire__crate__api__core__pin_fallback_enabled_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__core__record_type_default_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__core__remove_biometric_slot_impl(port, ptr, rust_vec_len, data_len),
+        31 => {
             wire__crate__api__core__requires_master_password_impl(port, ptr, rust_vec_len, data_len)
         }
-        30 => wire__crate__api__core__reverification_interval_days_impl(
+        32 => wire__crate__api__core__reverification_interval_days_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        31 => wire__crate__api__core__save_biometric_meta_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__core__set_db_path_impl(port, ptr, rust_vec_len, data_len),
-        33 => {
+        33 => wire__crate__api__core__save_biometric_meta_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__core__set_db_path_impl(port, ptr, rust_vec_len, data_len),
+        35 => {
             wire__crate__api__core__set_pin_fallback_enabled_impl(port, ptr, rust_vec_len, data_len)
         }
-        34 => wire__crate__api__core__set_reverification_interval_days_impl(
+        36 => wire__crate__api__core__set_reverification_interval_days_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        35 => wire__crate__api__core__unlock_vault_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__core__unlock_with_biometric_secret_impl(
+        37 => wire__crate__api__core__unlock_vault_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__core__unlock_with_biometric_secret_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        37 => wire__crate__api__core__update_record_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__core__vault_exists_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__core__update_record_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__core__vault_exists_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1969,6 +2125,43 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::core::CardSecrets>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::core::IdentityData {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.email.into_into_dart().into_dart(),
+            self.prefix.into_into_dart().into_dart(),
+            self.full_name.into_into_dart().into_dart(),
+            self.given_name.into_into_dart().into_dart(),
+            self.middle_name.into_into_dart().into_dart(),
+            self.family_name.into_into_dart().into_dart(),
+            self.street_address.into_into_dart().into_dart(),
+            self.extended_address.into_into_dart().into_dart(),
+            self.full_address.into_into_dart().into_dart(),
+            self.locality.into_into_dart().into_dart(),
+            self.region.into_into_dart().into_dart(),
+            self.country.into_into_dart().into_dart(),
+            self.postal_code.into_into_dart().into_dart(),
+            self.phone.into_into_dart().into_dart(),
+            self.company.into_into_dart().into_dart(),
+            self.ssn.into_into_dart().into_dart(),
+            self.passport_number.into_into_dart().into_dart(),
+            self.license_number.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::core::IdentityData
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::core::IdentityData>
+    for crate::api::core::IdentityData
+{
+    fn into_into_dart(self) -> crate::api::core::IdentityData {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::errors::IntegrityFailureKind {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
@@ -2003,6 +2196,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::core::NewRecord {
             self.tags.into_into_dart().into_dart(),
             self.record_type.into_into_dart().into_dart(),
             self.card.into_into_dart().into_dart(),
+            self.identity.into_into_dart().into_dart(),
             self.uris.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -2141,6 +2335,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::core::Record {
             self.updated_at.into_into_dart().into_dart(),
             self.record_type.into_into_dart().into_dart(),
             self.card.into_into_dart().into_dart(),
+            self.identity.into_into_dart().into_dart(),
             self.uris.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -2183,6 +2378,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::core::RecordType {
         match self {
             Self::Login => 0.into_dart(),
             Self::Card => 1.into_dart(),
+            Self::Identity => 2.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -2212,6 +2408,13 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::core::RecordUri>
 {
     fn into_into_dart(self) -> crate::api::core::RecordUri {
         self
+    }
+}
+
+impl SseEncode for std::collections::HashMap<String, Vec<u8>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<(String, Vec<u8>)>>::sse_encode(self.into_iter().collect(), serializer);
     }
 }
 
@@ -2297,6 +2500,30 @@ impl SseEncode for i64 {
     }
 }
 
+impl SseEncode for crate::api::core::IdentityData {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.email, serializer);
+        <String>::sse_encode(self.prefix, serializer);
+        <String>::sse_encode(self.full_name, serializer);
+        <String>::sse_encode(self.given_name, serializer);
+        <String>::sse_encode(self.middle_name, serializer);
+        <String>::sse_encode(self.family_name, serializer);
+        <String>::sse_encode(self.street_address, serializer);
+        <String>::sse_encode(self.extended_address, serializer);
+        <String>::sse_encode(self.full_address, serializer);
+        <String>::sse_encode(self.locality, serializer);
+        <String>::sse_encode(self.region, serializer);
+        <String>::sse_encode(self.country, serializer);
+        <String>::sse_encode(self.postal_code, serializer);
+        <String>::sse_encode(self.phone, serializer);
+        <String>::sse_encode(self.company, serializer);
+        <String>::sse_encode(self.ssn, serializer);
+        <String>::sse_encode(self.passport_number, serializer);
+        <String>::sse_encode(self.license_number, serializer);
+    }
+}
+
 impl SseEncode for crate::errors::IntegrityFailureKind {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2355,6 +2582,16 @@ impl SseEncode for Vec<crate::api::core::RecordListItem> {
     }
 }
 
+impl SseEncode for Vec<(String, Vec<u8>)> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <(String, Vec<u8>)>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::core::RecordUri> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2376,6 +2613,7 @@ impl SseEncode for crate::api::core::NewRecord {
         <Vec<String>>::sse_encode(self.tags, serializer);
         <crate::api::core::RecordType>::sse_encode(self.record_type, serializer);
         <Option<crate::api::core::CardData>>::sse_encode(self.card, serializer);
+        <Option<crate::api::core::IdentityData>>::sse_encode(self.identity, serializer);
         <Vec<crate::api::core::RecordUri>>::sse_encode(self.uris, serializer);
     }
 }
@@ -2467,6 +2705,16 @@ impl SseEncode for Option<i64> {
     }
 }
 
+impl SseEncode for Option<crate::api::core::IdentityData> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::core::IdentityData>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for crate::api::core::PassphraseGeneratorOptions {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2513,6 +2761,7 @@ impl SseEncode for crate::api::core::Record {
         <i64>::sse_encode(self.updated_at, serializer);
         <crate::api::core::RecordType>::sse_encode(self.record_type, serializer);
         <Option<crate::api::core::CardData>>::sse_encode(self.card, serializer);
+        <Option<crate::api::core::IdentityData>>::sse_encode(self.identity, serializer);
         <Vec<crate::api::core::RecordUri>>::sse_encode(self.uris, serializer);
     }
 }
@@ -2529,6 +2778,14 @@ impl SseEncode for crate::api::core::RecordListItem {
     }
 }
 
+impl SseEncode for (String, Vec<u8>) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.0, serializer);
+        <Vec<u8>>::sse_encode(self.1, serializer);
+    }
+}
+
 impl SseEncode for crate::api::core::RecordType {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2536,6 +2793,7 @@ impl SseEncode for crate::api::core::RecordType {
             match self {
                 crate::api::core::RecordType::Login => 0,
                 crate::api::core::RecordType::Card => 1,
+                crate::api::core::RecordType::Identity => 2,
                 _ => {
                     unimplemented!("");
                 }

@@ -41,6 +41,21 @@ internal object LoginFormParser {
         val idEntry: String? = null,
         val hint: String? = null,
         val contentDescription: String? = null,
+        /**
+         * The nearest visible text label above or beside this field.
+         *
+         * The framework sets [hint] from `setHint()` and [contentDescription]
+         * from the accessibility label, so a native app that labels its fields
+         * with a separate `TextView` — which is the Android convention and how
+         * a Material `TextInputLayout` is built — supplies neither. The walk in
+         * [NexxPassAutofillService] fills this from the closest preceding
+         * `TextView` so a labelled native field is as readable as a WebView one
+         * with an `aria-label`.
+         *
+         * Never the field's own value: a box holding a card number must not be
+         * classified by the card number already in it.
+         */
+        val visibleLabel: String? = null,
         val htmlType: String? = null,
         val htmlName: String? = null,
         val htmlId: String? = null,
@@ -105,7 +120,7 @@ internal object LoginFormParser {
             return select(fields)?.withSelectedKeys()
         }
 
-        val roles = fields.map { classify(it) }
+        val roles = rolesFor(fields)
         val passwordPaths = fields.indices
             .filter { roles[it] == Role.PASSWORD }
             .map { fields[it].path }
@@ -167,9 +182,92 @@ internal object LoginFormParser {
         return key
     }
 
+    /**
+     * Classify every field, then apply Bitwarden's
+     * `updateForMissingPasswordFields` pass.
+     *
+     * ## Why this exists
+     *
+     * [classify] only calls a field a password when the *type* says so
+     * (`textPassword`), or when the HTML says so, or when its `autofillId`
+     * carries a password term. Plenty of real sites ship a password box as a
+     * plain `text` input labelled only by its placeholder or `<label>` — a
+     * `<label>Password</label>` with no `autocomplete`, no `id` and no `name`
+     * is the single most common way a login form escapes detection.
+     *
+     * Bitwarden records `hasPasswordTerms` on every view while walking the
+     * tree, and promotes such a field to `PASSWORD` when the walk found no
+     * password at all. This is that pass, at the point where the roles are
+     * needed.
+     *
+     * The promotion is deliberately all-or-nothing: a *second* password field
+     * on a screen that already has one is almost always a "confirm password"
+     * on a signup form, and promoting it would let one saved credential fill
+     * both boxes.
+     */
+    fun rolesFor(fields: List<FieldSnapshot>): List<Role> {
+        val roles = fields.map { classify(it) }
+        if (roles.any { it == Role.PASSWORD }) return roles
+        return fields.mapIndexed { index, field ->
+            if (promotablePasswordTerm(field)) Role.PASSWORD else roles[index]
+        }
+    }
+
+    /**
+     * Whether a field is a text box whose *name* says "password" and nothing
+     * else disqualifies it.
+     *
+     * A field already recognised as a search box, an OTP box, a URL bar or any
+     * non-text type is never promoted: "Search password" is a search box, and
+     * turning it into a password field is how this pass would misfire.
+     */
+    private fun promotablePasswordTerm(field: FieldSnapshot): Boolean {
+        if (isOtpIdentifier(field)) return false
+        if (looksLikeSearch(field)) return false
+        if (field.autofillType != 0 && field.autofillType != TYPE_AUTOFILL_TEXT) return false
+        if (AutofillFieldClassifier.isNonTextHtmlType(field.htmlType)) return false
+        val htmlType = field.htmlType?.lowercase()
+        if (htmlType == "search" || htmlType == "url" || htmlType == "tel") return false
+        if (field.inputType and TYPE_MASK_CLASS == TYPE_CLASS_PHONE) return false
+        // A `<textarea>` cannot accept a password, and the autofill framework
+        // rejects the whole response if a dataset tries. "Password notes" and
+        // "password requirements" are multi-line by design, so without this
+        // guard they would be promoted and the fill would silently fail.
+        if (field.inputType and TYPE_TEXT_FLAG_MULTI_LINE != 0) return false
+        return hasPasswordTerms(field)
+    }
+
+    /**
+     * Whether any of the field's names carry a password term.
+     *
+     * Wider than the `classify` password checks on purpose: this is the
+     * recovery path for fields that declare nothing but a label.
+     */
+    /**
+     * Whether any of the field's names carry a password term.
+     *
+     * Wider than the `classify` password checks on purpose: this is the
+     * recovery path for fields that declare nothing but a label.
+     *
+     * [FieldSnapshot.visibleLabel] is included because a native app that
+     * labels its field with a static `TextView` says "Password" exactly as
+     * often as a page sets a `placeholder`. It is safe here and only here: the
+     * all-or-nothing rule in [rolesFor] means this runs when the screen has no
+     * password at all, so there is no real password for a label to be mistaken
+     * for. [classify] deliberately does not consult it.
+     */
+    fun hasPasswordTerms(field: FieldSnapshot): Boolean =
+        AutofillFieldClassifier.looksLikePasswordIdentifier(field.idEntry) ||
+            AutofillFieldClassifier.looksLikePasswordIdentifier(field.hint) ||
+            AutofillFieldClassifier.looksLikePasswordIdentifier(field.contentDescription) ||
+            AutofillFieldClassifier.looksLikePasswordIdentifier(field.visibleLabel) ||
+            AutofillFieldClassifier.looksLikePasswordIdentifier(field.htmlName) ||
+            AutofillFieldClassifier.looksLikePasswordIdentifier(field.htmlId) ||
+            AutofillFieldClassifier.looksLikePasswordIdentifier(field.htmlAutocomplete)
+
     fun select(fields: List<FieldSnapshot>): LoginSelection? {
         if (fields.isEmpty()) return null
-        val roles = fields.map { classify(it) }
+        val roles = rolesFor(fields)
         val passwords = keysWithRole(fields, roles, Role.PASSWORD)
         val usernames = keysWithRole(fields, roles, Role.USERNAME)
         val emails = keysWithRole(fields, roles, Role.EMAIL)
@@ -297,6 +395,10 @@ internal object LoginFormParser {
         val parts = listOfNotNull(
             field.idEntry, field.hint, field.contentDescription,
             field.htmlName, field.htmlId, field.htmlType,
+            // A native "Search" heading above the box is a search field. The
+            // label is only a veto here — it can rule a field out, never
+            // promote one — so a section heading cannot invent a login.
+            field.visibleLabel,
         )
         return parts.any { AutofillFieldClassifier.looksLikeSearchIdentifier(it) }
     }

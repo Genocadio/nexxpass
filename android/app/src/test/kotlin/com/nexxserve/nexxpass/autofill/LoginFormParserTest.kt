@@ -398,4 +398,175 @@ class LoginFormParserTest {
         assertEquals(listOf("pass"), selection!!.passwordKeys)
         assertEquals(listOf("user"), selection.usernameKeys)
     }
+
+    // -- Recovering a password box that declares nothing ---------------------
+    //
+    // A `<label>Password</label>` with no `type=password`, no `autocomplete`,
+    // no `id` and no `name` is the most common way a login form escapes
+    // detection. `classify` can only see those five signals, so it calls the
+    // field generic text; `rolesFor` recovers it, the same pass Bitwarden
+    // calls `updateForMissingPasswordFields`.
+
+    @Test
+    fun `a label-only password box is recovered and paired with the identifier above it`() {
+        val selection = LoginFormParser.select(
+            listOf(
+                field("user", inputType = T.text(T.TEXT_NORMAL), htmlType = "text", htmlName = "username"),
+                field("pass", inputType = T.text(T.TEXT_NORMAL), htmlType = "text", hint = "Password"),
+            )
+        )
+        assertNotNull(selection)
+        assertEquals(listOf("pass"), selection!!.passwordKeys)
+        assertEquals(listOf("user"), selection.usernameKeys)
+    }
+
+    @Test
+    fun `the label can arrive as a content description instead of a hint`() {
+        val roles = LoginFormParser.rolesFor(
+            listOf(
+                field("pass", inputType = T.text(T.TEXT_NORMAL), htmlType = "text", contentDescription = "Password"),
+            )
+        )
+        assertEquals(LoginFormParser.Role.PASSWORD, roles.single())
+    }
+
+    @Test
+    fun `the recovered password box is grouped by its container like any other`() {
+        val selection = LoginFormParser.selectForm(
+            listOf(
+                field(
+                    "user",
+                    inputType = T.text(T.TEXT_NORMAL),
+                    htmlName = "username",
+                    focused = true,
+                    path = listOf(0, 1, 0),
+                ),
+                field(
+                    "pass",
+                    inputType = T.text(T.TEXT_NORMAL),
+                    htmlType = "text",
+                    hint = "Password",
+                    path = listOf(0, 1, 1),
+                ),
+                // A different container on the same page, also holding a
+                // label-only password box. Only the focused one is filled.
+                field(
+                    "otherPass",
+                    inputType = T.text(T.TEXT_NORMAL),
+                    htmlType = "text",
+                    hint = "Password",
+                    path = listOf(0, 2, 0),
+                ),
+            )
+        )
+        assertNotNull(selection)
+        assertEquals(listOf("pass"), selection!!.passwordKeys)
+        assertEquals(listOf("user"), selection.usernameKeys)
+    }
+
+    @Test
+    fun `a confirm password on a signup form is never promoted`() {
+        // The screen already has a real password, so the all-or-nothing rule
+        // applies: promoting the confirm box would let one saved credential
+        // fill both, and the two would disagree whenever the user had reused
+        // an old password.
+        val roles = LoginFormParser.rolesFor(
+            listOf(
+                field("pass", inputType = T.text(T.TEXT_PASSWORD)),
+                field(
+                    "confirm",
+                    inputType = T.text(T.TEXT_NORMAL),
+                    htmlType = "text",
+                    hint = "Confirm password",
+                ),
+            )
+        )
+        assertEquals(LoginFormParser.Role.PASSWORD, roles[0])
+        assertEquals(LoginFormParser.Role.TEXT, roles[1])
+
+        val selection = LoginFormParser.select(
+            listOf(
+                field("user", inputType = T.text(T.TEXT_NORMAL), htmlName = "username"),
+                field("pass", inputType = T.text(T.TEXT_PASSWORD)),
+                field("confirm", inputType = T.text(T.TEXT_NORMAL), hint = "Confirm password"),
+            )
+        )
+        assertEquals(listOf("pass"), selection!!.passwordKeys)
+    }
+
+    @Test
+    fun `a search box named for passwords is never promoted`() {
+        // "Search password" is a search box. Promoting it is the classic
+        // failure of this pass, so the search check runs before the term check.
+        val roles = LoginFormParser.rolesFor(
+            listOf(
+                field(
+                    "q",
+                    inputType = T.text(T.TEXT_NORMAL),
+                    htmlType = "text",
+                    idEntry = "searchPassword",
+                    hint = "Search password",
+                ),
+            )
+        )
+        assertEquals(LoginFormParser.Role.IGNORE, roles.single())
+        assertNull(LoginFormParser.select(listOf(field("q", idEntry = "searchPassword", htmlType = "search", hint = "Search password"))))
+    }
+
+    @Test
+    fun `an OTP box named for passwords is never promoted`() {
+        val roles = LoginFormParser.rolesFor(
+            listOf(
+                field(
+                    "otp",
+                    inputType = T.text(T.TEXT_NORMAL),
+                    htmlType = "text",
+                    idEntry = "otpPassword",
+                    hint = "One-time code",
+                ),
+            )
+        )
+        assertEquals(LoginFormParser.Role.IGNORE, roles.single())
+    }
+
+    @Test
+    fun `a phone number field named for passwords is never promoted`() {
+        val roles = LoginFormParser.rolesFor(
+            listOf(
+                field(
+                    "tel",
+                    inputType = T.CLASS_PHONE,
+                    idEntry = "passwordRecoveryPhone",
+                ),
+            )
+        )
+        assertEquals(LoginFormParser.Role.IGNORE, roles.single())
+    }
+
+    @Test
+    fun `a multi-line box named for passwords is never promoted`() {
+        // A `<textarea>` cannot take a password: the framework rejects the
+        // whole response, so "Password notes" and "password requirements"
+        // must stay out of the password set.
+        val roles = LoginFormParser.rolesFor(
+            listOf(
+                field(
+                    "notes",
+                    inputType = T.text(T.TEXT_NORMAL, T.FLAG_MULTI_LINE),
+                    hint = "Password requirements",
+                ),
+            )
+        )
+        assertEquals(LoginFormParser.Role.IGNORE, roles.single())
+    }
+
+    @Test
+    fun `an explicit password input type is still classified without any label`() {
+        // The promotion pass must not become the only way a password is found:
+        // a field with no name at all is still a password by its type.
+        val roles = LoginFormParser.rolesFor(
+            listOf(field("pass", inputType = T.text(T.TEXT_PASSWORD)))
+        )
+        assertEquals(LoginFormParser.Role.PASSWORD, roles.single())
+    }
 }

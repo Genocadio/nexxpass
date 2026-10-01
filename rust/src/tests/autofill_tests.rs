@@ -1337,4 +1337,222 @@ mod tests {
 
         lock_vault().expect("lock");
     }
+
+    // ── Identity records ─────────────────────────────────────────────────
+
+    fn identity_record(title: &str) -> NewRecord {
+        NewRecord {
+            title: title.to_string(),
+            record_type: RecordType::Identity,
+            identity: Some(IdentityData {
+                email: "ada@example.com".to_string(),
+                full_name: "Ada Lovelace".to_string(),
+                given_name: "Ada".to_string(),
+                family_name: "Lovelace".to_string(),
+                street_address: "12 Analytical Way".to_string(),
+                locality: "London".to_string(),
+                region: "Greater London".to_string(),
+                country: "GB".to_string(),
+                postal_code: "EC1A 1BB".to_string(),
+                phone: "+442079460000".to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn test_identity_offered_only_on_an_identity_form() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        add_record(identity_record("Home address")).expect("add identity");
+        add_record(card_record("Visa")).expect("add card");
+        add_record(NewRecord {
+            title: "Site".to_string(),
+            username: "me".to_string(),
+            password: "pw".to_string(),
+            ..Default::default()
+        })
+        .expect("add login");
+
+        let on_identity = fill_records_for_domain(
+            "shop.example.com".to_string(),
+            String::new(),
+            "identity".to_string(),
+        )
+        .expect("fill");
+        assert!(
+            on_identity.iter().all(|m| m.record_type == "identity"),
+            "an identity form must not offer cards or logins"
+        );
+        assert_eq!(on_identity.len(), 1);
+
+        // Neither a card form nor a login form may surface the identity.
+        for kind in ["card", "login"] {
+            let matches = fill_records_for_domain(
+                "shop.example.com".to_string(),
+                String::new(),
+                kind.to_string(),
+            )
+            .expect("fill");
+            assert!(
+                matches.iter().all(|m| m.record_type != "identity"),
+                "a {kind} form must not offer identities"
+            );
+        }
+
+        // A brand-new merchant: an unscoped identity is still offered, because
+        // the same address is reused at every checkout.
+        assert_eq!(
+            fill_records_for_domain(
+                "brand-new.test".to_string(),
+                String::new(),
+                "identity".to_string()
+            )
+            .expect("fill")
+            .len(),
+            1,
+            "an unscoped identity must reach any merchant"
+        );
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_identity_with_declared_uri_is_scoped_like_a_login() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        add_record(NewRecord {
+            uris: vec![uri("https://corp.example.com", "domain", "")],
+            ..identity_record("Work address")
+        })
+        .expect("add");
+
+        assert_eq!(
+            fill_records_for_domain(
+                "corp.example.com".to_string(),
+                String::new(),
+                "identity".to_string()
+            )
+            .expect("fill")
+            .len(),
+            1
+        );
+        assert!(
+            fill_records_for_domain(
+                "evil.test".to_string(),
+                String::new(),
+                "identity".to_string()
+            )
+            .expect("fill")
+            .is_empty(),
+            "an identity that declares a URI must not leak to unrelated sites"
+        );
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_fill_record_identity_returns_only_set_fields() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        let uuid = add_record(identity_record("Home address")).expect("add");
+        let secrets = fill_record_identity(uuid.clone()).expect("identity secrets");
+
+        let get = |k: &str| {
+            secrets
+                .get(k)
+                .map(|v| String::from_utf8_lossy(v).to_string())
+                .unwrap_or_default()
+        };
+        assert_eq!(get("email"), "ada@example.com");
+        assert_eq!(get("locality"), "London");
+        assert_eq!(get("postal_code"), "EC1A 1BB");
+        assert_eq!(get("ssn"), "", "an unset field must be absent, not blank");
+        assert!(
+            !secrets.contains_key("ssn"),
+            "unset identity fields must not be sent at all"
+        );
+
+        // A name typed as one field still fills a first/last pair.
+        assert_eq!(get("full_name"), "Ada Lovelace");
+
+        // The multi-line address is synthesised from the parts.
+        assert_eq!(
+            get("full_address"),
+            "12 Analytical Way, London, Greater London, EC1A 1BB, GB",
+            "an unset line 2 must not leave a dangling comma"
+        );
+
+        // A record with no whole name composes one from its parts.
+        let parts_uuid = add_record(NewRecord {
+            title: "Parts".to_string(),
+            record_type: RecordType::Identity,
+            identity: Some(IdentityData {
+                given_name: "Grace".to_string(),
+                family_name: "Hopper".to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .expect("add");
+        let parts = fill_record_identity(parts_uuid).expect("secrets");
+        assert_eq!(
+            String::from_utf8_lossy(&parts["full_name"]),
+            "Grace Hopper",
+            "a split name must compose into the whole-name field"
+        );
+
+        // A login record has no identity data and must not answer.
+        let login_uuid = add_record(NewRecord {
+            title: "Site".to_string(),
+            username: "me".to_string(),
+            password: "pw".to_string(),
+            ..Default::default()
+        })
+        .expect("add login");
+        assert!(
+            fill_record_identity(login_uuid).is_err(),
+            "a login record must not return identity secrets"
+        );
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_identity_round_trips_through_crud() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        let uuid = add_record(identity_record("Home address")).expect("add");
+
+        let listed = list_records().expect("list");
+        let item = listed.iter().find(|i| i.uuid == uuid).expect("in list");
+        assert_eq!(item.record_type, "identity");
+
+        let mut record = get_record(uuid.clone()).expect("get");
+        record.identity.as_mut().unwrap().company = "Navy".to_string();
+        record.identity.as_mut().unwrap().prefix = "Mx".to_string();
+        update_record(record).expect("update");
+
+        let reread = get_record(uuid).expect("get");
+        let identity = reread.identity.expect("identity survived the round trip");
+        assert_eq!(identity.company, "Navy");
+        assert_eq!(identity.prefix, "Mx");
+        assert_eq!(identity.locality, "London");
+        assert_eq!(reread.record_type, RecordType::Identity);
+
+        lock_vault().expect("lock");
+    }
 }

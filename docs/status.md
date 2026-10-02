@@ -1,6 +1,6 @@
 # NexxPass — Feature Status
 
-> Last updated: October 1, 2026
+> Last updated: October 2, 2026
 > Build: Flutter 3.47.4, Rust stable, Android API 37
 
 This document tracks what is implemented, what works, what is partially done,
@@ -73,15 +73,26 @@ successfully on Android.
   untouched, replacing an existing key asks first, and unlinking restores
   the standalone form
 - **2FA visibility** — `RecordListItem` carries a `has_totp` projection flag
-  (Rust-side, boolean only — no secret material), the 2FA dock filter matches
-  linked logins alongside authenticators, and every row with 2FA enabled
-  wears a pin badge, so enabled entries read as enabled everywhere rather
-  than only under the separate Authenticator type
+  (Rust-side, boolean only — no secret material), the Logins filter includes
+  standalone authenticators alongside linked logins (2FA and logins are
+  listed together now — there is no separate 2FA filter any more), and every
+  code-carrying row wears a **clock-ring copy button**: a self-animating
+  ring that depletes with the current TOTP step, never the code itself.
+  Tapping it fetches the record's key, generates the live code, copies it
+  through the auto-clearing clipboard, morphs the clock into a checkmark and
+  confirms with a snackbar
 - **No format migration** — reuses the reserved `totp_secret` field; purely
   additive (`docs/vault-format.md` §8.5 note)
 
 ### Security (Tasks 1–3)
-- **Auto-lock** — locks vault on background and inactivity (configurable 30s–10min)
+- **Auto-lock** — locks only on background (immediately at *Immediately*,
+  after N seconds otherwise) or after N seconds **without interaction** in
+  the foreground; opening or returning always grants a fresh full window,
+  an expiry while a pointer is held re-arms instead of locking, and the
+  background window is a timer that survives process suspension (a wall-clock
+  check on resume covers the race where the resumed lifecycle event runs
+  first). *Never* disables it entirely; the observer also clears the
+  clipboard and resets the type filter on lock
 - **Resilient startup** — `main()` renders a frame immediately and runs the
   settings + Rust-bridge initialization behind a bounded-timeout gate
   (`NexxPassBootstrap`); a slow or wedged init shows a spinner and then a
@@ -164,6 +175,11 @@ successfully on Android.
   response with no credentials
 - **In-app toggle** — Autofill Settings toggle persists `fill_enabled` natively;
   the service refuses suggestions when off
+- **Suggestion style** — Autofill → Settings has a Keyboard / Below field
+  switcher that persists `inline_suggestions` natively; with the dropdown-only
+  style the service attaches no `InlinePresentation`, so datasets appear only
+  in the list under the form field (and the inline "Unlock NexxPass" chip is
+  withheld too). Default: keyboard toolbar where the IME supports it
 - **SaveRequest handling** — captured logins are stored in the vault; a capture
   that matches an existing record (same username, same site) is never written
   silently — the bridge answers `needsConfirmation` and the user chooses
@@ -177,13 +193,28 @@ successfully on Android.
 - **Riverpod** — feature-scoped providers, no god-provider
 - **Material 3** — clean password-manager theme (indigo seed)
 - **Responsive** — works on phone and tablet layouts
-- **Floating type dock** — a bottom dock with Logins / Cards / Identities /
-  2FA filters (single-select; tap the active one to clear) plus the Add
-  item button; the Logins filter includes 2FA entries (a standalone
-  authenticator is still something you sign in to), the 2FA filter narrows to
-  the code-carrying entries (linked logins and authenticators alike), both
-  combine AND-style with search, say "No results found." when a filter empties
-  the list, and reset on lock
+- **Main screen (modernised)** — no AppBar: just the search pill up top, so
+  the list gets the full height
+- **Floating action dock** — a wide, bottom-anchored bar (nearly full width,
+  capped on tablets, no separator) made of three separate floating pieces:
+  the round shield on the left, a Logins / Cards / Identities filter pill
+  centred (all glyphs the same 22px), and the round add button on the right.
+  **Tap the shield** for a themed popup (Settings, Lock vault) anchored on
+  the shield itself, opening *above* the button rather than above the dock —
+  a custom card in the app's own surface/elevation styling, not the stock
+  Material menu, so the shield's own icon never looks buried or foreign;
+  **hold it** to detach the centre — only the filter pill slides away, while
+  the shield and add keep floating in place (hold again to bring it back).
+  **The add button opens its own themed popup of record kinds** (Login, Card,
+  Identity, Authenticator) and routes to `/vault/new?type=…`, so the editor
+  opens already shaped for that kind instead of one generic form. Identity is
+  listed but still opens the login form — its dedicated field set is pending,
+  and the editor's kind switcher stays available to change your mind. Filters are single-select (tap the active one
+  to clear; no 2FA tab — codes live on their rows now), the Logins filter
+  includes 2FA entries (a standalone authenticator is still something you sign
+  in to), filters combine AND-style with search, say "No results found." when a
+  filter empties the list, and reset on lock. Failed list loads say so with
+  a pull-to-retry snackbar instead of failing silently
 - **Favicon disk cache** — icons are downloaded once, in the background and
   silently (single-flight, ≤4 concurrent, no snackbar), into
   `<support>/favicons/<fnv1a(domain)>.png` and served from disk afterwards —
@@ -320,7 +351,7 @@ These features are designed but not yet built.
 | Authenticator TOTP (RFC 4226/6238/4648 vectors) | 21 | ✅ All pass |
 | Core version | 1 | ✅ Pass |
 
-### Flutter (112 tests)
+### Flutter (127 tests)
 | Category | Tests | Status |
 |---|---|---|
 | UI, vault flow, clipboard, settings persistence | 17 | ✅ All pass |
@@ -329,13 +360,15 @@ These features are designed but not yet built.
 | Autofill identity save | 14 | ✅ All pass |
 | Autofill generate-password bridge | 4 | ✅ All pass |
 | Biometric unlock (enroll, invalidation, settings) | 5 | ✅ All pass |
-| Autofill settings screen | 4 | ✅ All pass |
+| Autofill settings screen (incl. suggestion style) | 5 | ✅ All pass |
 | Autofill conflict dialog | 3 | ✅ All pass |
 | Autofill card conflict | 2 | ✅ All pass |
-| Record editor (card form + authenticator + QR/link flow) | 20 | ✅ All pass |
+| Record editor (card form + authenticator + QR/link flow + add-menu kind) | 21 | ✅ All pass |
 | Record detail (authenticator code tile + Add 2FA) | 7 | ✅ All pass |
 | Authenticator code widget (countdown/rollover/copy) | 8 | ✅ All pass |
-| Floating dock type filters (incl. linked-2FA filter/badge) | 8 | ✅ All pass |
+| Floating dock: filters, shield/add popups, hold-to-hide, header | 13 | ✅ All pass |
+| List clock-ring copy button (code never rendered, tap copies) | 2 | ✅ All pass |
+| Auto-lock lifecycle (open/interact/mid-touch/background/suspend) | 6 | ✅ All pass |
 
 ### Android unit tests (70 tests)
 | Category | Tests | Status |

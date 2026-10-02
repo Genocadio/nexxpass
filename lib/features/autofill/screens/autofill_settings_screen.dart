@@ -34,6 +34,17 @@ class _AutofillSettingsScreenState extends ConsumerState<AutofillSettingsScreen>
     }
   }
 
+  Future<void> _setInlineSuggestions(bool inline) async {
+    ref.read(autofillInlineSuggestionsProvider.notifier).state = inline;
+    try {
+      await ref
+          .read(autofillPlatformServiceProvider)
+          .setInlineSuggestions(inline);
+    } catch (_) {
+      // Best-effort — the choice is persisted natively.
+    }
+  }
+
   Future<void> _openSettings() async {
     final service = ref.read(autofillPlatformServiceProvider);
     try {
@@ -52,6 +63,7 @@ class _AutofillSettingsScreenState extends ConsumerState<AutofillSettingsScreen>
     final theme = Theme.of(context);
     final activeSnapshot = ref.watch(autofillActiveProvider);
     final fillEnabled = ref.watch(autofillFillEnabledProvider);
+    final inlineSuggestions = ref.watch(autofillInlineSuggestionsProvider);
 
     final active = switch (activeSnapshot) {
       AsyncData(:final value) => value,
@@ -110,6 +122,37 @@ class _AutofillSettingsScreenState extends ConsumerState<AutofillSettingsScreen>
                 'provider setting is unchanged.'),
             value: fillEnabled,
             onChanged: _setFillEnabled,
+          ),
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.keyboard_outlined),
+            title: const Text('Suggestion style'),
+            subtitle: Text(
+              inlineSuggestions
+                  ? 'Keyboard toolbar — chips in the suggestion strip above '
+                      'the keyboard.'
+                  : 'Below the field — a dropdown list under the form field.',
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment<bool>(
+                  value: true,
+                  icon: Icon(Icons.keyboard_alt_outlined),
+                  label: Text('Keyboard'),
+                ),
+                ButtonSegment<bool>(
+                  value: false,
+                  icon: Icon(Icons.arrow_downward),
+                  label: Text('Below field'),
+                ),
+              ],
+              selected: <bool>{inlineSuggestions},
+              onSelectionChanged: (selection) =>
+                  _setInlineSuggestions(selection.first),
+            ),
           ),
           const Divider(),
           ListTile(

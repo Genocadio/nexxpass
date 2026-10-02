@@ -164,6 +164,16 @@ class MainActivity : FlutterFragmentActivity() {
                         .apply()
                     result.success(null)
                 }
+                "isInlineSuggestions" -> result.success(autofillPrefs.getBoolean(
+                    NexxPassAutofillService.PREF_INLINE_SUGGESTIONS, true
+                ))
+                "setInlineSuggestions" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: true
+                    autofillPrefs.edit()
+                        .putBoolean(NexxPassAutofillService.PREF_INLINE_SUGGESTIONS, enabled)
+                        .apply()
+                    result.success(null)
+                }
                 "openSettings" -> {
                     openAutofillSettings()
                     result.success(null)

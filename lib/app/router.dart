@@ -82,7 +82,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: 'new',
-            builder: (context, state) => const RecordEditScreen(uuid: null),
+            builder: (context, state) => RecordEditScreen(
+              uuid: null,
+              // The dock's add menu names the kind to create: `login`,
+              // `card`, `identity` or `authenticator`.
+              initialKind: state.uri.queryParameters['type'],
+            ),
           ),
         ],
       ),

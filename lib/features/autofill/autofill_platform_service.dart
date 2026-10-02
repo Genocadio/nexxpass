@@ -37,6 +37,15 @@ abstract class AutofillPlatformService {
   /// Sets the persisted in-app fill toggle.
   Future<void> setFillEnabled(bool enabled);
 
+  /// Whether suggestions ride the keyboard's inline suggestion strip
+  /// (Android 11+ `InlinePresentation`) instead of only the dropdown below
+  /// the form field.
+  Future<bool> isInlineSuggestions();
+
+  /// Sets where autofill suggestions appear: the keyboard toolbar (`true`)
+  /// or a dropdown list below the form field (`false`).
+  Future<void> setInlineSuggestions(bool enabled);
+
   /// Opens the Android-autofill settings so the user can pick NexxPass as the
   /// system autofill provider.
   Future<void> openSettings();
@@ -92,6 +101,31 @@ class ChannelAutofillPlatformService extends AutofillPlatformService {
       await _channel.invokeMethod<void>('setFillEnabled', {'enabled': enabled});
     } on PlatformException {
       // Best-effort — the toggle is persisted natively.
+    } on MissingPluginException {
+      // Best-effort.
+    }
+  }
+
+  @override
+  Future<bool> isInlineSuggestions() async {
+    try {
+      return await _channel.invokeMethod<bool>('isInlineSuggestions') ?? true;
+    } on PlatformException {
+      return true;
+    } on MissingPluginException {
+      return true;
+    }
+  }
+
+  @override
+  Future<void> setInlineSuggestions(bool enabled) async {
+    try {
+      await _channel.invokeMethod<void>(
+        'setInlineSuggestions',
+        {'enabled': enabled},
+      );
+    } on PlatformException {
+      // Best-effort — the choice is persisted natively.
     } on MissingPluginException {
       // Best-effort.
     }

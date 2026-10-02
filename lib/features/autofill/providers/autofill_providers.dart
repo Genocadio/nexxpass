@@ -15,7 +15,13 @@ final autofillActiveProvider = FutureProvider<bool>(
 /// Whether in-app fill suggestions are enabled (persisted natively).
 final autofillFillEnabledProvider = StateProvider<bool>((ref) => true);
 
-/// Re-evaluates the device autofill status and the in-app fill toggle.
+/// Where suggestions appear: `true` = the keyboard toolbar (inline chips),
+/// `false` = a dropdown list below the form field (persisted natively and
+/// read by the AutofillService).
+final autofillInlineSuggestionsProvider = StateProvider<bool>((ref) => true);
+
+/// Re-evaluates the device autofill status, the in-app fill toggle and the
+/// suggestion style.
 ///
 /// Call after app start and after the user returns from Android settings.
 Future<void> refreshAutofillState(WidgetRef ref) async {
@@ -23,6 +29,10 @@ Future<void> refreshAutofillState(WidgetRef ref) async {
   try {
     final enabled = await service.isFillEnabled();
     ref.read(autofillFillEnabledProvider.notifier).state = enabled;
+  } catch (_) {}
+  try {
+    final inline = await service.isInlineSuggestions();
+    ref.read(autofillInlineSuggestionsProvider.notifier).state = inline;
   } catch (_) {}
   ref.invalidate(autofillActiveProvider);
 }

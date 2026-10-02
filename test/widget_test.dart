@@ -192,8 +192,10 @@ void main() {
       await tester.tap(find.byType(FilledButton));
       await tester.pumpAndSettle();
 
-      // Landed on the vault home screen, empty vault.
-      expect(find.text('NexxPass'), findsOneWidget);
+      // Landed on the vault home screen, empty vault. The old AppBar
+      // wordmark is gone; the shield (settings/lock menu) now lives in the
+      // dock.
+      expect(find.byTooltip('NexxPass menu'), findsOneWidget);
       expect(find.text('No items yet.'), findsOneWidget);
     });
 
@@ -240,9 +242,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('No items yet.'), findsOneWidget);
 
-      // Open the new-record editor.
-      // The dock's add button carries a tooltip rather than a text label.
+      // Open the new-record editor. The dock's add button opens a menu of
+      // record kinds first — Login here — and then the editor shaped for it.
       await tester.tap(find.byTooltip('Add item'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Login'));
       await tester.pumpAndSettle();
       // Title, username, password, authenticator key, notes. The URI list is
       // a separate section and starts empty, so a new login has no URI rows
@@ -361,7 +365,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(VaultService.instance.isUnlocked(), isTrue);
-      expect(find.text('NexxPass'), findsOneWidget);
+      // No AppBar wordmark on the main screen any more — the dock's shield
+      // menu proves we are back on the vault home.
+      expect(find.byTooltip('NexxPass menu'), findsOneWidget);
       expect(find.text('No items yet.'), findsOneWidget);
     });
   });

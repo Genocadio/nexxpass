@@ -5,10 +5,14 @@ class FakeAutofillPlatformService extends AutofillPlatformService {
   FakeAutofillPlatformService({
     this.active = true,
     this.fillEnabled = true,
+    this.inlineSuggestions = true,
   });
 
   bool active;
   bool fillEnabled;
+
+  /// Where suggestions appear: keyboard toolbar (true) or below the field.
+  bool inlineSuggestions;
   int openSettingsCalls = 0;
 
   /// Captures "queued while locked" that [drainPendingSaves] hands back.
@@ -26,6 +30,14 @@ class FakeAutofillPlatformService extends AutofillPlatformService {
   @override
   Future<void> setFillEnabled(bool enabled) async {
     fillEnabled = enabled;
+  }
+
+  @override
+  Future<bool> isInlineSuggestions() async => inlineSuggestions;
+
+  @override
+  Future<void> setInlineSuggestions(bool enabled) async {
+    inlineSuggestions = enabled;
   }
 
   @override

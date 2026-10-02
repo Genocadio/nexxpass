@@ -49,10 +49,16 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
   Widget build(BuildContext context) {
     final router = ref.watch(appRouterProvider);
 
+    // Every pointer event is user activity: it restarts the auto-lock
+    // inactivity window, and down/up also track whether a touch is currently
+    // held so an expiring timer never locks mid-interaction.
     return Listener(
-      onPointerDown: (_) => _lifecycleObserver.resetInactivityTimer(),
-      onPointerMove: (_) => _lifecycleObserver.resetInactivityTimer(),
-      onPointerSignal: (_) => _lifecycleObserver.resetInactivityTimer(),
+      onPointerDown: (_) => _lifecycleObserver.notePointerDown(),
+      onPointerUp: (_) => _lifecycleObserver.notePointerUp(),
+      onPointerCancel: (_) => _lifecycleObserver.notePointerUp(),
+      onPointerMove: (_) => _lifecycleObserver.noteInteraction(),
+      onPointerHover: (_) => _lifecycleObserver.noteInteraction(),
+      onPointerSignal: (_) => _lifecycleObserver.noteInteraction(),
       behavior: HitTestBehavior.translucent,
       child: MaterialApp.router(
         title: AppConstants.appName,

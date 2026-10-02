@@ -39,21 +39,31 @@ class _NexxPassBootstrapState extends State<NexxPassBootstrap> {
 
   Future<void> _boot() async {
     if (_booting) return;
+    // Breadcrumbs matter here: a white screen gives no clue whether Dart ran
+    // at all, whether a step hung, or whether the timeout fired. Each step
+    // announces itself so a `logcat` capture is conclusive.
+    debugPrint('[Bootstrap] boot start');
     setState(() {
       _booting = true;
       _failed = false;
     });
     try {
       await SettingsStore.init().timeout(_settingsTimeout);
+      debugPrint('[Bootstrap] settings ready');
       await RustLib.init().timeout(_rustTimeout);
+      debugPrint('[Bootstrap] rust ready');
       // Serve autofill queries from the main engine's isolate so the
       // AutofillService can reach the Rust bridge without a background engine.
       registerAutofillBridgeHandler();
-      if (!mounted) return;
+      if (!mounted) {
+        debugPrint('[Bootstrap] discarded: widget unmounted before ready');
+        return;
+      }
       setState(() {
         _ready = true;
         _booting = false;
       });
+      debugPrint('[Bootstrap] ready');
     } catch (error) {
       debugPrint('[Bootstrap] startup failed: ${error.runtimeType}');
       if (!mounted) return;

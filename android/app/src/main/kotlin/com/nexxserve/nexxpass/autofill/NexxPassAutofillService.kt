@@ -90,6 +90,25 @@ class NexxPassAutofillService : AutofillService() {
         const val PREF_FILE = "nexxpass_autofill"
         const val PREF_FILL_ENABLED = "fill_enabled"
 
+        /**
+         * Where suggestions appear: `true` = the keyboard's inline suggestion
+         * strip (Android 11+ `InlinePresentation`), `false` = only the
+         * dropdown below the form field. Written by the Settings screen;
+         * read here at fill time.
+         */
+        const val PREF_INLINE_SUGGESTIONS = "inline_suggestions"
+
+        /**
+         * Whether inline (keyboard) suggestions are allowed, read straight
+         * from prefs because the fill-response builders are static helpers
+         * with no service instance to ask. With the dropdown-only style no
+         * inline spec is attached, so every dataset falls back to its plain
+         * dropdown presentation.
+         */
+        private fun inlineSuggestionsEnabled(context: Context): Boolean =
+            context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+                .getBoolean(PREF_INLINE_SUGGESTIONS, true)
+
         /** Upper bound on *creating* a background FlutterEngine. */
         private const val ENGINE_READY_TIMEOUT_MS = 3500L
 
@@ -253,6 +272,13 @@ class NexxPassAutofillService : AutofillService() {
 
         /** Poll `isUnlocked` until the Dart bridge handler is registered. */
         private fun awaitBridgeReady(engine: FlutterEngine, timeoutMs: Long): Boolean {
+            // Spins on the blocking probe below, so it inherits the same
+            // main-thread ban — and on the main thread it would not merely
+            // deadlock once, it would busy-wait the whole `timeoutMs`.
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                Log.e(TAG, "awaitBridgeReady refused: called on the main thread")
+                return false
+            }
             val messenger = engine.dartExecutor.binaryMessenger ?: return false
             val channel = MethodChannel(messenger, BRIDGE_CHANNEL)
             val deadline = SystemClock.elapsedRealtime() + timeoutMs
@@ -284,6 +310,23 @@ class NexxPassAutofillService : AutofillService() {
             args: Any?,
             timeoutMs: Long
         ): Any? {
+            // The bridge reply is delivered on the platform thread, so this
+            // function waits for a runnable that only the platform thread can
+            // execute. Calling it *on* the platform thread is therefore a
+            // guaranteed self-deadlock: `invokeMethod` is posted to the main
+            // looper and the main looper immediately blocks on the latch below,
+            // wedging the entire UI for `timeoutMs`. Every caller today runs on
+            // a background executor, but nothing enforces that, so refuse (and
+            // say so) rather than hang the app.
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                Log.e(
+                    TAG,
+                    "queryBridgeSync method=$method refused: blocking probe on " +
+                        "the main thread would deadlock"
+                )
+                return null
+            }
+
             val latch = CountDownLatch(1)
             var result: Any? = null
             var error = false
@@ -413,7 +456,12 @@ class NexxPassAutofillService : AutofillService() {
             // reserved for the vault-search row. When the IME offers fewer
             // specs than there are records, the surplus records still appear
             // in the dropdown — they just do not get a keyboard chip.
-            val specs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // Inline (keyboard) suggestions are a user preference: with the
+            // dropdown-only style this is null, so every dataset below keeps
+            // its plain dropdown presentation.
+            val specs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                inlineSuggestionsEnabled(context)
+            ) {
                 inlineRequest?.inlinePresentationSpecs
             } else null
             // Reserve the last spec for the search row, and the one before it
@@ -587,7 +635,12 @@ class NexxPassAutofillService : AutofillService() {
             )
 
             val responseBuilder = FillResponse.Builder()
-            val specs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // Inline (keyboard) suggestions are a user preference: with the
+            // dropdown-only style this is null, so every dataset below keeps
+            // its plain dropdown presentation.
+            val specs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                inlineSuggestionsEnabled(context)
+            ) {
                 inlineRequest?.inlinePresentationSpecs
             } else null
             val searchSpec = if (!specs.isNullOrEmpty()) specs.last() else null
@@ -663,7 +716,12 @@ class NexxPassAutofillService : AutofillService() {
             )
 
             val responseBuilder = FillResponse.Builder()
-            val specs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // Inline (keyboard) suggestions are a user preference: with the
+            // dropdown-only style this is null, so every dataset below keeps
+            // its plain dropdown presentation.
+            val specs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                inlineSuggestionsEnabled(context)
+            ) {
                 inlineRequest?.inlinePresentationSpecs
             } else null
             val searchSpec = if (!specs.isNullOrEmpty()) specs.last() else null
@@ -1973,6 +2031,10 @@ class NexxPassAutofillService : AutofillService() {
     private val isFillEnabled: Boolean
         get() = prefs.getBoolean(PREF_FILL_ENABLED, true)
 
+    /** False when the user chose dropdown-only suggestions. */
+    private val isInlineSuggestionsEnabled: Boolean
+        get() = inlineSuggestionsEnabled(this)
+
 
     override fun onFillRequest(
         request: FillRequest,
@@ -2503,7 +2565,9 @@ class NexxPassAutofillService : AutofillService() {
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val inlineRequest = fillRequest.inlineSuggestionsRequest
-                val inlineSpec = inlineRequest?.inlinePresentationSpecs?.firstOrNull()
+                val inlineSpec = if (isInlineSuggestionsEnabled) {
+                    inlineRequest?.inlinePresentationSpecs?.firstOrNull()
+                } else null
                 if (inlineSpec != null) {
                     val inlineToken = AutofillLaunchGuard.issue()
                     val inlineIntent = Intent(this, AutofillAuthActivity::class.java).apply {

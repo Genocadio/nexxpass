@@ -24,6 +24,10 @@ import 'features/autofill/autofill_bridge.dart';
 Future<void> autofillMain() => runAutofillBridge();
 
 void main() {
+  // The very first line of Dart that runs. If a launch is ever a blank screen
+  // and this line is absent from `logcat`, the problem is above Dart — the
+  // isolate never executed — not in any Flutter-side startup code.
+  debugPrint('[Main] entrypoint entered');
   WidgetsFlutterBinding.ensureInitialized();
   // Startup initialization (settings + Rust bridge) is deferred into
   // [NexxPassBootstrap] so the launch can never hang on a blank screen: the

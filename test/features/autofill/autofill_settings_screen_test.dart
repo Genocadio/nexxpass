@@ -74,5 +74,29 @@ void main() {
       expect(fake.fillEnabled, isFalse);
       expect(fake.openSettingsCalls, 0);
     });
+
+    testWidgets('suggestion style switches between keyboard and below field',
+        (WidgetTester tester) async {
+      final fake = FakeAutofillPlatformService(inlineSuggestions: true);
+      await tester.pumpWidget(wrap(fake));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Suggestion style'), findsOneWidget);
+      expect(find.textContaining('Keyboard toolbar'), findsOneWidget);
+
+      await tester.tap(find.text('Below field'));
+      await tester.pumpAndSettle();
+
+      // The native preference follows the choice, and the subtitle explains
+      // the dropdown mode.
+      expect(fake.inlineSuggestions, isFalse);
+      expect(find.textContaining('Below the field'), findsOneWidget);
+
+      await tester.tap(find.text('Keyboard'));
+      await tester.pumpAndSettle();
+
+      expect(fake.inlineSuggestions, isTrue);
+      expect(find.textContaining('Keyboard toolbar'), findsOneWidget);
+    });
   });
 }

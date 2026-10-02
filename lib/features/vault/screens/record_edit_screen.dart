@@ -15,6 +15,10 @@ import '../providers/vault_provider.dart';
 /// a password, a card has a number, a code and an expiry — so the form shows
 /// the fields the chosen type actually has rather than a union of both. An
 /// authenticator is narrower still: a title and a 2FA key, nothing else.
+///
+/// An identity is not a kind here: its dedicated field set has not been built
+/// yet, so the add menu never offers it — the entry point only appears once
+/// the form behind it exists.
 enum _RecordKind { login, card, authenticator }
 
 /// The match modes a URI entry can use, in the order they are offered.
@@ -48,10 +52,16 @@ class RecordEditScreen extends ConsumerStatefulWidget {
   /// screen's "Add 2FA" action on an existing entry.
   final bool focusTotp;
 
+  /// Which kind of record to start on, from the dock's add menu: `'login'`,
+  /// `'card'` or `'authenticator'`. Null keeps the default (login). Unknown
+  /// values are ignored rather than guessed at.
+  final String? initialKind;
+
   const RecordEditScreen({
     super.key,
     required this.uuid,
     this.focusTotp = false,
+    this.initialKind,
   });
 
   @override
@@ -101,6 +111,28 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.uuid == null) {
+      // The add menu names the kind up front: the form opens already shaped
+      // for it (the kind switcher above the form stays available).
+      switch (widget.initialKind) {
+        case 'card':
+          _kind = _RecordKind.card;
+        case 'authenticator':
+          _kind = _RecordKind.authenticator;
+          // Same scan-first path as picking Authenticator in the form.
+          _authenticatorScanTriggered = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _scanQrCode();
+          });
+        case 'login':
+        case 'identity':
+        case null:
+          _kind = _RecordKind.login;
+        default:
+          // Unknown value: leave the default.
+          break;
+      }
+    }
     if (widget.uuid != null) {
       _loadRecord();
     }

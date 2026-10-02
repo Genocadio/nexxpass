@@ -1,0 +1,142 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nexxpass/core/rust/api/core.dart' as rust;
+import 'package:nexxpass/features/autofill/autofill_platform_service.dart';
+import 'package:nexxpass/features/vault/screens/vault_home_screen.dart';
+import 'package:nexxpass/services/clipboard_service.dart';
+import 'package:nexxpass/services/totp_service.dart';
+import 'package:nexxpass/services/vault_service.dart';
+
+import '../../helpers/autofill_platform_service_fake.dart';
+import '../../helpers/totp_service_fake.dart';
+import '../../helpers/vault_service_fake.dart';
+
+void main() {
+  late FakeVaultService fakeVault;
+  late FakeTotpService fakeTotp;
+  late String? clipboardText;
+
+  setUp(() async {
+    fakeVault = FakeVaultService(hasVault: true);
+    await fakeVault.unlockVault(
+        Uint8List.fromList('testpassword123'.codeUnits));
+    // One standalone authenticator — the row the clock ring belongs to.
+    await fakeVault.addRecord(rust.NewRecord(
+      title: 'GitHub 2FA',
+      username: '',
+      password: '',
+      totpSecret: 'JBSWY3DPEHPK3PXP',
+      tags: const [],
+      recordType: rust.RecordType.authenticator,
+      card: null,
+      uris: const [],
+    ));
+    VaultService.instance = fakeVault;
+    AutofillPlatformService.instance = FakeAutofillPlatformService();
+
+    fakeTotp = FakeTotpService(codes: ['123456']);
+    TotpService.instance = fakeTotp;
+
+    // Same clipboard mock pattern as widget_test.dart: the auto-clearing
+    // clipboard writes through both the platform channel and the custom
+    // sensitive-clip channel.
+    clipboardText = null;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboardText = (call.arguments as Map)['text'] as String?;
+        return null;
+      }
+      if (call.method == 'Clipboard.getData') {
+        return clipboardText == null
+            ? null
+            : <String, dynamic>{'text': clipboardText};
+      }
+      return null;
+    });
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('com.nexxserve.nexxpass/platform'),
+      (call) async {
+        if (call.method == 'setSensitiveClip') {
+          clipboardText = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      },
+    );
+  });
+
+  tearDown(() {
+    TotpService.instance = RustTotpService();
+    VaultService.instance = RustVaultService();
+    AutofillPlatformService.instance = const ChannelAutofillPlatformService();
+    ClipboardService.instance.cancelPendingClear();
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('com.nexxserve.nexxpass/platform'),
+      null,
+    );
+  });
+
+  Future<void> pumpHome(WidgetTester tester) async {
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: VaultHomeScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('the list shows a live clock ring and never the code',
+      (tester) async {
+    await pumpHome(tester);
+
+    expect(find.byTooltip('Copy 2FA code'), findsOneWidget);
+    // The code itself is nowhere in the tree.
+    expect(find.text('123456'), findsNothing);
+
+    // The ring counts the current step down off the wall clock.
+    final before = tester
+        .widget<CircularProgressIndicator>(find.byType(CircularProgressIndicator))
+        .value!;
+    await tester.pump(const Duration(seconds: 1));
+    final after = tester
+        .widget<CircularProgressIndicator>(find.byType(CircularProgressIndicator))
+        .value!;
+    expect(before, inInclusiveRange(0.0, 1.0));
+    expect(after, isNot(before));
+  });
+
+  testWidgets('tapping the clock copies the live code without rendering it',
+      (tester) async {
+    await pumpHome(tester);
+
+    // A bare MaterialApp has no GoRouter: if this tap bubbled to the row's
+    // onTap, context.push would throw and fail the test right here.
+    await tester.tap(find.byTooltip('Copy 2FA code'));
+    await tester.pumpAndSettle();
+
+    expect(fakeTotp.generatedFor, ['JBSWY3DPEHPK3PXP']);
+    expect(clipboardText, '123456');
+    expect(find.text('2FA code copied.'), findsOneWidget);
+    // Never rendered as text — only copied.
+    expect(find.text('123456'), findsNothing);
+
+    // The clock morphed into a checkmark while the copy is confirmed.
+    expect(find.byIcon(Icons.check), findsOneWidget);
+
+    // Confirmation reverts; the clock resumes its countdown.
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.check), findsNothing);
+    expect(find.byIcon(Icons.schedule), findsOneWidget);
+
+    // The copy's 30s auto-clear timer outlives the test (teardown runs after
+    // the binding checks for pending timers), so cancel it here.
+    ClipboardService.instance.cancelPendingClear();
+  });
+}

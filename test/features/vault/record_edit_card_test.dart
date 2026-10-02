@@ -166,6 +166,24 @@ void main() {
     expect(saved.uris.single.uri, 'https://shop.example.com');
   });
 
+  testWidgets('the kind from the dock add menu preselects the form',
+      (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: RecordEditScreen(uuid: null, initialKind: 'card'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // The card form is already open — no second tap on "Payment card" —
+    // while the kind switcher stays available for a change of mind.
+    expect(find.widgetWithText(TextField, 'Card number *'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Username / Email'), findsNothing);
+    expect(find.text('Payment card'), findsOneWidget);
+  });
+
   testWidgets('a legacy login with only a url shows one editable URI',
       (tester) async {
     final uuid = await fakeVault.addRecord(rust.NewRecord(

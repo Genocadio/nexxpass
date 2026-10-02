@@ -7,8 +7,10 @@ final recordsProvider = StateProvider<List<rust.RecordListItem>>((ref) => []);
 /// The active search query (empty means no filter).
 final searchQueryProvider = StateProvider<String>((ref) => '');
 
-/// The record type the floating dock is filtering on: `'login'`, `'card'`,
-/// `'identity'` or `'authenticator'`; null shows everything.
+/// The record type the floating dock is filtering on: `'login'`, `'card'`
+/// or `'identity'`; null shows everything. The dock no longer offers a 2FA
+/// filter (codes live with their records now), but `'authenticator'` still
+/// narrows to code-carrying rows if something sets it directly.
 final recordTypeFilterProvider = StateProvider<String?>((ref) => null);
 
 /// Whether a list row carries 2FA — a standalone authenticator, or any other
@@ -24,11 +26,11 @@ final filteredRecordsProvider = Provider<List<rust.RecordListItem>>((ref) {
 
   return records.where((r) {
     if (type != null) {
-      // The 2FA filter means "show everything with a code": standalone
-      // authenticators *and* logins with a linked key. The Logins filter is
-      // where a 2FA entry lives, too — a standalone authenticator is still an
-      // account you sign in to, and the 2FA filter is what narrows the list
-      // down to just the code-carrying entries. Other filters stay type-exact.
+      // Logins includes standalone authenticators: 2FA and logins are listed
+      // together now, and an authenticator is still an account you sign in
+      // to. A direct `'authenticator'` filter (no longer offered by the dock)
+      // means "show everything with a code" — standalone authenticators
+      // *and* logins with a linked key. Other filters stay type-exact.
       final matches = switch (type) {
         'authenticator' => hasTwoFactor(r),
         'login' => r.recordType == 'login' || r.recordType == 'authenticator',

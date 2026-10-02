@@ -151,17 +151,22 @@ void main() {
     expect(find.text('GitHub 2FA'), findsOneWidget);
   });
 
-  testWidgets('the 2FA filter shows linked logins alongside authenticators',
+  testWidgets('the dock has no 2FA filter; 2FA lives with its records',
       (tester) async {
     await pumpHome(tester);
 
-    await tester.tap(find.text('2FA'));
+    // No 2FA tab anywhere: codes sit on their rows now, so the filter that
+    // used to narrow to "everything with a code" is gone.
+    expect(find.text('2FA'), findsNothing);
+
+    // The Logins filter is where code-carrying entries are reached instead.
+    await tester.tap(find.text('Logins'));
     await tester.pumpAndSettle();
 
     // Standalone authenticator and the linked login, nothing else.
     expect(find.text('GitHub 2FA'), findsOneWidget);
     expect(find.text('Dropbox'), findsOneWidget);
-    expect(find.text('GitHub'), findsNothing);
+    expect(find.text('GitHub'), findsOneWidget);
     expect(find.text('Visa'), findsNothing);
   });
 
@@ -181,27 +186,26 @@ void main() {
     expect(find.text('Visa'), findsNothing);
   });
 
-  testWidgets('rows with 2FA enabled wear the pin badge',
+  testWidgets('rows with 2FA wear a clock-ring copy button, not a badge',
       (tester) async {
     await pumpHome(tester);
 
-    // Scoped by tooltip: the dock's 2FA button and the authenticator row's
-    // leading avatar share the pin glyph, but only row badges say this.
-    final badges = find.byTooltip('2FA enabled');
-    // The linked login plus the standalone authenticator.
-    expect(badges, findsNWidgets(2));
+    // Scoped by tooltip: the linked login plus the standalone authenticator.
+    final clocks = find.byTooltip('Copy 2FA code');
+    expect(clocks, findsNWidgets(2));
 
     await tester.tap(find.text('Cards'));
     await tester.pumpAndSettle();
-    expect(badges, findsNothing);
-  });
-
-  testWidgets('the dock offers every filter and the add button', (tester) async {
+    expect(clocks, findsNothing);
+  });  testWidgets('the dock offers every filter plus the shield menu and add',
+      (tester) async {
     await pumpHome(tester);
 
-    for (final label in ['Logins', 'Cards', 'Identities', '2FA']) {
+    for (final label in ['Logins', 'Cards', 'Identities']) {
       expect(find.text(label), findsOneWidget);
     }
+    // The shield is the left-hand control, the add button the right one.
+    expect(find.byTooltip('NexxPass menu'), findsOneWidget);
     expect(find.byTooltip('Add item'), findsOneWidget);
     // The add button opens the editor (same route the old FAB used); the
     // route needs a real GoRouter, so this test only proves the dock's
@@ -213,5 +217,94 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('tapping the shield menu offers settings and lock',
+      (tester) async {
+    await pumpHome(tester);
+
+    await tester.tap(find.byTooltip('NexxPass menu'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('Lock vault'), findsOneWidget);
+
+    // Dismiss without choosing, so no route is pushed.
+    await tester.tapAt(const Offset(20, 80));
+    await tester.pumpAndSettle();
+    expect(find.text('Settings'), findsNothing);
+  });
+
+  testWidgets(
+      'holding the shield hides only the centre filters; the round buttons stay',
+      (tester) async {
+    await pumpHome(tester);
+    for (final label in ['Logins', 'Cards', 'Identities']) {
+      expect(find.text(label), findsOneWidget);
+    }
+
+    await tester.longPress(find.byTooltip('NexxPass menu'));
+    await tester.pumpAndSettle();
+
+    // Only the central pill detaches: the shield and add keep floating.
+    for (final label in ['Logins', 'Cards', 'Identities']) {
+      expect(find.text(label), findsNothing);
+    }
+    expect(find.byTooltip('NexxPass menu'), findsOneWidget);
+    expect(find.byTooltip('Add item'), findsOneWidget);
+
+    // Holding the shield again brings the centre back.
+    await tester.longPress(find.byTooltip('NexxPass menu'));
+    await tester.pumpAndSettle();
+
+    for (final label in ['Logins', 'Cards', 'Identities']) {
+      expect(find.text(label), findsOneWidget);
+    }
+  });
+
+  testWidgets('the add menu offers each kind and opens the editor for it',
+      (tester) async {
+    await pumpHome(tester);
+
+    // The add button opens a menu of record kinds, not one generic form.
+    await tester.tap(find.byTooltip('Add item'));
+    await tester.pumpAndSettle();
+
+    for (final label in ['Login', 'Card', 'Identity', 'Authenticator']) {
+      expect(find.text(label), findsOneWidget);
+    }
+
+    // Dismiss without choosing.
+    await tester.tapAt(const Offset(20, 80));
+    await tester.pumpAndSettle();
+    expect(find.text('Identity'), findsNothing);
+  });
+
+  testWidgets('the old AppBar title is gone from the main screen',
+      (tester) async {
+    await pumpHome(tester);
+
+    // The wordmark lived on the AppBar; the header now carries only the
+    // search field (the shield mark is down in the dock).
+    expect(find.text('NexxPass'), findsNothing);
+    expect(find.byType(TextField), findsOneWidget);
+  });
+
+  testWidgets('the whole dock fits a 360dp-wide screen without overflowing',
+      (tester) async {
+    // A RenderFlex overflow throws inside a test, so simply rendering the
+    // screen at the narrow target width is the assertion.
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await pumpHome(tester);
+
+    expect(find.byTooltip('NexxPass menu'), findsOneWidget);
+    expect(find.byTooltip('Add item'), findsOneWidget);
+    for (final label in ['Logins', 'Cards', 'Identities']) {
+      expect(find.text(label), findsOneWidget);
+    }
   });
 }

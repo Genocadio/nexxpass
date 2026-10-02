@@ -9,7 +9,27 @@ import '../services/clipboard_service.dart';
 import '../services/vault_service.dart';
 import '../features/autofill/autofill_platform_service.dart';
 
-/// Monitors app lifecycle and locks vault on background / inactivity timeout.
+/// Monitors app lifecycle and user activity, and locks the vault when — and
+/// only when — one of these happens:
+///
+///  * **The app goes to the background.** With a timeout of `0` the lock is
+///    immediate; with `N > 0` after N seconds in the background; never with
+///    `Never (-1)`.
+///  * **N seconds pass in the foreground without any interaction.**
+///
+/// Opening or returning to the app is never itself a reason to lock: every
+/// resume grants a full, fresh inactivity window. While a pointer is down
+/// (tap, scroll, long press) the timer will not lock — an expiry mid-touch
+/// re-arms instead, and lifting the pointer restarts the window.
+///
+/// The background window is a timer, not a wall-clock comparison, so it also
+/// survives a suspended process: an expired Dart timer fires as soon as the
+/// event loop runs again on resume. As a belt-and-braces for the race where
+/// the resumed lifecycle event is processed *before* that overdue timer,
+/// resume also compares the wall-clock background time against the timeout
+/// and locks if the window was already due. Either way the rule is the same:
+/// a lock that lands at open was earned by time spent in the background, not
+/// by the act of opening.
 ///
 /// Respects [autoLockTimeoutProvider] (seconds):
 ///   - 0: Lock immediately when app goes to background.
@@ -17,36 +37,89 @@ import '../features/autofill/autofill_platform_service.dart';
 ///   - <0: Never lock automatically.
 class AppLifecycleObserver with WidgetsBindingObserver {
   final WidgetRef ref;
+
+  /// Foreground inactivity window; null when no window is running (timeout
+  /// disabled, or the vault is locked).
   Timer? _inactivityTimer;
+
+  /// Background window; only armed while the app is in the background.
+  Timer? _bgTimer;
+
+  /// When the app entered the background — set on the *first* background
+  /// event and cleared on resume. `hidden` is reported again on the way back
+  /// up (paused → hidden → inactive → resumed), so it must not be allowed to
+  /// re-stamp this and hide a long absence.
   DateTime? _pausedAt;
+
   bool _locking = false;
+
+  /// Pointers currently held down. Auto-lock is suppressed while the user is
+  /// physically touching the screen, whatever the clock says.
+  int _activePointers = 0;
 
   AppLifecycleObserver(this.ref) {
     WidgetsBinding.instance.addObserver(this);
+    // A fresh window from app start: opening never locks by itself.
     resetInactivityTimer();
   }
 
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _inactivityTimer?.cancel();
+    _bgTimer?.cancel();
   }
 
+  /// A pointer went down anywhere in the app.
+  void notePointerDown() {
+    _activePointers++;
+    resetInactivityTimer();
+  }
+
+  /// A pointer lifted or was cancelled.
+  void notePointerUp() {
+    if (_activePointers > 0) _activePointers--;
+    resetInactivityTimer();
+  }
+
+  /// Any other user activity (pointer move / hover / signal): restart the
+  /// foreground inactivity window.
+  void noteInteraction() => resetInactivityTimer();
+
+  /// Restarts the foreground inactivity window with a full timeout.
   void resetInactivityTimer() {
     _inactivityTimer?.cancel();
     final timeoutSec = ref.read(autoLockTimeoutProvider);
+    // 0 means "background only" (no foreground countdown at all), <0 means
+    // never — neither gets a foreground timer.
     if (timeoutSec <= 0) return;
-    _inactivityTimer = Timer(Duration(seconds: timeoutSec), () {
-      _lockVault();
-    });
+    _inactivityTimer = Timer(Duration(seconds: timeoutSec), _onInactivity);
+  }
+
+  void _onInactivity() {
+    if (_activePointers > 0) {
+      // The window expired mid-touch: the user IS interacting, so never
+      // lock. Re-arm; releasing the pointer restarts the window anyway.
+      resetInactivityTimer();
+      return;
+    }
+    // No-op (and no re-arm) when already locked: the next unlock happens
+    // through a tap, which arms a fresh window.
+    _lockVault();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Only lock when the app is actually placed in the background (paused/hidden).
-    // Inactive state occurs during transient system overlays (BiometricPrompt,
-    // autofill sheets, keyboard) and must NOT lock.
-    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+    // Only treat the app as backgrounded when it is actually placed in the
+    // background (paused/hidden). Inactive state occurs during transient
+    // system overlays (BiometricPrompt, autofill sheets, keyboard) and must
+    // NOT lock or clear anything.
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      // `hidden` is reported once on the way down and again on the way back
+      // up; only the first event of a background episode starts it.
+      if (_pausedAt != null) return;
       _pausedAt = DateTime.now();
+      _activePointers = 0;
       _inactivityTimer?.cancel();
       // Clear the clipboard immediately when backgrounding so a copied
       // password is not readable by other apps during the lock delay.
@@ -55,21 +128,32 @@ class AppLifecycleObserver with WidgetsBindingObserver {
       if (timeoutSec == 0) {
         _lockVault();
       } else if (timeoutSec > 0) {
-        _inactivityTimer = Timer(Duration(seconds: timeoutSec), () {
-          _lockVault();
-        });
+        _bgTimer?.cancel();
+        _bgTimer = Timer(Duration(seconds: timeoutSec), _lockVault);
       }
     } else if (state == AppLifecycleState.resumed) {
       final paused = _pausedAt;
-      if (paused != null) {
-        final timeoutSec = ref.read(autoLockTimeoutProvider);
-        if (timeoutSec == 0 || (timeoutSec > 0 && DateTime.now().difference(paused).inSeconds >= timeoutSec)) {
+      _pausedAt = null;
+      final bg = _bgTimer;
+      _bgTimer = null;
+      final timeoutSec = ref.read(autoLockTimeoutProvider);
+      if (bg != null && timeoutSec >= 0) {
+        final overdue = !bg.isActive ||
+            (paused != null &&
+                DateTime.now().difference(paused) >=
+                    Duration(seconds: timeoutSec));
+        if (overdue) {
+          // The background window ran out (the timer fired while the app
+          // was suspended, or wall-clock time says the absence was longer
+          // than the timeout): the lock was due in the background.
           _lockVault();
-          _pausedAt = null;
-          return;
+        } else {
+          bg.cancel();
         }
       }
-      _pausedAt = null;
+      // Coming back always starts a fresh, full inactivity window — opening
+      // the app never shortens the time the user gets to interact.
+      _activePointers = 0;
       resetInactivityTimer();
     }
   }
@@ -82,7 +166,7 @@ class AppLifecycleObserver with WidgetsBindingObserver {
 
   Future<void> _lockVault() async {
     if (!VaultService.instance.isUnlocked() || _locking) return;
-    
+
     // Check if we are in an autofill unlock session before locking
     try {
       final isAutofill = await AutofillPlatformService.instance.isAutofillUnlock();
@@ -101,6 +185,9 @@ class AppLifecycleObserver with WidgetsBindingObserver {
     ref.read(isUnlockedProvider.notifier).state = false;
     ref.read(recordsProvider.notifier).state = [];
     ref.read(searchQueryProvider.notifier).state = '';
+    // Same cleanup the manual lock button does: a stale filter would make
+    // the re-unlocked list look half-empty.
+    ref.read(recordTypeFilterProvider.notifier).state = null;
     try {
       ref.read(appRouterProvider).go('/unlock');
     } catch (_) {

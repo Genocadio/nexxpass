@@ -12,7 +12,13 @@
 //!
 //!   v1 records  (uuid, nonce, ciphertext, record_version, updated_at) + manifest
 //!   v2 records  (rid, envelope) + manifest (no plaintext version column)
+//!   v2 folders  (fid, envelope) — hierarchical, encrypted name + parent link
+//!   v2 attachments (aid, envelope) — encrypted file metadata + bytes
 //!
+//! The folder and attachment tables are created for every v2 vault on open,
+//! so they are additive to an existing database (no schema-version bump).
+//! Both are covered by the v2 manifest, which detects row deletion or
+//! replacement exactly as it does for records.
 //! Both formats use the same table names because a vault is exactly one format
 //! at a time. Migration rebuilds the tables in a single transaction.
 
@@ -36,6 +42,20 @@ pub struct RawRecord {
 #[derive(Debug, Clone)]
 pub struct RawEnvelopeRecord {
     pub rid: i64,
+    pub envelope: Vec<u8>,
+}
+
+/// Raw v2 folder row: an opaque AEAD envelope keyed by a stable row id.
+#[derive(Debug, Clone)]
+pub struct RawFolderRecord {
+    pub fid: i64,
+    pub envelope: Vec<u8>,
+}
+
+/// Raw v2 attachment row: an opaque AEAD envelope keyed by a stable row id.
+#[derive(Debug, Clone)]
+pub struct RawAttachmentRecord {
+    pub aid: i64,
     pub envelope: Vec<u8>,
 }
 
@@ -164,6 +184,18 @@ pub fn create_v2_schema(conn: &Connection) -> Result<(), NexxError> {
             nonce      BLOB NOT NULL,
             ciphertext BLOB NOT NULL
         );
+
+        -- Folders (hierarchical, encrypted name + parent link)
+        CREATE TABLE IF NOT EXISTS folders (
+            fid       INTEGER PRIMARY KEY AUTOINCREMENT,
+            envelope  BLOB NOT NULL
+        );
+
+        -- Attachments (encrypted file name / MIME / bytes)
+        CREATE TABLE IF NOT EXISTS attachments (
+            aid       INTEGER PRIMARY KEY AUTOINCREMENT,
+            envelope  BLOB NOT NULL
+        );
         ",
     )?;
     Ok(())
@@ -171,7 +203,12 @@ pub fn create_v2_schema(conn: &Connection) -> Result<(), NexxError> {
 
 /// Drop the format-specific tables (used inside a migration transaction).
 pub fn drop_format_tables(conn: &Connection) -> Result<(), NexxError> {
-    conn.execute_batch("DROP TABLE IF EXISTS records; DROP TABLE IF EXISTS manifest;")?;
+    conn.execute_batch(
+        "DROP TABLE IF EXISTS records;
+         DROP TABLE IF EXISTS manifest;
+         DROP TABLE IF EXISTS folders;
+         DROP TABLE IF EXISTS attachments;",
+    )?;
     Ok(())
 }
 
@@ -306,6 +343,100 @@ pub fn load_all_envelopes(conn: &Connection) -> Result<Vec<RawEnvelopeRecord>, N
         })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
+}
+
+// ── folders (v2) ─────────────────────────────────────────────────────────────
+
+/// Insert an empty placeholder folder envelope, returning the new stable `fid`.
+pub fn insert_folder(conn: &Connection, envelope: &[u8]) -> Result<i64, NexxError> {
+    conn.execute(
+        "INSERT INTO folders (envelope) VALUES (?1)",
+        params![envelope],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn update_folder(conn: &Connection, fid: i64, envelope: &[u8]) -> Result<(), NexxError> {
+    let affected = conn.execute(
+        "UPDATE folders SET envelope = ?1 WHERE fid = ?2",
+        params![envelope, fid],
+    )?;
+    if affected == 0 {
+        return Err(NexxError::FolderNotFound);
+    }
+    Ok(())
+}
+
+pub fn delete_folder_row(conn: &Connection, fid: i64) -> Result<(), NexxError> {
+    let affected = conn.execute("DELETE FROM folders WHERE fid = ?1", params![fid])?;
+    if affected == 0 {
+        return Err(NexxError::FolderNotFound);
+    }
+    Ok(())
+}
+
+pub fn load_all_folders(conn: &Connection) -> Result<Vec<RawFolderRecord>, NexxError> {
+    let mut stmt = conn.prepare("SELECT fid, envelope FROM folders")?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(RawFolderRecord {
+                fid: row.get(0)?,
+                envelope: row.get(1)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+// ── attachments (v2) ─────────────────────────────────────────────────────────
+
+/// Insert an empty placeholder attachment envelope, returning the new `aid`.
+pub fn insert_attachment(conn: &Connection, envelope: &[u8]) -> Result<i64, NexxError> {
+    conn.execute(
+        "INSERT INTO attachments (envelope) VALUES (?1)",
+        params![envelope],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn update_attachment(conn: &Connection, aid: i64, envelope: &[u8]) -> Result<(), NexxError> {
+    let affected = conn.execute(
+        "UPDATE attachments SET envelope = ?1 WHERE aid = ?2",
+        params![envelope, aid],
+    )?;
+    if affected == 0 {
+        return Err(NexxError::AttachmentNotFound);
+    }
+    Ok(())
+}
+
+pub fn delete_attachment_row(conn: &Connection, aid: i64) -> Result<(), NexxError> {
+    conn.execute("DELETE FROM attachments WHERE aid = ?1", params![aid])?;
+    Ok(())
+}
+
+pub fn load_all_attachments(conn: &Connection) -> Result<Vec<RawAttachmentRecord>, NexxError> {
+    let mut stmt = conn.prepare("SELECT aid, envelope FROM attachments")?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(RawAttachmentRecord {
+                aid: row.get(0)?,
+                envelope: row.get(1)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// Load the envelope of one attachment, or `None` when the row is gone.
+pub fn load_attachment(conn: &Connection, aid: i64) -> Result<Option<Vec<u8>>, NexxError> {
+    let mut stmt = conn.prepare("SELECT envelope FROM attachments WHERE aid = ?1")?;
+    let mut rows = stmt.query(params![aid])?;
+    if let Some(row) = rows.next()? {
+        Ok(Some(row.get(0)?))
+    } else {
+        Ok(None)
+    }
 }
 
 // ── manifest (v1) ────────────────────────────────────────────────────────────

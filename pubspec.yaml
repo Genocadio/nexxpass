@@ -44,6 +44,7 @@ dependencies:
   # Camera QR scanning for authenticator setup (Android only; iOS keys are a
   # future-platform concern).
   mobile_scanner: ^7.4.2
+  file_picker: ^8.1.7
 
 
 dev_dependencies:

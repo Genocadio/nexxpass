@@ -1,10 +1,8 @@
 import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../app/router.dart';
-import '../features/authentication/providers/auth_provider.dart';
 import '../features/settings/providers/settings_provider.dart';
-import '../features/vault/providers/vault_provider.dart';
+import 'vault_lock.dart';
 import '../services/clipboard_service.dart';
 import '../services/vault_service.dart';
 import '../features/autofill/autofill_platform_service.dart';
@@ -53,6 +51,15 @@ class AppLifecycleObserver with WidgetsBindingObserver {
 
   bool _locking = false;
 
+  /// Set once [dispose] has run: timers and in-flight lock attempts that
+  /// resolve afterwards must not touch a torn-down provider container.
+  bool _disposed = false;
+
+  /// How long to wait before retrying a lock that was suppressed by an active
+  /// autofill unlock session — short enough that the vault does not stay open
+  /// for long, long enough not to spin on the channel.
+  static const _lockRetry = Duration(seconds: 5);
+
   /// Pointers currently held down. Auto-lock is suppressed while the user is
   /// physically touching the screen, whatever the clock says.
   int _activePointers = 0;
@@ -64,6 +71,7 @@ class AppLifecycleObserver with WidgetsBindingObserver {
   }
 
   void dispose() {
+    _disposed = true;
     WidgetsBinding.instance.removeObserver(this);
     _inactivityTimer?.cancel();
     _bgTimer?.cancel();
@@ -104,7 +112,19 @@ class AppLifecycleObserver with WidgetsBindingObserver {
     }
     // No-op (and no re-arm) when already locked: the next unlock happens
     // through a tap, which arms a fresh window.
-    _lockVault();
+    unawaited(_lock().then((suppressed) {
+      // An autofill unlock session is holding the vault open: retry shortly
+      // instead of dropping the attempt, which used to disable auto-lock
+      // until the next background episode.
+      if (suppressed && !_disposed) _armInactivityRetry();
+    }));
+  }
+
+  /// Re-arms the inactivity window shortly, respecting a disabled timeout.
+  void _armInactivityRetry() {
+    if (ref.read(autoLockTimeoutProvider) <= 0) return;
+    _inactivityTimer?.cancel();
+    _inactivityTimer = Timer(_lockRetry, _onInactivity);
   }
 
   @override
@@ -126,10 +146,10 @@ class AppLifecycleObserver with WidgetsBindingObserver {
       _clearClipboardIfOurs();
       final timeoutSec = ref.read(autoLockTimeoutProvider);
       if (timeoutSec == 0) {
-        _lockVault();
+        _onBackgroundTimeout();
       } else if (timeoutSec > 0) {
         _bgTimer?.cancel();
-        _bgTimer = Timer(Duration(seconds: timeoutSec), _lockVault);
+        _bgTimer = Timer(Duration(seconds: timeoutSec), _onBackgroundTimeout);
       }
     } else if (state == AppLifecycleState.resumed) {
       final paused = _pausedAt;
@@ -146,7 +166,7 @@ class AppLifecycleObserver with WidgetsBindingObserver {
           // The background window ran out (the timer fired while the app
           // was suspended, or wall-clock time says the absence was longer
           // than the timeout): the lock was due in the background.
-          _lockVault();
+          unawaited(_lock());
         } else {
           bg.cancel();
         }
@@ -164,36 +184,43 @@ class AppLifecycleObserver with WidgetsBindingObserver {
     unawaited(ClipboardService.instance.clearNow());
   }
 
-  Future<void> _lockVault() async {
-    if (!VaultService.instance.isUnlocked() || _locking) return;
+  /// The background window ran out: lock now, or — if an autofill unlock
+  /// session is holding the vault open — retry shortly while still
+  /// backgrounded, instead of dropping the attempt for good.
+  void _onBackgroundTimeout() {
+    unawaited(() async {
+      final suppressed = await _lock();
+      if (_disposed) return;
+      if (suppressed && _pausedAt != null) {
+        _bgTimer = Timer(_lockRetry, _onBackgroundTimeout);
+      }
+    }());
+  }
+
+  /// Returns `true` when the lock was **suppressed** by an active autofill
+  /// unlock session: the caller must re-arm its timer so the lock eventually
+  /// lands. Suppression used to be a plain `return`, which silently disabled
+  /// auto-lock for the rest of that background episode.
+  Future<bool> _lock() async {
+    if (!VaultService.instance.isUnlocked() || _locking) return false;
+    if (_disposed) return false;
 
     // Check if we are in an autofill unlock session before locking
     try {
       final isAutofill = await AutofillPlatformService.instance.isAutofillUnlock();
       if (isAutofill) {
         debugPrint('AppLifecycleObserver: Suppressing lock due to active autofill unlock session');
-        return;
+        return true;
       }
     } catch (_) {}
 
+    if (_disposed) return false;
     _locking = true;
-    try {
-      await VaultService.instance.lockVault();
-    } catch (_) {
-      // Lock must not crash the app even if Rust throws.
-    }
-    ref.read(isUnlockedProvider.notifier).state = false;
-    ref.read(recordsProvider.notifier).state = [];
-    ref.read(searchQueryProvider.notifier).state = '';
-    // Same cleanup the manual lock button does: a stale filter would make
-    // the re-unlocked list look half-empty.
-    ref.read(recordTypeFilterProvider.notifier).state = null;
-    try {
-      ref.read(appRouterProvider).go('/unlock');
-    } catch (_) {
-      // Navigation may fail if the widget tree is disposed.
-    } finally {
-      _locking = false;
-    }
+    await closeVaultSession();
+    // Same cleanup the manual lock button uses, shared so the two paths can
+    // never drift apart.
+    if (!_disposed) finishVaultLock(ref.read);
+    _locking = false;
+    return false;
   }
 }

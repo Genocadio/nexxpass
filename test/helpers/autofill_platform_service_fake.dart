@@ -21,6 +21,10 @@ class FakeAutofillPlatformService extends AutofillPlatformService {
   /// Captures re-queued through [addPendingSave] during the test.
   final List<String> requeuedSaves = <String>[];
 
+  /// Whether the current activity was started to fulfil an autofill unlock.
+  /// While true the auto-lock observer must suppress (and retry) its lock.
+  bool autofillUnlock = false;
+
   @override
   Future<bool> isActive() async => active;
 
@@ -58,7 +62,7 @@ class FakeAutofillPlatformService extends AutofillPlatformService {
   }
 
   @override
-  Future<bool> isAutofillUnlock() async => false;
+  Future<bool> isAutofillUnlock() async => autofillUnlock;
 
   @override
   Future<void> finishAutofillUnlock() async {}

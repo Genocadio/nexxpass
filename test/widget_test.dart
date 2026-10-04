@@ -192,10 +192,9 @@ void main() {
       await tester.tap(find.byType(FilledButton));
       await tester.pumpAndSettle();
 
-      // Landed on the vault home screen, empty vault. The old AppBar
-      // wordmark is gone; the shield (settings/lock menu) now lives in the
-      // dock.
-      expect(find.byTooltip('NexxPass menu'), findsOneWidget);
+      // Landed on the vault home screen, empty vault. The new Single Dock
+      // provides Vault, Monitor, Add and Settings.
+      expect(find.text('Vault'), findsOneWidget);
       expect(find.text('No items yet.'), findsOneWidget);
     });
 
@@ -365,9 +364,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(VaultService.instance.isUnlocked(), isTrue);
-      // No AppBar wordmark on the main screen any more — the dock's shield
-      // menu proves we are back on the vault home.
-      expect(find.byTooltip('NexxPass menu'), findsOneWidget);
+      // The single dock proves we are back on the vault home.
+      expect(find.text('Vault'), findsOneWidget);
       expect(find.text('No items yet.'), findsOneWidget);
     });
   });
@@ -522,6 +520,23 @@ void main() {
 
       // Cleared immediately on backgrounding, not after the 120s timer.
       expect(clipboardText, '');
+    });
+
+    testWidgets('a copy with no explicit duration honours the setting',
+        (WidgetTester tester) async {
+      installClipboardMock();
+      // A real preferences instance, so the store is actually writable.
+      SharedPreferences.setMockInitialValues({'clipboard_timeout': 120});
+      await SettingsStore.init();
+      addTearDown(() => SettingsStore.clipboardTimeout = 30);
+
+      // Regression: the Settings dropdown used to be inert — every call
+      // site silently passed the 30 s default instead of the chosen value.
+      final timeout = ClipboardService.instance.copyWithAutoClear('secret');
+      expect(timeout, const Duration(seconds: 120));
+      // The 120 s clear timer outlives the test; cancel it here (teardown
+      // runs after the binding has already checked for pending timers).
+      ClipboardService.instance.cancelPendingClear();
     });
   });
 

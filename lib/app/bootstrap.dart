@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/constants/settings_store.dart';
 import '../core/rust/frb_generated.dart';
 import '../features/autofill/autofill_bridge.dart';
+import '../features/vault/providers/vault_provider.dart';
+import '../services/vault_service.dart';
 import 'app.dart';
 import 'theme.dart';
 
@@ -50,11 +53,28 @@ class _NexxPassBootstrapState extends State<NexxPassBootstrap> {
     try {
       await SettingsStore.init().timeout(_settingsTimeout);
       debugPrint('[Bootstrap] settings ready');
-      await RustLib.init().timeout(_rustTimeout);
+      if (!RustLib.instance.initialized) {
+        await RustLib.init().timeout(_rustTimeout);
+      }
       debugPrint('[Bootstrap] rust ready');
       // Serve autofill queries from the main engine's isolate so the
       // AutofillService can reach the Rust bridge without a background engine.
       registerAutofillBridgeHandler();
+      // Seed the router's vault-existence answer so its redirect can stay
+      // synchronous — it used to await a disk probe on every navigation.
+      // Bounded, because startup must never hang on a slow plugin call.
+      if (mounted) {
+        try {
+          final container = ProviderScope.containerOf(context, listen: false);
+          container.read(vaultExistsProvider.notifier).state =
+              await VaultService.instance
+                  .vaultExists()
+                  .timeout(const Duration(seconds: 2));
+        } catch (_) {
+          // Unknown → the redirect lets the route through and the screen
+          // reports any real failure, exactly as the old probe did.
+        }
+      }
       if (!mounted) {
         debugPrint('[Bootstrap] discarded: widget unmounted before ready');
         return;
@@ -64,8 +84,8 @@ class _NexxPassBootstrapState extends State<NexxPassBootstrap> {
         _booting = false;
       });
       debugPrint('[Bootstrap] ready');
-    } catch (error) {
-      debugPrint('[Bootstrap] startup failed: ${error.runtimeType}');
+    } catch (error, stack) {
+      debugPrint('[Bootstrap] startup failed: $error\n$stack');
       if (!mounted) return;
       setState(() {
         _failed = true;

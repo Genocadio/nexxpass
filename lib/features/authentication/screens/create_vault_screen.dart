@@ -1,9 +1,10 @@
-import 'dart:typed_data';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../services/vault_service.dart';
 import '../../../core/errors/vault_errors.dart';
+import '../../vault/providers/vault_provider.dart';
 import '../providers/auth_provider.dart';
 
 class CreateVaultScreen extends ConsumerStatefulWidget {
@@ -24,8 +25,14 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
   String? _strengthCrackTime;
   String? _strengthFeedback;
 
+  /// Debounce for the strength probe — it used to cross the FFI boundary on
+  /// every keystroke.
+  Timer? _strengthDebounce;
+  int _strengthRequest = 0;
+
   @override
   void dispose() {
+    _strengthDebounce?.cancel();
     _passwordController.dispose();
     _confirmController.dispose();
     super.dispose();
@@ -38,14 +45,22 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
       _strengthCrackTime = null;
       _strengthFeedback = null;
     });
-    _updateStrength(value);
+    _strengthDebounce?.cancel();
+    if (value.isEmpty) return;
+    _strengthDebounce = Timer(
+      const Duration(milliseconds: 300),
+      () => _updateStrength(value),
+    );
   }
 
   Future<void> _updateStrength(String value) async {
     if (value.isEmpty) return;
+    // Monotonic request id: a slow reply for an earlier keystroke must not
+    // overwrite the score of what the field actually holds now.
+    final request = ++_strengthRequest;
     try {
       final report = await VaultService.instance.estimateStrength(value);
-      if (!mounted) return;
+      if (!mounted || request != _strengthRequest) return;
       setState(() {
         _strengthScore = report.score;
         _strengthCrackTime = report.crackTimeDisplay;
@@ -57,6 +72,8 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
   }
 
   Future<void> _createVault() async {
+    // A second tap while the KDF runs would race two vault creations.
+    if (ref.read(authLoadingProvider)) return;
     final password = _passwordController.text;
     final confirm = _confirmController.text;
 
@@ -77,8 +94,11 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
       return;
     }
 
-    ref.read(authLoadingProvider.notifier).state = true;
-    setState(() => _errorMessage = null);
+    // Captured before the first await so the `finally` never touches `ref`
+    // after this widget has been disposed.
+    final loading = ref.read(authLoadingProvider.notifier);
+    loading.state = true;
+    if (mounted) setState(() => _errorMessage = null);
 
     try {
       // Route-on-exists: if a vault DB is already on disk (e.g. a stale
@@ -92,14 +112,18 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
       }
 
       // Convert password to bytes — NOT a Dart String passed to Rust.
-      final passwordBytes = Uint8List.fromList(password.codeUnits);
+      final passwordBytes = encodeMasterPassword(password);
       await VaultService.instance.createVault(passwordBytes);
       // passwordBytes is zeroed inside createVault after the call.
+      // The router's cached answer just changed: without this, the next
+      // navigation would still think there is no vault and bounce the user
+      // back to onboarding.
+      ref.read(vaultExistsProvider.notifier).state = true;
 
       if (!mounted) return;
       // Unlock immediately after creation — only reached on genuine success.
       try {
-        final unlockBytes = Uint8List.fromList(password.codeUnits);
+        final unlockBytes = encodeMasterPassword(password);
         await VaultService.instance.unlockVault(unlockBytes);
         if (!mounted) return;
         ref.read(isUnlockedProvider.notifier).state = true;
@@ -118,9 +142,13 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
         context.go('/unlock');
       }
     } on VaultError catch (e) {
-      setState(() => _errorMessage = e.userMessage);
+      if (mounted) setState(() => _errorMessage = e.userMessage);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _errorMessage = 'Could not create the vault.');
+      }
     } finally {
-      ref.read(authLoadingProvider.notifier).state = false;
+      loading.state = false;
     }
   }
 

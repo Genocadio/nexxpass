@@ -1,12 +1,79 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../../core/errors/vault_errors.dart';
 import '../../../core/rust/api/core.dart' as rust;
 import '../../../services/vault_service.dart';
 import '../../../services/clipboard_service.dart';
+import '../../../services/platform_service.dart';
 import '../../../widgets/totp_code_view.dart';
 import '../../../widgets/vault_favicon.dart';
 import '../providers/vault_provider.dart';
+
+/// The attachments card on the detail screen: one row per file, tap to open
+/// (images preview, everything else exports to Downloads).
+class _AttachmentsCard extends StatelessWidget {
+  final List<rust.AttachmentInfo> attachments;
+  final Future<void> Function(rust.AttachmentInfo) onOpen;
+
+  const _AttachmentsCard({required this.attachments, required this.onOpen});
+
+  static String _formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  IconData _iconForMime(String mime) {
+    if (mime.startsWith('image/')) return Icons.image_outlined;
+    if (mime == 'application/pdf') return Icons.picture_as_pdf_outlined;
+    if (mime.startsWith('text/')) return Icons.description_outlined;
+    return Icons.insert_drive_file_outlined;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.attach_file, size: 18, color: theme.colorScheme.outline),
+                const SizedBox(width: 8),
+                Text(
+                  'Attachments (${attachments.length})',
+                  style: theme.textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.bold),
+                ),
+              ],
+            ),
+            for (final info in attachments)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                leading: Icon(_iconForMime(info.mime)),
+                title: Text(
+                  info.filename,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(_formatBytes(info.size.toInt())),
+                trailing: const Icon(Icons.open_in_new, size: 18),
+                onTap: () => onOpen(info),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 class RecordDetailScreen extends ConsumerStatefulWidget {
   final String uuid;
@@ -22,6 +89,23 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
   bool _passwordVisible = false;
   String? _copyConfirmation;
 
+  rust.Record? _linkedCardRecord;
+
+  /// The record's attachments (metadata only) and the folder tree, so the
+  /// detail view can show where a record is filed and what is attached to it.
+  List<rust.AttachmentInfo> _attachments = [];
+  List<rust.Folder> _folders = [];
+
+  /// In-flight star write, so a double-tap cannot race the vault.
+  bool _favoriteSaving = false;
+
+  bool get _isFavorite =>
+      _record?.tags.contains(favoriteTag) ?? false;
+
+  /// Why the load failed, when it did — "Record not found" for a locked
+  /// vault sends the user hunting for a record that is right there.
+  String? _loadError;
+
   @override
   void initState() {
     super.initState();
@@ -31,9 +115,176 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
   Future<void> _loadRecord() async {
     try {
       final rec = await VaultService.instance.getRecord(widget.uuid);
-      if (mounted) setState(() { _record = rec; _loading = false; });
+      rust.Record? linkedCard;
+      if (rec.identity?.linkedCardUuid != null &&
+          rec.identity!.linkedCardUuid!.isNotEmpty) {
+        try {
+          linkedCard =
+              await VaultService.instance.getRecord(rec.identity!.linkedCardUuid!);
+        } catch (_) {}
+      }
+      if (mounted) {
+        setState(() {
+          _record = rec;
+          _linkedCardRecord = linkedCard;
+          _attachments = rec.attachments;
+          _loading = false;
+          _loadError = null;
+        });
+      }
+      unawaited(_loadFolders());
     } catch (e) {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _loadError = e is VaultError
+              ? e.userMessage
+              : 'Could not load this record.';
+        });
+      }
+    }
+  }
+
+  Future<void> _loadFolders() async {
+    try {
+      final folders = await VaultService.instance.listFolders();
+      if (!mounted) return;
+      setState(() => _folders = folders);
+    } catch (_) {}
+  }
+
+  /// `Work / AWS` for the record's folder, or null at the root.
+  String? _folderLabel() {
+    final uuid = _record?.folderUuid;
+    if (uuid == null) return null;
+    final parts = <String>[];
+    String? cursor = uuid;
+    var hops = 0;
+    while (cursor != null && hops++ < 32) {
+      rust.Folder? found;
+      for (final folder in _folders) {
+        if (folder.uuid == cursor) {
+          found = folder;
+          break;
+        }
+      }
+      if (found == null) break;
+      parts.insert(0, found.name);
+      cursor = found.parentUuid;
+    }
+    return parts.isEmpty ? null : parts.join(' / ');
+  }
+
+  /// A warning banner when a card or document expiry is within 30 days (or
+  /// already past). Computed locally from the record's own fields.
+  Widget? _expiryBadge() {
+    final rec = _record;
+    if (rec == null) return null;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+
+    final expiries = <(String, DateTime)>[];
+    final card = rec.card;
+    if (card?.expMonth != null && card?.expYear != null) {
+      final month = card!.expMonth!.toInt();
+      final year = card.expYear!.toInt();
+      if (month >= 1 && month <= 12) {
+        // Valid through the last day of the expiry month.
+        expiries.add(('Card', DateTime(year, month + 1, 0)));
+      }
+    }
+    final passport = rec.identity?.passportExpiryDate ?? '';
+    final licence = rec.identity?.licenseExpiryDate ?? '';
+    for (final (label, raw) in [('Passport', passport), ('Licence', licence)]) {
+      final parsed = DateTime.tryParse(raw);
+      if (parsed != null) expiries.add((label, parsed));
+    }
+
+    for (final (label, date) in expiries) {
+      final days = date.difference(today).inDays;
+      if (days > 30) continue;
+      final expired = days < 0;
+      final scheme = Theme.of(context).colorScheme;
+      return Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: scheme.errorContainer,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              expired ? Icons.error_outline : Icons.event_busy_outlined,
+              color: scheme.onErrorContainer,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                expired
+                    ? '$label expired on ${_isoDate(date)}.'
+                    : '$label expires in $days day${days == 1 ? '' : 's'} '
+                          '(${_isoDate(date)}).',
+                style: TextStyle(
+                  color: scheme.onErrorContainer,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    return null;
+  }
+
+  static String _isoDate(DateTime date) {
+    final month = date.month.toString().padLeft(2, '0');
+    final day = date.day.toString().padLeft(2, '0');
+    return '${date.year}-$month-$day';
+  }
+
+  /// Opens an attachment: images preview, other files save to Downloads.
+  Future<void> _openAttachment(rust.AttachmentInfo info) async {
+    try {
+      final bytes = await VaultService.instance.readAttachment(
+        uuid: widget.uuid,
+        aid: info.aid,
+      );
+      if (!mounted) return;
+      if (info.mime.startsWith('image/')) {
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => Dialog(
+            child: InteractiveViewer(
+              child: Image.memory(bytes, fit: BoxFit.contain),
+            ),
+          ),
+        );
+        return;
+      }
+      final saved = await PlatformService.exportAttachment(
+        bytes: bytes,
+        filename: info.filename,
+        mime: info.mime,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              saved == null
+                  ? 'Could not save "${info.filename}".'
+                  : 'Saved "${info.filename}" to Downloads.',
+            ),
+          ),
+        );
+    } on VaultError catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(e.userMessage)));
+      }
     }
   }
 
@@ -44,28 +295,112 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
         () { if (mounted) setState(() => _copyConfirmation = null); });
   }
 
+  /// Stars or unstars the record: adds/removes the reserved `fav` tag and
+  /// writes the whole record back.
+  ///
+  /// Optimistic — the star flips immediately and reverts only if the write
+  /// fails — because a failed star is recoverable (tap again), while a
+  /// blocked UI on every keystroke of network-free local I/O would feel
+  /// worse. The list provider is refreshed afterwards so the vault list
+  /// re-orders around the new star.
+  Future<void> _toggleFavorite() async {
+    final rec = _record;
+    if (rec == null || _favoriteSaving) return;
+    final nowFavorite = !rec.tags.contains(favoriteTag);
+    final newTags = [
+      ...rec.tags.where((t) => t != favoriteTag),
+      if (nowFavorite) favoriteTag,
+    ];
+    final updated = rust.Record(
+      uuid: rec.uuid,
+      title: rec.title,
+      username: rec.username,
+      password: rec.password,
+      url: rec.url,
+      notes: rec.notes,
+      totpSecret: rec.totpSecret,
+      tags: newTags,
+      createdAt: rec.createdAt,
+      updatedAt: rec.updatedAt,
+      recordType: rec.recordType,
+      card: rec.card,
+      identity: rec.identity,
+      uris: rec.uris,
+      // A star is a tag change: whatever is attached to the record, and
+      // wherever it is filed, must survive the round-trip.
+      attachments: rec.attachments,
+      folderUuid: rec.folderUuid,
+      trashedAt: rec.trashedAt,
+    );
+    setState(() {
+      _record = updated;
+      _favoriteSaving = true;
+    });
+    try {
+      await VaultService.instance.updateRecord(updated);
+      final records = await VaultService.instance.listRecords();
+      if (mounted) {
+        ref.read(recordsProvider.notifier).state = records;
+      }
+    } catch (e) {
+      // Roll the star back — silently keeping a star the vault never
+      // recorded would lie about persistence.
+      if (mounted) {
+        setState(() => _record = rec);
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(
+            content: Text(
+              e is VaultError ? e.userMessage : 'Could not update this record.',
+            ),
+          ));
+      }
+    } finally {
+      if (mounted) setState(() => _favoriteSaving = false);
+    }
+  }
+
+  /// Deletion is a soft delete: the record moves to Recently deleted and is
+  /// purged 30 days later, so an accidental tap is recoverable.
   Future<void> _deleteRecord() async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Delete record?'),
-        content: Text('Delete "${_record?.title}"? This cannot be undone.'),
+        title: const Text('Move to trash?'),
+        content: Text(
+          '"${_record?.title}" will be moved to Recently deleted. It stays '
+          'there for 30 days, then is removed for good.',
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: FilledButton.styleFrom(backgroundColor: Colors.red),
-            child: const Text('Delete'),
+            child: const Text('Move to trash'),
           ),
         ],
       ),
     );
     if (confirmed == true && mounted) {
-      await VaultService.instance.deleteRecord(widget.uuid);
-      final records = await VaultService.instance.listRecords();
-      if (mounted) {
-        ref.read(recordsProvider.notifier).state = records;
-        context.pop();
+      try {
+        await VaultService.instance.trashRecord(widget.uuid);
+        final records = await VaultService.instance.listRecords();
+        if (mounted) {
+          ref.read(recordsProvider.notifier).state = records;
+          context.pop();
+        }
+      } catch (e) {
+        // A locked vault or a storage failure must surface, not vanish into
+        // an unhandled async exception with the dialog already dismissed.
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(SnackBar(
+              content: Text(
+                e is VaultError ? e.userMessage : 'Could not delete this record.',
+              ),
+            ));
+        }
       }
     }
   }
@@ -81,7 +416,7 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
     if (_record == null) {
       return Scaffold(
         appBar: AppBar(),
-        body: const Center(child: Text('Record not found.')),
+        body: Center(child: Text(_loadError ?? 'Record not found.')),
       );
     }
     final rec = _record!;
@@ -89,6 +424,14 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
       appBar: AppBar(
         title: Text(rec.title),
         actions: [
+          IconButton(
+            icon: Icon(
+              _isFavorite ? Icons.star : Icons.star_border,
+              color: _isFavorite ? Colors.amber : null,
+            ),
+            tooltip: _isFavorite ? 'Remove from favorites' : 'Add to favorites',
+            onPressed: _toggleFavorite,
+          ),
           IconButton(
             icon: const Icon(Icons.edit_outlined),
             tooltip: 'Edit',
@@ -139,6 +482,37 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
               ),
             ),
           ),
+          if (_expiryBadge() != null) ...[
+            _expiryBadge()!,
+            const SizedBox(height: 12),
+          ],
+          if (_folderLabel() != null) ...[
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  Icons.folder_outlined,
+                  size: 16,
+                  color: Theme.of(context).colorScheme.outline,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  _folderLabel()!,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.outline,
+                      ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (_attachments.isNotEmpty) ...[
+            _AttachmentsCard(
+              attachments: _attachments,
+              onOpen: _openAttachment,
+            ),
+            const SizedBox(height: 12),
+          ],
           if (_copyConfirmation != null)
             Container(
               margin: const EdgeInsets.only(bottom: 12),
@@ -149,7 +523,69 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
               ),
               child: Text(_copyConfirmation!),
             ),
-          if (rec.recordType == rust.RecordType.authenticator) ...[
+          if (rec.recordType == rust.RecordType.identity) ...[
+            if (rec.identity?.fullName.isNotEmpty == true)
+              _FieldTile(
+                label: 'Full name',
+                value: rec.identity!.fullName,
+                onCopy: () => _copyToClipboard('Full name', rec.identity!.fullName),
+              ),
+            // Emails with Profile Default indicator
+            if (rec.identity != null) ...[
+              for (final email in rec.identity!.emails.isNotEmpty
+                  ? rec.identity!.emails
+                  : (rec.identity!.email.isNotEmpty ? [rec.identity!.email] : <String>[]))
+                _FieldTile(
+                  label: email == rec.identity!.email
+                      ? 'Email (Profile Default)'
+                      : 'Email',
+                  value: email,
+                  onCopy: () => _copyToClipboard('Email', email),
+                ),
+            ],
+            // Phones with Profile Default indicator
+            if (rec.identity != null) ...[
+              for (final phone in rec.identity!.phones.isNotEmpty
+                  ? rec.identity!.phones
+                  : (rec.identity!.phone.isNotEmpty ? [rec.identity!.phone] : <String>[]))
+                _FieldTile(
+                  label: phone == rec.identity!.phone
+                      ? 'Phone (Profile Default)'
+                      : 'Phone',
+                  value: phone,
+                  onCopy: () => _copyToClipboard('Phone', phone),
+                ),
+            ],
+            // Attached / Linked Payment Card (Profile default card)
+            if (rec.card != null)
+              _CardDetailTile(
+                card: rec.card!,
+                title: 'Payment Card (Profile Default)',
+                onCopy: _copyToClipboard,
+              )
+            else if (_linkedCardRecord?.card != null)
+              _CardDetailTile(
+                card: _linkedCardRecord!.card!,
+                title: 'Payment Card (Profile Default — Linked: ${_linkedCardRecord!.title})',
+                onCopy: _copyToClipboard,
+              ),
+            // Address & other identity fields
+            for (final (label, value) in _otherIdentityFields(rec.identity))
+              _FieldTile(
+                label: label,
+                value: value,
+                onCopy: () => _copyToClipboard(label, value),
+              ),
+          ] else if (rec.recordType == rust.RecordType.card) ...[
+            if (rec.card != null)
+              _CardDetailTile(
+                card: rec.card!,
+                title: 'Payment Card Details',
+                onCopy: _copyToClipboard,
+              ),
+            if (rec.url != null && rec.url!.isNotEmpty)
+              _FieldTile(label: 'URL', value: rec.url!),
+          ] else if (rec.recordType == rust.RecordType.authenticator) ...[
             // An authenticator-only record: the code *is* the content, so it
             // leads, large, where a login would show its username.
             if ((rec.totpSecret ?? '').isNotEmpty)
@@ -192,12 +628,16 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
           ],
           if (rec.notes != null && rec.notes!.isNotEmpty)
             _FieldTile(label: 'Notes', value: rec.notes!),
-          if (rec.tags.isNotEmpty)
+          if (rec.tags.where((t) => t != favoriteTag).isNotEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: Wrap(
                 spacing: 8,
+                // The star is an app concept, not a user tag — it has its
+                // own indicator in the app bar, so showing it here too
+                // would just look like a stray "fav" chip.
                 children: rec.tags
+                    .where((t) => t != favoriteTag)
                     .map((t) => Chip(label: Text(t)))
                     .toList(),
               ),
@@ -266,6 +706,210 @@ class _AddTotpTile extends StatelessWidget {
         onTap: onPressed,
       ),
     );
+  }
+}
+
+/// The non-email, non-phone identity fields worth showing in reading order.
+List<(String, String)> _otherIdentityFields(rust.IdentityData? id) {
+  if (id == null) return const [];
+  final fields = <(String, String)>[
+    ('Company', id.company),
+    ('Address', id.fullAddress),
+    ('Street address', id.streetAddress),
+    ('Address (extra)', id.extendedAddress),
+    ('City', id.locality),
+    ('State / region', id.region),
+    ('Postal code', id.postalCode),
+    ('Country', id.country),
+    ('SSN', id.ssn),
+    ('Passport number', id.passportNumber),
+    ('Driver license', id.licenseNumber),
+  ];
+  return [
+    for (final f in fields)
+      if (f.$2.trim().isNotEmpty) (f.$1, f.$2.trim()),
+  ];
+}
+
+class _CardDetailTile extends StatefulWidget {
+  final rust.CardData card;
+  final String title;
+  final void Function(String label, String value) onCopy;
+
+  const _CardDetailTile({
+    required this.card,
+    required this.title,
+    required this.onCopy,
+  });
+
+  @override
+  State<_CardDetailTile> createState() => _CardDetailTileState();
+}
+
+class _CardDetailTileState extends State<_CardDetailTile> {
+  bool _codeVisible = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.card;
+    final exp = (c.expMonth != null && c.expYear != null)
+        ? '${c.expMonth!.toString().padLeft(2, '0')}/${c.expYear}'
+        : '';
+    final brand = c.brand?.trim();
+
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.credit_card,
+                  size: 20,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    widget.title,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
+                ),
+                if (brand != null && brand.isNotEmpty)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context)
+                          .colorScheme
+                          .primaryContainer
+                          .withValues(alpha: 0.5),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      brand,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (c.cardholderName.isNotEmpty) ...[
+              _subRow(
+                'Cardholder',
+                c.cardholderName,
+                () => widget.onCopy('Cardholder name', c.cardholderName),
+              ),
+              const SizedBox(height: 8),
+            ],
+            if (c.number.isNotEmpty) ...[
+              _subRow(
+                'Card number',
+                _formatCardNumber(c.number),
+                () => widget.onCopy('Card number', c.number),
+              ),
+              const SizedBox(height: 8),
+            ],
+            Row(
+              children: [
+                if (exp.isNotEmpty)
+                  Expanded(
+                    child: _subRow(
+                      'Expires',
+                      exp,
+                      () => widget.onCopy('Expiry date', exp),
+                    ),
+                  ),
+                if (c.code.isNotEmpty)
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Security code',
+                          style: TextStyle(fontSize: 11, color: Colors.grey),
+                        ),
+                        Row(
+                          children: [
+                            Text(
+                              _codeVisible ? c.code : '•••',
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            IconButton(
+                              icon: Icon(
+                                _codeVisible
+                                    ? Icons.visibility_off
+                                    : Icons.visibility,
+                                size: 18,
+                              ),
+                              onPressed: () => setState(
+                                  () => _codeVisible = !_codeVisible),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.copy_outlined, size: 18),
+                              onPressed: () =>
+                                  widget.onCopy('Security code', c.code),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _subRow(String label, String value, VoidCallback onCopy) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: const TextStyle(fontSize: 11, color: Colors.grey)),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                value,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.copy_outlined, size: 18),
+              onPressed: onCopy,
+              visualDensity: VisualDensity.compact,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  String _formatCardNumber(String num) {
+    return num
+        .replaceAllMapped(RegExp(r'.{1,4}'), (match) => '${match.group(0)} ')
+        .trim();
   }
 }
 

@@ -5,17 +5,24 @@ import '../features/authentication/screens/unlock_screen.dart';
 import '../features/autofill/screens/autofill_settings_screen.dart';
 import '../features/onboarding/screens/onboarding_screen.dart';
 import '../features/password_generator/screens/password_generator_screen.dart';
+import '../features/password_health/screens/password_health_screen.dart';
 import '../features/settings/screens/settings_screen.dart';
 import '../features/vault/screens/record_detail_screen.dart';
 import '../features/vault/screens/record_edit_screen.dart';
+import '../features/vault/screens/trash_screen.dart';
 import '../features/vault/screens/vault_home_screen.dart';
+import '../features/vault/providers/vault_provider.dart';
 import '../services/vault_service.dart';
 
 /// App router provider managing all application routes.
 final appRouterProvider = Provider<GoRouter>((ref) {
   return GoRouter(
     initialLocation: '/onboarding',
-    redirect: (context, state) async {
+    // Synchronous on purpose: this runs on *every* navigation, and the
+    // previous version awaited a path-provider + FFI probe (wrapped in a 1 s
+    // timeout) each time. The answer now comes from [vaultExistsProvider],
+    // which bootstrap seeds once before the first frame.
+    redirect: (context, state) {
       final loc = state.matchedLocation;
 
       // Allow onboarding and auth routes through unconditionally.
@@ -23,17 +30,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         return null;
       }
 
-      // For any vault/settings/other route, check if a vault exists.
-      // If no vault exists, send to onboarding (not unlock).
-      try {
-        final exists = await VaultService.instance
-            .vaultExists()
-            .timeout(const Duration(seconds: 1));
-        if (!exists) {
-          return '/onboarding';
-        }
-      } catch (_) {
-        // If the check fails, allow through — the screen will handle errors.
+      // No vault on disk → onboarding, not unlock. Unknown (`null`) means
+      // bootstrap has not probed yet: allow through and let the screen
+      // report any real failure, as the old probe-failure path did.
+      if (ref.read(vaultExistsProvider) == false) {
+        return '/onboarding';
       }
 
       // Vault exists but is locked — redirect to unlock.
@@ -92,8 +93,16 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         ],
       ),
       GoRoute(
+        path: '/trash',
+        builder: (context, state) => const TrashScreen(),
+      ),
+      GoRoute(
         path: '/password-generator',
         builder: (context, state) => const PasswordGeneratorScreen(),
+      ),
+      GoRoute(
+        path: '/password-health',
+        builder: (context, state) => const PasswordHealthScreen(),
       ),
       GoRoute(
         path: '/settings',

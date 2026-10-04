@@ -53,7 +53,8 @@ mod tests {
         .expect("add gitlab");
 
         let matches =
-            fill_records_for_domain("github.com".to_string(), String::new(), "login".to_string()).expect("fill");
+            fill_records_for_domain("github.com".to_string(), String::new(), "login".to_string())
+                .expect("fill");
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].title, "GitHub");
         assert_eq!(matches[0].username, "user@example.com");
@@ -82,7 +83,8 @@ mod tests {
 
         // Query with the parent domain — should match the subdomain.
         let matches =
-            fill_records_for_domain("google.com".to_string(), String::new(), "login".to_string()).expect("fill");
+            fill_records_for_domain("google.com".to_string(), String::new(), "login".to_string())
+                .expect("fill");
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].title, "Google");
 
@@ -108,7 +110,8 @@ mod tests {
         .expect("add github");
 
         let matches =
-            fill_records_for_domain("gitlab.com".to_string(), String::new(), "login".to_string()).expect("fill");
+            fill_records_for_domain("gitlab.com".to_string(), String::new(), "login".to_string())
+                .expect("fill");
         assert!(matches.is_empty(), "Unrelated domain must not match");
 
         lock_vault().expect("lock");
@@ -151,14 +154,21 @@ mod tests {
         );
 
         // Its own site still matches via the domain branch.
-        let matches =
-            fill_records_for_domain("practicetestautomation.com".to_string(), String::new(), "login".to_string())
-                .expect("fill own domain");
+        let matches = fill_records_for_domain(
+            "practicetestautomation.com".to_string(),
+            String::new(),
+            "login".to_string(),
+        )
+        .expect("fill own domain");
         assert_eq!(matches.len(), 1);
 
         // The native path (no queried domain) still honours the capture note.
-        let matches = fill_records_for_domain(String::new(), "com.android.chrome".to_string(), "login".to_string())
-            .expect("fill by package");
+        let matches = fill_records_for_domain(
+            String::new(),
+            "com.android.chrome".to_string(),
+            "login".to_string(),
+        )
+        .expect("fill by package");
         assert_eq!(matches.len(), 1);
 
         lock_vault().expect("lock");
@@ -188,22 +198,34 @@ mod tests {
         .expect("add app-a record");
 
         // The sibling app (same vendor segment, different app) sees nothing.
-        let matches = fill_records_for_domain(String::new(), "com.example.logintestb".to_string(), "login".to_string())
-            .expect("fill for sibling");
+        let matches = fill_records_for_domain(
+            String::new(),
+            "com.example.logintestb".to_string(),
+            "login".to_string(),
+        )
+        .expect("fill for sibling");
         assert!(
             matches.is_empty(),
             "one app's credential must never be offered to a sibling app"
         );
 
         // The owning app still matches its own record.
-        let matches = fill_records_for_domain(String::new(), "com.example.logintesta".to_string(), "login".to_string())
-            .expect("fill for owner");
+        let matches = fill_records_for_domain(
+            String::new(),
+            "com.example.logintesta".to_string(),
+            "login".to_string(),
+        )
+        .expect("fill for owner");
         assert_eq!(matches.len(), 1);
 
         // The package-shaped title must not read as a web domain either: the
         // vendor segment "example" may not match a visit to example.com.
-        let matches = fill_records_for_domain("example.com".to_string(), String::new(), "login".to_string())
-            .expect("fill for example.com");
+        let matches = fill_records_for_domain(
+            "example.com".to_string(),
+            String::new(),
+            "login".to_string(),
+        )
+        .expect("fill for example.com");
         assert!(
             matches.is_empty(),
             "a native app credential must not be offered on a web domain"
@@ -231,7 +253,8 @@ mod tests {
         .expect("add no-url");
 
         let matches =
-            fill_records_for_domain("github.com".to_string(), String::new(), "login".to_string()).expect("fill");
+            fill_records_for_domain("github.com".to_string(), String::new(), "login".to_string())
+                .expect("fill");
         assert!(matches.is_empty(), "Records without URL must not match");
 
         lock_vault().expect("lock");
@@ -295,8 +318,12 @@ mod tests {
         .expect("add spotify");
 
         // Package "com.spotify.music" → label "spotify" → matches title "Spotify".
-        let matches =
-            fill_records_for_domain(String::new(), "com.spotify.music".to_string(), "login".to_string()).expect("fill");
+        let matches = fill_records_for_domain(
+            String::new(),
+            "com.spotify.music".to_string(),
+            "login".to_string(),
+        )
+        .expect("fill");
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].title, "Spotify");
 
@@ -322,8 +349,12 @@ mod tests {
         .expect("add github");
 
         // Package match via the "Captured from" notes pattern.
-        let matches =
-            fill_records_for_domain(String::new(), "com.github.android".to_string(), "login".to_string()).expect("fill");
+        let matches = fill_records_for_domain(
+            String::new(),
+            "com.github.android".to_string(),
+            "login".to_string(),
+        )
+        .expect("fill");
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].title, "GitHub");
 
@@ -349,8 +380,12 @@ mod tests {
         .expect("add notes");
 
         // Unrelated package must not match.
-        let matches =
-            fill_records_for_domain(String::new(), "com.spotify.music".to_string(), "login".to_string()).expect("fill");
+        let matches = fill_records_for_domain(
+            String::new(),
+            "com.spotify.music".to_string(),
+            "login".to_string(),
+        )
+        .expect("fill");
         assert!(matches.is_empty(), "Unrelated package must not match");
 
         lock_vault().expect("lock");
@@ -388,16 +423,23 @@ mod tests {
         // A domain-bearing request identifies as a website, so the package
         // carried alongside it is ignored: the URL-less Spotify record (an
         // app identity) must not appear, only the GitHub site match.
-        let matches =
-            fill_records_for_domain("github.com".to_string(), "com.spotify.music".to_string(), "login".to_string())
-                .expect("fill");
+        let matches = fill_records_for_domain(
+            "github.com".to_string(),
+            "com.spotify.music".to_string(),
+            "login".to_string(),
+        )
+        .expect("fill");
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].title, "GitHub");
 
         // The same package with no domain is a native-app request and still
         // matches its own record.
-        let matches =
-            fill_records_for_domain(String::new(), "com.spotify.music".to_string(), "login".to_string()).expect("fill");
+        let matches = fill_records_for_domain(
+            String::new(),
+            "com.spotify.music".to_string(),
+            "login".to_string(),
+        )
+        .expect("fill");
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].title, "Spotify");
 
@@ -429,17 +471,24 @@ mod tests {
 
         // Even with the capturing package in hand, a website query must not
         // match the app capture by package note.
-        let matches =
-            fill_records_for_domain("someapp.com".to_string(), "com.someapp.client".to_string(), "login".to_string())
-                .expect("fill web");
+        let matches = fill_records_for_domain(
+            "someapp.com".to_string(),
+            "com.someapp.client".to_string(),
+            "login".to_string(),
+        )
+        .expect("fill web");
         assert!(
             matches.is_empty(),
             "an app capture must not be offered by package on a website"
         );
 
         // Without a domain the same package matches its own capture.
-        let matches = fill_records_for_domain(String::new(), "com.someapp.client".to_string(), "login".to_string())
-            .expect("fill app");
+        let matches = fill_records_for_domain(
+            String::new(),
+            "com.someapp.client".to_string(),
+            "login".to_string(),
+        )
+        .expect("fill app");
         assert_eq!(matches.len(), 1);
 
         lock_vault().expect("lock");
@@ -466,8 +515,12 @@ mod tests {
         .expect("add record");
 
         // Package label is "slack" (com.slack.android), so step 4 is reached.
-        let matches =
-            fill_records_for_domain(String::new(), "com.slack.android".to_string(), "login".to_string()).expect("fill");
+        let matches = fill_records_for_domain(
+            String::new(),
+            "com.slack.android".to_string(),
+            "login".to_string(),
+        )
+        .expect("fill");
         assert!(
             matches.is_empty(),
             "label must not match when the record's URL names a different domain"
@@ -497,8 +550,12 @@ mod tests {
         })
         .expect("add record");
 
-        let matches =
-            fill_records_for_domain(String::new(), "com.slack.android".to_string(), "login".to_string()).expect("fill");
+        let matches = fill_records_for_domain(
+            String::new(),
+            "com.slack.android".to_string(),
+            "login".to_string(),
+        )
+        .expect("fill");
         assert_eq!(matches.len(), 1, "agreeing URL domain must match");
 
         lock_vault().expect("lock");
@@ -523,8 +580,12 @@ mod tests {
         })
         .expect("add record");
 
-        let matches =
-            fill_records_for_domain(String::new(), "com.slack.android".to_string(), "login".to_string()).expect("fill");
+        let matches = fill_records_for_domain(
+            String::new(),
+            "com.slack.android".to_string(),
+            "login".to_string(),
+        )
+        .expect("fill");
         assert_eq!(
             matches.len(),
             1,
@@ -553,8 +614,12 @@ mod tests {
         })
         .expect("add record");
 
-        let matches =
-            fill_records_for_domain(String::new(), "com.spotify.music".to_string(), "login".to_string()).expect("fill");
+        let matches = fill_records_for_domain(
+            String::new(),
+            "com.spotify.music".to_string(),
+            "login".to_string(),
+        )
+        .expect("fill");
         assert_eq!(matches.len(), 1, "URL-less record must match by title");
 
         lock_vault().expect("lock");
@@ -580,8 +645,12 @@ mod tests {
         })
         .expect("add record");
 
-        let matches =
-            fill_records_for_domain(String::new(), "com.android.chrome".to_string(), "login".to_string()).expect("fill");
+        let matches = fill_records_for_domain(
+            String::new(),
+            "com.android.chrome".to_string(),
+            "login".to_string(),
+        )
+        .expect("fill");
         assert!(
             matches.is_empty(),
             "generic package labels must not match by title"
@@ -610,8 +679,12 @@ mod tests {
         })
         .expect("add record");
 
-        let matches =
-            fill_records_for_domain(String::new(), "com.spotify.music".to_string(), "login".to_string()).expect("fill");
+        let matches = fill_records_for_domain(
+            String::new(),
+            "com.spotify.music".to_string(),
+            "login".to_string(),
+        )
+        .expect("fill");
         assert!(
             matches.is_empty(),
             "title fallback must not match a partial word"
@@ -627,7 +700,8 @@ mod tests {
         create_vault(path.clone(), b"testpass".to_vec()).expect("create");
         // Don't unlock — vault is locked.
 
-        let result = fill_records_for_domain("github.com".to_string(), String::new(), "login".to_string());
+        let result =
+            fill_records_for_domain("github.com".to_string(), String::new(), "login".to_string());
         assert!(
             matches!(result, Err(crate::errors::NexxError::VaultLocked)),
             "Must fail with VaultLocked when vault is locked, got: {:?}",
@@ -657,19 +731,31 @@ mod tests {
         .expect("add record");
 
         // Another tenant of the same public suffix: no match.
-        let matches =
-            fill_records_for_domain("bar.github.io".to_string(), String::new(), "login".to_string()).expect("fill");
+        let matches = fill_records_for_domain(
+            "bar.github.io".to_string(),
+            String::new(),
+            "login".to_string(),
+        )
+        .expect("fill");
         assert!(
             matches.is_empty(),
             "a shared public suffix must not link unrelated sites"
         );
 
         // Its own host and subdomains still match.
-        let matches =
-            fill_records_for_domain("foo.github.io".to_string(), String::new(), "login".to_string()).expect("fill");
+        let matches = fill_records_for_domain(
+            "foo.github.io".to_string(),
+            String::new(),
+            "login".to_string(),
+        )
+        .expect("fill");
         assert_eq!(matches.len(), 1);
-        let matches = fill_records_for_domain("login.foo.github.io".to_string(), String::new(), "login".to_string())
-            .expect("fill subdomain");
+        let matches = fill_records_for_domain(
+            "login.foo.github.io".to_string(),
+            String::new(),
+            "login".to_string(),
+        )
+        .expect("fill subdomain");
         assert_eq!(matches.len(), 1);
 
         lock_vault().expect("lock");
@@ -695,14 +781,20 @@ mod tests {
         })
         .expect("add record");
 
-        let matches = fill_records_for_domain("brand.de".to_string(), String::new(), "login".to_string()).expect("fill");
+        let matches =
+            fill_records_for_domain("brand.de".to_string(), String::new(), "login".to_string())
+                .expect("fill");
         assert!(
             matches.is_empty(),
             "different ccTLDs are different services"
         );
 
-        let matches =
-            fill_records_for_domain("brand.co.uk".to_string(), String::new(), "login".to_string()).expect("fill");
+        let matches = fill_records_for_domain(
+            "brand.co.uk".to_string(),
+            String::new(),
+            "login".to_string(),
+        )
+        .expect("fill");
         assert_eq!(matches.len(), 1);
 
         lock_vault().expect("lock");
@@ -751,7 +843,8 @@ mod tests {
         .expect("add exact");
 
         let matches =
-            fill_records_for_domain("github.com".to_string(), String::new(), "login".to_string()).expect("fill");
+            fill_records_for_domain("github.com".to_string(), String::new(), "login".to_string())
+                .expect("fill");
         assert_eq!(matches.len(), 3, "all three records match");
         assert_eq!(matches[0].title, "Exact");
         assert!(
@@ -788,14 +881,19 @@ mod tests {
         .expect("add record");
 
         let matches =
-            fill_records_for_domain("github.com".to_string(), String::new(), "login".to_string()).expect("fill");
+            fill_records_for_domain("github.com".to_string(), String::new(), "login".to_string())
+                .expect("fill");
         assert!(
             matches.is_empty(),
             "notes must not leak a record to a disagreeing site"
         );
 
-        let matches =
-            fill_records_for_domain("example.com".to_string(), String::new(), "login".to_string()).expect("fill");
+        let matches = fill_records_for_domain(
+            "example.com".to_string(),
+            String::new(),
+            "login".to_string(),
+        )
+        .expect("fill");
         assert_eq!(matches.len(), 1);
 
         lock_vault().expect("lock");
@@ -822,7 +920,8 @@ mod tests {
         .expect("add record");
 
         let matches =
-            fill_records_for_domain("github.com".to_string(), String::new(), "login".to_string()).expect("fill");
+            fill_records_for_domain("github.com".to_string(), String::new(), "login".to_string())
+                .expect("fill");
         assert_eq!(matches.len(), 1, "userinfo and port must be stripped");
 
         lock_vault().expect("lock");
@@ -860,15 +959,24 @@ mod tests {
             let matches =
                 fill_records_for_domain(host.to_string(), String::new(), "login".to_string())
                     .expect("fill");
-            assert_eq!(matches.len(), 1, "{} should match the multi-URI record", host);
+            assert_eq!(
+                matches.len(),
+                1,
+                "{} should match the multi-URI record",
+                host
+            );
         }
         // A different registrable domain must not match. (`other.example.com`
         // would *correctly* match under `domain` mode — same eTLD+1 — so the
         // negative case has to leave the registrable domain.)
         assert!(
-            fill_records_for_domain("bank.other.test".to_string(), String::new(), "login".to_string())
-                .expect("fill")
-                .is_empty(),
+            fill_records_for_domain(
+                "bank.other.test".to_string(),
+                String::new(),
+                "login".to_string()
+            )
+            .expect("fill")
+            .is_empty(),
             "an undeclared host must not match"
         );
 
@@ -892,24 +1000,36 @@ mod tests {
         .expect("add");
 
         assert_eq!(
-            fill_records_for_domain("shop.example.com".to_string(), String::new(), "login".to_string())
-                .expect("fill")
-                .len(),
+            fill_records_for_domain(
+                "shop.example.com".to_string(),
+                String::new(),
+                "login".to_string()
+            )
+            .expect("fill")
+            .len(),
             1
         );
         // Same registrable domain, different host: `domain` mode would match
         // this, `exact` must not.
         assert!(
-            fill_records_for_domain("cdn.example.com".to_string(), String::new(), "login".to_string())
-                .expect("fill")
-                .is_empty(),
+            fill_records_for_domain(
+                "cdn.example.com".to_string(),
+                String::new(),
+                "login".to_string()
+            )
+            .expect("fill")
+            .is_empty(),
             "`exact` must not fall back to the registrable domain"
         );
         // A child host of a declared host: `domain` mode would match this too.
         assert!(
-            fill_records_for_domain("a.shop.example.com".to_string(), String::new(), "login".to_string())
-                .expect("fill")
-                .is_empty(),
+            fill_records_for_domain(
+                "a.shop.example.com".to_string(),
+                String::new(),
+                "login".to_string()
+            )
+            .expect("fill")
+            .is_empty(),
             "`exact` must not widen to subdomains"
         );
 
@@ -962,16 +1082,22 @@ mod tests {
         .expect("add");
 
         assert_eq!(
-            fill_records_for_domain("hr.corp.example.com".to_string(), String::new(), "login".to_string())
-                .expect("fill")
-                .len(),
+            fill_records_for_domain(
+                "hr.corp.example.com".to_string(),
+                String::new(),
+                "login".to_string()
+            )
+            .expect("fill")
+            .len(),
             1
         );
-        assert!(
-            fill_records_for_domain("hr.evil.com".to_string(), String::new(), "login".to_string())
-                .expect("fill")
-                .is_empty()
-        );
+        assert!(fill_records_for_domain(
+            "hr.evil.com".to_string(),
+            String::new(),
+            "login".to_string()
+        )
+        .expect("fill")
+        .is_empty());
 
         lock_vault().expect("lock");
     }
@@ -993,9 +1119,13 @@ mod tests {
         .expect("add");
 
         assert!(
-            fill_records_for_domain("anything.example.com".to_string(), String::new(), "login".to_string())
-                .expect("fill")
-                .is_empty(),
+            fill_records_for_domain(
+                "anything.example.com".to_string(),
+                String::new(),
+                "login".to_string()
+            )
+            .expect("fill")
+            .is_empty(),
             "an unparseable pattern must not widen what is offered"
         );
 
@@ -1019,20 +1149,30 @@ mod tests {
         .expect("add");
 
         assert_eq!(
-            fill_records_for_domain(String::new(), "com.spotify.music".to_string(), "login".to_string())
-                .expect("fill")
-                .len(),
+            fill_records_for_domain(
+                String::new(),
+                "com.spotify.music".to_string(),
+                "login".to_string()
+            )
+            .expect("fill")
+            .len(),
             1
         );
+        assert!(fill_records_for_domain(
+            String::new(),
+            "com.other.app".to_string(),
+            "login".to_string()
+        )
+        .expect("fill")
+        .is_empty());
         assert!(
-            fill_records_for_domain(String::new(), "com.other.app".to_string(), "login".to_string())
-                .expect("fill")
-                .is_empty()
-        );
-        assert!(
-            fill_records_for_domain("spotify.com".to_string(), String::new(), "login".to_string())
-                .expect("fill")
-                .is_empty(),
+            fill_records_for_domain(
+                "spotify.com".to_string(),
+                String::new(),
+                "login".to_string()
+            )
+            .expect("fill")
+            .is_empty(),
             "an app identity must never be offered on a website"
         );
 
@@ -1196,6 +1336,7 @@ mod tests {
                 exp_year: Some(2029),
                 code: "123".to_string(),
                 brand: Some("Visa".to_string()),
+                ..Default::default()
             }),
             ..Default::default()
         }
@@ -1219,30 +1360,47 @@ mod tests {
         .expect("add login");
 
         // A login form must not see the card.
-        let on_login =
-            fill_records_for_domain("shop.example.com".to_string(), String::new(), "login".to_string())
-                .expect("fill");
+        let on_login = fill_records_for_domain(
+            "shop.example.com".to_string(),
+            String::new(),
+            "login".to_string(),
+        )
+        .expect("fill");
         assert!(on_login.iter().all(|m| m.record_type == "login"));
         assert_eq!(on_login.len(), 1, "only the login should be offered");
 
         // A card form must not see the login.
-        let on_card =
-            fill_records_for_domain("shop.example.com".to_string(), String::new(), "card".to_string())
-                .expect("fill");
+        let on_card = fill_records_for_domain(
+            "shop.example.com".to_string(),
+            String::new(),
+            "card".to_string(),
+        )
+        .expect("fill");
         assert!(
             on_card.iter().all(|m| m.record_type == "card"),
             "a card form must not offer logins"
         );
-        assert_eq!(on_card.len(), 1, "the unscoped card should still be offered");
+        assert_eq!(
+            on_card.len(),
+            1,
+            "the unscoped card should still be offered"
+        );
         assert_eq!(on_card[0].title, "Visa");
         assert_eq!(on_card[0].card_brand.as_deref(), Some("Visa"));
 
         // A brand-new merchant: a card with no URI is still offered, because
         // reusing a card at an unsaved store is the point of storing one.
-        let new_merchant =
-            fill_records_for_domain("brand-new.test".to_string(), String::new(), "card".to_string())
-                .expect("fill");
-        assert_eq!(new_merchant.len(), 1, "an unscoped card must reach any merchant");
+        let new_merchant = fill_records_for_domain(
+            "brand-new.test".to_string(),
+            String::new(),
+            "card".to_string(),
+        )
+        .expect("fill");
+        assert_eq!(
+            new_merchant.len(),
+            1,
+            "an unscoped card must reach any merchant"
+        );
 
         lock_vault().expect("lock");
     }
@@ -1264,6 +1422,7 @@ mod tests {
                 exp_year: Some(2030),
                 code: "999".to_string(),
                 brand: None,
+                ..Default::default()
             }),
             uris: vec![uri("https://corp.example.com", "domain", "")],
             ..Default::default()
@@ -1271,9 +1430,13 @@ mod tests {
         .expect("add");
 
         assert_eq!(
-            fill_records_for_domain("corp.example.com".to_string(), String::new(), "card".to_string())
-                .expect("fill")
-                .len(),
+            fill_records_for_domain(
+                "corp.example.com".to_string(),
+                String::new(),
+                "card".to_string()
+            )
+            .expect("fill")
+            .len(),
             1
         );
         assert!(
@@ -1296,9 +1459,15 @@ mod tests {
         let uuid = add_record(card_record("Visa")).expect("add");
 
         let secrets = fill_record_card(uuid.clone()).expect("card secrets");
-        assert_eq!(String::from_utf8(secrets.number).unwrap(), "4111111111111111");
+        assert_eq!(
+            String::from_utf8(secrets.number).unwrap(),
+            "4111111111111111"
+        );
         assert_eq!(String::from_utf8(secrets.code).unwrap(), "123");
-        assert_eq!(String::from_utf8(secrets.cardholder_name).unwrap(), "ADA LOVELACE");
+        assert_eq!(
+            String::from_utf8(secrets.cardholder_name).unwrap(),
+            "ADA LOVELACE"
+        );
         assert_eq!(secrets.expiry_month, "03", "month must be zero-padded");
         assert_eq!(secrets.expiry_year, "29", "year must be two digits");
 
@@ -1552,6 +1721,83 @@ mod tests {
         assert_eq!(identity.prefix, "Mx");
         assert_eq!(identity.locality, "London");
         assert_eq!(reread.record_type, RecordType::Identity);
+
+        lock_vault().expect("lock");
+    }
+
+    /// Several logins for one site: the starred one is offered first. A
+    /// favourite for a *different* site only title-matches, and its star must
+    /// not promote it above an exact match — the star breaks ties, it never
+    /// reorders match quality.
+    #[test]
+    fn test_favorite_breaks_ties_but_never_beats_a_better_match() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        add_record(NewRecord {
+            title: "GitHub (personal)".to_string(),
+            username: "personal@example.com".to_string(),
+            password: "one-secret".to_string(),
+            url: Some("https://github.com".to_string()),
+            ..Default::default()
+        })
+        .expect("add personal");
+
+        add_record(NewRecord {
+            title: "GitHub (work)".to_string(),
+            username: "work@example.com".to_string(),
+            password: "two-secret".to_string(),
+            url: Some("https://github.com/login".to_string()),
+            tags: vec![FAVORITE_TAG.to_string()],
+            ..Default::default()
+        })
+        .expect("add work");
+
+        let matches =
+            fill_records_for_domain("github.com".to_string(), String::new(), "login".to_string())
+                .expect("fill");
+        assert_eq!(matches.len(), 2);
+        assert_eq!(
+            matches[0].match_score, matches[1].match_score,
+            "same site, same quality"
+        );
+        assert_eq!(
+            matches[0].title, "GitHub (work)",
+            "the favourite wins the tie"
+        );
+        assert!(matches[0].favorite);
+        assert!(!matches[1].favorite);
+
+        // A legacy record with no URL of its own: it matches by bare title
+        // alone (score 40), and it is starred. (A record that *declared* an
+        // unrelated URL would be a hard no — the URL vetoes title matching.)
+        add_record(NewRecord {
+            title: "GitHub".to_string(),
+            username: "fan@example.com".to_string(),
+            password: "three-secret".to_string(),
+            url: None,
+            tags: vec![FAVORITE_TAG.to_string()],
+            ..Default::default()
+        })
+        .expect("add fan");
+
+        let matches =
+            fill_records_for_domain("github.com".to_string(), String::new(), "login".to_string())
+                .expect("fill");
+        assert_eq!(matches.len(), 3);
+        assert_eq!(matches[0].title, "GitHub (work)");
+        assert_eq!(matches[1].title, "GitHub (personal)");
+        assert_eq!(
+            matches[2].title, "GitHub",
+            "a star must never outrank a real match"
+        );
+        assert!(matches[2].favorite);
+        assert!(
+            matches[2].match_score < matches[1].match_score,
+            "title-only match ranks below a real URL match"
+        );
 
         lock_vault().expect("lock");
     }

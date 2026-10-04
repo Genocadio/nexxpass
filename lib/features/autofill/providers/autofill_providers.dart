@@ -34,5 +34,10 @@ Future<void> refreshAutofillState(WidgetRef ref) async {
     final inline = await service.isInlineSuggestions();
     ref.read(autofillInlineSuggestionsProvider.notifier).state = inline;
   } catch (_) {}
-  ref.invalidate(autofillActiveProvider);
+  try {
+    ref.invalidate(autofillActiveProvider);
+  } catch (_) {
+    // The calling screen was disposed while we were probing — the status is
+    // refreshed again on the next visit.
+  }
 }

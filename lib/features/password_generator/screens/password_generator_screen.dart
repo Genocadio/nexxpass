@@ -4,7 +4,14 @@ import '../../../services/vault_service.dart';
 import '../../../services/clipboard_service.dart';
 
 class PasswordGeneratorScreen extends StatefulWidget {
-  const PasswordGeneratorScreen({super.key});
+  final bool showAppBar;
+  final EdgeInsets? padding;
+
+  const PasswordGeneratorScreen({
+    super.key,
+    this.showAppBar = true,
+    this.padding,
+  });
 
   @override
   State<PasswordGeneratorScreen> createState() => _PasswordGeneratorScreenState();
@@ -15,6 +22,7 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
   bool _upper = true, _lower = true, _digits = true, _symbols = true;
   bool _excludeAmbiguous = false;
   String _generated = '';
+  String? _error;
   bool _loading = false;
   String? _copyConfirmation;
 
@@ -25,7 +33,10 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
   }
 
   Future<void> _generate() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final pw = await VaultService.instance.generatePassword(
         rust.PasswordGeneratorOptions(
@@ -37,19 +48,32 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
           excludeAmbiguous: _excludeAmbiguous,
         ),
       );
-      if (mounted) setState(() { _generated = pw; _loading = false; });
+      if (mounted) {
+        setState(() {
+          _generated = pw;
+          _error = null;
+          _loading = false;
+        });
+      }
     } catch (e) {
       if (mounted) {
+        // Never put an error message where the password goes: the Copy
+        // button must not be able to put "Error generating password" on the
+        // clipboard as if it were a real credential.
         final msg = e.toString().contains('character class')
             ? 'Enable at least one character class.'
-            : 'Error generating password';
-        setState(() { _generated = msg; _loading = false; });
+            : 'Could not generate a password. Try again.';
+        setState(() {
+          _generated = '';
+          _error = msg;
+          _loading = false;
+        });
       }
     }
   }
 
   void _copyPassword() {
-    if (_generated.isEmpty) return;
+    if (_generated.isEmpty || _error != null) return;
     final timeout = ClipboardService.instance.copyWithAutoClear(_generated);
     setState(() => _copyConfirmation =
         'Copied. Clipboard clears in ${timeout.inSeconds}s.');
@@ -60,127 +84,144 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final content = SingleChildScrollView(
+      padding: widget.padding ?? const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // ── Generated password display ────────────────────────────────────
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: _loading
+                          ? const Center(child: CircularProgressIndicator())
+                          : _error != null
+                              ? Text(
+                                  _error!,
+                                  style: TextStyle(
+                                    color: theme.colorScheme.error,
+                                    fontSize: 14,
+                                  ),
+                                )
+                              : Text(
+                                  _generated,
+                                  style: const TextStyle(
+                                      fontFamily: 'monospace',
+                                      fontSize: 18,
+                                      letterSpacing: 1.2),
+                                ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    FilledButton.icon(
+                      onPressed:
+                          _loading || _error != null || _generated.isEmpty
+                              ? null
+                              : _copyPassword,
+                      icon: const Icon(Icons.copy),
+                      label: const Text('Copy'),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      onPressed: _loading ? null : _generate,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Regenerate'),
+                    ),
+                  ],
+                ),
+                if (_copyConfirmation != null) ...[
+                  const SizedBox(height: 8),
+                  Text(_copyConfirmation!,
+                      style: TextStyle(
+                          fontSize: 12,
+                          color: theme.colorScheme.secondary)),
+                ],
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 24),
+          Text('Options', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 12),
+
+          // ── Length slider ─────────────────────────────────────────────────
+          Row(
+            children: [
+              const Text('Length:'),
+              const SizedBox(width: 8),
+              Text('$_length', style: const TextStyle(fontWeight: FontWeight.bold)),
+            ],
+          ),
+          Slider(
+            value: _length.toDouble(),
+            min: 8,
+            max: 128,
+            divisions: 120,
+            label: '$_length',
+            onChanged: (v) => setState(() => _length = v.round()),
+            onChangeEnd: (_) => _generate(),
+          ),
+
+          const SizedBox(height: 8),
+
+          // ── Character class toggles ───────────────────────────────────────
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              FilterChip(
+                label: const Text('Uppercase (A-Z)'),
+                selected: _upper,
+                onSelected: (v) { setState(() => _upper = v); _generate(); },
+              ),
+              FilterChip(
+                label: const Text('Lowercase (a-z)'),
+                selected: _lower,
+                onSelected: (v) { setState(() => _lower = v); _generate(); },
+              ),
+              FilterChip(
+                label: const Text('Digits (0-9)'),
+                selected: _digits,
+                onSelected: (v) { setState(() => _digits = v); _generate(); },
+              ),
+              FilterChip(
+                label: const Text('Symbols (!@#…)'),
+                selected: _symbols,
+                onSelected: (v) { setState(() => _symbols = v); _generate(); },
+              ),
+              FilterChip(
+                label: const Text('Exclude ambiguous (0Oo1Il|)'),
+                selected: _excludeAmbiguous,
+                onSelected: (v) {
+                  setState(() => _excludeAmbiguous = v);
+                  _generate();
+                },
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    if (!widget.showAppBar) {
+      return content;
+    }
+
     return Scaffold(
       appBar: AppBar(title: const Text('Password Generator')),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // ── Generated password display ────────────────────────────────────
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _loading
-                            ? const Center(child: CircularProgressIndicator())
-                            : Text(
-                                _generated,
-                                style: const TextStyle(
-                                    fontFamily: 'monospace',
-                                    fontSize: 18,
-                                    letterSpacing: 1.2),
-                              ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      FilledButton.icon(
-                        onPressed: _loading ? null : _copyPassword,
-                        icon: const Icon(Icons.copy),
-                        label: const Text('Copy'),
-                      ),
-                      const SizedBox(width: 8),
-                      OutlinedButton.icon(
-                        onPressed: _loading ? null : _generate,
-                        icon: const Icon(Icons.refresh),
-                        label: const Text('Regenerate'),
-                      ),
-                    ],
-                  ),
-                  if (_copyConfirmation != null) ...[
-                    const SizedBox(height: 8),
-                    Text(_copyConfirmation!,
-                        style: TextStyle(
-                            fontSize: 12,
-                            color: theme.colorScheme.secondary)),
-                  ],
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 24),
-            Text('Options', style: theme.textTheme.titleMedium),
-            const SizedBox(height: 12),
-
-            // ── Length slider ─────────────────────────────────────────────────
-            Row(
-              children: [
-                const Text('Length:'),
-                const SizedBox(width: 8),
-                Text('$_length', style: const TextStyle(fontWeight: FontWeight.bold)),
-              ],
-            ),
-            Slider(
-              value: _length.toDouble(),
-              min: 8,
-              max: 128,
-              divisions: 120,
-              label: '$_length',
-              onChanged: (v) => setState(() => _length = v.round()),
-              onChangeEnd: (_) => _generate(),
-            ),
-
-            const SizedBox(height: 8),
-
-            // ── Character class toggles ───────────────────────────────────────
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                FilterChip(
-                  label: const Text('Uppercase (A-Z)'),
-                  selected: _upper,
-                  onSelected: (v) { setState(() => _upper = v); _generate(); },
-                ),
-                FilterChip(
-                  label: const Text('Lowercase (a-z)'),
-                  selected: _lower,
-                  onSelected: (v) { setState(() => _lower = v); _generate(); },
-                ),
-                FilterChip(
-                  label: const Text('Digits (0-9)'),
-                  selected: _digits,
-                  onSelected: (v) { setState(() => _digits = v); _generate(); },
-                ),
-                FilterChip(
-                  label: const Text('Symbols (!@#…)'),
-                  selected: _symbols,
-                  onSelected: (v) { setState(() => _symbols = v); _generate(); },
-                ),
-                FilterChip(
-                  label: const Text('Exclude ambiguous (0Oo1Il|)'),
-                  selected: _excludeAmbiguous,
-                  onSelected: (v) {
-                    setState(() => _excludeAmbiguous = v);
-                    _generate();
-                  },
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
+      body: content,
     );
   }
 }

@@ -32,6 +32,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  AttachmentInfo dco_decode_attachment_info(dynamic raw);
+
+  @protected
   AutofillRecord dco_decode_autofill_record(dynamic raw);
 
   @protected
@@ -74,7 +77,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CardSecrets dco_decode_card_secrets(dynamic raw);
 
   @protected
+  ExpiringItem dco_decode_expiring_item(dynamic raw);
+
+  @protected
   double dco_decode_f_64(dynamic raw);
+
+  @protected
+  Folder dco_decode_folder(dynamic raw);
 
   @protected
   int dco_decode_i_32(dynamic raw);
@@ -86,13 +95,37 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   IdentityData dco_decode_identity_data(dynamic raw);
 
   @protected
+  ImportFormat dco_decode_import_format(dynamic raw);
+
+  @protected
+  ImportResult dco_decode_import_result(dynamic raw);
+
+  @protected
   IntegrityFailureKind dco_decode_integrity_failure_kind(dynamic raw);
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<AttachmentInfo> dco_decode_list_attachment_info(dynamic raw);
+
+  @protected
   List<AutofillRecord> dco_decode_list_autofill_record(dynamic raw);
+
+  @protected
+  List<ExpiringItem> dco_decode_list_expiring_item(dynamic raw);
+
+  @protected
+  List<Folder> dco_decode_list_folder(dynamic raw);
+
+  @protected
+  List<PasswordHealthItem> dco_decode_list_password_health_item(dynamic raw);
+
+  @protected
+  List<PasswordReuseGroup> dco_decode_list_password_reuse_group(dynamic raw);
+
+  @protected
+  Int32List dco_decode_list_prim_i_32_strict(dynamic raw);
 
   @protected
   List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
@@ -141,6 +174,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PasswordGeneratorOptions dco_decode_password_generator_options(dynamic raw);
 
   @protected
+  PasswordHealth dco_decode_password_health(dynamic raw);
+
+  @protected
+  PasswordHealthItem dco_decode_password_health_item(dynamic raw);
+
+  @protected
+  PasswordReuseGroup dco_decode_password_reuse_group(dynamic raw);
+
+  @protected
   PasswordStrengthReport dco_decode_password_strength_report(dynamic raw);
 
   @protected
@@ -173,6 +215,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_u_32(dynamic raw);
 
   @protected
+  BigInt dco_decode_u_64(dynamic raw);
+
+  @protected
   int dco_decode_u_8(dynamic raw);
 
   @protected
@@ -185,6 +230,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String sse_decode_String(SseDeserializer deserializer);
+
+  @protected
+  AttachmentInfo sse_decode_attachment_info(SseDeserializer deserializer);
 
   @protected
   AutofillRecord sse_decode_autofill_record(SseDeserializer deserializer);
@@ -235,7 +283,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CardSecrets sse_decode_card_secrets(SseDeserializer deserializer);
 
   @protected
+  ExpiringItem sse_decode_expiring_item(SseDeserializer deserializer);
+
+  @protected
   double sse_decode_f_64(SseDeserializer deserializer);
+
+  @protected
+  Folder sse_decode_folder(SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -247,6 +301,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   IdentityData sse_decode_identity_data(SseDeserializer deserializer);
 
   @protected
+  ImportFormat sse_decode_import_format(SseDeserializer deserializer);
+
+  @protected
+  ImportResult sse_decode_import_result(SseDeserializer deserializer);
+
+  @protected
   IntegrityFailureKind sse_decode_integrity_failure_kind(
     SseDeserializer deserializer,
   );
@@ -255,9 +315,35 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
+  List<AttachmentInfo> sse_decode_list_attachment_info(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<AutofillRecord> sse_decode_list_autofill_record(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<ExpiringItem> sse_decode_list_expiring_item(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<Folder> sse_decode_list_folder(SseDeserializer deserializer);
+
+  @protected
+  List<PasswordHealthItem> sse_decode_list_password_health_item(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PasswordReuseGroup> sse_decode_list_password_reuse_group(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  Int32List sse_decode_list_prim_i_32_strict(SseDeserializer deserializer);
 
   @protected
   List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
@@ -314,6 +400,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PasswordHealth sse_decode_password_health(SseDeserializer deserializer);
+
+  @protected
+  PasswordHealthItem sse_decode_password_health_item(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PasswordReuseGroup sse_decode_password_reuse_group(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PasswordStrengthReport sse_decode_password_strength_report(
     SseDeserializer deserializer,
   );
@@ -348,6 +447,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int sse_decode_u_32(SseDeserializer deserializer);
 
   @protected
+  BigInt sse_decode_u_64(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_u_8(SseDeserializer deserializer);
 
   @protected
@@ -361,6 +463,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_attachment_info(
+    AttachmentInfo self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_autofill_record(
@@ -426,7 +534,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_card_secrets(CardSecrets self, SseSerializer serializer);
 
   @protected
+  void sse_encode_expiring_item(ExpiringItem self, SseSerializer serializer);
+
+  @protected
   void sse_encode_f_64(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_folder(Folder self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
@@ -438,6 +552,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_identity_data(IdentityData self, SseSerializer serializer);
 
   @protected
+  void sse_encode_import_format(ImportFormat self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_import_result(ImportResult self, SseSerializer serializer);
+
+  @protected
   void sse_encode_integrity_failure_kind(
     IntegrityFailureKind self,
     SseSerializer serializer,
@@ -447,8 +567,41 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_attachment_info(
+    List<AttachmentInfo> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_autofill_record(
     List<AutofillRecord> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_expiring_item(
+    List<ExpiringItem> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_folder(List<Folder> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_password_health_item(
+    List<PasswordHealthItem> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_password_reuse_group(
+    List<PasswordReuseGroup> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_i_32_strict(
+    Int32List self,
     SseSerializer serializer,
   );
 
@@ -525,6 +678,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_password_health(
+    PasswordHealth self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_password_health_item(
+    PasswordHealthItem self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_password_reuse_group(
+    PasswordReuseGroup self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_password_strength_report(
     PasswordStrengthReport self,
     SseSerializer serializer,
@@ -562,6 +733,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_64(BigInt self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_8(int self, SseSerializer serializer);

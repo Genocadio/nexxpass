@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -35,6 +34,11 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
   /// Guards against a second prompt being raised while one is in flight — two
   /// concurrent BiometricPrompts confuse each other and neither resolves.
   bool _biometricInFlight = false;
+
+  /// Guards the password path: the Unlock *button* is disabled while loading,
+  /// but the field's `onSubmitted` is not — pressing the keyboard's done key
+  /// used to start a second Argon2id derivation (64 MiB × 3) in parallel.
+  bool _passwordInFlight = false;
 
   @override
   void initState() {
@@ -85,6 +89,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
       await _onUnlocked();
       return;
     }
+    if (!mounted) return;
     await refreshBiometricState(ref);
     if (!mounted) return;
     final available = ref.read(biometricAvailableProvider);
@@ -100,7 +105,8 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
   Future<void> _attemptBiometricUnlock() async {
     if (_biometricInFlight) return;
     _biometricInFlight = true;
-    ref.read(authLoadingProvider.notifier).state = true;
+    final loading = ref.read(authLoadingProvider.notifier);
+    loading.state = true;
     setState(() => _errorMessage = null);
 
     final service = ref.read(biometricUnlockServiceProvider);
@@ -136,7 +142,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
     } on BiometricInvalidatedException catch (e) {
       // Keystore key is dead — tear the enrolment down cleanly.
       await _teardownInvalidated();
-      setState(() => _errorMessage = e.message);
+      if (mounted) setState(() => _errorMessage = e.message);
     } on BiometricCancelledException {
       // User dismissed — leave the master-password path available.
       if (mounted) {
@@ -153,7 +159,9 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
       if (mounted) setState(() => _errorMessage = e.userMessage);
     } finally {
       _biometricInFlight = false;
-      ref.read(authLoadingProvider.notifier).state = false;
+      // The notifier was captured before the first await: reading `ref` here
+      // could run after this widget was disposed (auto-lock, route change).
+      loading.state = false;
     }
   }
 
@@ -207,33 +215,47 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
       await VaultService.instance.clearBiometricMeta();
       await VaultService.instance.removeBiometricSlot();
     } catch (_) {}
-    await refreshBiometricState(ref);
+    if (mounted) await refreshBiometricState(ref);
   }
 
   Future<void> _unlock() async {
+    if (_passwordInFlight) return;
     final password = _passwordController.text;
     if (password.isEmpty) {
-      setState(() => _errorMessage = 'Please enter your master password.');
+      if (mounted) {
+        setState(() => _errorMessage = 'Please enter your master password.');
+      }
       return;
     }
 
-    ref.read(authLoadingProvider.notifier).state = true;
-    setState(() => _errorMessage = null);
+    _passwordInFlight = true;
+    // Captured before the first await so the `finally` never touches `ref`
+    // after this widget has been disposed.
+    final loading = ref.read(authLoadingProvider.notifier);
+    loading.state = true;
+    if (mounted) setState(() => _errorMessage = null);
 
     try {
-      final passwordBytes = Uint8List.fromList(password.codeUnits);
+      final passwordBytes = encodeMasterPassword(password);
       await VaultService.instance.unlockVault(passwordBytes);
       // passwordBytes zeroed inside unlockVault.
       await _onUnlocked();
     } on InvalidMasterPasswordError {
       // Generic message — no hint about which check failed.
-      setState(() => _errorMessage = 'Incorrect password. Please try again.');
+      if (mounted) {
+        setState(() => _errorMessage = 'Incorrect password. Please try again.');
+      }
     } on VaultIntegrityError catch (e) {
-      setState(() => _errorMessage = e.userMessage);
+      if (mounted) setState(() => _errorMessage = e.userMessage);
     } on VaultError catch (e) {
-      setState(() => _errorMessage = e.userMessage);
+      if (mounted) setState(() => _errorMessage = e.userMessage);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _errorMessage = 'Could not unlock the vault.');
+      }
     } finally {
-      ref.read(authLoadingProvider.notifier).state = false;
+      _passwordInFlight = false;
+      loading.state = false;
     }
   }
 

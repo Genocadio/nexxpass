@@ -53,6 +53,9 @@ mod tests {
             card: None,
             identity: None,
             uris: vec![],
+            folder_uuid: None,
+            attachments: vec![],
+            trashed_at: None,
         }
     }
 

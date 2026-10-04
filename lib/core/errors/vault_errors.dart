@@ -49,6 +49,33 @@ final class RecordNotFoundError extends VaultError {
   String get userMessage => 'Record not found.';
 }
 
+final class FolderNotFoundError extends VaultError {
+  const FolderNotFoundError();
+  @override
+  String get userMessage => 'That folder no longer exists.';
+}
+
+final class FolderCycleError extends VaultError {
+  const FolderCycleError();
+  @override
+  String get userMessage => 'A folder cannot be moved inside itself.';
+}
+
+final class AttachmentNotFoundError extends VaultError {
+  const AttachmentNotFoundError();
+  @override
+  String get userMessage => 'That attachment is no longer available.';
+}
+
+final class AttachmentTooLargeError extends VaultError {
+  final int limit;
+  const AttachmentTooLargeError({required this.limit});
+  @override
+  String get userMessage =>
+      'That file is too large. Attachments can be up to '
+      '${(limit / (1024 * 1024)).round()} MB.';
+}
+
 final class StorageError extends VaultError {
   final String detail;
   const StorageError(this.detail);

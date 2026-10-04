@@ -34,10 +34,10 @@ void main() {
     QrScanner.instance = const CameraQrScanner();
   });
 
-  Future<void> pumpEditor(WidgetTester tester, {String? uuid}) async {
+  Future<void> pumpEditor(WidgetTester tester, {String? uuid, String? initialKind}) async {
     await tester.pumpWidget(
       ProviderScope(
-        child: MaterialApp(home: RecordEditScreen(uuid: uuid)),
+        child: MaterialApp(home: RecordEditScreen(uuid: uuid, initialKind: initialKind)),
       ),
     );
     await tester.pumpAndSettle();
@@ -52,10 +52,7 @@ void main() {
 
   testWidgets('an authenticator-only record stores just its key',
       (tester) async {
-    await pumpEditor(tester);
-
-    await tester.tap(find.text('Authenticator'));
-    await tester.pumpAndSettle();
+    await pumpEditor(tester, initialKind: 'authenticator');
 
     // The narrow form: no login credentials, no matching-URI section.
     expect(find.widgetWithText(TextField, 'Username / Email'), findsNothing);
@@ -92,12 +89,11 @@ void main() {
 
   testWidgets('an authenticator cannot be saved without its key',
       (tester) async {
-    await pumpEditor(tester);
-    await tester.tap(find.text('Authenticator'));
-    await tester.pumpAndSettle();
+    await pumpEditor(tester, initialKind: 'authenticator');
 
     await tester.enterText(
         find.widgetWithText(TextField, 'Title (optional)'), 'No key');
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
 
@@ -187,7 +183,7 @@ void main() {
 
     await pumpEditor(tester, uuid: uuid);
 
-    expect(find.text('Edit password'), findsOneWidget);
+    expect(find.text('Edit login'), findsOneWidget);
     expect(
       tester
           .widget<TextField>(
@@ -275,9 +271,7 @@ void main() {
       uris: const [],
     ));
 
-    await pumpEditor(tester);
-    await tester.tap(find.text('Authenticator'));
-    await tester.pumpAndSettle();
+    await pumpEditor(tester, initialKind: 'authenticator');
 
     await tester.tap(find.text('Link to an existing entry'));
     await tester.pumpAndSettle();
@@ -319,9 +313,7 @@ void main() {
       uris: const [],
     ));
 
-    await pumpEditor(tester);
-    await tester.tap(find.text('Authenticator'));
-    await tester.pumpAndSettle();
+    await pumpEditor(tester, initialKind: 'authenticator');
     await tester.tap(find.text('Link to an existing entry'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('GitHub'));
@@ -349,9 +341,7 @@ void main() {
       uris: const [],
     ));
 
-    await pumpEditor(tester);
-    await tester.tap(find.text('Authenticator'));
-    await tester.pumpAndSettle();
+    await pumpEditor(tester, initialKind: 'authenticator');
     await tester.tap(find.text('Link to an existing entry'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('GitHub'));
@@ -392,9 +382,7 @@ void main() {
       uris: const [],
     ));
 
-    await pumpEditor(tester);
-    await tester.tap(find.text('Authenticator'));
-    await tester.pumpAndSettle();
+    await pumpEditor(tester, initialKind: 'authenticator');
     await tester.tap(find.text('Link to an existing entry'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('GitHub'));
@@ -424,11 +412,7 @@ void main() {
   testWidgets('choosing Authenticator opens the scanner by default',
       (tester) async {
     fakeQr.result = null;
-    await pumpEditor(tester);
-
-    expect(fakeQr.scanCount, 0);
-    await tester.tap(find.text('Authenticator'));
-    await tester.pumpAndSettle();
+    await pumpEditor(tester, initialKind: 'authenticator');
 
     // Scanning is the default way in; backing out leaves the manual form.
     expect(fakeQr.scanCount, 1);
@@ -442,10 +426,7 @@ void main() {
     fakeQr.result =
         'otpauth://totp/GitHub:ada@example.com?secret=JBSWY3DPEHPK3PXP'
         '&issuer=GitHub';
-    await pumpEditor(tester);
-
-    await tester.tap(find.text('Authenticator'));
-    await tester.pumpAndSettle();
+    await pumpEditor(tester, initialKind: 'authenticator');
 
     // Everything the code carries is captured: the link round-trips and the
     // issuer stands in for the optional title.
@@ -473,10 +454,7 @@ void main() {
   testWidgets('a bare scanned key saves with a fallback title',
       (tester) async {
     fakeQr.result = 'JBSWY3DPEHPK3PXP';
-    await pumpEditor(tester);
-
-    await tester.tap(find.text('Authenticator'));
-    await tester.pumpAndSettle();
+    await pumpEditor(tester, initialKind: 'authenticator');
 
     // A bare base32 key carries no issuer/account, so the title is left for
     // the user — and when they don't supply one, Save names the entry itself.

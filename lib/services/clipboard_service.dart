@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/services.dart';
+import '../core/constants/settings_store.dart';
 import 'platform_service.dart';
 
 /// Manages clipboard operations with automatic clearing.
@@ -19,17 +20,23 @@ class ClipboardService {
   String? _lastCopiedValue;
 
   /// Copies [value] to the clipboard (marked sensitive where supported) and
-  /// starts a [clearAfter] timer. When the timer fires, the clipboard is
-  /// cleared only if it still holds the value this call wrote.
+  /// starts a clear timer. When it fires, the clipboard is cleared only if it
+  /// still holds the value this call wrote.
   ///
-  /// Returns the actual timeout duration used (clamped to minimum 10s).
+  /// [clearAfter] defaults to the user's **Clipboard auto-clear** setting
+  /// (Settings → Security, default 30 s), so every copy honours it unless a
+  /// caller deliberately overrides the duration. Clamped to a 10 s minimum.
+  ///
+  /// Returns the actual timeout duration used.
   Duration copyWithAutoClear(
     String value, {
-    Duration clearAfter = const Duration(seconds: 30),
+    Duration? clearAfter,
   }) {
-    final clampedTimeout = clearAfter < const Duration(seconds: 10)
+    final requested =
+        clearAfter ?? Duration(seconds: SettingsStore.clipboardTimeout);
+    final clampedTimeout = requested < const Duration(seconds: 10)
         ? const Duration(seconds: 10)
-        : clearAfter;
+        : requested;
 
     // Cancel any pending clear from a previous copy.
     _clearTimer?.cancel();

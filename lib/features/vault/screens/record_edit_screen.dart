@@ -1,7 +1,11 @@
+import 'dart:async';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/rust/api/core.dart' as rust;
 import '../../../core/rust/api/totp.dart' as rust_totp;
+import '../../../services/platform_service.dart';
 import '../../../services/qr_scanner.dart';
 import '../../../services/totp_service.dart';
 import '../../../services/vault_service.dart';
@@ -19,7 +23,7 @@ import '../providers/vault_provider.dart';
 /// An identity is not a kind here: its dedicated field set has not been built
 /// yet, so the add menu never offers it — the entry point only appears once
 /// the form behind it exists.
-enum _RecordKind { login, card, authenticator }
+enum _RecordKind { login, card, identity, authenticator }
 
 /// The match modes a URI entry can use, in the order they are offered.
 ///
@@ -53,8 +57,7 @@ class RecordEditScreen extends ConsumerStatefulWidget {
   final bool focusTotp;
 
   /// Which kind of record to start on, from the dock's add menu: `'login'`,
-  /// `'card'` or `'authenticator'`. Null keeps the default (login). Unknown
-  /// values are ignored rather than guessed at.
+  /// `'card'`, `'identity'` or `'authenticator'`. Null keeps the default (login).
   final String? initialKind;
 
   const RecordEditScreen({
@@ -93,6 +96,74 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   final _expYearCtrl = TextEditingController();
   bool _obscureCode = true;
 
+  // Identity fields.
+  final _fullNameCtrl = TextEditingController();
+  final List<TextEditingController> _emailControllers = [];
+  int _defaultEmailIndex = 0;
+  final List<TextEditingController> _phoneControllers = [];
+  int _defaultPhoneIndex = 0;
+  final _streetCtrl = TextEditingController();
+  final _cityCtrl = TextEditingController();
+  final _regionCtrl = TextEditingController();
+  final _postalCodeCtrl = TextEditingController();
+  final _countryCtrl = TextEditingController();
+  final _companyCtrl = TextEditingController();
+  final _ssnCtrl = TextEditingController();
+  final _passportCtrl = TextEditingController();
+  final _licenseCtrl = TextEditingController();
+
+  // Identity Profile Card
+  rust.RecordListItem? _identityLinkedCard;
+  bool _hasInlineIdentityCard = false;
+  final _identityCardholderCtrl = TextEditingController();
+  final _identityCardNumberCtrl = TextEditingController();
+  final _identityCardCodeCtrl = TextEditingController();
+  final _identityCardBrandCtrl = TextEditingController();
+  final _identityExpMonthCtrl = TextEditingController();
+  final _identityExpYearCtrl = TextEditingController();
+  bool _identityObscureCode = true;
+
+  // Card extras: PIN, valid-from date, card type, and the billing address
+  // (either linked to an identity record or entered inline).
+  final _cardPinCtrl = TextEditingController();
+  final _validFromMonthCtrl = TextEditingController();
+  final _validFromYearCtrl = TextEditingController();
+  String _cardType = '';
+  rust.RecordListItem? _billingIdentity;
+  final _billingLine1Ctrl = TextEditingController();
+  final _billingLine2Ctrl = TextEditingController();
+  final _billingCityCtrl = TextEditingController();
+  final _billingRegionCtrl = TextEditingController();
+  final _billingPostalCtrl = TextEditingController();
+  final _billingCountryCtrl = TextEditingController();
+  bool _obscurePin = true;
+
+  // Identity extras: personal details, passport, licence, tax ID, and the
+  // emergency contact. Dates are ISO `YYYY-MM-DD` strings chosen with a
+  // date picker rather than typed freehand.
+  final _dobCtrl = TextEditingController();
+  final _genderCtrl = TextEditingController();
+  final _pronounsCtrl = TextEditingController();
+  final _passportCountryCtrl = TextEditingController();
+  final _passportAuthorityCtrl = TextEditingController();
+  final _passportIssueCtrl = TextEditingController();
+  final _passportExpiryCtrl = TextEditingController();
+  final _licenceRegionCtrl = TextEditingController();
+  final _licenceIssueCtrl = TextEditingController();
+  final _licenceExpiryCtrl = TextEditingController();
+  final _taxIdCtrl = TextEditingController();
+  final _emergencyNameCtrl = TextEditingController();
+  final _emergencyRelationCtrl = TextEditingController();
+  final _emergencyPhoneCtrl = TextEditingController();
+
+  // Organization: the folder this record lives in (null = root), the folder
+  // list behind the picker, and the record's attachment metadata. Attachment
+  // bytes are only fetched when the user opens one.
+  String? _folderUuid;
+  List<rust.Folder> _folders = [];
+  List<rust.AttachmentInfo> _attachments = [];
+  bool _attachmentBusy = false;
+
   // The record's URI list, edited as rows rather than a single URL field.
   final List<_UriRow> _uris = [];
 
@@ -103,48 +174,239 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   String? _errorMessage;
   rust.Record? _existingRecord;
 
-  // Scanning is the default way in for a new 2FA entry: the first time the
-  // authenticator kind is selected the camera opens on its own. The flag keeps
-  // that from re-firing if the user switches kinds back and forth.
-  bool _authenticatorScanTriggered = false;
+  /// True when loading an existing record failed: the form is unusable and
+  /// Save must stay disabled (saving would otherwise hit a null `_existingRecord`).
+  bool _loadFailed = false;
+
+  /// Signature of the form right after it was populated, and the last value
+  /// the dirty flag was reported at. A system back on an edited form asks
+  /// before throwing the edits away.
+  String _initialSignature = '';
+  bool _wasDirty = false;
+
+
+
+  /// Every controller the dirty check compares.
+  Iterable<TextEditingController> get _allControllers => [
+        _titleCtrl,
+        _usernameCtrl,
+        _passwordCtrl,
+        _notesCtrl,
+        _totpCtrl,
+        _cardholderCtrl,
+        _cardNumberCtrl,
+        _cardCodeCtrl,
+        _brandCtrl,
+        _expMonthCtrl,
+        _expYearCtrl,
+        _fullNameCtrl,
+        ..._emailControllers,
+        ..._phoneControllers,
+        _streetCtrl,
+        _cityCtrl,
+        _regionCtrl,
+        _postalCodeCtrl,
+        _countryCtrl,
+        _companyCtrl,
+        _ssnCtrl,
+        _passportCtrl,
+        _licenseCtrl,
+        _identityCardholderCtrl,
+        _identityCardNumberCtrl,
+        _identityCardCodeCtrl,
+        _identityCardBrandCtrl,
+        _identityExpMonthCtrl,
+        _identityExpYearCtrl,
+        _cardPinCtrl,
+        _validFromMonthCtrl,
+        _validFromYearCtrl,
+        _billingLine1Ctrl,
+        _billingLine2Ctrl,
+        _billingCityCtrl,
+        _billingRegionCtrl,
+        _billingPostalCtrl,
+        _billingCountryCtrl,
+        _dobCtrl,
+        _genderCtrl,
+        _pronounsCtrl,
+        _passportCountryCtrl,
+        _passportAuthorityCtrl,
+        _passportIssueCtrl,
+        _passportExpiryCtrl,
+        _licenceRegionCtrl,
+        _licenceIssueCtrl,
+        _licenceExpiryCtrl,
+        _taxIdCtrl,
+        _emergencyNameCtrl,
+        _emergencyRelationCtrl,
+        _emergencyPhoneCtrl,
+      ];
+
+  /// A content-only fingerprint of the form — view state (obscure toggles,
+  /// the generator panel) is deliberately left out.
+  String _formSignature() => [
+        _kind.name,
+        _linkTarget?.uuid ?? '',
+        _identityLinkedCard?.uuid ?? '',
+        _billingIdentity?.uuid ?? '',
+        _cardType,
+        _folderUuid ?? '',
+        _defaultEmailIndex,
+        _defaultPhoneIndex,
+        _hasInlineIdentityCard ? '1' : '0',
+        for (final c in _allControllers) c.text,
+        for (final row in _uris) '${row.uri}\u0001${row.matchMode}\u0001${row.pattern}',
+      ].join('\u0000');
+
+  bool get _isDirty => _formSignature() != _initialSignature;
+
+  /// Records the current form as the pristine baseline (after a load, or at
+  /// startup for a new record).
+  void _markClean() {
+    _initialSignature = _formSignature();
+    _wasDirty = false;
+  }
+
+  /// Rebuilds only when the dirty flag actually flips, so typing does not
+  /// rebuild the whole form on every keystroke.
+  void _touch() {
+    final dirty = _isDirty;
+    if (dirty == _wasDirty) return;
+    _wasDirty = dirty;
+    if (mounted) setState(() {});
+  }
+
+  void _addEmailField([String initialText = '']) {
+    final ctrl = TextEditingController(text: initialText)..addListener(_touch);
+    setState(() {
+      _emailControllers.add(ctrl);
+    });
+  }
+
+  void _removeEmailField(int index) {
+    if (_emailControllers.length <= 1) {
+      _emailControllers[0].clear();
+      setState(() {
+        _defaultEmailIndex = 0;
+      });
+      return;
+    }
+    final ctrl = _emailControllers.removeAt(index);
+    ctrl.removeListener(_touch);
+    ctrl.dispose();
+    if (_defaultEmailIndex >= _emailControllers.length) {
+      _defaultEmailIndex = _emailControllers.length - 1;
+    }
+    setState(() {});
+  }
+
+  void _setDefaultEmail(int index) {
+    setState(() {
+      _defaultEmailIndex = index;
+    });
+  }
+
+  void _addPhoneField([String initialText = '']) {
+    final ctrl = TextEditingController(text: initialText)..addListener(_touch);
+    setState(() {
+      _phoneControllers.add(ctrl);
+    });
+  }
+
+  void _removePhoneField(int index) {
+    if (_phoneControllers.length <= 1) {
+      _phoneControllers[0].clear();
+      setState(() {
+        _defaultPhoneIndex = 0;
+      });
+      return;
+    }
+    final ctrl = _phoneControllers.removeAt(index);
+    ctrl.removeListener(_touch);
+    ctrl.dispose();
+    if (_defaultPhoneIndex >= _phoneControllers.length) {
+      _defaultPhoneIndex = _phoneControllers.length - 1;
+    }
+    setState(() {});
+  }
+
+  void _setDefaultPhone(int index) {
+    setState(() {
+      _defaultPhoneIndex = index;
+    });
+  }
+
+  Future<void> _pickIdentityLinkedCard() async {
+    final records = await VaultService.instance.listRecords();
+    if (!mounted) return;
+    final cardRecords = records.where((r) => r.recordType == 'card').toList();
+    final picked = await showDialog<rust.RecordListItem>(
+      context: context,
+      builder: (ctx) => _LinkTargetPicker(
+        records: cardRecords,
+        title: 'Link Payment Card…',
+        hintText: 'Search cards…',
+      ),
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _identityLinkedCard = picked;
+        _hasInlineIdentityCard = false;
+      });
+    }
+  }
 
   @override
   void initState() {
     super.initState();
+    if (_emailControllers.isEmpty) {
+      _emailControllers.add(TextEditingController()..addListener(_touch));
+    }
+    if (_phoneControllers.isEmpty) {
+      _phoneControllers.add(TextEditingController()..addListener(_touch));
+    }
+    for (final controller in _allControllers) {
+      controller.addListener(_touch);
+    }
     if (widget.uuid == null) {
-      // The add menu names the kind up front: the form opens already shaped
-      // for it (the kind switcher above the form stays available).
+      // The add menu names the kind up front: the form opens already shaped for it.
       switch (widget.initialKind) {
         case 'card':
           _kind = _RecordKind.card;
+        case 'identity':
+          _kind = _RecordKind.identity;
         case 'authenticator':
           _kind = _RecordKind.authenticator;
-          // Same scan-first path as picking Authenticator in the form.
-          _authenticatorScanTriggered = true;
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) _scanQrCode();
           });
         case 'login':
-        case 'identity':
         case null:
-          _kind = _RecordKind.login;
         default:
-          // Unknown value: leave the default.
+          _kind = _RecordKind.login;
           break;
       }
     }
     if (widget.uuid != null) {
       _loadRecord();
     }
+    // The folder picker needs the tree whether or not there is a record yet.
+    unawaited(_loadFolders());
     if (widget.focusTotp) {
       // Wait for the field to exist (the record load rebuilds the form),
       // then focus and scroll the 2FA input so "Add 2FA" lands on it.
       WidgetsBinding.instance.addPostFrameCallback((_) => _focusTotpField());
     }
+    // Baseline for a new record; an existing record re-baselines once its
+    // fields have been populated by `_loadRecord`.
+    _markClean();
   }
 
   @override
   void dispose() {
+    for (final controller in _allControllers) {
+      controller.removeListener(_touch);
+    }
     _titleCtrl.dispose();
     _usernameCtrl.dispose();
     _passwordCtrl.dispose();
@@ -155,12 +417,35 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     _brandCtrl.dispose();
     _expMonthCtrl.dispose();
     _expYearCtrl.dispose();
+    _fullNameCtrl.dispose();
+    for (final c in _emailControllers) {
+      c.dispose();
+    }
+    for (final c in _phoneControllers) {
+      c.dispose();
+    }
+    _streetCtrl.dispose();
+    _cityCtrl.dispose();
+    _regionCtrl.dispose();
+    _postalCodeCtrl.dispose();
+    _countryCtrl.dispose();
+    _companyCtrl.dispose();
+    _ssnCtrl.dispose();
+    _passportCtrl.dispose();
+    _licenseCtrl.dispose();
+    _identityCardholderCtrl.dispose();
+    _identityCardNumberCtrl.dispose();
+    _identityCardCodeCtrl.dispose();
+    _identityCardBrandCtrl.dispose();
+    _identityExpMonthCtrl.dispose();
+    _identityExpYearCtrl.dispose();
     _totpCtrl.dispose();
     _totpFocus.dispose();
     super.dispose();
   }
 
   bool get _isCard => _kind == _RecordKind.card;
+  bool get _isIdentity => _kind == _RecordKind.identity;
   bool get _isAuthenticator => _kind == _RecordKind.authenticator;
 
   Future<void> _loadRecord() async {
@@ -175,20 +460,111 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         _notesCtrl.text = rec.notes ?? '';
         _kind = switch (rec.recordType) {
           rust.RecordType.card => _RecordKind.card,
+          rust.RecordType.identity => _RecordKind.identity,
           rust.RecordType.authenticator => _RecordKind.authenticator,
-          // Identity records have never been editable on this screen; they
-          // fall through to the login shape, exactly as before.
           _ => _RecordKind.login,
         };
         _totpCtrl.text = rec.totpSecret ?? '';
         final card = rec.card;
         if (card != null) {
-          _cardholderCtrl.text = card.cardholderName;
-          _cardNumberCtrl.text = card.number;
-          _cardCodeCtrl.text = card.code;
-          _brandCtrl.text = card.brand ?? '';
-          _expMonthCtrl.text = card.expMonth?.toString() ?? '';
-          _expYearCtrl.text = card.expYear?.toString() ?? '';
+          if (_kind == _RecordKind.card) {
+            _cardholderCtrl.text = card.cardholderName;
+            _cardNumberCtrl.text = card.number;
+            _cardCodeCtrl.text = card.code;
+            _brandCtrl.text = card.brand ?? '';              _expMonthCtrl.text = card.expMonth?.toString() ?? '';
+              _expYearCtrl.text = card.expYear?.toString() ?? '';
+              _cardPinCtrl.text = card.pin ?? '';
+              _validFromMonthCtrl.text = card.validFromMonth?.toString() ?? '';
+              _validFromYearCtrl.text = card.validFromYear?.toString() ?? '';
+              _cardType = card.cardType ?? '';
+              _billingLine1Ctrl.text = card.billingAddressLine1 ?? '';
+              _billingLine2Ctrl.text = card.billingAddressLine2 ?? '';
+              _billingCityCtrl.text = card.billingCity ?? '';
+              _billingRegionCtrl.text = card.billingRegion ?? '';
+              _billingPostalCtrl.text = card.billingPostalCode ?? '';
+              _billingCountryCtrl.text = card.billingCountry ?? '';
+              final billingUuid = card.billingIdentityUuid;
+              if (billingUuid != null && billingUuid.isNotEmpty) {
+                _resolveBillingIdentity(billingUuid);
+              }
+            } else if (_kind == _RecordKind.identity) {
+            _hasInlineIdentityCard = true;
+            _identityCardholderCtrl.text = card.cardholderName;
+            _identityCardNumberCtrl.text = card.number;
+            _identityCardCodeCtrl.text = card.code;
+            _identityCardBrandCtrl.text = card.brand ?? '';
+            _identityExpMonthCtrl.text = card.expMonth?.toString() ?? '';
+            _identityExpYearCtrl.text = card.expYear?.toString() ?? '';
+          }
+        }
+        final identity = rec.identity;
+        if (identity != null) {
+          _fullNameCtrl.text = identity.fullName;
+          _streetCtrl.text = identity.streetAddress;
+          _cityCtrl.text = identity.locality;
+          _regionCtrl.text = identity.region;
+          _postalCodeCtrl.text = identity.postalCode;
+          _countryCtrl.text = identity.country;
+          _companyCtrl.text = identity.company;
+          _ssnCtrl.text = identity.ssn;
+          _passportCtrl.text = identity.passportNumber;
+          _licenseCtrl.text = identity.licenseNumber;
+          _dobCtrl.text = identity.dateOfBirth ?? '';
+          _genderCtrl.text = identity.gender ?? '';
+          _pronounsCtrl.text = identity.pronouns ?? '';
+          _passportCountryCtrl.text = identity.passportIssuingCountry ?? '';
+          _passportAuthorityCtrl.text = identity.passportIssuingAuthority ?? '';
+          _passportIssueCtrl.text = identity.passportIssueDate ?? '';
+          _passportExpiryCtrl.text = identity.passportExpiryDate ?? '';
+          _licenceRegionCtrl.text = identity.licenseIssuingRegion ?? '';
+          _licenceIssueCtrl.text = identity.licenseIssueDate ?? '';
+          _licenceExpiryCtrl.text = identity.licenseExpiryDate ?? '';
+          _taxIdCtrl.text = identity.taxId ?? '';
+          _emergencyNameCtrl.text = identity.emergencyContactName ?? '';
+          _emergencyRelationCtrl.text = identity.emergencyContactRelationship ?? '';
+          _emergencyPhoneCtrl.text = identity.emergencyContactPhone ?? '';
+
+          for (final c in _emailControllers) {
+            c.removeListener(_touch);
+            c.dispose();
+          }
+          _emailControllers.clear();
+          final rawEmails = identity.emails.isNotEmpty
+              ? identity.emails
+              : (identity.email.isNotEmpty ? [identity.email] : ['']);
+          for (final e in rawEmails) {
+            _emailControllers.add(TextEditingController(text: e)..addListener(_touch));
+          }
+          final defEmailIdx = rawEmails.indexOf(identity.email);
+          _defaultEmailIndex = defEmailIdx >= 0 ? defEmailIdx : 0;
+
+          for (final c in _phoneControllers) {
+            c.removeListener(_touch);
+            c.dispose();
+          }
+          _phoneControllers.clear();
+          final rawPhones = identity.phones.isNotEmpty
+              ? identity.phones
+              : (identity.phone.isNotEmpty ? [identity.phone] : ['']);
+          for (final p in rawPhones) {
+            _phoneControllers.add(TextEditingController(text: p)..addListener(_touch));
+          }
+          final defPhoneIdx = rawPhones.indexOf(identity.phone);
+          _defaultPhoneIndex = defPhoneIdx >= 0 ? defPhoneIdx : 0;
+
+          if (identity.linkedCardUuid != null && identity.linkedCardUuid!.isNotEmpty) {
+            VaultService.instance.listRecords().then((records) {
+              if (mounted) {
+                final found = records.where((r) => r.uuid == identity.linkedCardUuid).toList();
+                if (found.isNotEmpty) {
+                  setState(() {
+                    _identityLinkedCard = found.first;
+                    _hasInlineIdentityCard = false;
+                  });
+                }
+              }
+            });
+          }
         }
         // Prefer the stored URI list; fall back to the single url field for a
         // record written before per-URI matching existed.
@@ -197,8 +573,24 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         } else if ((rec.url ?? '').isNotEmpty) {
           _uris.add(_UriRow(uri: rec.url!, matchMode: 'domain', pattern: ''));
         }
+        _folderUuid = rec.folderUuid;
+        // The record already carries its attachment metadata; the bytes are
+        // fetched only when the user opens one.
+        _attachments = rec.attachments;
+        _markClean();
       });
-    } catch (_) {}
+    } catch (e) {
+      if (!mounted) return;
+      // A swallowed load failure used to leave a blank form whose Save button
+      // then crashed on `_existingRecord!` — say what happened and disable
+      // Save instead of failing later, silently.
+      setState(() {
+        _loadFailed = true;
+        _errorMessage = e is VaultError
+            ? e.userMessage
+            : 'Could not load this record.';
+      });
+    }
   }
 
   Future<void> _useGeneratedPassword(String password) async {
@@ -224,28 +616,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   }
 
   /// Switches the editor's kind.
-  ///
-  /// Choosing *Authenticator* for a new record starts the camera without the
-  /// user hunting for a scan button — a 2FA code almost always arrives as a
-  /// QR code. Backing out of the scanner leaves the manual form, which is the
-  /// fallback (paste the link, or type the base32 key).
-  void _onKindChanged(Set<_RecordKind> selection) {
-    setState(() {
-      _kind = selection.first;
-      // Linking is an authenticator-only path; changing the kind abandons it
-      // so Save acts on what the segment says.
-      if (_kind != _RecordKind.authenticator) _linkTarget = null;
-    });
-    if (_kind == _RecordKind.authenticator &&
-        widget.uuid == null &&
-        !_authenticatorScanTriggered) {
-      _authenticatorScanTriggered = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _scanQrCode();
-      });
-    }
-  }
-
   /// Opens the camera scanner; a decoded `otpauth://…` link or base32 key
   /// lands in the 2FA field exactly as if it had been pasted, so validation
   /// and the live preview behave identically for both inputs.
@@ -335,6 +705,23 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       setState(() => _errorMessage = 'Security code must be 3-4 digits.');
       return null;
     }
+    final validFromMonth = int.tryParse(_validFromMonthCtrl.text.trim());
+    if (_validFromMonthCtrl.text.trim().isNotEmpty &&
+        (validFromMonth == null || validFromMonth < 1 || validFromMonth > 12)) {
+      setState(() => _errorMessage = 'Valid-from month must be 1-12.');
+      return null;
+    }
+    final validFromYear = int.tryParse(_validFromYearCtrl.text.trim());
+    if (_validFromYearCtrl.text.trim().isNotEmpty &&
+        (validFromYear == null || validFromYear < 1000 || validFromYear > 9999)) {
+      setState(() => _errorMessage = 'Valid-from year must be a four-digit year.');
+      return null;
+    }
+    if (_cardPinCtrl.text.isNotEmpty &&
+        !RegExp(r'^\d{4,12}$').hasMatch(_cardPinCtrl.text.trim())) {
+      setState(() => _errorMessage = 'PIN must be 4-12 digits.');
+      return null;
+    }
     return rust.CardData(
       cardholderName: _cardholderCtrl.text.trim(),
       number: number,
@@ -342,7 +729,339 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       expYear: year,
       code: _cardCodeCtrl.text.trim(),
       brand: _brandCtrl.text.trim().isEmpty ? null : _brandCtrl.text.trim(),
+      pin: _cardPinCtrl.text.trim().isEmpty ? null : _cardPinCtrl.text.trim(),
+      validFromMonth: validFromMonth,
+      validFromYear: validFromYear,
+      cardType: _cardType.isEmpty ? null : _cardType,
+      // A linked identity wins over inline fields: the user chose a record to
+      // be the single source of truth for the address.
+      billingIdentityUuid: _billingIdentity?.uuid,
+      billingAddressLine1: _blankToNull(_billingLine1Ctrl.text),
+      billingAddressLine2: _blankToNull(_billingLine2Ctrl.text),
+      billingCity: _blankToNull(_billingCityCtrl.text),
+      billingRegion: _blankToNull(_billingRegionCtrl.text),
+      billingPostalCode: _blankToNull(_billingPostalCtrl.text),
+      billingCountry: _blankToNull(_billingCountryCtrl.text),
     );
+  }
+
+  static String? _blankToNull(String value) {
+    final trimmed = value.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  rust.CardData? _buildInlineIdentityCard() {
+    if (!_hasInlineIdentityCard) return null;
+    final number = _identityCardNumberCtrl.text.replaceAll(RegExp(r'[\s-]'), '');
+    if (number.isEmpty &&
+        _identityCardholderCtrl.text.isEmpty &&
+        _identityCardCodeCtrl.text.isEmpty) {
+      return null;
+    }
+    if (number.isEmpty) {
+      setState(() => _errorMessage = 'Profile card number is required.');
+      return null;
+    }
+    if (!RegExp(r'^\d{12,19}$').hasMatch(number)) {
+      setState(() => _errorMessage = 'Profile card number must be 12-19 digits.');
+      return null;
+    }
+    final month = int.tryParse(_identityExpMonthCtrl.text.trim());
+    if (_identityExpMonthCtrl.text.trim().isNotEmpty &&
+        (month == null || month < 1 || month > 12)) {
+      setState(() => _errorMessage = 'Profile card expiry month must be 1-12.');
+      return null;
+    }
+    final year = int.tryParse(_identityExpYearCtrl.text.trim());
+    if (_identityExpYearCtrl.text.trim().isNotEmpty &&
+        (year == null || year < 1000 || year > 9999)) {
+      setState(() => _errorMessage = 'Profile card expiry year must be a four-digit year.');
+      return null;
+    }
+    if (_identityCardCodeCtrl.text.isNotEmpty &&
+        !RegExp(r'^\d{3,4}$').hasMatch(_identityCardCodeCtrl.text.trim())) {
+      setState(() => _errorMessage = 'Profile card security code must be 3-4 digits.');
+      return null;
+    }
+    return rust.CardData(
+      cardholderName: _identityCardholderCtrl.text.trim(),
+      number: number,
+      expMonth: month,
+      expYear: year,
+      code: _identityCardCodeCtrl.text.trim(),
+      brand: _identityCardBrandCtrl.text.trim().isEmpty
+          ? null
+          : _identityCardBrandCtrl.text.trim(),
+    );
+  }
+
+  /// Validates and constructs an `IdentityData`.
+  rust.IdentityData _buildIdentity() {
+    final existing = _existingRecord?.identity;
+    final emailList = _emailControllers
+        .map((c) => c.text.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    String defaultEmail = '';
+    if (emailList.isNotEmpty) {
+      if (_defaultEmailIndex >= 0 && _defaultEmailIndex < _emailControllers.length) {
+        final chosen = _emailControllers[_defaultEmailIndex].text.trim();
+        defaultEmail = chosen.isNotEmpty ? chosen : emailList.first;
+      } else {
+        defaultEmail = emailList.first;
+      }
+    }
+
+    final phoneList = _phoneControllers
+        .map((c) => c.text.trim())
+        .where((p) => p.isNotEmpty)
+        .toList();
+    String defaultPhone = '';
+    if (phoneList.isNotEmpty) {
+      if (_defaultPhoneIndex >= 0 && _defaultPhoneIndex < _phoneControllers.length) {
+        final chosen = _phoneControllers[_defaultPhoneIndex].text.trim();
+        defaultPhone = chosen.isNotEmpty ? chosen : phoneList.first;
+      } else {
+        defaultPhone = phoneList.first;
+      }
+    }
+
+    return rust.IdentityData(
+      email: defaultEmail,
+      emails: emailList,
+      prefix: existing?.prefix ?? '',
+      fullName: _fullNameCtrl.text.trim(),
+      givenName: existing?.givenName ?? '',
+      middleName: existing?.middleName ?? '',
+      familyName: existing?.familyName ?? '',
+      streetAddress: _streetCtrl.text.trim(),
+      extendedAddress: existing?.extendedAddress ?? '',
+      fullAddress: existing != null && existing.fullAddress.isNotEmpty
+          ? existing.fullAddress
+          : _streetCtrl.text.trim(),
+      locality: _cityCtrl.text.trim(),
+      region: _regionCtrl.text.trim(),
+      country: _countryCtrl.text.trim(),
+      postalCode: _postalCodeCtrl.text.trim(),
+      phone: defaultPhone,
+      phones: phoneList,
+      company: _companyCtrl.text.trim(),
+      ssn: _ssnCtrl.text.trim(),
+      passportNumber: _passportCtrl.text.trim(),
+      licenseNumber: _licenseCtrl.text.trim(),
+      linkedCardUuid: _identityLinkedCard?.uuid,
+      dateOfBirth: _blankToNull(_dobCtrl.text),
+      gender: _blankToNull(_genderCtrl.text),
+      pronouns: _blankToNull(_pronounsCtrl.text),
+      passportIssuingCountry: _blankToNull(_passportCountryCtrl.text),
+      passportIssuingAuthority: _blankToNull(_passportAuthorityCtrl.text),
+      passportIssueDate: _blankToNull(_passportIssueCtrl.text),
+      passportExpiryDate: _blankToNull(_passportExpiryCtrl.text),
+      licenseIssuingRegion: _blankToNull(_licenceRegionCtrl.text),
+      licenseIssueDate: _blankToNull(_licenceIssueCtrl.text),
+      licenseExpiryDate: _blankToNull(_licenceExpiryCtrl.text),
+      taxId: _blankToNull(_taxIdCtrl.text),
+      emergencyContactName: _blankToNull(_emergencyNameCtrl.text),
+      emergencyContactRelationship: _blankToNull(_emergencyRelationCtrl.text),
+      emergencyContactPhone: _blankToNull(_emergencyPhoneCtrl.text),
+    );
+  }
+
+  /// Loads the folder tree for the picker. Best-effort: a failure simply
+  /// leaves the picker empty, and the record stays at the root.
+  Future<void> _loadFolders() async {
+    try {
+      final folders = await VaultService.instance.listFolders();
+      if (!mounted) return;
+      setState(() => _folders = folders);
+    } catch (_) {
+      // A v1 vault (or a failed read) leaves the picker unusable, not the form.
+    }
+  }
+
+  /// Resolves a stored billing-identity UUID to a list row for the picker.
+  Future<void> _resolveBillingIdentity(String uuid) async {
+    try {
+      final records = await VaultService.instance.listRecords();
+      if (!mounted) return;
+      final found = records.where((r) => r.uuid == uuid);
+      if (found.isNotEmpty) {
+        setState(() => _billingIdentity = found.first);
+      }
+    } catch (_) {}
+  }
+
+  /// Picks an identity record whose address fields serve as this card's
+  /// billing address.
+  Future<void> _pickBillingIdentity() async {
+    final records = await VaultService.instance.listRecords();
+    if (!mounted) return;
+    final identities = records
+        .where((r) => r.recordType == 'identity')
+        .toList();
+    final picked = await showDialog<rust.RecordListItem>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('Billing address from'),
+        children: [
+          if (identities.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('No identity records in this vault yet.'),
+            ),
+          for (final identity in identities)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(ctx).pop(identity),
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.person_outline),
+                title: Text(identity.title),
+                subtitle: identity.username.isEmpty
+                    ? null
+                    : Text(identity.username),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _billingIdentity = picked);
+  }
+
+  /// Adds a file to the record's attachment list. The core enforces the size
+  /// cap; this only keeps obviously wrong picks out of the way.
+  Future<void> _addAttachment() async {
+    if (widget.uuid == null) {
+      setState(() => _errorMessage =
+          'Save this record first, then add attachments to it.');
+      return;
+    }
+    if (_attachmentBusy) return;
+    try {
+      final picked = await FilePicker.platform.pickFiles(withData: true);
+      final file = picked?.files.single;
+      if (file == null) return;
+      final bytes = file.bytes;
+      if (bytes == null) {
+        setState(() => _errorMessage = 'That file could not be read.');
+        return;
+      }
+      setState(() => _attachmentBusy = true);
+      final info = await VaultService.instance.addAttachment(
+        uuid: widget.uuid!,
+        filename: file.name,
+        mime: _mimeForFile(file.name),
+        data: bytes,
+      );
+      if (!mounted) return;
+      setState(() => _attachments = [..._attachments, info]);
+    } on VaultError catch (e) {
+      if (mounted) setState(() => _errorMessage = e.userMessage);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _errorMessage = 'Could not attach that file.');
+      }
+    } finally {
+      if (mounted) setState(() => _attachmentBusy = false);
+    }
+  }
+
+  Future<void> _deleteAttachment(rust.AttachmentInfo info) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove attachment?'),
+        content: Text(
+          '"${info.filename}" will be deleted from this record. This cannot '
+          'be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await VaultService.instance.deleteAttachment(
+        uuid: widget.uuid!,
+        aid: info.aid,
+      );
+      if (!mounted) return;
+      setState(() =>
+          _attachments = _attachments.where((a) => a.aid != info.aid).toList());
+    } on VaultError catch (e) {
+      if (mounted) setState(() => _errorMessage = e.userMessage);
+    }
+  }
+
+  /// Opens an attachment: images preview in place, everything else is saved
+  /// to the device through the platform channel.
+  Future<void> _openAttachment(rust.AttachmentInfo info) async {
+    try {
+      final bytes = await VaultService.instance.readAttachment(
+        uuid: widget.uuid!,
+        aid: info.aid,
+      );
+      if (!mounted) return;
+      if (info.mime.startsWith('image/')) {
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => Dialog(
+            child: InteractiveViewer(
+              child: Image.memory(bytes, fit: BoxFit.contain),
+            ),
+          ),
+        );
+        return;
+      }
+      final saved = await PlatformService.exportAttachment(
+        bytes: bytes,
+        filename: info.filename,
+        mime: info.mime,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              saved == null
+                  ? 'Could not save "${info.filename}".'
+                  : 'Saved "${info.filename}" to Downloads.',
+            ),
+          ),
+        );
+    } on VaultError catch (e) {
+      if (mounted) setState(() => _errorMessage = e.userMessage);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _errorMessage = 'Could not open that attachment.');
+      }
+    }
+  }
+
+  /// A best-effort MIME type from the file name — the core stores whatever it
+  /// is told, so the picker gets the common cases right and defaults to a
+  /// generic binary type.
+  static String _mimeForFile(String name) {
+    final lower = name.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.gif')) return 'image/gif';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.heic')) return 'image/heic';
+    if (lower.endsWith('.pdf')) return 'application/pdf';
+    if (lower.endsWith('.txt')) return 'text/plain';
+    if (lower.endsWith('.key') || lower.endsWith('.pem')) return 'application/x-pem-file';
+    if (lower.endsWith('.json')) return 'application/json';
+    return 'application/octet-stream';
   }
 
   /// The URI rows, dropping blanks and rejecting a regex row that will not
@@ -366,6 +1085,15 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   }
 
   Future<void> _save() async {
+    if (_saving) return;
+    if (widget.uuid != null && _existingRecord == null) {
+      // Never reach `_existingRecord!` with no record: the load failed (or
+      // has not finished), so tell the user instead of throwing.
+      setState(() => _errorMessage = _loadFailed
+          ? 'This record could not be loaded, so it cannot be saved.'
+          : 'This record is still loading — try again in a moment.');
+      return;
+    }
     // Linking writes the key into an existing entry: its title (and every
     // other field) stays as it is, so the form's title is not consulted.
     if (_linkTarget != null) {
@@ -379,11 +1107,11 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       setState(() => _errorMessage = 'Title is required.');
       return;
     }
-    // A card never gains an authenticator here; for the other kinds the field
+    // A card or identity never gains an authenticator here; for logins the field
     // is validated through the Rust parser so the message the user sees comes
     // from the same code that will later generate the codes.
     String? totpValue;
-    if (!_isCard) {
+    if (!_isCard && !_isIdentity) {
       final input = _totpCtrl.text.trim();
       if (_isAuthenticator && input.isEmpty) {
         setState(() => _errorMessage = 'An authenticator needs its key.');
@@ -407,14 +1135,19 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     // An authenticator has no sites to match — it is read, never offered.
     final uris = _isAuthenticator ? <rust.RecordUri>[] : _buildUris();
     if (uris == null) return;
-    final card = _isCard ? _buildCard() : null;
+    final card = _isCard
+        ? _buildCard()
+        : (_isIdentity && _hasInlineIdentityCard ? _buildInlineIdentityCard() : null);
     if (_isCard && card == null) return;
+    if (_isIdentity && _hasInlineIdentityCard && card == null && _errorMessage != null) return;
+    final identity = _isIdentity ? _buildIdentity() : null;
 
     setState(() { _saving = true; _errorMessage = null; });
 
     final recordType = switch (_kind) {
       _RecordKind.login => rust.RecordType.login,
       _RecordKind.card => rust.RecordType.card,
+      _RecordKind.identity => rust.RecordType.identity,
       _RecordKind.authenticator => rust.RecordType.authenticator,
     };
 
@@ -422,48 +1155,61 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       if (widget.uuid == null) {
         await VaultService.instance.addRecord(rust.NewRecord(
           title: _titleCtrl.text.trim(),
-          username: _isCard || _isAuthenticator ? '' : _usernameCtrl.text.trim(),
-          password: _isCard || _isAuthenticator ? '' : _passwordCtrl.text,
-          // A card's `url` is a display convenience; matching runs off `uris`.
+          username: _isCard || _isAuthenticator || _isIdentity ? '' : _usernameCtrl.text.trim(),
+          password: _isCard || _isAuthenticator || _isIdentity ? '' : _passwordCtrl.text,
+          // A card or identity's `url` is a display convenience; matching runs off `uris`.
           url: uris.isNotEmpty ? uris.first.uri : null,
           notes: _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
           totpSecret: totpValue,
           tags: const [],
           recordType: recordType,
           card: card,
+          identity: identity,
           uris: uris,
+          folderUuid: _folderUuid,
         ));
       } else {
         final existing = _existingRecord!;
         await VaultService.instance.updateRecord(rust.Record(
           uuid: existing.uuid,
           title: _titleCtrl.text.trim(),
-          username: _isCard || _isAuthenticator ? '' : _usernameCtrl.text.trim(),
-          password: _isCard || _isAuthenticator ? '' : _passwordCtrl.text,
+          username: _isCard || _isAuthenticator || _isIdentity ? '' : _usernameCtrl.text.trim(),
+          password: _isCard || _isAuthenticator || _isIdentity ? '' : _passwordCtrl.text,
           url: uris.isNotEmpty ? uris.first.uri : null,
           notes: _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
-          // A card has no authenticator section, so an edit must not silently
-          // drop one it never displayed.
-          totpSecret: _isCard ? existing.totpSecret : totpValue,
+          totpSecret: _isCard || _isIdentity ? existing.totpSecret : totpValue,
           tags: existing.tags,
           createdAt: existing.createdAt,
           updatedAt: existing.updatedAt,
           recordType: recordType,
-          // Switching kinds must not leave the old kind's data behind: a login
-          // converted to a card keeps no password, and a card converted back
-          // keeps no number.
+          identity: identity,
           card: card,
           uris: uris,
+          // Attachment refs ride through the edit unchanged; the bytes are
+          // owned by the attachment APIs.
+          attachments: _attachments,
+          folderUuid: _folderUuid,
         ));
       }
       final records = await VaultService.instance.listRecords();
-      if (!mounted) return;
+      if (!mounted) {
+        // Disposed mid-save (auto-lock, back gesture): the write already
+        // landed — never touch state on a dead widget.
+        return;
+      }
       ref.read(recordsProvider.notifier).state = records;
+      _markClean();
       Navigator.of(context).pop();
     } on VaultError catch (e) {
-      setState(() => _errorMessage = e.userMessage);
+      if (mounted) setState(() => _errorMessage = e.userMessage);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _errorMessage = 'Could not save this record.');
+      }
     } finally {
-      setState(() => _saving = false);
+      // A `return` inside the try (disposed mid-save) still runs this, so the
+      // mounted check is what keeps it from throwing after dispose.
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -522,6 +1268,10 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         tags: existing.tags,
         createdAt: existing.createdAt,
         updatedAt: existing.updatedAt,
+        // Linking 2FA must not disturb where the record lives or what is
+        // attached to it.
+        attachments: existing.attachments,
+        folderUuid: existing.folderUuid,
         recordType: existing.recordType,
         card: existing.card,
         identity: existing.identity,
@@ -530,12 +1280,40 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       final records = await VaultService.instance.listRecords();
       if (!mounted) return;
       ref.read(recordsProvider.notifier).state = records;
+      _markClean();
       Navigator.of(context).pop();
     } on VaultError catch (e) {
-      setState(() => _errorMessage = e.userMessage);
+      if (mounted) setState(() => _errorMessage = e.userMessage);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _errorMessage = 'Could not save this record.');
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  /// Confirms before a back gesture throws away unsaved edits.
+  Future<void> _onPopInvoked(bool didPop, Object? result) async {
+    if (didPop || !mounted) return;
+    final discard = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Discard changes?'),
+        content: const Text('Your edits to this entry have not been saved.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Keep editing'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Discard'),
+          ),
+        ],
+      ),
+    );
+    if (discard == true && mounted) Navigator.of(context).pop();
   }
 
   // ── URI rows ────────────────────────────────────────────────────────────
@@ -552,56 +1330,68 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // The unsaved-changes guard sits above the whole editor: a system back,
+    // the AppBar back button and a route replacement all pass through it.
+    return PopScope(
+      canPop: !_isDirty,
+      onPopInvokedWithResult: _onPopInvoked,
+      child: _buildEditor(context),
+    );
+  }
+
+  Widget _buildEditor(BuildContext context) {
     final isNew = widget.uuid == null;
+    final String kindLabel = switch (_kind) {
+      _RecordKind.card => 'card',
+      _RecordKind.identity => 'identity',
+      _RecordKind.authenticator => 'authenticator',
+      _RecordKind.login => 'login',
+    };
+    final screenTitle = isNew ? 'Add $kindLabel' : 'Edit $kindLabel';
+    final hasTotpData = _totpCtrl.text.trim().isNotEmpty ||
+        _titleCtrl.text.trim().isNotEmpty ||
+        _linkTarget != null;
+
     return Scaffold(
       appBar: AppBar(
-        title: Text(isNew
-            ? (_isCard
-                ? 'Add card'
-                : _isAuthenticator
-                    ? 'Add authenticator'
-                    : 'Add password')
-            : (_isCard
-                ? 'Edit card'
-                : _isAuthenticator
-                    ? 'Edit authenticator'
-                    : 'Edit password')),
+        title: Text(screenTitle),
         actions: [
           if (_saving)
             const Padding(
               padding: EdgeInsets.all(16),
               child: SizedBox(
                   width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
-            )
-          else
-            TextButton(onPressed: _save, child: const Text('Save')),
+            ),
         ],
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (_isAuthenticator && !hasTotpData)
+                FilledButton.tonalIcon(
+                  onPressed: _scanQrCode,
+                  icon: const Icon(Icons.qr_code_scanner),
+                  label: const Text('Scan QR code'),
+                )
+              else
+                FilledButton.icon(
+                  onPressed: _loadFailed || _saving ? null : _save,
+                  icon: const Icon(Icons.check),
+                  label: const Text('Save'),
+                ),
+            ],
+          ),
+        ),
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (widget.uuid == null) ...[
-              SegmentedButton<_RecordKind>(
-                segments: const [                  ButtonSegment(
-                      value: _RecordKind.login, label: Text('Login')),
-                  ButtonSegment(
-                      value: _RecordKind.card, label: Text('Payment card'),
-                      icon: Icon(Icons.credit_card)),
-                  ButtonSegment(
-                      value: _RecordKind.authenticator,
-                      label: Text('Authenticator'),
-                      icon: Icon(Icons.pin_outlined)),
-                ],
-                selected: {_kind},
-                onSelectionChanged: _onKindChanged,
-              ),
-              const SizedBox(height: 16),
-            ],
-            if (_linkTarget != null)
-              _buildLinkChip()
-            else
+            if (_linkTarget == null)
               TextField(
                 controller: _titleCtrl,
                 decoration: InputDecoration(
@@ -609,10 +1399,17 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                         ? 'Title (optional)'
                         : 'Title *',
                     border: const OutlineInputBorder()),
+                onChanged: (_) => setState(() {}),
               ),
+            if (_linkTarget == null) const SizedBox(height: 12),
+            // Folders apply to every kind: a card or an identity is just as
+            // likely to be filed under Work or Personal.
+            _buildFolderField(),
             const SizedBox(height: 12),
             if (_isCard)
               _buildCardFields()
+            else if (_isIdentity)
+              _buildIdentityFields()
             else if (_isAuthenticator)
               _buildAuthenticatorFields()
             else
@@ -630,12 +1427,649 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                   border: OutlineInputBorder(),
                   alignLabelWithHint: true),
             ),
+            if (_isAuthenticator) ...[
+              const SizedBox(height: 16),
+              Center(
+                child: _linkTarget != null
+                    ? _buildLinkChip()
+                    : OutlinedButton.icon(
+                        onPressed: _pickLinkTarget,
+                        icon: const Icon(Icons.link),
+                        label: const Text('Link to an existing entry'),
+                      ),
+              ),
+            ],
+            const SizedBox(height: 20),
+            _buildAttachmentSection(),
             if (_errorMessage != null) ...[
               const SizedBox(height: 12),
               Text(_errorMessage!,
                   style: TextStyle(color: Theme.of(context).colorScheme.error)),
             ],
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildIdentityFields() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          controller: _fullNameCtrl,
+          decoration: const InputDecoration(
+            labelText: 'Full name',
+            border: OutlineInputBorder(),
+            prefixIcon: Icon(Icons.person_outline),
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // Emails Section
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'Email Addresses',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+            ),
+            Text(
+              '★ = Default profile email',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.outline,
+                  ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        for (int i = 0; i < _emailControllers.length; i++) ...[
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _emailControllers[i],
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: InputDecoration(
+                      labelText: i == _defaultEmailIndex
+                          ? 'Email (Default)'
+                          : 'Email ${i + 1}',
+                      border: const OutlineInputBorder(),
+                      prefixIcon: const Icon(Icons.email_outlined),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: Icon(
+                    i == _defaultEmailIndex ? Icons.star : Icons.star_border,
+                    color: i == _defaultEmailIndex ? Colors.amber : null,
+                  ),
+                  tooltip: i == _defaultEmailIndex
+                      ? 'Profile default email'
+                      : 'Set as profile default email',
+                  onPressed: () => _setDefaultEmail(i),
+                ),
+                if (_emailControllers.length > 1)
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline),
+                    tooltip: 'Remove email',
+                    onPressed: () => _removeEmailField(i),
+                  ),
+              ],
+            ),
+          ),
+        ],
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            icon: const Icon(Icons.add),
+            label: const Text('Add another email'),
+            onPressed: () => _addEmailField(),
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // Phone Numbers Section
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'Phone Numbers',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+            ),
+            Text(
+              '★ = Default profile phone',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.outline,
+                  ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        for (int i = 0; i < _phoneControllers.length; i++) ...[
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _phoneControllers[i],
+                    keyboardType: TextInputType.phone,
+                    decoration: InputDecoration(
+                      labelText: i == _defaultPhoneIndex
+                          ? 'Phone (Default)'
+                          : 'Phone ${i + 1}',
+                      border: const OutlineInputBorder(),
+                      prefixIcon: const Icon(Icons.phone_outlined),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: Icon(
+                    i == _defaultPhoneIndex ? Icons.star : Icons.star_border,
+                    color: i == _defaultPhoneIndex ? Colors.amber : null,
+                  ),
+                  tooltip: i == _defaultPhoneIndex
+                      ? 'Profile default phone'
+                      : 'Set as profile default phone',
+                  onPressed: () => _setDefaultPhone(i),
+                ),
+                if (_phoneControllers.length > 1)
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline),
+                    tooltip: 'Remove phone',
+                    onPressed: () => _removePhoneField(i),
+                  ),
+              ],
+            ),
+          ),
+        ],
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            icon: const Icon(Icons.add),
+            label: const Text('Add another phone'),
+            onPressed: () => _addPhoneField(),
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // Payment Card Section (Profile default card)
+        Card(
+          margin: EdgeInsets.zero,
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            side: BorderSide(
+              color: Theme.of(context).colorScheme.outlineVariant,
+            ),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.credit_card,
+                      size: 20,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Payment Card',
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
+                    ),
+                    const Spacer(),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .primaryContainer
+                            .withValues(alpha: 0.5),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        'Profile default',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Default payment card used when autofilling this profile.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.outline,
+                      ),
+                ),
+                const SizedBox(height: 12),
+                if (_identityLinkedCard != null) ...[
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.link),
+                    title: Text(_identityLinkedCard!.title),
+                    subtitle: Text(
+                      _identityLinkedCard!.cardBrand?.isNotEmpty == true
+                          ? '${_identityLinkedCard!.cardBrand} (Linked from vault)'
+                          : 'Linked card from vault',
+                    ),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.close),
+                      tooltip: 'Unlink card',
+                      onPressed: () => setState(() {
+                        _identityLinkedCard = null;
+                      }),
+                    ),
+                  ),
+                ] else if (_hasInlineIdentityCard) ...[
+                  TextField(
+                    controller: _identityCardholderCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Cardholder name',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _identityCardNumberCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Card number',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _identityExpMonthCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Exp month (MM)',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _identityExpYearCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Exp year (YYYY)',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _identityCardCodeCtrl,
+                          keyboardType: TextInputType.number,
+                          obscureText: _identityObscureCode,
+                          decoration: InputDecoration(
+                            labelText: 'CVV / CVC',
+                            border: const OutlineInputBorder(),
+                            suffixIcon: IconButton(
+                              icon: Icon(_identityObscureCode
+                                  ? Icons.visibility_off
+                                  : Icons.visibility),
+                              onPressed: () => setState(() =>
+                                  _identityObscureCode = !_identityObscureCode),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _identityCardBrandCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Brand (Visa, Mastercard, etc.)',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      label: const Text('Remove card details'),
+                      onPressed: () => setState(() {
+                        _hasInlineIdentityCard = false;
+                        _identityCardholderCtrl.clear();
+                        _identityCardNumberCtrl.clear();
+                        _identityCardCodeCtrl.clear();
+                        _identityCardBrandCtrl.clear();
+                        _identityExpMonthCtrl.clear();
+                        _identityExpYearCtrl.clear();
+                      }),
+                    ),
+                  ),
+                ] else ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.link, size: 18),
+                          label: const Text('Link existing card'),
+                          onPressed: _pickIdentityLinkedCard,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.add_card, size: 18),
+                          label: const Text('Add new card'),
+                          onPressed: () => setState(() {
+                            _hasInlineIdentityCard = true;
+                          }),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // Address & Organization Section
+        Text(
+          'Address & Organization',
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _streetCtrl,
+          decoration: const InputDecoration(
+            labelText: 'Street address',
+            border: OutlineInputBorder(),
+            prefixIcon: Icon(Icons.home_outlined),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _cityCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'City / Locality',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: TextField(
+                controller: _regionCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'State / Region',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _postalCodeCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Postal code',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: TextField(
+                controller: _countryCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Country',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _companyCtrl,
+          decoration: const InputDecoration(
+            labelText: 'Company / Organization',
+            border: OutlineInputBorder(),
+            prefixIcon: Icon(Icons.business_outlined),
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // IDs & Documents Section
+        Text(
+          'Identification',
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _ssnCtrl,
+          decoration: const InputDecoration(
+            labelText: 'Social Security Number (SSN)',
+            border: OutlineInputBorder(),
+            prefixIcon: Icon(Icons.badge_outlined),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _passportCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Passport number',
+                  border: OutlineInputBorder(),
+                  prefixIcon: Icon(Icons.flight_outlined),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: TextField(
+                controller: _licenseCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Driver license',
+                  border: OutlineInputBorder(),
+                  prefixIcon: Icon(Icons.directions_car_outlined),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+
+        // Personal details
+        _sectionTitle('Personal details'),
+        _dateField(_dobCtrl, 'Date of birth'),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _genderCtrl,
+                decoration: const InputDecoration(
+                    labelText: 'Gender', border: OutlineInputBorder()),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: TextField(
+                controller: _pronounsCtrl,
+                decoration: const InputDecoration(
+                    labelText: 'Pronouns', border: OutlineInputBorder()),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+
+        // Passport
+        _sectionTitle('Passport'),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _passportCountryCtrl,
+                decoration: const InputDecoration(
+                    labelText: 'Issuing country',
+                    border: OutlineInputBorder()),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: TextField(
+                controller: _passportAuthorityCtrl,
+                decoration: const InputDecoration(
+                    labelText: 'Authority', border: OutlineInputBorder()),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(child: _dateField(_passportIssueCtrl, 'Issue date')),
+            const SizedBox(width: 12),
+            Expanded(child: _dateField(_passportExpiryCtrl, 'Expiry date')),
+          ],
+        ),
+        const SizedBox(height: 16),
+
+        // Driver's licence
+        _sectionTitle("Driver's licence"),
+        TextField(
+          controller: _licenceRegionCtrl,
+          decoration: const InputDecoration(
+              labelText: 'Issuing state / province',
+              border: OutlineInputBorder()),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(child: _dateField(_licenceIssueCtrl, 'Issue date')),
+            const SizedBox(width: 12),
+            Expanded(child: _dateField(_licenceExpiryCtrl, 'Expiry date')),
+          ],
+        ),
+        const SizedBox(height: 16),
+
+        // Tax ID
+        _sectionTitle('Tax identification'),
+        TextField(
+          controller: _taxIdCtrl,
+          decoration: const InputDecoration(
+            labelText: 'Tax ID / NI / NIE / CPF / VAT',
+            border: OutlineInputBorder(),
+            prefixIcon: Icon(Icons.receipt_long_outlined),
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // Emergency contact
+        _sectionTitle('Emergency contact'),
+        TextField(
+          controller: _emergencyNameCtrl,
+          decoration: const InputDecoration(
+              labelText: 'Name', border: OutlineInputBorder()),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _emergencyRelationCtrl,
+                decoration: const InputDecoration(
+                    labelText: 'Relationship', border: OutlineInputBorder()),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: TextField(
+                controller: _emergencyPhoneCtrl,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(
+                    labelText: 'Phone', border: OutlineInputBorder()),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _sectionTitle(String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Text(
+          text,
+          style: Theme.of(context)
+              .textTheme
+              .titleSmall
+              ?.copyWith(fontWeight: FontWeight.bold),
+        ),
+      );
+
+  /// An ISO-8601 date field: the value stays a `YYYY-MM-DD` string the core
+  /// can parse for expiry reminders, and the picker writes it in that shape.
+  Widget _dateField(TextEditingController controller, String label) {
+    return TextField(
+      controller: controller,
+      keyboardType: TextInputType.datetime,
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: 'YYYY-MM-DD',
+        border: const OutlineInputBorder(),
+        suffixIcon: IconButton(
+          icon: const Icon(Icons.calendar_today_outlined, size: 18),
+          tooltip: 'Pick a date',
+          onPressed: () async {
+            final now = DateTime.now();
+            final parsed = DateTime.tryParse(controller.text.trim());
+            final picked = await showDatePicker(
+              context: context,
+              initialDate: parsed ?? now,
+              firstDate: DateTime(1900),
+              lastDate: DateTime(2100),
+            );
+            if (picked == null || !mounted) return;
+            final month = picked.month.toString().padLeft(2, '0');
+            final day = picked.day.toString().padLeft(2, '0');
+            controller.text = '${picked.year}-$month-$day';
+          },
         ),
       ),
     );
@@ -687,24 +2121,10 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     );
   }
 
-  /// An authenticator-only record: a title (above), its key, and notes —
-  /// plus the offer to attach the key to an existing entry instead of
-  /// creating a standalone record.
+  /// An authenticator-only record: a title (above), its key, notes, and
+  /// the link section below notes.
   Widget _buildAuthenticatorFields() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (_linkTarget == null) ...[
-          OutlinedButton.icon(
-            onPressed: _pickLinkTarget,
-            icon: const Icon(Icons.link),
-            label: const Text('Link to an existing entry'),
-          ),
-          const SizedBox(height: 12),
-        ],
-        _buildTotpSection(),
-      ],
-    );
+    return _buildTotpSection();
   }
 
   /// The entry a new authenticator is being attached to, with an unchain
@@ -755,27 +2175,36 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
             labelText: _isAuthenticator
                 ? 'Authenticator key *'
                 : 'Authenticator (2FA)',
+            prefixIcon: const Icon(Icons.keyboard_outlined),
             border: const OutlineInputBorder(),
             helperText: _isAuthenticator
                 ? 'Scan a QR code, paste an otpauth://… link, or type the '
                     'base32 key'
                 : 'Paste an otpauth://… link or a base32 key, or scan a QR code',
-            suffixIcon: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  icon: const Icon(Icons.qr_code_scanner),
-                  tooltip: 'Scan QR code',
-                  onPressed: _scanQrCode,
-                ),
-                if (_totpCtrl.text.isNotEmpty)
-                  IconButton(
-                    icon: const Icon(Icons.clear),
-                    tooltip: 'Remove authenticator',
-                    onPressed: () => setState(() => _totpCtrl.clear()),
+            suffixIcon: _isAuthenticator
+                ? (_totpCtrl.text.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.clear),
+                        tooltip: 'Remove authenticator',
+                        onPressed: () => setState(() => _totpCtrl.clear()),
+                      )
+                    : null)
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.qr_code_scanner),
+                        tooltip: 'Scan QR code',
+                        onPressed: _scanQrCode,
+                      ),
+                      if (_totpCtrl.text.isNotEmpty)
+                        IconButton(
+                          icon: const Icon(Icons.clear),
+                          tooltip: 'Remove authenticator',
+                          onPressed: () => setState(() => _totpCtrl.clear()),
+                        ),
+                    ],
                   ),
-              ],
-            ),
           ),
           onChanged: (_) => setState(() {}),
         ),
@@ -783,6 +2212,201 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           const SizedBox(height: 8),
           TotpCodeView(stored: input),
         ],
+      ],
+    );
+  }
+
+  /// The folder picker plus a shortcut to create a folder (nested under the
+  /// currently selected one, so "Work / AWS" is two taps).
+  Widget _buildFolderField() {
+    final options = _folderOptions();
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: DropdownButtonFormField<String?>(
+            initialValue: _folderUuid,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Folder',
+              border: OutlineInputBorder(),
+              prefixIcon: Icon(Icons.folder_outlined),
+            ),
+            items: [
+              const DropdownMenuItem<String?>(
+                value: null,
+                child: Text('No folder'),
+              ),
+              for (final (uuid, path) in options)
+                DropdownMenuItem<String?>(value: uuid, child: Text(path)),
+            ],
+            onChanged: (value) => setState(() => _folderUuid = value),
+          ),
+        ),
+        const SizedBox(width: 4),
+        IconButton(
+          onPressed: _createFolder,
+          tooltip: 'New folder',
+          icon: const Icon(Icons.create_new_folder_outlined),
+        ),
+      ],
+    );
+  }
+
+  /// Every folder as `(uuid, "Parent / Child")`, sorted for the picker.
+  List<(String, String)> _folderOptions() {
+    String pathOf(rust.Folder folder) {
+      final parts = <String>[folder.name];
+      var parent = folder.parentUuid;
+      var hops = 0;
+      while (parent != null && hops++ < 32) {
+        final matches = _folders.where((f) => f.uuid == parent);
+        if (matches.isEmpty) break;
+        parts.insert(0, matches.first.name);
+        parent = matches.first.parentUuid;
+      }
+      return parts.join(' / ');
+    }
+
+    return _folders.map((f) => (f.uuid, pathOf(f))).toList()
+      ..sort((a, b) => a.$2.compareTo(b.$2));
+  }
+
+  Future<void> _createFolder() async {
+    final controller = TextEditingController();
+    var parentLabel = 'folder';
+    if (_folderUuid != null) {
+      for (final option in _folderOptions()) {
+        if (option.$1 == _folderUuid) {
+          parentLabel = option.$2;
+          break;
+        }
+      }
+    }
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          _folderUuid == null ? 'New folder' : 'New folder in "$parentLabel"',
+        ),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Folder name',
+            border: OutlineInputBorder(),
+          ),
+          onSubmitted: (value) => Navigator.of(ctx).pop(value),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(controller.text),
+            child: const Text('Create'),
+          ),
+        ],
+      ),
+    );
+    if (name == null || name.trim().isEmpty || !mounted) return;
+    try {
+      final uuid = await VaultService.instance.addFolder(
+        name: name,
+        parentUuid: _folderUuid,
+      );
+      if (!mounted) return;
+      setState(() => _folderUuid = uuid);
+      await _loadFolders();
+    } on VaultError catch (e) {
+      if (mounted) setState(() => _errorMessage = e.userMessage);
+    }
+  }
+
+  static String _formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  IconData _iconForMime(String mime) {
+    if (mime.startsWith('image/')) return Icons.image_outlined;
+    if (mime == 'application/pdf') return Icons.picture_as_pdf_outlined;
+    if (mime.startsWith('text/')) return Icons.description_outlined;
+    return Icons.insert_drive_file_outlined;
+  }
+
+  /// The record's attachments: add, open (image preview or save-to-Downloads)
+  /// and remove. Only offered once the record exists — an attachment needs a
+  /// record to belong to.
+  Widget _buildAttachmentSection() {
+    if (widget.uuid == null) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Attachments',
+                style: Theme.of(context)
+                    .textTheme
+                    .titleSmall
+                    ?.copyWith(fontWeight: FontWeight.bold),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: _attachmentBusy ? null : _addAttachment,
+              icon: _attachmentBusy
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.attach_file, size: 18),
+              label: const Text('Add file'),
+            ),
+          ],
+        ),
+        Text(
+          'Photos, PDFs or recovery keys — encrypted with the vault key, up to '
+          '10 MB each.',
+          style: Theme.of(context)
+              .textTheme
+              .bodySmall
+              ?.copyWith(color: Theme.of(context).colorScheme.outline),
+        ),
+        const SizedBox(height: 4),
+        if (_attachments.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text(
+              'Nothing attached yet.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          )
+        else
+          for (final info in _attachments)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              leading: Icon(_iconForMime(info.mime)),
+              title: Text(
+                info.filename,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: Text(_formatBytes(info.size.toInt())),
+              onTap: () => _openAttachment(info),
+              trailing: IconButton(
+                icon: const Icon(Icons.delete_outline),
+                tooltip: 'Remove attachment',
+                onPressed: () => _deleteAttachment(info),
+              ),
+            ),
       ],
     );
   }
@@ -860,6 +2484,167 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
             ),
           ],
         ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _validFromMonthCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                    labelText: 'Valid from month',
+                    border: OutlineInputBorder()),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: TextField(
+                controller: _validFromYearCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                    labelText: 'Valid from year',
+                    border: OutlineInputBorder()),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _cardPinCtrl,
+                keyboardType: TextInputType.number,
+                obscureText: _obscurePin,
+                decoration: InputDecoration(
+                  labelText: 'Card PIN',
+                  helperText: 'Separate from the security code',
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    icon: Icon(_obscurePin
+                        ? Icons.visibility_off
+                        : Icons.visibility),
+                    onPressed: () => setState(() => _obscurePin = !_obscurePin),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: DropdownButtonFormField<String>(
+                initialValue: _cardType,
+                decoration: const InputDecoration(
+                  labelText: 'Card type',
+                  border: OutlineInputBorder(),
+                ),
+                items: const [
+                  DropdownMenuItem(value: '', child: Text('Not set')),
+                  DropdownMenuItem(value: 'physical', child: Text('Physical')),
+                  DropdownMenuItem(value: 'virtual', child: Text('Virtual')),
+                  DropdownMenuItem(
+                    value: 'single_use',
+                    child: Text('Single-use'),
+                  ),
+                ],
+                onChanged: (value) => setState(() => _cardType = value ?? ''),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Billing address',
+                style: Theme.of(context)
+                    .textTheme
+                    .titleSmall
+                    ?.copyWith(fontWeight: FontWeight.bold),
+              ),
+            ),
+            if (_billingIdentity != null)
+              TextButton.icon(
+                onPressed: () => setState(() => _billingIdentity = null),
+                icon: const Icon(Icons.link_off, size: 18),
+                label: const Text('Unlink'),
+              )
+            else
+              TextButton.icon(
+                onPressed: _pickBillingIdentity,
+                icon: const Icon(Icons.person_outline, size: 18),
+                label: const Text('Use an identity'),
+              ),
+          ],
+        ),
+        if (_billingIdentity != null)
+          Card(
+            margin: EdgeInsets.zero,
+            child: ListTile(
+              dense: true,
+              leading: const Icon(Icons.person_outline),
+              title: Text(_billingIdentity!.title),
+              subtitle: Text(
+                _billingIdentity!.username.isEmpty
+                    ? 'Address comes from this identity'
+                    : _billingIdentity!.username,
+              ),
+            ),
+          )
+        else ...[
+          TextField(
+            controller: _billingLine1Ctrl,
+            decoration: const InputDecoration(
+                labelText: 'Address line 1', border: OutlineInputBorder()),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _billingLine2Ctrl,
+            decoration: const InputDecoration(
+                labelText: 'Address line 2', border: OutlineInputBorder()),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _billingCityCtrl,
+                  decoration: const InputDecoration(
+                      labelText: 'City', border: OutlineInputBorder()),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextField(
+                  controller: _billingRegionCtrl,
+                  decoration: const InputDecoration(
+                      labelText: 'State / Province',
+                      border: OutlineInputBorder()),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _billingPostalCtrl,
+                  decoration: const InputDecoration(
+                      labelText: 'Postal code', border: OutlineInputBorder()),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextField(
+                  controller: _billingCountryCtrl,
+                  decoration: const InputDecoration(
+                      labelText: 'Country', border: OutlineInputBorder()),
+                ),
+              ),
+            ],
+          ),
+        ],
       ],
     );
   }
@@ -904,6 +2689,11 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
             children: [
               Expanded(
                 child: TextFormField(
+                  // Keyed by row identity: without it, deleting a row makes
+                  // every row below it shift up into a *reused* field state,
+                  // so the screen kept showing the deleted row's text while
+                  // the model held the next one.
+                  key: ValueKey(row),
                   initialValue: row.uri,
                   decoration: const InputDecoration(
                     labelText: 'URL or app',
@@ -911,7 +2701,12 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                     isDense: true,
                   ),
                   keyboardType: TextInputType.url,
-                  onChanged: (v) => row.uri = v,
+                  onChanged: (v) {
+                    row.uri = v;
+                    // Row edits never rebuild on their own; the unsaved-
+                    // changes guard needs to hear about them.
+                    _touch();
+                  },
                 ),
               ),
               IconButton(
@@ -923,11 +2718,11 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           ),
           const SizedBox(height: 6),
           Row(
-            children: [
-              Expanded(
-                child: DropdownButtonFormField<String>(
-                  initialValue: row.matchMode,
-                  isDense: true,
+            children: [                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    key: ValueKey(row),
+                    initialValue: row.matchMode,
+                    isDense: true,
                   decoration: const InputDecoration(
                     border: OutlineInputBorder(),
                     isDense: true,
@@ -943,17 +2738,20 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 ),
               ),
               if (row.matchMode == 'regex') ...[
-                const SizedBox(width: 8),
-                Expanded(
+                const SizedBox(width: 8),                Expanded(
                   child: TextFormField(
+                    key: ValueKey(row),
                     initialValue: row.pattern,
                     decoration: const InputDecoration(
                       labelText: 'Pattern',
                       border: OutlineInputBorder(),
                       isDense: true,
                     ),
-                    onChanged: (v) => row.pattern = v,
-                  ),
+                  onChanged: (v) {
+                    row.pattern = v;
+                    _touch();
+                  },
+                ),
                 ),
               ],
             ],
@@ -971,9 +2769,15 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
 /// that already carries a key is marked, because picking it means replacing
 /// that key after a confirmation.
 class _LinkTargetPicker extends StatefulWidget {
-  const _LinkTargetPicker({required this.records});
+  const _LinkTargetPicker({
+    required this.records,
+    this.title = 'Link 2FA to…',
+    this.hintText = 'Search entries…',
+  });
 
   final List<rust.RecordListItem> records;
+  final String title;
+  final String hintText;
 
   @override
   State<_LinkTargetPicker> createState() => _LinkTargetPickerState();
@@ -998,7 +2802,7 @@ class _LinkTargetPickerState extends State<_LinkTargetPicker> {
     }).toList();
 
     return AlertDialog(
-      title: const Text('Link 2FA to…'),
+      title: Text(widget.title),
       content: SizedBox(
         width: double.maxFinite,
         child: Column(
@@ -1006,10 +2810,10 @@ class _LinkTargetPickerState extends State<_LinkTargetPicker> {
           children: [
             TextField(
               controller: _queryCtrl,
-              decoration: const InputDecoration(
-                hintText: 'Search entries…',
-                prefixIcon: Icon(Icons.search),
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                hintText: widget.hintText,
+                prefixIcon: const Icon(Icons.search),
+                border: const OutlineInputBorder(),
                 isDense: true,
               ),
               onChanged: (_) => setState(() {}),
@@ -1084,6 +2888,7 @@ class _InlinePasswordGeneratorState extends State<_InlinePasswordGenerator> {
   int _length = 20;
   bool _upper = true, _lower = true, _digits = true, _symbols = true;
   String _generated = '';
+  String? _error;
   bool _loading = false;
 
   @override
@@ -1093,7 +2898,10 @@ class _InlinePasswordGeneratorState extends State<_InlinePasswordGenerator> {
   }
 
   Future<void> _generate() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final pw = await VaultService.instance.generatePassword(
         rust.PasswordGeneratorOptions(
@@ -1105,12 +2913,26 @@ class _InlinePasswordGeneratorState extends State<_InlinePasswordGenerator> {
           excludeAmbiguous: false,
         ),
       );
-      if (mounted) setState(() { _generated = pw; _loading = false; });
+      if (mounted) {
+        setState(() {
+          _generated = pw;
+          _error = null;
+          _loading = false;
+        });
+      }
     } catch (e) {
+      // Never put an error message where the password goes: "Use this
+      // password" must not be able to insert it into a record.
       final msg = e.toString().contains('character class')
-          ? 'Enable a class'
-          : 'Error';
-      if (mounted) setState(() { _generated = msg; _loading = false; });
+          ? 'Enable at least one character class.'
+          : 'Could not generate a password. Try again.';
+      if (mounted) {
+        setState(() {
+          _generated = '';
+          _error = msg;
+          _loading = false;
+        });
+      }
     }
   }
 
@@ -1128,8 +2950,17 @@ class _InlinePasswordGeneratorState extends State<_InlinePasswordGenerator> {
           Row(
             children: [
               Expanded(
-                child: Text(_loading ? '…generating…' : _generated,
-                    style: const TextStyle(fontFamily: 'monospace', fontSize: 14)),
+                child: _error != null
+                    ? Text(
+                        _error!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                          fontSize: 13,
+                        ),
+                      )
+                    : Text(_loading ? '…generating…' : _generated,
+                        style: const TextStyle(
+                            fontFamily: 'monospace', fontSize: 14)),
               ),
               IconButton(icon: const Icon(Icons.refresh), onPressed: _generate),
             ],
@@ -1137,8 +2968,10 @@ class _InlinePasswordGeneratorState extends State<_InlinePasswordGenerator> {
           Slider(
             value: _length.toDouble(),
             min: 8,
-            max: 64,
-            divisions: 56,
+            // Same range the standalone generator and the Rust core offer
+            // (8–128): this used to silently cap the inline one at 64.
+            max: 128,
+            divisions: 120,
             label: '$_length',
             onChanged: (v) => setState(() => _length = v.round()),
             onChangeEnd: (_) => _generate(),
@@ -1158,7 +2991,7 @@ class _InlinePasswordGeneratorState extends State<_InlinePasswordGenerator> {
           ),
           const SizedBox(height: 8),
           FilledButton(
-            onPressed: _generated.isNotEmpty && !_loading
+            onPressed: _generated.isNotEmpty && !_loading && _error == null
                 ? () => widget.onUse(_generated)
                 : null,
             child: const Text('Use this password'),

@@ -18,10 +18,10 @@ void main() {
     VaultService.instance = fakeVault;
   });
 
-  Future<void> pumpEditor(WidgetTester tester, {String? uuid}) async {
+  Future<void> pumpEditor(WidgetTester tester, {String? uuid, String? initialKind}) async {
     await tester.pumpWidget(
       ProviderScope(
-        child: MaterialApp(home: RecordEditScreen(uuid: uuid)),
+        child: MaterialApp(home: RecordEditScreen(uuid: uuid, initialKind: initialKind)),
       ),
     );
     await tester.pumpAndSettle();
@@ -29,10 +29,7 @@ void main() {
 
   testWidgets('a new card keeps its number, expiry and per-URI modes',
       (tester) async {
-    await pumpEditor(tester);
-
-    await tester.tap(find.text('Payment card'));
-    await tester.pumpAndSettle();
+    await pumpEditor(tester, initialKind: 'card');
 
     await tester.enterText(find.widgetWithText(TextField, 'Title *'), 'Visa');
     await tester.enterText(
@@ -51,8 +48,20 @@ void main() {
     // One web URI plus one native app URI, each with its own match mode. The
     // card form is taller than the test viewport, so each control is scrolled
     // into view before it is tapped.
+    // The card form is several screens tall (expiry, valid-from, PIN, card
+    // type, billing address), so a control is dragged into the viewport
+    // before it is tapped: `ensureVisible` alone can leave a control under the
+    // bottom bar, and the tap then silently misses.
     Future<void> tapVisible(Finder finder) async {
-      await tester.ensureVisible(finder);
+      for (var attempt = 0; attempt < 30; attempt++) {
+        final center = tester.getCenter(finder, warnIfMissed: false);
+        if (center.dy >= 0 && center.dy <= 520) break;
+        await tester.drag(
+          find.byType(SingleChildScrollView),
+          const Offset(0, -180),
+        );
+        await tester.pumpAndSettle();
+      }
       await tester.pumpAndSettle();
       await tester.tap(finder);
       await tester.pumpAndSettle();
@@ -91,9 +100,7 @@ void main() {
 
   testWidgets('a bad card number is rejected before anything is written',
       (tester) async {
-    await pumpEditor(tester);
-    await tester.tap(find.text('Payment card'));
-    await tester.pumpAndSettle();
+    await pumpEditor(tester, initialKind: 'card');
 
     await tester.enterText(find.widgetWithText(TextField, 'Title *'), 'Bad');
     await tester.enterText(
@@ -106,9 +113,7 @@ void main() {
   });
 
   testWidgets('a card number is required', (tester) async {
-    await pumpEditor(tester);
-    await tester.tap(find.text('Payment card'));
-    await tester.pumpAndSettle();
+    await pumpEditor(tester, initialKind: 'card');
 
     await tester.enterText(find.widgetWithText(TextField, 'Title *'), 'Empty');
     await tester.tap(find.text('Save'));
@@ -145,7 +150,6 @@ void main() {
 
     // A stored card opens straight into the card form, with no kind switcher.
     expect(find.text('Edit card'), findsOneWidget);
-    expect(find.text('Payment card'), findsNothing);
     expect(
       tester
           .widget<TextField>(find.widgetWithText(TextField, 'Card number *'))
@@ -177,11 +181,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // The card form is already open — no second tap on "Payment card" —
-    // while the kind switcher stays available for a change of mind.
+    // The card form is already open — lands directly on Add card.
     expect(find.widgetWithText(TextField, 'Card number *'), findsOneWidget);
     expect(find.widgetWithText(TextField, 'Username / Email'), findsNothing);
-    expect(find.text('Payment card'), findsOneWidget);
+    expect(find.text('Add card'), findsOneWidget);
   });
 
   testWidgets('a legacy login with only a url shows one editable URI',
@@ -199,7 +202,7 @@ void main() {
 
     await pumpEditor(tester, uuid: uuid);
 
-    expect(find.text('Edit password'), findsOneWidget);
+    expect(find.text('Edit login'), findsOneWidget);
     expect(
       tester
           .widget<TextFormField>(

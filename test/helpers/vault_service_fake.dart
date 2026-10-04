@@ -19,6 +19,22 @@ class FakeVaultService extends VaultService {
   final List<rust.Record> _records = [];
   int _nextId = 1;
 
+  // ── Organization state (Task 6) ─────────────────────────────────────────
+
+  final List<rust.Folder> _folders = [];
+  int _nextFolderId = 1;
+  final Map<String, String?> _folderByRecord = {};
+  final Map<String, List<rust.AttachmentInfo>> _attachmentsByRecord = {};
+  final Map<int, Uint8List> _attachmentBytes = {};
+  int _nextAid = 1;
+  final Map<String, int> _trashedAtByRecord = {};
+
+  /// Folders the fake currently holds, flat.
+  List<rust.Folder> get storedFolders => List.unmodifiable(_folders);
+
+  /// Raw bytes behind an attachment id, for assertions.
+  Uint8List? attachmentBytes(int aid) => _attachmentBytes[aid];
+
   // ── Biometric-adjacent fake state (Task 3) ───────────────────────────────
 
   bool hasBiometricSlot = false;
@@ -44,31 +60,84 @@ class FakeVaultService extends VaultService {
   /// "no duplicate written" for a capture the real vault has already refused
   /// to write.
   List<rust.RecordListItem> get storedSummaries => _records
-      .map(
-        (r) {
-          final isIdentity = r.recordType == rust.RecordType.identity;
-          final identity = r.identity;
-          final subtitle = isIdentity
-              ? (identity == null
-                  ? ''
-                  : (identity.email.isEmpty
-                        ? identity.fullName
-                        : identity.email))
-              : r.username;
-          return rust.RecordListItem(
-            uuid: r.uuid,
-            title: r.title,
-            username: subtitle,
-            updatedAt: r.updatedAt,
-            recordType: _recordTypeName(r.recordType),
-            cardBrand: r.card?.brand,
-            // Same rule as the Rust projection: a non-empty key means the
-            // record carries 2FA, whatever its type.
-            hasTotp: (r.totpSecret ?? '').isNotEmpty,
-          );
-        },
-      )
+      .where((r) => !_trashedAtByRecord.containsKey(r.uuid))
+      .map(_toListItem)
       .toList();
+
+  /// The Recently Deleted projection: trashed records, newest first — the
+  /// same order the Rust `list_trashed_records` returns.
+  List<rust.RecordListItem> get storedTrashedSummaries => _records
+      .where((r) => _trashedAtByRecord.containsKey(r.uuid))
+      .map(_toListItem)
+      .toList()
+    ..sort(
+      (a, b) => (b.trashedAt ?? 0).compareTo(a.trashedAt ?? 0),
+    );
+
+  rust.RecordListItem _toListItem(rust.Record r) {
+    final isIdentity = r.recordType == rust.RecordType.identity;
+    final identity = r.identity;
+    final subtitle = isIdentity
+        ? (identity == null
+              ? ''
+              : (identity.email.isEmpty
+                    ? identity.fullName
+                    : identity.email))
+        : r.username;
+    return rust.RecordListItem(
+      uuid: r.uuid,
+      title: r.title,
+      username: subtitle,
+      updatedAt: r.updatedAt,
+      recordType: _recordTypeName(r.recordType),
+      cardBrand: r.card?.brand,
+      // Same rule as the Rust projection: a non-empty key means the
+      // record carries 2FA, whatever its type.
+      hasTotp: (r.totpSecret ?? '').isNotEmpty,
+      // Same site/tags/notes projection the real list returns, so a
+      // search test tests the real filter rather than a stub.
+      url: r.url ?? _firstWebUri(r.uris),
+      tags: r.tags,
+      notes: r.notes,
+      folderUuid: _folderByRecord[r.uuid],
+      attachmentCount: (_attachmentsByRecord[r.uuid] ?? const []).length,
+      trashedAt: _trashedAtByRecord[r.uuid],
+    );
+  }
+
+  /// The stored record as the bridge would return it: base fields plus the
+  /// organization state the fake tracks separately (folder, attachments,
+  /// trash), exactly the fields the real `get_record` decrypts.
+  rust.Record _withOrg(rust.Record r) => rust.Record(
+    uuid: r.uuid,
+    title: r.title,
+    username: r.username,
+    password: r.password,
+    url: r.url,
+    notes: r.notes,
+    totpSecret: r.totpSecret,
+    tags: r.tags,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+    recordType: r.recordType,
+    card: r.card,
+    identity: r.identity,
+    uris: r.uris,
+    folderUuid: _folderByRecord[r.uuid],
+    attachments: List<rust.AttachmentInfo>.unmodifiable(
+      _attachmentsByRecord[r.uuid] ?? const <rust.AttachmentInfo>[],
+    ),
+    trashedAt: _trashedAtByRecord[r.uuid],
+  );
+
+  /// The first non-`androidapp://` URI — the Rust projection's fallback when
+  /// a record has no primary URL.
+  static String? _firstWebUri(List<rust.RecordUri> uris) {
+    for (final uri in uris) {
+      if (!uri.uri.startsWith('androidapp://')) return uri.uri;
+    }
+    return null;
+  }
 
   static String _recordTypeName(rust.RecordType type) {
     if (type == rust.RecordType.card) return 'card';
@@ -114,7 +183,7 @@ class FakeVaultService extends VaultService {
   Future<rust.Record> getRecord(String uuid) async {
     final idx = _records.indexWhere((r) => r.uuid == uuid);
     if (idx < 0) throw const RecordNotFoundError();
-    return _records[idx];
+    return _withOrg(_records[idx]);
   }
 
   @override
@@ -141,8 +210,14 @@ class FakeVaultService extends VaultService {
         card: record.card,
         identity: record.identity,
         uris: record.uris,
+        folderUuid: record.folderUuid,
+        attachments: const [],
+        trashedAt: null,
       ),
     );
+    if (record.folderUuid != null) {
+      _folderByRecord[uuid] = record.folderUuid;
+    }
     return uuid;
   }
 
@@ -150,12 +225,26 @@ class FakeVaultService extends VaultService {
   Future<void> updateRecord(rust.Record record) async {
     final idx = _records.indexWhere((r) => r.uuid == record.uuid);
     if (idx < 0) throw const RecordNotFoundError();
-    _records[idx] = record;
+    // Folder membership follows the edited record (an editor can move a
+    // record into another folder), and attachment refs are taken from the
+    // record only when it carries them, mirroring the Rust update path.
+    if (record.folderUuid != null) {
+      _folderByRecord[record.uuid] = record.folderUuid;
+    } else {
+      _folderByRecord.remove(record.uuid);
+    }
+    if (record.attachments.isNotEmpty) {
+      _attachmentsByRecord[record.uuid] = List.of(record.attachments);
+    }
+    _records[idx] = _withOrg(record);
   }
 
   @override
   Future<void> deleteRecord(String uuid) async {
     _records.removeWhere((r) => r.uuid == uuid);
+    _folderByRecord.remove(uuid);
+    _attachmentsByRecord.remove(uuid);
+    _trashedAtByRecord.remove(uuid);
   }
 
   @override
@@ -175,6 +264,62 @@ class FakeVaultService extends VaultService {
       score: 1,
       crackTimeDisplay: 'minutes',
       feedback: 'Use a longer password',
+    );
+  }
+
+  @override
+  Future<rust.PasswordHealth> passwordHealth() async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    var total = 0;
+    var empty = 0;
+    var noTwoFactor = 0;
+    final scoreCounts = Int32List(5);
+    final items = <rust.PasswordHealthItem>[];
+    final byPassword = <String, List<int>>{};
+
+    for (final r in _records) {
+      if (r.recordType != rust.RecordType.login) continue;
+      final hasTwoFactor = (r.totpSecret ?? '').isNotEmpty;
+      if (!hasTwoFactor) noTwoFactor++;
+      if (r.password.isEmpty) {
+        empty++;
+        continue;
+      }
+      total++;
+      // Same threshold the fake's strength meter reports as weak.
+      final score = r.password.length >= 12 ? 4 : 1;
+      scoreCounts[score]++;
+      items.add(rust.PasswordHealthItem(
+        uuid: r.uuid,
+        title: r.title,
+        username: r.username,
+        score: score,
+        crackTime: score <= 1 ? 'minutes' : 'centuries',
+        hasTwoFactor: hasTwoFactor,
+      ));
+      byPassword.putIfAbsent(r.password, () => []).add(items.length - 1);
+    }
+
+    final weak = items.where((i) => i.score <= 1).toList()
+      ..sort((a, b) {
+        final byScore = a.score.compareTo(b.score);
+        return byScore != 0 ? byScore : a.title.compareTo(b.title);
+      });
+    final reused = byPassword.values
+        .where((idxs) => idxs.length > 1)
+        .map((idxs) => rust.PasswordReuseGroup(
+              items: idxs.map((i) => items[i]).toList(),
+            ))
+        .toList();
+
+    return rust.PasswordHealth(
+      total: total,
+      empty: empty,
+      scoreCounts: scoreCounts,
+      weak: weak,
+      reused: reused,
+      reusedCount: reused.fold(0, (sum, g) => sum + g.items.length),
+      noTwoFactor: noTwoFactor,
     );
   }
 
@@ -328,8 +473,18 @@ class FakeVaultService extends VaultService {
               matchScore: 0,
               recordType: r.recordType == rust.RecordType.card ? 'card' : 'login',
               cardBrand: r.card?.brand,
+              favorite: r.tags.contains('fav'),
             ))
-        .toList();
+        // With every score neutral, the fake reproduces Rust's tie-break:
+        // the starred entry is offered first.
+        .toList()
+        ..sort((a, b) {
+          if (a.matchScore != b.matchScore) {
+            return b.matchScore.compareTo(a.matchScore);
+          }
+          final byFav = (b.favorite ? 1 : 0).compareTo(a.favorite ? 1 : 0);
+          return byFav != 0 ? byFav : a.title.compareTo(b.title);
+        });
   }
 
   @override
@@ -405,6 +560,288 @@ class FakeVaultService extends VaultService {
     final idx = _records.indexWhere((r) => r.uuid == uuid);
     if (idx < 0) throw const RecordNotFoundError();
     return _records[idx].password.codeUnits;
+  }
+
+  /// Optional hook for tests to override the behavior of [importVaultRecords].
+  Future<rust.ImportResult> Function(List<int> payload, rust.ImportFormat format)?
+      onImportVaultRecords;
+
+  @override
+  Future<rust.ImportResult> importVaultRecords({
+    required List<int> payload,
+    rust.ImportFormat format = rust.ImportFormat.autoDetect,
+  }) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    if (onImportVaultRecords != null) {
+      return await onImportVaultRecords!(payload, format);
+    }
+    if (payload.isEmpty) {
+      return const rust.ImportResult(
+        totalFound: 0,
+        importedCount: 0,
+        skippedCount: 0,
+        errors: [],
+      );
+    }
+    // Default mock behavior: add a dummy imported record
+    final id = _nextId++;
+    _records.add(
+      rust.Record(
+        uuid: 'imported-$id',
+        title: 'Imported Entry $id',
+        recordType: rust.RecordType.login,
+        username: 'imported_user@example.com',
+        password: 'password123',
+        url: 'https://example.com',
+        notes: 'Imported via test fake',
+        createdAt: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+        updatedAt: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+        tags: const ['imported'],
+        uris: const [],
+        totpSecret: null,
+        card: null,
+        identity: null,
+        attachments: const [],
+      ),
+    );
+    return const rust.ImportResult(
+      totalFound: 1,
+      importedCount: 1,
+      skippedCount: 0,
+      errors: [],
+    );
+  }
+
+  // ── Organization: folders, attachments, trash (Task 6) ─────────────────
+
+  @override
+  Future<List<rust.Folder>> listFolders() async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    return List.of(_folders);
+  }
+
+  @override
+  Future<String> addFolder({required String name, String? parentUuid}) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    if (name.trim().isEmpty) {
+      throw const StorageError('Folder name cannot be empty');
+    }
+    if (parentUuid != null &&
+        !_folders.any((f) => f.uuid == parentUuid)) {
+      throw const FolderNotFoundError();
+    }
+    final uuid = 'folder-${_nextFolderId++}';
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    _folders.add(rust.Folder(
+      uuid: uuid,
+      name: name.trim(),
+      parentUuid: parentUuid,
+      createdAt: now,
+      updatedAt: now,
+    ));
+    return uuid;
+  }
+
+  @override
+  Future<void> updateFolder({
+    required String uuid,
+    required String name,
+    String? parentUuid,
+  }) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    final idx = _folders.indexWhere((f) => f.uuid == uuid);
+    if (idx < 0) throw const FolderNotFoundError();
+    if (name.trim().isEmpty) {
+      throw const StorageError('Folder name cannot be empty');
+    }
+    // Walk up from the proposed parent: reaching this folder means a cycle.
+    var cursor = parentUuid;
+    var hops = 0;
+    while (cursor != null && hops <= _folders.length) {
+      if (cursor == uuid) throw const FolderCycleError();
+      final current = cursor;
+      final matches = _folders.where((f) => f.uuid == current);
+      cursor = matches.isEmpty ? null : matches.first.parentUuid;
+      hops++;
+    }
+    final old = _folders[idx];
+    _folders[idx] = rust.Folder(
+      uuid: uuid,
+      name: name.trim(),
+      parentUuid: parentUuid,
+      createdAt: old.createdAt,
+      updatedAt: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+    );
+  }
+
+  @override
+  Future<void> deleteFolder(String uuid) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    final idx = _folders.indexWhere((f) => f.uuid == uuid);
+    if (idx < 0) throw const FolderNotFoundError();
+    final parent = _folders[idx].parentUuid;
+    // Children move up, records move up, nothing is deleted.
+    for (var i = 0; i < _folders.length; i++) {
+      if (_folders[i].parentUuid == uuid) {
+        final child = _folders[i];
+        _folders[i] = rust.Folder(
+          uuid: child.uuid,
+          name: child.name,
+          parentUuid: parent,
+          createdAt: child.createdAt,
+          updatedAt: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+        );
+      }
+    }
+    for (final entry in _folderByRecord.entries.toList()) {
+      if (entry.value == uuid) _folderByRecord[entry.key] = parent;
+    }
+    _folders.removeAt(idx);
+  }
+
+  @override
+  Future<rust.AttachmentInfo> addAttachment({
+    required String uuid,
+    required String filename,
+    required String mime,
+    required List<int> data,
+  }) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    if (!_records.any((r) => r.uuid == uuid)) {
+      throw const RecordNotFoundError();
+    }
+    if (data.isEmpty) throw const StorageError('Attachment is empty');
+    const limit = 10 * 1024 * 1024;
+    if (data.length > limit) {
+      throw const AttachmentTooLargeError(limit: limit);
+    }
+    final aid = _nextAid++;
+    final name = filename.split(RegExp(r'[/\\]')).last.trim();
+    final info = rust.AttachmentInfo(
+      aid: aid,
+      filename: name.isEmpty ? 'attachment' : name,
+      mime: mime.trim().isEmpty ? 'application/octet-stream' : mime.trim(),
+      size: data.length,
+      createdAt: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+    );
+    _attachmentBytes[aid] = Uint8List.fromList(data);
+    _attachmentsByRecord.putIfAbsent(uuid, () => []).add(info);
+    return info;
+  }
+
+  @override
+  Future<List<rust.AttachmentInfo>> listAttachments(String uuid) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    if (!_records.any((r) => r.uuid == uuid)) {
+      throw const RecordNotFoundError();
+    }
+    return List.of(_attachmentsByRecord[uuid] ?? const []);
+  }
+
+  @override
+  Future<Uint8List> readAttachment({
+    required String uuid,
+    required int aid,
+  }) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    final refs = _attachmentsByRecord[uuid] ?? const <rust.AttachmentInfo>[];
+    if (!refs.any((a) => a.aid == aid) || !_attachmentBytes.containsKey(aid)) {
+      throw const AttachmentNotFoundError();
+    }
+    return Uint8List.fromList(_attachmentBytes[aid]!);
+  }
+
+  @override
+  Future<void> deleteAttachment({
+    required String uuid,
+    required int aid,
+  }) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    final refs = _attachmentsByRecord[uuid];
+    if (refs == null || !refs.any((a) => a.aid == aid)) {
+      throw const AttachmentNotFoundError();
+    }
+    refs.removeWhere((a) => a.aid == aid);
+    _attachmentBytes.remove(aid);
+  }
+
+  @override
+  Future<void> trashRecord(String uuid) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    if (!_records.any((r) => r.uuid == uuid)) {
+      throw const RecordNotFoundError();
+    }
+    _trashedAtByRecord[uuid] = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  }
+
+  @override
+  Future<void> restoreRecord(String uuid) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    _trashedAtByRecord.remove(uuid);
+  }
+
+  @override
+  Future<List<rust.RecordListItem>> listTrashedRecords() async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    return storedTrashedSummaries;
+  }
+
+  @override
+  Future<void> purgeRecord(String uuid) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    await deleteRecord(uuid);
+  }
+
+  @override
+  Future<int> purgeExpiredTrash() async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    // The fake never ages records, so nothing is ever past the window.
+    return 0;
+  }
+
+  @override
+  Future<List<rust.ExpiringItem>> expiringRecords(int daysAhead) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final out = <rust.ExpiringItem>[];
+    for (final r in _records) {
+      if (_trashedAtByRecord.containsKey(r.uuid)) continue;
+      final card = r.card;
+      if (card?.expMonth != null && card?.expYear != null) {
+        // Last day of the expiry month, treated as the expiry instant.
+        final end = DateTime.utc(card!.expYear!.toInt(), card.expMonth!.toInt() + 1, 0);
+        final daysLeft = (end.millisecondsSinceEpoch ~/ 1000 - now) ~/ 86400;
+        if (daysLeft <= daysAhead) {
+          out.add(rust.ExpiringItem(
+            uuid: r.uuid,
+            title: r.title,
+            kind: 'card',
+            field: 'expiry',
+            expiresOn: end.toIso8601String().split('T').first,
+            daysLeft: daysLeft,
+          ));
+        }
+      }
+      final passport = r.identity?.passportExpiryDate ?? '';
+      final licence = r.identity?.licenseExpiryDate ?? '';
+      for (final (kind, raw) in [('passport', passport), ('license', licence)]) {
+        final date = DateTime.tryParse(raw);
+        if (date == null) continue;
+        final daysLeft = (date.millisecondsSinceEpoch ~/ 1000 - now) ~/ 86400;
+        if (daysLeft <= daysAhead) {
+          out.add(rust.ExpiringItem(
+            uuid: r.uuid,
+            title: r.title,
+            kind: kind,
+            field: 'expiry',
+            expiresOn: raw,
+            daysLeft: daysLeft,
+          ));
+        }
+      }
+    }
+    out.sort((a, b) => a.daysLeft.compareTo(b.daysLeft));
+    return out;
   }
 
   String _normaliseDomain(String input) {

@@ -2,9 +2,22 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import '../core/errors/vault_errors.dart';
 import '../core/rust/api/core.dart' as rust;
+import '../core/rust/errors.dart' as frb;
 
 /// The filename used for the vault SQLite database inside internal storage.
 const _kVaultFileName = 'nexxpass.vault.db';
+
+/// The canonical byte encoding of a master password at the FFI boundary.
+///
+/// Deliberately UTF-16 code units (Dart's `String.codeUnits`) rather than
+/// UTF-8: every vault ever created by this app used this encoding, so
+/// "switching to UTF-8" would make those vaults permanently unopenable. It is
+/// byte-exact for ASCII and lossless/deterministic for anything else, so the
+/// same password always derives the same key. Every password path — create,
+/// unlock, change-password, biometric enrolment, autofill unlock — must go
+/// through this helper so a future call site cannot drift.
+Uint8List encodeMasterPassword(String password) =>
+    Uint8List.fromList(password.codeUnits);
 
 /// Abstract vault service interface.
 ///
@@ -40,6 +53,12 @@ abstract class VaultService {
   Future<void> deleteRecord(String uuid);
   Future<String> generatePassword(rust.PasswordGeneratorOptions opts);
   Future<rust.PasswordStrengthReport> estimateStrength(String password);
+
+  /// Audit every login's password: weak, reused, missing 2FA.
+  ///
+  /// Never returns a password — only the fields the analytics screen
+  /// displays. Requires an unlocked session.
+  Future<rust.PasswordHealth> passwordHealth();
   Future<void> changeMasterPassword({
     required Uint8List oldPassword,
     required Uint8List newPassword,
@@ -114,6 +133,69 @@ abstract class VaultService {
   /// The caller MUST zero the returned bytes after use. Requires an
   /// unlocked session.
   Future<List<int>> fillRecordPassword(String uuid);
+
+  /// Import vault records from raw payload bytes in the specified format.
+  ///
+  /// Supports Bitwarden JSON, Chrome/Universal CSV, and 1Password 1PUX/JSON.
+  Future<rust.ImportResult> importVaultRecords({
+    required List<int> payload,
+    rust.ImportFormat format = rust.ImportFormat.autoDetect,
+  });
+
+  // ── Organization: folders, attachments, trash (Task 6) ──────────────────
+
+  /// Every folder, flat; the caller rebuilds the tree from `parentUuid`.
+  Future<List<rust.Folder>> listFolders();
+
+  /// Create a folder, optionally nested under [parentUuid]. Returns its UUID.
+  Future<String> addFolder({required String name, String? parentUuid});
+
+  /// Rename and/or move a folder. Throws [FolderCycleError] when the move
+  /// would place a folder inside one of its own descendants.
+  Future<void> updateFolder({
+    required String uuid,
+    required String name,
+    String? parentUuid,
+  });
+
+  /// Delete a folder. Its children and records move up to its parent.
+  Future<void> deleteFolder(String uuid);
+
+  /// Attach a file to a record. Throws [AttachmentTooLargeError] above the
+  /// core's size limit.
+  Future<rust.AttachmentInfo> addAttachment({
+    required String uuid,
+    required String filename,
+    required String mime,
+    required List<int> data,
+  });
+
+  /// One record's attachment metadata (never bytes).
+  Future<List<rust.AttachmentInfo>> listAttachments(String uuid);
+
+  /// Decrypt one attachment. The caller owns the returned bytes.
+  Future<Uint8List> readAttachment({required String uuid, required int aid});
+
+  /// Remove one attachment from a record.
+  Future<void> deleteAttachment({required String uuid, required int aid});
+
+  /// Move a record to the trash (soft delete).
+  Future<void> trashRecord(String uuid);
+
+  /// Restore a trashed record to the live list.
+  Future<void> restoreRecord(String uuid);
+
+  /// The Recently Deleted view, newest deletion first.
+  Future<List<rust.RecordListItem>> listTrashedRecords();
+
+  /// Permanently delete a record and its attachments.
+  Future<void> purgeRecord(String uuid);
+
+  /// Purge trashed records older than the 30-day retention window.
+  Future<int> purgeExpiredTrash();
+
+  /// Cards, passports and licences expiring within [daysAhead] days.
+  Future<List<rust.ExpiringItem>> expiringRecords(int daysAhead);
 }
 
 // ── Production implementation ───────────────────────────────────────────────
@@ -151,10 +233,24 @@ class RustVaultService extends VaultService {
     return _isUnlocked;
   }
 
+  /// Memoized `vaultExists` probe. The GoRouter redirect asks on **every**
+  /// navigation, and each ask was a path_provider channel call plus an FFI
+  /// round-trip guarded by a 1-second timeout. The answer only ever changes
+  /// when a vault is created, so it is cached here (and invalidated on
+  /// failure, so a bad probe is retried rather than cached forever).
+  Future<bool>? _vaultExistsFuture;
+
   @override
-  Future<bool> vaultExists() async {
-    final path = await _dbPath;
-    return rust.vaultExists(dbPath: path);
+  Future<bool> vaultExists() => _vaultExistsFuture ??= _probeVaultExists();
+
+  Future<bool> _probeVaultExists() async {
+    try {
+      final path = await _dbPath;
+      return await rust.vaultExists(dbPath: path);
+    } catch (_) {
+      _vaultExistsFuture = null;
+      rethrow;
+    }
   }
 
   static void _safeZero(Uint8List? bytes) {
@@ -171,6 +267,9 @@ class RustVaultService extends VaultService {
     final path = await _dbPath;
     try {
       await rust.createVault(dbPath: path, masterPassword: password);
+      // The cached probe (if one is in flight or already resolved) is now
+      // wrong: a vault exists from this moment on.
+      _vaultExistsFuture = Future.value(true);
     } catch (e) {
       throw _mapError(e);
     } finally {
@@ -283,6 +382,15 @@ class RustVaultService extends VaultService {
   Future<rust.PasswordStrengthReport> estimateStrength(String password) async {
     try {
       return await rust.estimateStrength(password: password);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<rust.PasswordHealth> passwordHealth() async {
+    try {
+      return await rust.passwordHealth();
     } catch (e) {
       throw _mapError(e);
     }
@@ -476,10 +584,204 @@ class RustVaultService extends VaultService {
     }
   }
 
+  @override
+  Future<rust.ImportResult> importVaultRecords({
+    required List<int> payload,
+    rust.ImportFormat format = rust.ImportFormat.autoDetect,
+  }) async {
+    try {
+      return await rust.importVaultRecords(payload: payload, format: format);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  // ── Organization: folders, attachments, trash (Task 6) ──────────────────
+
+  @override
+  Future<List<rust.Folder>> listFolders() async {
+    try {
+      return await rust.listFolders();
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<String> addFolder({required String name, String? parentUuid}) async {
+    try {
+      return await rust.addFolder(name: name, parentUuid: parentUuid);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<void> updateFolder({
+    required String uuid,
+    required String name,
+    String? parentUuid,
+  }) async {
+    try {
+      await rust.updateFolder(uuid: uuid, name: name, parentUuid: parentUuid);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<void> deleteFolder(String uuid) async {
+    try {
+      await rust.deleteFolder(uuid: uuid);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<rust.AttachmentInfo> addAttachment({
+    required String uuid,
+    required String filename,
+    required String mime,
+    required List<int> data,
+  }) async {
+    try {
+      return await rust.addAttachment(
+        uuid: uuid,
+        filename: filename,
+        mime: mime,
+        data: data,
+      );
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<List<rust.AttachmentInfo>> listAttachments(String uuid) async {
+    try {
+      return await rust.listAttachments(uuid: uuid);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<Uint8List> readAttachment({
+    required String uuid,
+    required int aid,
+  }) async {
+    try {
+      return await rust.readAttachment(uuid: uuid, aid: aid);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<void> deleteAttachment({
+    required String uuid,
+    required int aid,
+  }) async {
+    try {
+      await rust.deleteAttachment(uuid: uuid, aid: aid);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<void> trashRecord(String uuid) async {
+    try {
+      await rust.trashRecord(uuid: uuid);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<void> restoreRecord(String uuid) async {
+    try {
+      await rust.restoreRecord(uuid: uuid);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<List<rust.RecordListItem>> listTrashedRecords() async {
+    try {
+      return await rust.listTrashedRecords();
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<void> purgeRecord(String uuid) async {
+    try {
+      await rust.purgeRecord(uuid: uuid);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<int> purgeExpiredTrash() async {
+    try {
+      return await rust.purgeExpiredTrash();
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<List<rust.ExpiringItem>> expiringRecords(int daysAhead) async {
+    try {
+      return await rust.expiringRecords(daysAhead: daysAhead);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
   VaultError _mapError(Object e) {
-    // FRB freezed errors produce camelCase toString() (e.g.
-    // "NexxError.vaultNotFound()"), while runtimeType uses PascalCase
-    // ("NexxError_VaultNotFound"). Match against both for robustness.
+    // Typed first: the bridge hands over a freezed `NexxError`, whose
+    // variants carry the real details (format version, integrity kind, …).
+    // String-matching those threw the numbers away and told the user
+    // "format 0, supported 1".
+    if (e is frb.NexxError) {
+      return switch (e) {
+        frb.NexxError_VaultNotFound() => const VaultNotFoundError(),
+        frb.NexxError_VaultAlreadyExists() =>
+          const VaultAlreadyExistsError(),
+        frb.NexxError_InvalidMasterPassword() =>
+          const InvalidMasterPasswordError(),
+        frb.NexxError_VaultLocked() => const VaultLockedError(),
+        frb.NexxError_RecordNotFound() => const RecordNotFoundError(),
+        frb.NexxError_FolderNotFound() => const FolderNotFoundError(),
+        frb.NexxError_FolderCycle() => const FolderCycleError(),
+        frb.NexxError_AttachmentNotFound() => const AttachmentNotFoundError(),
+        frb.NexxError_AttachmentTooLarge(:final limit) => AttachmentTooLargeError(
+          limit: limit.toInt(),
+        ),
+        frb.NexxError_VaultIntegrityError(:final kind) =>
+          VaultIntegrityError(_integrityLabel(kind)),
+        frb.NexxError_StorageError(:final field0) => StorageError(field0),
+        frb.NexxError_CryptoError(:final field0) => CryptoError(field0),
+        frb.NexxError_UnsupportedFormatVersion(
+          :final found,
+          :final supported,
+        ) =>
+          UnsupportedFormatVersionError(found: found, supported: supported),
+        frb.NexxError_UnsupportedCryptoProfile(:final found) =>
+          UnsupportedCryptoProfileError(found: found),
+      };
+    }
+
+    // Fallback for anything that is not a bridge error (a test double, a
+    // platform exception, …): FRB freezed errors produce camelCase
+    // toString() (e.g. "NexxError.vaultNotFound()"), while runtimeType uses
+    // PascalCase ("NexxError_VaultNotFound"). Match against both.
     final msg = e.toString().toLowerCase();
     final typeName = e.runtimeType.toString().toLowerCase();
     final combined = '$msg $typeName';
@@ -492,11 +794,19 @@ class RustVaultService extends VaultService {
     }
     if (combined.contains('vaultlocked')) return const VaultLockedError();
     if (combined.contains('recordnotfound')) return const RecordNotFoundError();
+    if (combined.contains('foldernotfound')) return const FolderNotFoundError();
+    if (combined.contains('foldercycle')) return const FolderCycleError();
+    if (combined.contains('attachmentnotfound')) {
+      return const AttachmentNotFoundError();
+    }
+    if (combined.contains('attachmenttoolarge')) {
+      return const AttachmentTooLargeError(limit: 10 * 1024 * 1024);
+    }
     if (combined.contains('vaultintegrityerror')) {
       return VaultIntegrityError(e.toString());
     }
     if (combined.contains('unsupportedformatversion')) {
-      return UnsupportedFormatVersionError(found: 0, supported: 1);
+      return const UnsupportedFormatVersionError(found: 0, supported: 0);
     }
     if (combined.contains('unsupportedcryptoprofile')) {
       return const UnsupportedCryptoProfileError(found: 0);
@@ -508,4 +818,15 @@ class RustVaultService extends VaultService {
     }
     return UnknownVaultError(e.runtimeType.toString());
   }
+
+  /// Turns the bridge's integrity kind into the parenthetical the user sees:
+  /// `IntegrityFailureKind.missingRecord` explains nothing, "a record was
+  /// deleted" does.
+  static String _integrityLabel(frb.IntegrityFailureKind kind) => switch (kind) {
+    frb.IntegrityFailureKind.missingRecord => 'a record was deleted',
+    frb.IntegrityFailureKind.unexpectedRecord => 'an unexpected record appeared',
+    frb.IntegrityFailureKind.versionMismatch => 'a record was rolled back',
+    frb.IntegrityFailureKind.ciphertextHashMismatch =>
+      'a record was modified',
+  };
 }

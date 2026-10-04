@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import '../../core/rust/api/core.dart' as rust;
 import '../../core/rust/frb_generated.dart';
 import '../../services/vault_service.dart';
+import '../vault/providers/vault_provider.dart' show favoriteTag;
 import 'autofill_platform_service.dart';
 
 
@@ -100,7 +101,7 @@ Future<Object?> _handleAutofillCall(MethodCall call) async {
       if (call.arguments is! Map) return false;
       final password = (call.arguments as Map)['password'];
       if (password is! String || password.isEmpty) return false;
-      final bytes = Uint8List.fromList(password.codeUnits);
+      final bytes = encodeMasterPassword(password);
       try {
         await VaultService.instance.unlockVault(bytes);
         return true;
@@ -162,6 +163,10 @@ Future<Map<String, Object?>> _recordsForPackage(Object? arguments) async {
           'username': record.username,
           'recordType': record.recordType,
           'cardBrand': record.cardBrand,
+          // Rust already ordered these match_score → favorite → title, and
+          // the Kotlin side renders the list as received — so the star stays
+          // on its side of the bridge, where it was decided.
+          'favorite': record.favorite,
         },
     ],
   };
@@ -183,9 +188,9 @@ Future<Map<String, Object?>> _fillCard(Object? arguments) async {
     final secrets = await VaultService.instance.fillRecordCard(uuid);
     try {
       return {
-        'cardholderName': String.fromCharCodes(secrets.cardholderName),
-        'number': String.fromCharCodes(secrets.number),
-        'code': String.fromCharCodes(secrets.code),
+        'cardholderName': _decodeUtf8(secrets.cardholderName),
+        'number': _decodeUtf8(secrets.number),
+        'code': _decodeUtf8(secrets.code),
         'expiryMonth': secrets.expiryMonth,
         'expiryYear': secrets.expiryYear,
         // A combined `MMYY` field is the common case and wants the two joined.
@@ -226,7 +231,7 @@ Future<Map<String, Object?>> _fillIdentity(Object? arguments) async {
     try {
       return <String, Object?>{
         for (final entry in secrets.entries)
-          entry.key: String.fromCharCodes(entry.value),
+          entry.key: _decodeUtf8(entry.value),
       };
     } finally {
       // Same reasoning as `_fillCard`: the decoded strings cannot be cleared,
@@ -256,16 +261,25 @@ Future<Map<String, Object?>> _listRecords() async {
     };
   }
   final items = await VaultService.instance.listRecords();
+  // Starred first (stable): the search screen behind "Search NexxPass" shows
+  // the whole vault, and with several logins for one site the starred one is
+  // the one the user is looking for.
+  final favorites = <rust.RecordListItem>[];
+  final rest = <rust.RecordListItem>[];
+  for (final item in items) {
+    (item.tags.contains(favoriteTag) ? favorites : rest).add(item);
+  }
   return {
     'unlocked': true,
     'records': [
-      for (final item in items)
+      for (final item in [...favorites, ...rest])
         {
           'uuid': item.uuid,
           'title': item.title,
           'username': item.username,
           'recordType': item.recordType,
           'cardBrand': item.cardBrand,
+          'favorite': item.tags.contains(favoriteTag),
         },
     ],
   };
@@ -305,6 +319,20 @@ Future<String> _generatePassword(Object? arguments) async {
 String _argString(Object? arguments, String key) {
   if (arguments is! Map) return '';
   return (arguments[key] as String?) ?? '';
+}
+
+/// Decodes a Rust `Vec<u8>` that carries UTF-8 text.
+///
+/// `String.fromCharCodes` would read those bytes as Latin-1 and turn
+/// "José García" into "JosÃ© GarcÃ­a" — the Kotlin side already decodes with
+/// `Charsets.UTF_8`, so this keeps the two halves of a fill consistent. The
+/// fallback only exists so one corrupt buffer cannot abort a whole fill.
+String _decodeUtf8(List<int> bytes) {
+  try {
+    return utf8.decode(bytes);
+  } catch (_) {
+    return String.fromCharCodes(bytes);
+  }
 }
 
 /// Finds the record a capture would collide with.
@@ -541,6 +569,9 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
     final mergedIdentity = (identity != null && existing.identity != null)
         ? rust.IdentityData(
             email: _preferNew(identity.email, existing.identity!.email),
+            emails: identity.emails.isNotEmpty
+                ? identity.emails
+                : existing.identity!.emails,
             prefix: _preferNew(identity.prefix, existing.identity!.prefix),
             fullName: _preferNew(identity.fullName, existing.identity!.fullName),
             givenName:
@@ -567,6 +598,9 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
             postalCode:
                 _preferNew(identity.postalCode, existing.identity!.postalCode),
             phone: _preferNew(identity.phone, existing.identity!.phone),
+            phones: identity.phones.isNotEmpty
+                ? identity.phones
+                : existing.identity!.phones,
             company: _preferNew(identity.company, existing.identity!.company),
             ssn: _preferNew(identity.ssn, existing.identity!.ssn),
             passportNumber: _preferNew(
@@ -577,6 +611,7 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
               identity.licenseNumber,
               existing.identity!.licenseNumber,
             ),
+            linkedCardUuid: identity.linkedCardUuid ?? existing.identity!.linkedCardUuid,
           )
         : identity;
     final updated = rust.Record(
@@ -598,6 +633,11 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
       card: isCard ? cardData : existing.card,
       identity: mergedIdentity,
       uris: mergedUris,
+      // Capturing an update must not disturb the record's attachments or the
+      // folder it was filed under.
+      attachments: existing.attachments,
+      folderUuid: existing.folderUuid,
+      trashedAt: existing.trashedAt,
     );
     await VaultService.instance.updateRecord(updated);
     return {'success': true, 'updated': true, 'uuid': match.uuid};
@@ -609,6 +649,7 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
       url: url.isNotEmpty ? url : null,
       notes: null,
       tags: const ['autofill'],
+      folderUuid: null,
       recordType: isCard
           ? rust.RecordType.card
           : (identity != null
@@ -635,8 +676,11 @@ String _recordTypeName(rust.RecordType type) {
 /// non-empty `SaveInfo` value, so an all-blank form means the form was
 /// misread, and an empty record is worse than no record.
 rust.IdentityData? _identityFromArguments(Object? arguments) {
+  final email = _argString(arguments, 'identityEmail');
+  final phone = _argString(arguments, 'identityPhone');
   final data = rust.IdentityData(
-    email: _argString(arguments, 'identityEmail'),
+    email: email,
+    emails: email.isNotEmpty ? [email] : const [],
     prefix: '',
     fullName: _argString(arguments, 'identityFullName'),
     givenName: _argString(arguments, 'identityGivenName'),
@@ -649,11 +693,13 @@ rust.IdentityData? _identityFromArguments(Object? arguments) {
     region: _argString(arguments, 'identityRegion'),
     country: _argString(arguments, 'identityCountry'),
     postalCode: _argString(arguments, 'identityPostalCode'),
-    phone: _argString(arguments, 'identityPhone'),
+    phone: phone,
+    phones: phone.isNotEmpty ? [phone] : const [],
     company: _argString(arguments, 'identityCompany'),
     ssn: _argString(arguments, 'identitySsn'),
     passportNumber: _argString(arguments, 'identityPassportNumber'),
     licenseNumber: _argString(arguments, 'identityLicenseNumber'),
+    linkedCardUuid: null,
   );
   final populated = [
     data.email, data.fullName, data.givenName, data.middleName,

@@ -15,14 +15,16 @@
 
 use rand::rngs::OsRng;
 use rand::RngCore;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::database::{self, BiometricMetaRow, RawRecord};
 use crate::errors::NexxError;
 use crate::generator::{self, PasswordOptions as GenOpts};
+use crate::vault::blobs::{self, AttachmentMeta, MAX_ATTACHMENT_BYTES};
 use crate::vault::crypto::{
     derive_kek, generate_dek, generate_nonce_into, unwrap_dek, wrap_dek_with_nonce,
 };
@@ -33,15 +35,34 @@ use crate::vault::header::{
 };
 use crate::vault::manifest::{
     decrypt_manifest, decrypt_manifest_v2, encrypt_manifest, encrypt_manifest_v2, verify_manifest,
-    verify_manifest_v2, Manifest, ManifestEntry, ManifestEntryV2, ManifestV2,
+    verify_manifest_v2, Manifest, ManifestBlobEntry, ManifestEntry, ManifestEntryV2, ManifestV2,
 };
+use crate::vault::records as stored;
 use crate::vault::records::{
     decrypt_record, decrypt_record_v2, encrypt_record, encrypt_record_v2, RecordPlaintext,
 };
-use crate::vault::records as stored;
 use crate::vault::state::{self, SessionOrigin, VaultSession};
 
 // ── Shared data types exposed to Dart ────────────────────────────────────────
+
+/// Supported import formats exposed to Dart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportFormat {
+    AutoDetect,
+    BitwardenJson,
+    ChromeCsv,
+    OnePassword1Pux,
+    OnePasswordJson,
+}
+
+/// Result summary of an import operation.
+#[derive(Debug, Clone, Default)]
+pub struct ImportResult {
+    pub total_found: u32,
+    pub imported_count: u32,
+    pub skipped_count: u32,
+    pub errors: Vec<String>,
+}
 
 /// What a record holds, so the autofill layer knows which fields to offer it on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -73,6 +94,32 @@ pub struct CardData {
     pub exp_year: Option<i64>,
     pub code: String,
     pub brand: Option<String>,
+    /// ATM / card PIN, stored separately from the CVV.
+    pub pin: Option<String>,
+    /// `valid_from` (issue) month and year; distinct from expiry.
+    pub valid_from_month: Option<i64>,
+    pub valid_from_year: Option<i64>,
+    /// `"physical"`, `"virtual"`, `"single_use"` or unset.
+    pub card_type: Option<String>,
+    /// Identity record holding the billing address, if linked.
+    pub billing_identity_uuid: Option<String>,
+    /// Inline billing address (used when no identity is linked).
+    pub billing_address_line1: Option<String>,
+    pub billing_address_line2: Option<String>,
+    pub billing_city: Option<String>,
+    pub billing_region: Option<String>,
+    pub billing_postal_code: Option<String>,
+    pub billing_country: Option<String>,
+}
+
+/// One attachment's metadata (never its bytes).
+#[derive(Debug, Clone, Default)]
+pub struct AttachmentInfo {
+    pub aid: i64,
+    pub filename: String,
+    pub mime: String,
+    pub size: i64,
+    pub created_at: i64,
 }
 
 /// Personal details for a checkout or account form.
@@ -82,6 +129,7 @@ pub struct CardData {
 #[derive(Debug, Clone, Default)]
 pub struct IdentityData {
     pub email: String,
+    pub emails: Vec<String>,
     pub prefix: String,
     pub full_name: String,
     pub given_name: String,
@@ -95,10 +143,58 @@ pub struct IdentityData {
     pub country: String,
     pub postal_code: String,
     pub phone: String,
+    pub phones: Vec<String>,
     pub company: String,
     pub ssn: String,
     pub passport_number: String,
     pub license_number: String,
+    pub linked_card_uuid: Option<String>,
+    // Personal details — ISO-8601 `YYYY-MM-DD` strings for dates; `None` is
+    // "unset", which is distinct from an empty value the user typed.
+    pub date_of_birth: Option<String>,
+    pub gender: Option<String>,
+    pub pronouns: Option<String>,
+    // Passport details.
+    pub passport_issuing_country: Option<String>,
+    pub passport_issuing_authority: Option<String>,
+    pub passport_issue_date: Option<String>,
+    pub passport_expiry_date: Option<String>,
+    // Driver's licence details.
+    pub license_issuing_region: Option<String>,
+    pub license_issue_date: Option<String>,
+    pub license_expiry_date: Option<String>,
+    // Tax identification.
+    pub tax_id: Option<String>,
+    // Emergency contact.
+    pub emergency_contact_name: Option<String>,
+    pub emergency_contact_relationship: Option<String>,
+    pub emergency_contact_phone: Option<String>,
+}
+
+/// A folder in the vault's encrypted hierarchy.
+#[derive(Debug, Clone)]
+pub struct Folder {
+    pub uuid: String,
+    pub name: String,
+    /// `None` for a top-level folder.
+    pub parent_uuid: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// Something approaching its expiry date (a card, passport or licence).
+#[derive(Debug, Clone)]
+pub struct ExpiringItem {
+    pub uuid: String,
+    pub title: String,
+    /// `"card"`, `"passport"` or `"license"`.
+    pub kind: String,
+    /// Which date is running out (`"expiry"`).
+    pub field: String,
+    /// ISO-8601 `YYYY-MM-DD` expiry, as derived from the record's fields.
+    pub expires_on: String,
+    /// Negative once expired; 0 means it expires today.
+    pub days_left: i64,
 }
 
 /// A full password record as seen by the Flutter layer.
@@ -118,6 +214,13 @@ pub struct Record {
     pub card: Option<CardData>,
     pub identity: Option<IdentityData>,
     pub uris: Vec<RecordUri>,
+    /// Folder this record lives in; `None` means the vault root.
+    pub folder_uuid: Option<String>,
+    /// Attachment metadata. The bytes are fetched separately by `aid`, so a
+    /// record read never pulls a multi-megabyte file with it.
+    pub attachments: Vec<AttachmentInfo>,
+    /// Unix seconds when the record was trashed, or `None` when live.
+    pub trashed_at: Option<i64>,
 }
 
 /// Data required to create a new record.
@@ -138,6 +241,8 @@ pub struct NewRecord {
     pub card: Option<CardData>,
     pub identity: Option<IdentityData>,
     pub uris: Vec<RecordUri>,
+    /// Folder this record lives in; `None` means the vault root.
+    pub folder_uuid: Option<String>,
 }
 
 /// Summary used for the list view (no sensitive fields).
@@ -157,6 +262,26 @@ pub struct RecordListItem {
     /// decrypting the secret itself — a boolean leaks nothing the list view
     /// does not already imply for an authenticator record.
     pub has_totp: bool,
+    /// The record's primary site, projected from the already-decrypted
+    /// plaintext so the list can match a search on it and pick the right
+    /// favicon without a second per-row read. Falls back to the first web
+    /// URI when the record only carries URIs (an autofill capture from a
+    /// native app stores its site there); `androidapp://` URIs are never
+    /// useful as a display URL, so they are skipped.
+    pub url: Option<String>,
+    /// Free-text notes and tags, projected so the list screen can search
+    /// them like title and username. They are already decrypted while the
+    /// list is built, so this widens nothing but Dart-side memory — and it
+    /// stays a projection (no second read, no new crypto surface).
+    pub tags: Vec<String>,
+    pub notes: Option<String>,
+    /// Folder this record lives in; `None` means the vault root. The list can
+    /// therefore group and filter by folder without a per-row read.
+    pub folder_uuid: Option<String>,
+    /// How many attachments the record carries (a count, never a name).
+    pub attachment_count: i32,
+    /// Unix seconds when the record was trashed, or `None` while live.
+    pub trashed_at: Option<i64>,
 }
 
 /// Password generator options from the Flutter layer.
@@ -217,8 +342,7 @@ fn uri_match_mode_name(m: stored::UriMatchMode) -> &'static str {
 }
 
 fn to_stored_uris(uris: &[RecordUri]) -> Vec<stored::RecordUri> {
-    uris
-        .iter()
+    uris.iter()
         // A `regex` entry carries its pattern instead of a URI, so an entry
         // with an empty `uri` is still meaningful when it has a pattern.
         .filter(|u| !u.uri.trim().is_empty() || !u.pattern.trim().is_empty())
@@ -231,8 +355,7 @@ fn to_stored_uris(uris: &[RecordUri]) -> Vec<stored::RecordUri> {
 }
 
 fn from_stored_uris(uris: &[stored::RecordUri]) -> Vec<RecordUri> {
-    uris
-        .iter()
+    uris.iter()
         .map(|u| RecordUri {
             uri: u.uri.clone(),
             match_mode: uri_match_mode_name(u.match_mode).to_string(),
@@ -249,6 +372,17 @@ fn to_stored_card(card: &Option<CardData>) -> Option<stored::CardData> {
         exp_year: c.exp_year.map(|y| y as u32),
         code: c.code.clone(),
         brand: c.brand.clone(),
+        pin: c.pin.clone().unwrap_or_default(),
+        valid_from_month: c.valid_from_month.map(|m| m as u32),
+        valid_from_year: c.valid_from_year.map(|y| y as u32),
+        card_type: c.card_type.clone().unwrap_or_default(),
+        billing_identity_uuid: c.billing_identity_uuid.clone(),
+        billing_address_line1: c.billing_address_line1.clone().unwrap_or_default(),
+        billing_address_line2: c.billing_address_line2.clone().unwrap_or_default(),
+        billing_city: c.billing_city.clone().unwrap_or_default(),
+        billing_region: c.billing_region.clone().unwrap_or_default(),
+        billing_postal_code: c.billing_postal_code.clone().unwrap_or_default(),
+        billing_country: c.billing_country.clone().unwrap_or_default(),
     })
 }
 
@@ -260,12 +394,60 @@ fn from_stored_card(card: &Option<stored::CardData>) -> Option<CardData> {
         exp_year: c.exp_year.map(|y| y as i64),
         code: c.code.clone(),
         brand: c.brand.clone(),
+        pin: non_empty(&c.pin),
+        valid_from_month: c.valid_from_month.map(|m| m as i64),
+        valid_from_year: c.valid_from_year.map(|y| y as i64),
+        card_type: non_empty(&c.card_type),
+        billing_identity_uuid: c.billing_identity_uuid.clone(),
+        billing_address_line1: non_empty(&c.billing_address_line1),
+        billing_address_line2: non_empty(&c.billing_address_line2),
+        billing_city: non_empty(&c.billing_city),
+        billing_region: non_empty(&c.billing_region),
+        billing_postal_code: non_empty(&c.billing_postal_code),
+        billing_country: non_empty(&c.billing_country),
     })
+}
+
+/// Dart attachment metadata -> stored refs (inside the record envelope).
+fn to_stored_attachments(list: &[AttachmentInfo]) -> Vec<stored::AttachmentRef> {
+    list.iter()
+        .filter(|a| a.aid > 0)
+        .map(|a| stored::AttachmentRef {
+            aid: a.aid as u64,
+            filename: a.filename.clone(),
+            mime: a.mime.clone(),
+            size: a.size.max(0) as u64,
+            created_at: a.created_at,
+        })
+        .collect()
+}
+
+fn from_stored_attachments(list: &[stored::AttachmentRef]) -> Vec<AttachmentInfo> {
+    list.iter()
+        .map(|a| AttachmentInfo {
+            aid: a.aid as i64,
+            filename: a.filename.clone(),
+            mime: a.mime.clone(),
+            size: a.size as i64,
+            created_at: a.created_at,
+        })
+        .collect()
+}
+
+fn folder_from_plaintext(f: &stored::FolderPlaintext) -> Folder {
+    Folder {
+        uuid: f.uuid.clone(),
+        name: f.name.clone(),
+        parent_uuid: f.parent_uuid.clone(),
+        created_at: f.created_at,
+        updated_at: f.updated_at,
+    }
 }
 
 fn to_stored_identity(id: &Option<IdentityData>) -> Option<stored::IdentityData> {
     id.as_ref().map(|i| stored::IdentityData {
         email: i.email.clone(),
+        emails: i.emails.clone(),
         prefix: i.prefix.clone(),
         full_name: i.full_name.clone(),
         given_name: i.given_name.clone(),
@@ -279,16 +461,36 @@ fn to_stored_identity(id: &Option<IdentityData>) -> Option<stored::IdentityData>
         country: i.country.clone(),
         postal_code: i.postal_code.clone(),
         phone: i.phone.clone(),
+        phones: i.phones.clone(),
         company: i.company.clone(),
         ssn: i.ssn.clone(),
         passport_number: i.passport_number.clone(),
         license_number: i.license_number.clone(),
+        linked_card_uuid: i.linked_card_uuid.clone(),
+        date_of_birth: i.date_of_birth.clone().unwrap_or_default(),
+        gender: i.gender.clone().unwrap_or_default(),
+        pronouns: i.pronouns.clone().unwrap_or_default(),
+        passport_issuing_country: i.passport_issuing_country.clone().unwrap_or_default(),
+        passport_issuing_authority: i.passport_issuing_authority.clone().unwrap_or_default(),
+        passport_issue_date: i.passport_issue_date.clone().unwrap_or_default(),
+        passport_expiry_date: i.passport_expiry_date.clone().unwrap_or_default(),
+        license_issuing_region: i.license_issuing_region.clone().unwrap_or_default(),
+        license_issue_date: i.license_issue_date.clone().unwrap_or_default(),
+        license_expiry_date: i.license_expiry_date.clone().unwrap_or_default(),
+        tax_id: i.tax_id.clone().unwrap_or_default(),
+        emergency_contact_name: i.emergency_contact_name.clone().unwrap_or_default(),
+        emergency_contact_relationship: i
+            .emergency_contact_relationship
+            .clone()
+            .unwrap_or_default(),
+        emergency_contact_phone: i.emergency_contact_phone.clone().unwrap_or_default(),
     })
 }
 
 fn from_stored_identity(id: &Option<stored::IdentityData>) -> Option<IdentityData> {
     id.as_ref().map(|i| IdentityData {
         email: i.email.clone(),
+        emails: i.emails.clone(),
         prefix: i.prefix.clone(),
         full_name: i.full_name.clone(),
         given_name: i.given_name.clone(),
@@ -302,11 +504,36 @@ fn from_stored_identity(id: &Option<stored::IdentityData>) -> Option<IdentityDat
         country: i.country.clone(),
         postal_code: i.postal_code.clone(),
         phone: i.phone.clone(),
+        phones: i.phones.clone(),
         company: i.company.clone(),
         ssn: i.ssn.clone(),
         passport_number: i.passport_number.clone(),
         license_number: i.license_number.clone(),
+        linked_card_uuid: i.linked_card_uuid.clone(),
+        date_of_birth: non_empty(&i.date_of_birth),
+        gender: non_empty(&i.gender),
+        pronouns: non_empty(&i.pronouns),
+        passport_issuing_country: non_empty(&i.passport_issuing_country),
+        passport_issuing_authority: non_empty(&i.passport_issuing_authority),
+        passport_issue_date: non_empty(&i.passport_issue_date),
+        passport_expiry_date: non_empty(&i.passport_expiry_date),
+        license_issuing_region: non_empty(&i.license_issuing_region),
+        license_issue_date: non_empty(&i.license_issue_date),
+        license_expiry_date: non_empty(&i.license_expiry_date),
+        tax_id: non_empty(&i.tax_id),
+        emergency_contact_name: non_empty(&i.emergency_contact_name),
+        emergency_contact_relationship: non_empty(&i.emergency_contact_relationship),
+        emergency_contact_phone: non_empty(&i.emergency_contact_phone),
     })
+}
+
+/// `Some` only when the stored value is non-empty — the bridge's "unset".
+fn non_empty(value: &str) -> Option<String> {
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_string())
+    }
 }
 
 /// Build the public `Record` view of a stored record.
@@ -335,6 +562,9 @@ fn record_from_plaintext(pt: &RecordPlaintext) -> Record {
         card: from_stored_card(&pt.card),
         identity: from_stored_identity(&pt.identity),
         uris: from_stored_uris(&pt.effective_uris()),
+        folder_uuid: pt.folder_uuid.clone(),
+        attachments: from_stored_attachments(&pt.attachments),
+        trashed_at: pt.trashed_at,
     }
 }
 
@@ -558,6 +788,11 @@ pub fn unlock_vault(db_path: String, master_password: Vec<u8>) -> Result<(), Nex
         origin: SessionOrigin::MasterPassword,
     });
 
+    // Housekeeping: a record trashed more than 30 days ago is purged the next
+    // time the vault is opened. Best-effort — a purge failure must never turn
+    // a successful unlock into an error.
+    let _ = purge_expired_trash();
+
     Ok(())
 }
 
@@ -671,6 +906,7 @@ pub fn migrate_vault_to_v2(db_path: String, master_password: Vec<u8>) -> Result<
         manifest_v2.entries.push(ManifestEntryV2 {
             rid: rid as u64,
             envelope_hash: blake3::hash(&envelope).to_hex().to_string(),
+            attachments: Vec::new(),
         });
     }
 
@@ -727,7 +963,9 @@ pub fn list_records() -> Result<Vec<RecordListItem>, NexxError> {
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
         let header = VaultHeader::from_bytes(&header_bytes)?;
-        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        let mut stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        // Trashed records belong to the Recently Deleted view, never the list.
+        stored.retain(|s| s.plaintext.trashed_at.is_none());
 
         Ok(stored
             .into_iter()
@@ -763,6 +1001,19 @@ pub fn list_records() -> Result<Vec<RecordListItem>, NexxError> {
                         .totp_secret
                         .as_deref()
                         .is_some_and(|k| !k.is_empty()),
+                    url: s.plaintext.url.clone().or_else(|| {
+                        s.plaintext
+                            .uris
+                            .iter()
+                            .map(|u| u.uri.as_str())
+                            .find(|u| !u.starts_with("androidapp://"))
+                            .map(str::to_string)
+                    }),
+                    tags: s.plaintext.tags.clone(),
+                    notes: s.plaintext.notes.clone(),
+                    folder_uuid: s.plaintext.folder_uuid.clone(),
+                    attachment_count: s.plaintext.attachments.len() as i32,
+                    trashed_at: s.plaintext.trashed_at,
                 }
             })
             .collect())
@@ -834,21 +1085,22 @@ pub fn add_record(record: NewRecord) -> Result<String, NexxError> {
             card: to_stored_card(&record.card),
             identity: to_stored_identity(&record.identity),
             uris: to_stored_uris(&record.uris),
+            folder_uuid: record.folder_uuid.clone(),
+            attachments: Vec::new(),
+            trashed_at: None,
         };
+
+        if let Some(folder_uuid) = record.folder_uuid.as_deref() {
+            let folders = load_folders_decrypted(&conn, &header_bytes, &session.dek)?;
+            if !folders.iter().any(|(_, f)| f.uuid == folder_uuid) {
+                return Err(NexxError::FolderNotFound);
+            }
+        }
 
         if header_is_v2(&header) {
             let tx = conn.transaction()?;
             let rid = database::insert_envelope(&tx, &[])?;
-            let envelope = encrypt_record_v2(&session.dek, &header_bytes, rid as u64, &pt)?;
-            database::update_envelope(&tx, rid, &envelope)?;
-            let ct_hash = blake3::hash(&envelope).to_hex().to_string();
-            update_manifest_v2_after_write(&tx, &session.dek, &header_bytes, |manifest| {
-                manifest.entries.retain(|e| e.rid != rid as u64);
-                manifest.entries.push(ManifestEntryV2 {
-                    rid: rid as u64,
-                    envelope_hash: ct_hash.clone(),
-                });
-            })?;
+            rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
             tx.commit()?;
             return Ok(uuid);
         }
@@ -913,21 +1165,26 @@ pub fn update_record(record: Record) -> Result<(), NexxError> {
             card: to_stored_card(&record.card),
             identity: to_stored_identity(&record.identity),
             uris: to_stored_uris(&record.uris),
+            folder_uuid: record.folder_uuid.clone(),
+            // Attachment refs ride with the record so an edit never orphans
+            // or silently drops a file; bytes are managed by the attachment
+            // APIs alone.
+            attachments: to_stored_attachments(&record.attachments),
+            // Trash state is owned by trash/restore, not by the editor.
+            trashed_at: existing.plaintext.trashed_at,
         };
+
+        if let Some(folder_uuid) = record.folder_uuid.as_deref() {
+            let folders = load_folders_decrypted(&conn, &header_bytes, &session.dek)?;
+            if !folders.iter().any(|(_, f)| f.uuid == folder_uuid) {
+                return Err(NexxError::FolderNotFound);
+            }
+        }
 
         if header_is_v2(&header) {
             let rid = v2_rid.ok_or(NexxError::RecordNotFound)?;
             let tx = conn.transaction()?;
-            let envelope = encrypt_record_v2(&session.dek, &header_bytes, rid as u64, &pt)?;
-            database::update_envelope(&tx, rid, &envelope)?;
-            let ct_hash = blake3::hash(&envelope).to_hex().to_string();
-            update_manifest_v2_after_write(&tx, &session.dek, &header_bytes, |manifest| {
-                manifest.entries.retain(|e| e.rid != rid as u64);
-                manifest.entries.push(ManifestEntryV2 {
-                    rid: rid as u64,
-                    envelope_hash: ct_hash.clone(),
-                });
-            })?;
+            rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
             tx.commit()?;
             return Ok(());
         }
@@ -981,6 +1238,13 @@ pub fn delete_record(uuid: String) -> Result<(), NexxError> {
                 .ok_or(NexxError::RecordNotFound)?;
 
             let tx = conn.transaction()?;
+            // Attachment blobs belong to the record; purging it purges them.
+            let pt = stored
+                .iter()
+                .find(|s| s.rid == Some(rid) && s.plaintext.uuid == uuid)
+                .map(|s| s.plaintext.clone())
+                .ok_or(NexxError::RecordNotFound)?;
+            delete_record_attachments(&tx, &pt)?;
             database::delete_envelope(&tx, rid)?;
             update_manifest_v2_after_write(&tx, &session.dek, &header_bytes, |manifest| {
                 manifest.entries.retain(|e| e.rid != rid as u64);
@@ -997,6 +1261,501 @@ pub fn delete_record(uuid: String) -> Result<(), NexxError> {
         })?;
 
         Ok(())
+    })
+}
+
+// ── Folders ───────────────────────────────────────────────────────────────────
+
+/// Trim and cap a folder name; an empty name is rejected (a nameless folder
+/// is never what the user meant).
+fn clean_folder_name(raw: &str) -> Result<String, NexxError> {
+    let name: String = raw
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(120)
+        .collect();
+    if name.is_empty() {
+        return Err(NexxError::StorageError(
+            "Folder name cannot be empty".into(),
+        ));
+    }
+    Ok(name)
+}
+
+/// List every folder, flat. The caller rebuilds the tree from `parent_uuid`.
+pub fn list_folders() -> Result<Vec<Folder>, NexxError> {
+    state::with_session(|session| {
+        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        require_v2(&header)?;
+        let folders = load_folders_decrypted(&conn, &header_bytes, &session.dek)?;
+        Ok(folders
+            .into_iter()
+            .map(|(_, f)| folder_from_plaintext(&f))
+            .collect())
+    })
+}
+
+/// Create a folder, optionally nested under `parent_uuid`. Returns its UUID.
+pub fn add_folder(name: String, parent_uuid: Option<String>) -> Result<String, NexxError> {
+    state::with_session(|session| {
+        let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        require_v2(&header)?;
+
+        let folders = load_folders_decrypted(&conn, &header_bytes, &session.dek)?;
+        if let Some(parent) = parent_uuid.as_deref() {
+            if !folders.iter().any(|(_, f)| f.uuid == parent) {
+                return Err(NexxError::FolderNotFound);
+            }
+        }
+
+        let now = now_unix();
+        let uuid = uuid::Uuid::new_v4().to_string();
+        let folder = stored::FolderPlaintext {
+            uuid: uuid.clone(),
+            name: clean_folder_name(&name)?,
+            parent_uuid,
+            created_at: now,
+            updated_at: now,
+        };
+
+        let tx = conn.transaction()?;
+        let fid = database::insert_folder(&tx, &[])?;
+        let envelope = blobs::encrypt_folder(&session.dek, &header_bytes, fid as u64, &folder)?;
+        database::update_folder(&tx, fid, &envelope)?;
+        let hash = blake3::hash(&envelope).to_hex().to_string();
+        update_manifest_v2_after_write(&tx, &session.dek, &header_bytes, |manifest| {
+            manifest.folders.retain(|f| f.id != fid as u64);
+            manifest.folders.push(ManifestBlobEntry {
+                id: fid as u64,
+                envelope_hash: hash.clone(),
+            });
+        })?;
+        tx.commit()?;
+        Ok(uuid)
+    })
+}
+
+/// Rename and/or move a folder.
+///
+/// Moving a folder inside one of its own descendants is rejected
+/// ([`NexxError::FolderCycle`]) so the tree can never become a cycle.
+pub fn update_folder(
+    uuid: String,
+    name: String,
+    parent_uuid: Option<String>,
+) -> Result<(), NexxError> {
+    state::with_session(|session| {
+        let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        require_v2(&header)?;
+
+        let folders = load_folders_decrypted(&conn, &header_bytes, &session.dek)?;
+        let (fid, existing) = folders
+            .iter()
+            .find(|(_, f)| f.uuid == uuid)
+            .map(|(id, f)| (*id, f.clone()))
+            .ok_or(NexxError::FolderNotFound)?;
+
+        if let Some(parent) = parent_uuid.as_deref() {
+            if parent == uuid {
+                return Err(NexxError::FolderCycle);
+            }
+            let mut cursor = Some(parent.to_string());
+            while let Some(current) = cursor {
+                if current == uuid {
+                    return Err(NexxError::FolderCycle);
+                }
+                cursor = folders
+                    .iter()
+                    .find(|(_, f)| f.uuid == current)
+                    .and_then(|(_, f)| f.parent_uuid.clone());
+            }
+        }
+
+        let mut folder = existing;
+        folder.name = clean_folder_name(&name)?;
+        folder.parent_uuid = parent_uuid;
+        folder.updated_at = now_unix();
+
+        let tx = conn.transaction()?;
+        let envelope = blobs::encrypt_folder(&session.dek, &header_bytes, fid as u64, &folder)?;
+        database::update_folder(&tx, fid, &envelope)?;
+        let hash = blake3::hash(&envelope).to_hex().to_string();
+        update_manifest_v2_after_write(&tx, &session.dek, &header_bytes, |manifest| {
+            manifest.folders.retain(|f| f.id != fid as u64);
+            manifest.folders.push(ManifestBlobEntry {
+                id: fid as u64,
+                envelope_hash: hash.clone(),
+            });
+        })?;
+        tx.commit()?;
+        Ok(())
+    })
+}
+
+/// Delete a folder. Its child folders and every record inside it are moved up
+/// to the deleted folder's parent — a folder deletion never destroys data.
+pub fn delete_folder(uuid: String) -> Result<(), NexxError> {
+    state::with_session(|session| {
+        let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        require_v2(&header)?;
+
+        let folders = load_folders_decrypted(&conn, &header_bytes, &session.dek)?;
+        let (fid, target) = folders
+            .iter()
+            .find(|(_, f)| f.uuid == uuid)
+            .map(|(id, f)| (*id, f.clone()))
+            .ok_or(NexxError::FolderNotFound)?;
+        let parent = target.parent_uuid.clone();
+        let now = now_unix();
+
+        let children: Vec<(i64, stored::FolderPlaintext)> = folders
+            .iter()
+            .filter(|(_, f)| f.parent_uuid.as_deref() == Some(uuid.as_str()))
+            .cloned()
+            .collect();
+
+        let stored_records = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        let members: Vec<StoredRecord> = stored_records
+            .into_iter()
+            .filter(|s| s.plaintext.folder_uuid.as_deref() == Some(uuid.as_str()))
+            .collect();
+
+        let tx = conn.transaction()?;
+
+        for (child_fid, mut child) in children {
+            child.parent_uuid = parent.clone();
+            child.updated_at = now;
+            let envelope =
+                blobs::encrypt_folder(&session.dek, &header_bytes, child_fid as u64, &child)?;
+            database::update_folder(&tx, child_fid, &envelope)?;
+            let hash = blake3::hash(&envelope).to_hex().to_string();
+            update_manifest_v2_after_write(&tx, &session.dek, &header_bytes, |manifest| {
+                manifest.folders.retain(|f| f.id != child_fid as u64);
+                manifest.folders.push(ManifestBlobEntry {
+                    id: child_fid as u64,
+                    envelope_hash: hash.clone(),
+                });
+            })?;
+        }
+
+        for member in members {
+            if let Some(rid) = member.rid {
+                let mut pt = member.plaintext.clone();
+                pt.folder_uuid = parent.clone();
+                pt.updated_at = now;
+                rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
+            }
+        }
+
+        database::delete_folder_row(&tx, fid)?;
+        update_manifest_v2_after_write(&tx, &session.dek, &header_bytes, |manifest| {
+            manifest.folders.retain(|f| f.id != fid as u64);
+        })?;
+        tx.commit()?;
+        Ok(())
+    })
+}
+
+// ── Attachments ───────────────────────────────────────────────────────────────
+
+fn attachment_info(r: &stored::AttachmentRef) -> AttachmentInfo {
+    AttachmentInfo {
+        aid: r.aid as i64,
+        filename: r.filename.clone(),
+        mime: r.mime.clone(),
+        size: r.size as i64,
+        created_at: r.created_at,
+    }
+}
+
+/// Attach a file (photo, PDF, recovery key, …) to a record.
+///
+/// The bytes are sealed with the vault DEK in their own AEAD envelope; the
+/// record only gains a metadata reference. The record and its manifest entry
+/// are rewritten in the same transaction, so a crash can never leave a blob
+/// that the manifest cannot vouch for.
+pub fn add_attachment(
+    uuid: String,
+    filename: String,
+    mime: String,
+    mut data: Vec<u8>,
+) -> Result<AttachmentInfo, NexxError> {
+    if data.is_empty() {
+        return Err(NexxError::StorageError("Attachment is empty".into()));
+    }
+    if data.len() > MAX_ATTACHMENT_BYTES {
+        return Err(NexxError::AttachmentTooLarge {
+            limit: MAX_ATTACHMENT_BYTES as u64,
+        });
+    }
+
+    let result = state::with_session(|session| {
+        let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        require_v2(&header)?;
+
+        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        let existing = stored
+            .iter()
+            .find(|s| s.plaintext.uuid == uuid)
+            .ok_or(NexxError::RecordNotFound)?;
+        let rid = existing.rid.ok_or(NexxError::RecordNotFound)?;
+        let mut pt = existing.plaintext.clone();
+
+        let now = now_unix();
+        let meta = AttachmentMeta {
+            filename: sanitize_filename(&filename),
+            mime: if mime.trim().is_empty() {
+                "application/octet-stream".to_string()
+            } else {
+                mime.trim().to_string()
+            },
+            created_at: now,
+        };
+
+        let tx = conn.transaction()?;
+        let aid = database::insert_attachment(&tx, &[])?;
+        let envelope =
+            blobs::encrypt_attachment(&session.dek, &header_bytes, aid as u64, &meta, &data)?;
+        database::update_attachment(&tx, aid, &envelope)?;
+
+        pt.attachments.push(stored::AttachmentRef {
+            aid: aid as u64,
+            filename: meta.filename.clone(),
+            mime: meta.mime.clone(),
+            size: data.len() as u64,
+            created_at: now,
+        });
+        pt.updated_at = now;
+        rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
+        tx.commit()?;
+
+        Ok(AttachmentInfo {
+            aid,
+            filename: meta.filename,
+            mime: meta.mime,
+            size: data.len() as i64,
+            created_at: now,
+        })
+    });
+
+    // The caller's copy is done with; wipe it whatever the outcome.
+    data.zeroize();
+    result
+}
+
+/// List one record's attachments (metadata only — never bytes).
+pub fn list_attachments(uuid: String) -> Result<Vec<AttachmentInfo>, NexxError> {
+    state::with_session(|session| {
+        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        let pt = stored
+            .into_iter()
+            .find(|s| s.plaintext.uuid == uuid)
+            .ok_or(NexxError::RecordNotFound)?
+            .plaintext;
+        Ok(pt.attachments.iter().map(attachment_info).collect())
+    })
+}
+
+/// Decrypt one attachment's bytes. The caller owns the returned buffer and
+/// should drop it as soon as it has been consumed.
+pub fn read_attachment(uuid: String, aid: i64) -> Result<Vec<u8>, NexxError> {
+    state::with_session(|session| {
+        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        let pt = stored
+            .into_iter()
+            .find(|s| s.plaintext.uuid == uuid)
+            .ok_or(NexxError::RecordNotFound)?
+            .plaintext;
+        let reference = pt
+            .attachments
+            .iter()
+            .find(|a| a.aid == aid as u64)
+            .ok_or(NexxError::AttachmentNotFound)?;
+
+        let envelope =
+            database::load_attachment(&conn, aid)?.ok_or(NexxError::AttachmentNotFound)?;
+        let (_meta, payload) =
+            blobs::decrypt_attachment(&session.dek, &header_bytes, aid as u64, &envelope)?;
+        let size = (reference.size as usize).min(payload.len());
+        Ok(payload[..size].to_vec())
+    })
+}
+
+/// Remove an attachment from a record and delete its blob.
+pub fn delete_attachment(uuid: String, aid: i64) -> Result<(), NexxError> {
+    state::with_session(|session| {
+        let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        require_v2(&header)?;
+
+        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        let existing = stored
+            .iter()
+            .find(|s| s.plaintext.uuid == uuid)
+            .ok_or(NexxError::RecordNotFound)?;
+        let rid = existing.rid.ok_or(NexxError::RecordNotFound)?;
+        let mut pt = existing.plaintext.clone();
+
+        let before = pt.attachments.len();
+        pt.attachments.retain(|a| a.aid != aid as u64);
+        if pt.attachments.len() == before {
+            return Err(NexxError::AttachmentNotFound);
+        }
+        pt.updated_at = now_unix();
+
+        let tx = conn.transaction()?;
+        database::delete_attachment_row(&tx, aid)?;
+        rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
+        tx.commit()?;
+        Ok(())
+    })
+}
+
+// ── Trash (soft delete) ───────────────────────────────────────────────────────
+
+/// Move a record to the trash. It disappears from `list_records` but keeps
+/// its envelope, attachments and manifest entry, and can be restored.
+pub fn trash_record(uuid: String) -> Result<(), NexxError> {
+    set_record_trashed(uuid, Some(now_unix()))
+}
+
+/// Restore a trashed record to the live list.
+pub fn restore_record(uuid: String) -> Result<(), NexxError> {
+    set_record_trashed(uuid, None)
+}
+
+fn set_record_trashed(uuid: String, trashed_at: Option<i64>) -> Result<(), NexxError> {
+    state::with_session(|session| {
+        let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        require_v2(&header)?;
+
+        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        let existing = stored
+            .iter()
+            .find(|s| s.plaintext.uuid == uuid)
+            .ok_or(NexxError::RecordNotFound)?;
+        let rid = existing.rid.ok_or(NexxError::RecordNotFound)?;
+        let mut pt = existing.plaintext.clone();
+        pt.trashed_at = trashed_at;
+
+        let tx = conn.transaction()?;
+        rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
+        tx.commit()?;
+        Ok(())
+    })
+}
+
+/// The Recently Deleted view: every trashed record, newest deletion first.
+pub fn list_trashed_records() -> Result<Vec<RecordListItem>, NexxError> {
+    state::with_session(|session| {
+        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+
+        let mut items: Vec<RecordListItem> = stored
+            .into_iter()
+            .filter(|s| s.plaintext.trashed_at.is_some())
+            .map(|s| RecordListItem {
+                uuid: s.plaintext.uuid.clone(),
+                title: s.plaintext.title.clone(),
+                username: s.plaintext.username.clone(),
+                updated_at: s.plaintext.updated_at,
+                record_type: record_type_name(s.plaintext.record_type).to_string(),
+                card_brand: s.plaintext.card.as_ref().and_then(|c| c.brand.clone()),
+                has_totp: s
+                    .plaintext
+                    .totp_secret
+                    .as_deref()
+                    .is_some_and(|k| !k.is_empty()),
+                url: s.plaintext.url.clone(),
+                tags: s.plaintext.tags.clone(),
+                notes: s.plaintext.notes.clone(),
+                folder_uuid: s.plaintext.folder_uuid.clone(),
+                attachment_count: s.plaintext.attachments.len() as i32,
+                trashed_at: s.plaintext.trashed_at,
+            })
+            .collect();
+        items.sort_by_key(|a| std::cmp::Reverse(a.trashed_at));
+        Ok(items)
+    })
+}
+
+/// Permanently delete one record (and its attachments). The UI calls this
+/// only from the trash; live records go through [`trash_record`] first.
+pub fn purge_record(uuid: String) -> Result<(), NexxError> {
+    delete_record(uuid)
+}
+
+/// Purge trashed records older than the 30-day retention window. Returns how
+/// many were purged.
+pub fn purge_expired_trash() -> Result<u32, NexxError> {
+    let cutoff = now_unix() - TRASH_RETENTION_SECONDS;
+    let expired: Vec<String> = state::with_session(|session| {
+        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        if !header_is_v2(&header) {
+            return Ok(Vec::new());
+        }
+        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        Ok(stored
+            .into_iter()
+            .filter(|s| s.plaintext.trashed_at.is_some_and(|t| t <= cutoff))
+            .map(|s| s.plaintext.uuid.clone())
+            .collect())
+    })?;
+
+    let mut purged = 0u32;
+    for uuid in expired {
+        delete_record(uuid)?;
+        purged += 1;
+    }
+    Ok(purged)
+}
+
+// ── Expiry reminders ──────────────────────────────────────────────────────────
+
+/// Cards, passports and licences expiring within `days_ahead` days (expired
+/// ones included, with a negative `days_left`). Sorted soonest-first.
+///
+/// Dates live inside encrypted payloads, so this only works with an unlocked
+/// vault — and it never returns anything but identification and a date.
+pub fn expiring_records(days_ahead: i32) -> Result<Vec<ExpiringItem>, NexxError> {
+    let window = days_ahead.clamp(0, 3650) as i64;
+    state::with_session(|session| {
+        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        let mut items: Vec<ExpiringItem> = stored
+            .iter()
+            .filter(|s| s.plaintext.trashed_at.is_none())
+            .flat_map(|s| record_expiries(&s.plaintext))
+            .filter(|i| i.days_left <= window)
+            .collect();
+        items.sort_by_key(|i| i.days_left);
+        Ok(items)
     })
 }
 
@@ -1458,11 +2217,153 @@ pub fn estimate_strength(password: String) -> Result<PasswordStrengthReport, Nex
     })
 }
 
+// ── Password health (analytics) ───────────────────────────────────────────
+
+/// One entry in the health report: enough for the screen to identify and open
+/// it, plus the verdict. **Never carries the password** — nothing that could
+/// leak a secret crosses this boundary, only what the screen displays.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PasswordHealthItem {
+    pub uuid: String,
+    pub title: String,
+    pub username: String,
+    /// Core strength score: 0 = guessable in seconds … 4 = very strong.
+    pub score: i32,
+    /// How long a brute-force attacker would need, in the generator's words.
+    pub crack_time: String,
+    pub has_two_factor: bool,
+}
+
+/// Entries that all share one password (two or more), biggest group first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PasswordReuseGroup {
+    pub items: Vec<PasswordHealthItem>,
+}
+
+/// Aggregated report behind the password-analytics screen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PasswordHealth {
+    /// Login records with a non-empty password — the denominator for the
+    /// strength and reuse figures.
+    pub total: i32,
+    /// Login records with no password at all (nothing to audit).
+    pub empty: i32,
+    /// Strength histogram, index 0..=4: `score_counts[0]` is the weakest.
+    pub score_counts: Vec<i32>,
+    /// Score 0..=1 — guessable in practice, weakest first.
+    pub weak: Vec<PasswordHealthItem>,
+    /// Passwords reused by two or more entries, largest group first.
+    pub reused: Vec<PasswordReuseGroup>,
+    /// How many entries the [Self::reused] groups cover.
+    pub reused_count: i32,
+    /// Login records with no authenticator key.
+    pub no_two_factor: i32,
+}
+
+/// Audit every login's password without ever returning one.
+///
+/// Requires an unlocked session. Strength comes from the same generator the
+/// create-vault screen uses, so "weak" here means exactly what the meter
+/// there means. Reuse is detected by hashing each password first: the hash
+/// never leaves this function, and the plaintext is dropped as soon as the
+/// groups are built.
+pub fn password_health() -> Result<PasswordHealth, NexxError> {
+    state::with_session(|session| {
+        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        let mut stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        // Trashed records are out of the vault until restored; auditing them
+        // would keep reporting problems the user already dismissed.
+        stored.retain(|s| s.plaintext.trashed_at.is_none());
+
+        let mut total = 0i32;
+        let mut empty = 0i32;
+        let mut no_two_factor = 0i32;
+        let mut score_counts = vec![0i32; 5];
+        let mut items: Vec<PasswordHealthItem> = Vec::new();
+        // Password hash → indexes into `items`. Keyed by a digest so no
+        // plaintext password is ever used as a map key or retained.
+        let mut by_password: HashMap<[u8; 32], Vec<usize>> = HashMap::new();
+
+        for s in &stored {
+            let pt = &s.plaintext;
+            if pt.record_type != stored::RecordType::Login {
+                continue;
+            }
+            let has_two_factor = pt.totp_secret.as_deref().is_some_and(|k| !k.is_empty());
+            if !has_two_factor {
+                no_two_factor += 1;
+            }
+            if pt.password.is_empty() {
+                empty += 1;
+                continue;
+            }
+            total += 1;
+            let report = generator::estimate_strength(&pt.password);
+            let score = i32::from(report.score.min(4));
+            score_counts[score as usize] += 1;
+            let key = *blake3::hash(pt.password.as_bytes()).as_bytes();
+            items.push(PasswordHealthItem {
+                uuid: pt.uuid.clone(),
+                title: pt.title.clone(),
+                username: pt.username.clone(),
+                score,
+                crack_time: report.crack_time_display,
+                has_two_factor,
+            });
+            by_password.entry(key).or_default().push(items.len() - 1);
+        }
+
+        let mut weak: Vec<PasswordHealthItem> =
+            items.iter().filter(|i| i.score <= 1).cloned().collect();
+        weak.sort_by(|a, b| a.score.cmp(&b.score).then_with(|| a.title.cmp(&b.title)));
+
+        let mut reused: Vec<PasswordReuseGroup> = by_password
+            .values()
+            .filter(|idxs| idxs.len() > 1)
+            .map(|idxs| PasswordReuseGroup {
+                items: idxs.iter().map(|&i| items[i].clone()).collect(),
+            })
+            .collect();
+        reused.sort_by(|a, b| {
+            b.items
+                .len()
+                .cmp(&a.items.len())
+                .then_with(|| a.items[0].title.cmp(&b.items[0].title))
+        });
+        let reused_count = reused.iter().map(|g| g.items.len() as i32).sum();
+
+        Ok(PasswordHealth {
+            total,
+            empty,
+            score_counts,
+            weak,
+            reused,
+            reused_count,
+            no_two_factor,
+        })
+    })
+}
+
 // ── Autofill (Task 4) ───────────────────────────────────────────────────────
 
 /// Scheme prefix marking a stored URI as an Android app identity rather than a
 /// website. Mirrors the `androidapp://` convention 1Password and Bitwarden use.
 const ANDROID_APP_SCHEME: &str = "androidapp://";
+
+/// Reserved tag marking a starred entry.
+///
+/// Deliberately stored in the existing `tags` list rather than as a new vault
+/// field: purely additive, so every existing v1/v2 vault keeps working with no
+/// migration — the same choice the format made for `totp_secret`. It already
+/// rides the list projection, so the UI needs no extra round-trip.
+pub const FAVORITE_TAG: &str = "fav";
+
+/// Whether a record's tags mark it as a favourite.
+pub fn is_favorite(tags: &[String]) -> bool {
+    tags.iter().any(|t| t == FAVORITE_TAG)
+}
 
 /// A record summary suitable for autofill (no password — fetched separately).
 #[derive(Debug, Clone)]
@@ -1481,6 +2382,11 @@ pub struct AutofillRecord {
     /// Card brand, when this is a card. Lets the service label a chip without
     /// decrypting the number.
     pub card_brand: Option<String>,
+    /// Whether the user starred this entry. It never outranks a better site
+    /// match (a favourite for another host must not beat an exact match), but
+    /// it breaks ties — so with several logins for one app, the favourite is
+    /// offered first.
+    pub favorite: bool,
 }
 
 /// Return records matching a domain and/or Android package name, best match
@@ -1540,7 +2446,9 @@ pub fn fill_records_for_domain(
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
         let header = VaultHeader::from_bytes(&header_bytes)?;
-        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        let mut stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        // A trashed credential is never offered to a form.
+        stored.retain(|s| s.plaintext.trashed_at.is_none());
 
         let mut matches: Vec<AutofillRecord> = Vec::new();
         for s in &stored {
@@ -1634,7 +2542,12 @@ pub fn fill_records_for_domain(
             // domain alone, and honouring a package alongside a domain would
             // let one captured login follow the user across every site that
             // app (or browser) touches.
-            if !is_card && !is_identity && !uri_disagrees && !pkg_lower.is_empty() && normalised_domain.is_empty() {
+            if !is_card
+                && !is_identity
+                && !uri_disagrees
+                && !pkg_lower.is_empty()
+                && normalised_domain.is_empty()
+            {
                 score = score.max(package_match_score(pt, &pkg_lower, &pkg_label));
             }
 
@@ -1647,14 +2560,17 @@ pub fn fill_records_for_domain(
                     match_score: score,
                     record_type: record_type_name(pt.record_type).to_string(),
                     card_brand: pt.card.as_ref().and_then(|c| c.brand.clone()),
+                    favorite: is_favorite(&pt.tags),
                 });
             }
         }
 
-        // Best match first; title as a tie-breaker so the order is stable.
+        // Best match first; a favourite wins ties so it is offered before its
+        // equally-matching siblings; title keeps the order stable.
         matches.sort_by(|a, b| {
             b.match_score
                 .cmp(&a.match_score)
+                .then_with(|| b.favorite.cmp(&a.favorite))
                 .then_with(|| a.title.cmp(&b.title))
         });
         Ok(matches)
@@ -1705,6 +2621,9 @@ pub fn fill_record_card(uuid: String) -> Result<CardSecrets, NexxError> {
             .find(|s| s.plaintext.uuid == uuid)
             .ok_or(NexxError::RecordNotFound)?
             .plaintext;
+        if pt.trashed_at.is_some() {
+            return Err(NexxError::RecordNotFound);
+        }
 
         let card = match pt.card {
             Some(ref c) if pt.record_type == stored::RecordType::Card => c,
@@ -1868,7 +2787,7 @@ pub fn fill_record_password(uuid: String) -> Result<Vec<u8>, NexxError> {
             .ok_or(NexxError::RecordNotFound)?
             .plaintext;
 
-        if pt.record_type != stored::RecordType::Login {
+        if pt.record_type != stored::RecordType::Login || pt.trashed_at.is_some() {
             return Err(NexxError::RecordNotFound);
         }
 
@@ -2005,7 +2924,9 @@ const SCORE_URI_HOST: i32 = 88;
 
 /// True when a URI entry is an Android app identity (`androidapp://com.foo`).
 fn is_android_uri(uri: &str) -> bool {
-    uri.trim().to_ascii_lowercase().starts_with(ANDROID_APP_SCHEME)
+    uri.trim()
+        .to_ascii_lowercase()
+        .starts_with(ANDROID_APP_SCHEME)
 }
 
 /// Drop a leading `http(s)://` and any trailing slashes, changing nothing else.
@@ -2344,6 +3265,219 @@ fn package_match_score(pt: &RecordPlaintext, pkg_lower: &str, pkg_label: &str) -
     score
 }
 
+// ── Organization helpers: folders, attachments, dates ─────────────────────────
+
+/// Trash retention: a trashed record is purged after 30 days.
+pub const TRASH_RETENTION_SECONDS: i64 = 30 * 24 * 60 * 60;
+
+/// Require the v2 on-disk format for folders/attachments/trash. A v1 vault is
+/// upgraded on unlock by the Flutter layer, so this only fires when migration
+/// was deferred or failed.
+fn require_v2(header: &VaultHeader) -> Result<(), NexxError> {
+    if header_is_v2(header) {
+        Ok(())
+    } else {
+        Err(NexxError::StorageError(
+            "This vault uses the v1 format; unlock once to upgrade it.".into(),
+        ))
+    }
+}
+
+/// Decrypt every folder envelope, returning `(fid, plaintext)` pairs.
+fn load_folders_decrypted(
+    conn: &rusqlite::Connection,
+    header_bytes: &[u8],
+    dek: &[u8; 32],
+) -> Result<Vec<(i64, stored::FolderPlaintext)>, NexxError> {
+    let rows = database::load_all_folders(conn)?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let folder = blobs::decrypt_folder(dek, header_bytes, row.fid as u64, &row.envelope)?;
+        out.push((row.fid, folder));
+    }
+    Ok(out)
+}
+
+/// Manifest blob entries for a set of attachment ids, reading each row to
+/// hash its envelope. Missing rows are an integrity failure, not a silent
+/// omission — that is what makes a deleted attachment detectable.
+fn attachment_manifest_entries(
+    conn: &rusqlite::Connection,
+    refs: &[stored::AttachmentRef],
+) -> Result<Vec<ManifestBlobEntry>, NexxError> {
+    let mut out = Vec::with_capacity(refs.len());
+    for r in refs {
+        let envelope =
+            database::load_attachment(conn, r.aid as i64)?.ok_or(NexxError::AttachmentNotFound)?;
+        out.push(ManifestBlobEntry {
+            id: r.aid,
+            envelope_hash: blake3::hash(&envelope).to_hex().to_string(),
+        });
+    }
+    Ok(out)
+}
+
+/// Re-encrypt a record's payload under its existing `rid`, then replace its
+/// manifest entry (including the attachment refs that entry must vouch for).
+///
+/// Used by every mutation that keeps the row id stable: edits, trash/restore,
+/// attachment add/remove, and folder reassignment.
+fn rewrite_record_v2(
+    conn: &rusqlite::Connection,
+    dek: &[u8; 32],
+    header_bytes: &[u8],
+    rid: i64,
+    pt: &RecordPlaintext,
+) -> Result<(), NexxError> {
+    let envelope = encrypt_record_v2(dek, header_bytes, rid as u64, pt)?;
+    database::update_envelope(conn, rid, &envelope)?;
+    let hash = blake3::hash(&envelope).to_hex().to_string();
+    let attachments = attachment_manifest_entries(conn, &pt.attachments)?;
+    update_manifest_v2_after_write(conn, dek, header_bytes, |manifest| {
+        manifest.entries.retain(|e| e.rid != rid as u64);
+        manifest.entries.push(ManifestEntryV2 {
+            rid: rid as u64,
+            envelope_hash: hash.clone(),
+            attachments,
+        });
+    })
+}
+
+/// Sanitise a user-supplied file name: base name only, length-capped, and
+/// never empty.
+fn sanitize_filename(raw: &str) -> String {
+    let base = raw
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("file")
+        .trim()
+        .trim_start_matches('.');
+    let name: String = base.chars().filter(|c| !c.is_control()).take(200).collect();
+    if name.is_empty() {
+        "attachment".to_string()
+    } else {
+        name
+    }
+}
+
+/// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's
+/// `days_from_civil`). Valid for any date this app can store.
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400; // [0, 399]
+    let mp = ((m + 9) % 12) as i64; // Mar=0 .. Feb=11
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+/// Inverse of [`days_from_civil`].
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// Parse a strict ISO-8601 `YYYY-MM-DD` date (no time component).
+fn parse_iso_date(raw: &str) -> Option<(i64, u32, u32)> {
+    let s = raw.trim();
+    let mut parts = s.split('-');
+    let y: i64 = parts.next()?.parse().ok()?;
+    let m: u32 = parts.next()?.parse().ok()?;
+    let d: u32 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    Some((y, m, d))
+}
+
+/// Format a civil date as `YYYY-MM-DD`.
+fn iso_date(y: i64, m: u32, d: u32) -> String {
+    format!("{:04}-{:02}-{:02}", y, m, d)
+}
+
+/// Last day of an expiry month, as a day number since the epoch.
+/// February is treated as 29 days: a card expiring "02/28" is valid through
+/// the end of the month.
+fn expiry_month_end_days(year: i64, month: u32) -> i64 {
+    let (ny, nm) = if month >= 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    days_from_civil(ny, nm, 1) - 1
+}
+
+/// Days from today until a date, negative once it has passed.
+fn days_until(days: i64) -> i64 {
+    days - now_unix().div_euclid(86_400)
+}
+
+/// The expiry reminders a record currently carries, if any.
+fn record_expiries(pt: &RecordPlaintext) -> Vec<ExpiringItem> {
+    let mut out = Vec::new();
+    if let Some(card) = pt.card.as_ref() {
+        if let (Some(m), Some(y)) = (card.exp_month, card.exp_year) {
+            if (1..=12).contains(&m) && (1970..=9999).contains(&y) {
+                let days = expiry_month_end_days(y as i64, m);
+                let (dy, dm, dd) = civil_from_days(days);
+                out.push(ExpiringItem {
+                    uuid: pt.uuid.clone(),
+                    title: pt.title.clone(),
+                    kind: "card".into(),
+                    field: "expiry".into(),
+                    expires_on: iso_date(dy, dm, dd),
+                    days_left: days_until(days),
+                });
+            }
+        }
+    }
+    if let Some(id) = pt.identity.as_ref() {
+        if let Some((y, m, d)) = parse_iso_date(&id.passport_expiry_date) {
+            let days = days_from_civil(y, m, d);
+            out.push(ExpiringItem {
+                uuid: pt.uuid.clone(),
+                title: pt.title.clone(),
+                kind: "passport".into(),
+                field: "expiry".into(),
+                expires_on: iso_date(y, m, d),
+                days_left: days_until(days),
+            });
+        }
+        if let Some((y, m, d)) = parse_iso_date(&id.license_expiry_date) {
+            let days = days_from_civil(y, m, d);
+            out.push(ExpiringItem {
+                uuid: pt.uuid.clone(),
+                title: pt.title.clone(),
+                kind: "license".into(),
+                field: "expiry".into(),
+                expires_on: iso_date(y, m, d),
+                days_left: days_until(days),
+            });
+        }
+    }
+    out
+}
+
+/// Delete every attachment row a record owns. Used by permanent purge.
+fn delete_record_attachments(
+    conn: &rusqlite::Connection,
+    pt: &RecordPlaintext,
+) -> Result<(), NexxError> {
+    for r in &pt.attachments {
+        database::delete_attachment_row(conn, r.aid as i64)?;
+    }
+    Ok(())
+}
+
 // ── Initialisation ────────────────────────────────────────────────────────────
 
 /// Called once by the Flutter layer to initialise the Rust bridge.
@@ -2403,12 +3537,20 @@ fn verify_vault_integrity(
         let manifest = decrypt_manifest_v2(dek, header_bytes, &m_nonce, &m_ct)?;
 
         let envelopes = database::load_all_envelopes(conn)?;
+        let folders = database::load_all_folders(conn)?;
+        let attachments = database::load_all_attachments(conn)?;
         // Verify the manifest hashes first (tamper/rollback → hash mismatch),
         // then decrypt every envelope as defense in depth. Decryption also
         // validates the rid binding, rejecting relocated/reordered rows.
-        verify_manifest_v2(&manifest, &envelopes)?;
+        verify_manifest_v2(&manifest, &envelopes, &folders, &attachments)?;
         for rec in &envelopes {
             decrypt_record_v2(dek, header_bytes, rec.rid as u64, &rec.envelope)?;
+        }
+        for folder in &folders {
+            blobs::decrypt_folder(dek, header_bytes, folder.fid as u64, &folder.envelope)?;
+        }
+        for att in &attachments {
+            blobs::decrypt_attachment(dek, header_bytes, att.aid as u64, &att.envelope)?;
         }
     } else {
         let (_, m_nonce_bytes, m_ct) = database::load_manifest(conn)?;
@@ -2516,6 +3658,138 @@ where
     Ok(())
 }
 
+/// Ingests and batch-imports records from raw payload bytes (JSON, CSV, or .1pux zip) into the active unlocked vault.
+pub fn import_vault_records(
+    payload: Vec<u8>,
+    format: ImportFormat,
+) -> Result<ImportResult, NexxError> {
+    use crate::vault::importers::{self, ImportFormat as StoredImportFormat};
+
+    let stored_format = match format {
+        ImportFormat::AutoDetect => StoredImportFormat::AutoDetect,
+        ImportFormat::BitwardenJson => StoredImportFormat::BitwardenJson,
+        ImportFormat::ChromeCsv => StoredImportFormat::ChromeCsv,
+        ImportFormat::OnePassword1Pux => StoredImportFormat::OnePassword1Pux,
+        ImportFormat::OnePasswordJson => StoredImportFormat::OnePasswordJson,
+    };
+
+    let (imported_records, _) = importers::parse_import_payload(&payload, stored_format)
+        .map_err(NexxError::StorageError)?;
+
+    let total_found = imported_records.len() as u32;
+    if imported_records.is_empty() {
+        return Ok(ImportResult {
+            total_found: 0,
+            imported_count: 0,
+            skipped_count: 0,
+            errors: Vec::new(),
+        });
+    }
+
+    state::with_session(|session| {
+        let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        let now = now_unix();
+
+        if header_is_v2(&header) {
+            let tx = conn.transaction()?;
+            let mut new_manifest_entries = Vec::new();
+
+            for rec in &imported_records {
+                let uuid = uuid::Uuid::new_v4().to_string();
+                let pt = RecordPlaintext {
+                    uuid: uuid.clone(),
+                    title: rec.title.clone(),
+                    username: rec.username.clone(),
+                    password: rec.password.clone(),
+                    url: rec.url.clone(),
+                    notes: rec.notes.clone(),
+                    totp_secret: rec.totp_secret.clone(),
+                    tags: rec.tags.clone(),
+                    created_at: now,
+                    updated_at: now,
+                    record_type: rec.record_type,
+                    card: rec.card.clone(),
+                    identity: rec.identity.clone(),
+                    uris: rec.uris.clone(),
+                    folder_uuid: None,
+                    attachments: Vec::new(),
+                    trashed_at: None,
+                };
+
+                let rid = database::insert_envelope(&tx, &[])?;
+                let envelope = encrypt_record_v2(&session.dek, &header_bytes, rid as u64, &pt)?;
+                database::update_envelope(&tx, rid, &envelope)?;
+                let ct_hash = blake3::hash(&envelope).to_hex().to_string();
+                new_manifest_entries.push(ManifestEntryV2 {
+                    rid: rid as u64,
+                    envelope_hash: ct_hash,
+                    attachments: Vec::new(),
+                });
+            }
+
+            update_manifest_v2_after_write(&tx, &session.dek, &header_bytes, |manifest| {
+                manifest.entries.extend(new_manifest_entries);
+            })?;
+
+            tx.commit()?;
+        } else {
+            let mut new_manifest_entries = Vec::new();
+            for rec in &imported_records {
+                let uuid = uuid::Uuid::new_v4().to_string();
+                let pt = RecordPlaintext {
+                    uuid: uuid.clone(),
+                    title: rec.title.clone(),
+                    username: rec.username.clone(),
+                    password: rec.password.clone(),
+                    url: rec.url.clone(),
+                    notes: rec.notes.clone(),
+                    totp_secret: rec.totp_secret.clone(),
+                    tags: rec.tags.clone(),
+                    created_at: now,
+                    updated_at: now,
+                    record_type: rec.record_type,
+                    card: rec.card.clone(),
+                    identity: rec.identity.clone(),
+                    uris: rec.uris.clone(),
+                    folder_uuid: None,
+                    attachments: Vec::new(),
+                    trashed_at: None,
+                };
+                let record_version: u32 = 1;
+                let (nonce, ciphertext, ct_hash) =
+                    encrypt_record(&session.dek, &header_bytes, &pt, record_version)?;
+
+                let raw = RawRecord {
+                    uuid: uuid.clone(),
+                    nonce: nonce.to_vec(),
+                    ciphertext: ciphertext.clone(),
+                    record_version: record_version as i64,
+                    updated_at: now,
+                };
+                database::upsert_record(&conn, &raw)?;
+                new_manifest_entries.push(ManifestEntry {
+                    uuid,
+                    record_version,
+                    ciphertext_hash: ct_hash.to_hex().to_string(),
+                });
+            }
+
+            update_manifest_after_write(&conn, &session.dek, &header_bytes, |manifest| {
+                manifest.entries.extend(new_manifest_entries);
+            })?;
+        }
+
+        Ok(ImportResult {
+            total_found,
+            imported_count: total_found,
+            skipped_count: 0,
+            errors: Vec::new(),
+        })
+    })
+}
+
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -2525,5 +3799,30 @@ mod tests {
     #[test]
     fn test_core_version() {
         assert_eq!(core_version(), "NexxPass Rust Core 0.1.0");
+    }
+
+    #[test]
+    fn test_date_helpers_anchor_and_month_end() {
+        assert_eq!(days_from_civil(1970, 1, 1), 0);
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(
+            civil_from_days(days_from_civil(2031, 12, 31)),
+            (2031, 12, 31)
+        );
+
+        assert_eq!(parse_iso_date("2030-01-14"), Some((2030, 1, 14)));
+        assert_eq!(parse_iso_date("2030-01"), None);
+        assert_eq!(parse_iso_date("2030-13-01"), None);
+        assert_eq!(parse_iso_date("not-a-date"), None);
+        assert_eq!(parse_iso_date(""), None);
+
+        // An 02/2028 card is valid through the 29th (leap February), and a
+        // December card through the 31st — the reminder counts whole months.
+        assert_eq!(expiry_month_end_days(2028, 2), days_from_civil(2028, 2, 29));
+        assert_eq!(
+            expiry_month_end_days(2027, 12),
+            days_from_civil(2027, 12, 31)
+        );
+        assert_eq!(iso_date(2030, 1, 4), "2030-01-04");
     }
 }

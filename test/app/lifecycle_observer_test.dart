@@ -204,4 +204,31 @@ void main() {
     // Drain the window armed on resume so no timer outlives the test.
     await tester.pump(const Duration(seconds: 3));
   });
+
+  testWidgets(
+      'a lock suppressed by an autofill unlock session is retried, not dropped',
+      (tester) async {
+    final platform =
+        AutofillPlatformService.instance as FakeAutofillPlatformService;
+    await pumpApp(tester, 2);
+
+    // An autofill unlock session is in flight, so the background window
+    // running out must NOT lock (and, crucially, must not be forgotten).
+    platform.autofillUnlock = true;
+    goBackground(tester);
+    await tester.pump(const Duration(seconds: 2));
+    expect(fakeVault.isUnlocked(), isTrue,
+        reason: 'the lock is suppressed while the autofill session is live');
+
+    // Suppression used to disable auto-lock for the rest of the episode: the
+    // retry must land as soon as the session is gone.
+    platform.autofillUnlock = false;
+    await tester.pump(const Duration(seconds: 6));
+    expect(fakeVault.isUnlocked(), isFalse);
+
+    goForeground(tester);
+    await tester.pumpAndSettle();
+    // Drain the window armed on resume so no timer outlives the test.
+    await tester.pump(const Duration(seconds: 3));
+  });
 }

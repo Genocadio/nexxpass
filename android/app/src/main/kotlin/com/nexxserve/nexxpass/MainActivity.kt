@@ -96,6 +96,46 @@ class MainActivity : FlutterFragmentActivity() {
         super.onDestroy()
     }
 
+    /**
+     * Write [bytes] into the device's Downloads collection and return a
+     * human-readable location, or null when nothing could be written.
+     *
+     * API 29+ goes through MediaStore (no storage permission needed and the
+     * file lands in Downloads, where the user can find it). Older releases
+     * fall back to the app's external files directory, which also needs no
+     * permission on API 26-28.
+     */
+    private fun saveToDownloads(bytes: ByteArray, filename: String, mime: String): String? {
+        val safeName = filename.replace('/', '_').replace('\\', '_').ifBlank { "attachment" }
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, safeName)
+                    put(android.provider.MediaStore.Downloads.MIME_TYPE, mime)
+                    put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val resolver = contentResolver
+                val uri = resolver.insert(
+                    android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    values
+                ) ?: return null
+                resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: return null
+                values.clear()
+                values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                "Downloads/$safeName"
+            } else {
+                val dir = getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)
+                    ?: filesDir
+                val file = java.io.File(dir, safeName)
+                file.writeBytes(bytes)
+                file.absolutePath
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     // ── Channels ────────────────────────────────────────────────────────────
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -137,6 +177,27 @@ class MainActivity : FlutterFragmentActivity() {
                     val text = call.argument<String>("text")
                     if (text != null) setSensitiveClip(text)
                     result.success(null)
+                }
+                // Export one decrypted attachment (already fetched through the
+                // Rust bridge) into the user's Downloads collection. The
+                // bytes are written in a background thread; the vault itself
+                // stays encrypted at rest.
+                "saveToDownloads" -> {
+                    val bytes = call.argument<ByteArray>("bytes")
+                    val filename = call.argument<String>("filename") ?: "attachment"
+                    val mime = call.argument<String>("mime")
+                        ?: "application/octet-stream"
+                    if (bytes == null) {
+                        result.error("bad_args", "bytes are required", null)
+                    } else {
+                        offMainThread(
+                            work = { saveToDownloads(bytes, filename, mime) },
+                            onSuccess = { result.success(it) },
+                            onFailure = {
+                                result.error("save_failed", "Could not save the file", null)
+                            }
+                        )
+                    }
                 }
                 else -> result.notImplemented()
             }

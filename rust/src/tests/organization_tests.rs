@@ -1,0 +1,578 @@
+//! Organization & system metadata tests: folders, attachments, trash, and
+//! expiry reminders, plus the extended card/identity field sets.
+//!
+//! These exercise the public API only, exactly as Flutter drives it, and pin
+//! the integrity guarantees: an attachment or folder row removed behind the
+//! app's back must fail verification at the next unlock.
+
+#[cfg(test)]
+mod tests {
+    use crate::api::core::*;
+    use crate::errors::NexxError;
+    use crate::vault::blobs::MAX_ATTACHMENT_BYTES;
+    use tempfile::NamedTempFile;
+
+    fn temp_db_path() -> (NamedTempFile, String) {
+        let f = NamedTempFile::new().expect("tmp file");
+        let path = f.path().to_str().unwrap().to_string();
+        std::fs::remove_file(&path).ok();
+        (f, path)
+    }
+
+    fn lock_and_set_path(path: &str) -> std::sync::MutexGuard<'static, ()> {
+        let guard = crate::api::core::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        set_db_path(path.to_string());
+        guard
+    }
+
+    fn open_vault() -> (NamedTempFile, String, std::sync::MutexGuard<'static, ()>) {
+        let (tmp, path) = temp_db_path();
+        let guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+        (tmp, path, guard)
+    }
+
+    fn add_login(title: &str) -> String {
+        add_record(NewRecord {
+            title: title.to_string(),
+            username: format!("{}@example.com", title.to_lowercase()),
+            password: "hunter2".to_string(),
+            ..Default::default()
+        })
+        .expect("add login")
+    }
+
+    // ── Extended card / identity fields ───────────────────────────────────
+
+    #[test]
+    fn test_card_extended_fields_roundtrip() {
+        let (_tmp, _path, _guard) = open_vault();
+
+        let uuid = add_record(NewRecord {
+            title: "Corporate Visa".to_string(),
+            record_type: RecordType::Card,
+            card: Some(CardData {
+                cardholder_name: "ADA LOVELACE".to_string(),
+                number: "4111111111111111".to_string(),
+                exp_month: Some(9),
+                exp_year: Some(2030),
+                code: "123".to_string(),
+                brand: Some("Visa".to_string()),
+                pin: Some("4321".to_string()),
+                valid_from_month: Some(8),
+                valid_from_year: Some(2025),
+                card_type: Some("virtual".to_string()),
+                billing_identity_uuid: None,
+                billing_address_line1: Some("12 Analytical Engine Way".to_string()),
+                billing_address_line2: Some("Apt 4".to_string()),
+                billing_city: Some("London".to_string()),
+                billing_region: Some("Greater London".to_string()),
+                billing_postal_code: Some("EC1A 1BB".to_string()),
+                billing_country: Some("United Kingdom".to_string()),
+            }),
+            ..Default::default()
+        })
+        .expect("add card");
+
+        let card = get_record(uuid).expect("get").card.expect("card present");
+        assert_eq!(
+            card.pin.as_deref(),
+            Some("4321"),
+            "PIN is distinct from the CVV"
+        );
+        assert_eq!(card.code, "123");
+        assert_eq!(card.valid_from_month, Some(8));
+        assert_eq!(card.valid_from_year, Some(2025));
+        assert_eq!(card.card_type.as_deref(), Some("virtual"));
+        assert_eq!(card.billing_city.as_deref(), Some("London"));
+        assert_eq!(card.billing_postal_code.as_deref(), Some("EC1A 1BB"));
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_identity_extended_fields_roundtrip() {
+        let (_tmp, _path, _guard) = open_vault();
+
+        let uuid = add_record(NewRecord {
+            title: "Ada".to_string(),
+            record_type: RecordType::Identity,
+            identity: Some(IdentityData {
+                full_name: "Ada Lovelace".to_string(),
+                email: "ada@example.com".to_string(),
+                date_of_birth: Some("1815-12-10".to_string()),
+                gender: Some("Female".to_string()),
+                pronouns: Some("she/her".to_string()),
+                passport_number: "P1234567".to_string(),
+                passport_issuing_country: Some("United Kingdom".to_string()),
+                passport_issuing_authority: Some("HMPO".to_string()),
+                passport_issue_date: Some("2020-01-15".to_string()),
+                passport_expiry_date: Some("2030-01-14".to_string()),
+                license_number: "LOVE 1234".to_string(),
+                license_issuing_region: Some("Greater London".to_string()),
+                license_issue_date: Some("2019-05-02".to_string()),
+                license_expiry_date: Some("2029-05-01".to_string()),
+                tax_id: Some("QQ123456C".to_string()),
+                emergency_contact_name: Some("Charles Babbage".to_string()),
+                emergency_contact_relationship: Some("Colleague".to_string()),
+                emergency_contact_phone: Some("+44 20 7946 0000".to_string()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .expect("add identity");
+
+        let id = get_record(uuid)
+            .expect("get")
+            .identity
+            .expect("identity present");
+        assert_eq!(id.date_of_birth.as_deref(), Some("1815-12-10"));
+        assert_eq!(id.pronouns.as_deref(), Some("she/her"));
+        assert_eq!(
+            id.passport_issuing_country.as_deref(),
+            Some("United Kingdom")
+        );
+        assert_eq!(id.passport_issue_date.as_deref(), Some("2020-01-15"));
+        assert_eq!(id.passport_expiry_date.as_deref(), Some("2030-01-14"));
+        assert_eq!(id.license_issuing_region.as_deref(), Some("Greater London"));
+        assert_eq!(id.license_expiry_date.as_deref(), Some("2029-05-01"));
+        assert_eq!(id.tax_id.as_deref(), Some("QQ123456C"));
+        assert_eq!(
+            id.emergency_contact_name.as_deref(),
+            Some("Charles Babbage")
+        );
+        assert_eq!(
+            id.emergency_contact_phone.as_deref(),
+            Some("+44 20 7946 0000")
+        );
+
+        lock_vault().expect("lock");
+    }
+
+    // ── Folders ───────────────────────────────────────────────────────────
+
+    #[test]
+    fn test_folder_tree_nesting_move_and_cycle_rejection() {
+        let (_tmp, _path, _guard) = open_vault();
+
+        let work = add_folder("Work".to_string(), None).expect("work");
+        let aws = add_folder("AWS".to_string(), Some(work.clone())).expect("aws");
+        let personal = add_folder("Personal".to_string(), None).expect("personal");
+
+        let folders = list_folders().expect("list");
+        assert_eq!(folders.len(), 3);
+        let aws_row = folders.iter().find(|f| f.uuid == aws).expect("aws row");
+        assert_eq!(aws_row.name, "AWS");
+        assert_eq!(aws_row.parent_uuid.as_deref(), Some(work.as_str()));
+
+        // Rename + move.
+        update_folder(aws.clone(), "Cloud".to_string(), Some(personal.clone())).expect("move");
+        let folders = list_folders().expect("list");
+        let aws_row = folders.iter().find(|f| f.uuid == aws).unwrap();
+        assert_eq!(aws_row.name, "Cloud");
+        assert_eq!(aws_row.parent_uuid.as_deref(), Some(personal.as_str()));
+
+        // A folder cannot be moved inside itself or its own descendant.
+        assert!(matches!(
+            update_folder(personal.clone(), "Personal".to_string(), Some(aws.clone())),
+            Err(NexxError::FolderCycle)
+        ));
+        assert!(matches!(
+            update_folder(
+                personal.clone(),
+                "Personal".to_string(),
+                Some(personal.clone())
+            ),
+            Err(NexxError::FolderCycle)
+        ));
+
+        // Unknown parents and empty names are rejected.
+        assert!(matches!(
+            add_folder("Ghost".to_string(), Some("nope".to_string())),
+            Err(NexxError::FolderNotFound)
+        ));
+        assert!(matches!(
+            add_folder("   ".to_string(), None),
+            Err(NexxError::StorageError(_))
+        ));
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_record_folder_membership_and_delete_reparents() {
+        let (_tmp, _path, _guard) = open_vault();
+
+        let work = add_folder("Work".to_string(), None).expect("work");
+        let aws = add_folder("AWS".to_string(), Some(work.clone())).expect("aws");
+
+        let uuid = add_login("Console");
+        let mut record = get_record(uuid.clone()).expect("get");
+        record.folder_uuid = Some(aws.clone());
+        update_record(record).expect("assign folder");
+
+        let item = list_records()
+            .expect("list")
+            .into_iter()
+            .find(|r| r.uuid == uuid)
+            .expect("row");
+        assert_eq!(item.folder_uuid.as_deref(), Some(aws.as_str()));
+
+        // Deleting the folder moves the record up to its parent; the record
+        // itself is never deleted.
+        delete_folder(aws).expect("delete folder");
+        let item = list_records()
+            .expect("list")
+            .into_iter()
+            .find(|r| r.uuid == uuid)
+            .expect("row survives");
+        assert_eq!(item.folder_uuid.as_deref(), Some(work.as_str()));
+        assert_eq!(list_folders().expect("list").len(), 1);
+
+        // Assigning a record to a folder that does not exist is an error.
+        let mut record = get_record(uuid).expect("get");
+        record.folder_uuid = Some("missing".to_string());
+        assert!(matches!(
+            update_record(record),
+            Err(NexxError::FolderNotFound)
+        ));
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_removed_folder_row_is_detected_at_unlock() {
+        let (_tmp, path, _guard) = open_vault();
+        add_folder("Work".to_string(), None).expect("folder");
+        lock_vault().expect("lock");
+
+        // Delete the folder row behind the API's back.
+        let conn = crate::database::open_db(&path).expect("open");
+        let rows = crate::database::load_all_folders(&conn).expect("rows");
+        assert_eq!(rows.len(), 1);
+        crate::database::delete_folder_row(&conn, rows[0].fid).expect("delete row");
+        drop(conn);
+
+        assert!(matches!(
+            unlock_vault(path.clone(), b"testpass".to_vec()),
+            Err(NexxError::VaultIntegrityError { .. })
+        ));
+    }
+
+    // ── Attachments ───────────────────────────────────────────────────────
+
+    #[test]
+    fn test_attachment_roundtrip_delete_and_limits() {
+        let (_tmp, _path, _guard) = open_vault();
+        let uuid = add_login("Passport scan");
+
+        let payload: Vec<u8> = (0..3000u32).map(|i| (i % 251) as u8).collect();
+        let info = add_attachment(
+            uuid.clone(),
+            "passport.pdf".to_string(),
+            "application/pdf".to_string(),
+            payload.clone(),
+        )
+        .expect("add attachment");
+        assert_eq!(info.size, 3000);
+        assert_eq!(info.filename, "passport.pdf");
+        assert_eq!(info.mime, "application/pdf");
+
+        // A path is stripped to its base name.
+        let second = add_attachment(
+            uuid.clone(),
+            "C:\\Users\\ada\\recovery.key".to_string(),
+            String::new(),
+            b"key-material".to_vec(),
+        )
+        .expect("add second");
+        assert_eq!(second.filename, "recovery.key");
+        assert_eq!(second.mime, "application/octet-stream");
+
+        let listed = list_attachments(uuid.clone()).expect("list attachments");
+        assert_eq!(listed.len(), 2);
+        let row = list_records()
+            .expect("list")
+            .into_iter()
+            .find(|r| r.uuid == uuid)
+            .expect("row");
+        assert_eq!(row.attachment_count, 2);
+
+        let bytes = read_attachment(uuid.clone(), info.aid).expect("read");
+        assert_eq!(bytes, payload, "attachment bytes survive the roundtrip");
+
+        // Round-trip the record through an edit: refs must be preserved.
+        let mut record = get_record(uuid.clone()).expect("get");
+        record.title = "Passport scan (updated)".to_string();
+        update_record(record).expect("update");
+        assert_eq!(list_attachments(uuid.clone()).expect("list").len(), 2);
+
+        delete_attachment(uuid.clone(), info.aid).expect("delete attachment");
+        assert_eq!(list_attachments(uuid.clone()).expect("list").len(), 1);
+        assert!(matches!(
+            read_attachment(uuid.clone(), info.aid),
+            Err(NexxError::AttachmentNotFound)
+        ));
+
+        // Size cap.
+        let too_big = vec![0u8; MAX_ATTACHMENT_BYTES + 1];
+        assert!(matches!(
+            add_attachment(uuid.clone(), "big.bin".to_string(), String::new(), too_big),
+            Err(NexxError::AttachmentTooLarge { .. })
+        ));
+        assert!(matches!(
+            add_attachment(uuid, "empty.bin".to_string(), String::new(), Vec::new()),
+            Err(NexxError::StorageError(_))
+        ));
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_removed_attachment_row_is_detected_at_unlock() {
+        let (_tmp, path, _guard) = open_vault();
+        let uuid = add_login("Recovery key");
+        let info = add_attachment(
+            uuid.clone(),
+            "recovery.key".to_string(),
+            String::new(),
+            b"secret-bytes".to_vec(),
+        )
+        .expect("add attachment");
+        lock_vault().expect("lock");
+
+        let conn = crate::database::open_db(&path).expect("open");
+        crate::database::delete_attachment_row(&conn, info.aid).expect("delete row");
+        drop(conn);
+
+        assert!(matches!(
+            unlock_vault(path.clone(), b"testpass".to_vec()),
+            Err(NexxError::VaultIntegrityError { .. })
+        ));
+    }
+
+    // ── Trash ─────────────────────────────────────────────────────────────
+
+    #[test]
+    fn test_trash_restore_and_permanent_purge() {
+        let (_tmp, _path, _guard) = open_vault();
+        let uuid = add_login("Old account");
+        add_attachment(
+            uuid.clone(),
+            "note.txt".to_string(),
+            "text/plain".to_string(),
+            b"notes".to_vec(),
+        )
+        .expect("attachment");
+
+        trash_record(uuid.clone()).expect("trash");
+        assert!(
+            !list_records().expect("list").iter().any(|r| r.uuid == uuid),
+            "a trashed record leaves the live list"
+        );
+        let trashed = list_trashed_records().expect("trashed");
+        assert_eq!(trashed.len(), 1);
+        assert_eq!(trashed[0].uuid, uuid);
+        assert!(trashed[0].trashed_at.is_some());
+        assert_eq!(trashed[0].attachment_count, 1);
+
+        // A purge inside the retention window leaves it alone.
+        assert_eq!(purge_expired_trash().expect("purge"), 0);
+        assert_eq!(list_trashed_records().expect("trashed").len(), 1);
+
+        // Restore brings it back with its attachment intact.
+        restore_record(uuid.clone()).expect("restore");
+        assert!(list_records().expect("list").iter().any(|r| r.uuid == uuid));
+        assert_eq!(
+            list_attachments(uuid.clone()).expect("attachments").len(),
+            1
+        );
+
+        // Permanent delete removes the record and its blobs.
+        trash_record(uuid.clone()).expect("trash again");
+        purge_record(uuid.clone()).expect("purge");
+        assert!(list_trashed_records().expect("trashed").is_empty());
+        assert!(matches!(get_record(uuid), Err(NexxError::RecordNotFound)));
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_editing_a_trashed_record_does_not_untrash_it() {
+        let (_tmp, _path, _guard) = open_vault();
+        let uuid = add_login("Trashed");
+        trash_record(uuid.clone()).expect("trash");
+
+        let mut record = get_record(uuid.clone()).expect("get");
+        record.notes = Some("edited from trash".to_string());
+        update_record(record).expect("update");
+
+        assert!(
+            !list_records().expect("list").iter().any(|r| r.uuid == uuid),
+            "an edit must not resurrect a trashed record"
+        );
+        assert_eq!(list_trashed_records().expect("trashed").len(), 1);
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_trash_requires_an_unlocked_vault() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        lock_vault().expect("lock");
+
+        assert!(matches!(
+            trash_record("whatever".to_string()),
+            Err(NexxError::VaultLocked)
+        ));
+        assert!(matches!(list_folders(), Err(NexxError::VaultLocked)));
+        assert!(matches!(
+            list_attachments("whatever".to_string()),
+            Err(NexxError::VaultLocked)
+        ));
+    }
+
+    #[test]
+    fn test_trashed_records_leave_autofill_health_and_expiry() {
+        let (_tmp, _path, _guard) = open_vault();
+
+        let login = add_record(NewRecord {
+            title: "GitHub".to_string(),
+            username: "octocat".to_string(),
+            password: "hunter2".to_string(),
+            url: Some("https://github.com".to_string()),
+            ..Default::default()
+        })
+        .expect("login");
+        let card = add_record(NewRecord {
+            title: "Old card".to_string(),
+            record_type: RecordType::Card,
+            card: Some(CardData {
+                exp_month: Some(1),
+                exp_year: Some(1970),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .expect("card");
+
+        // Baseline: the login is offered and audited, the card is expiring.
+        assert_eq!(
+            fill_records_for_domain("github.com".to_string(), String::new(), "login".to_string())
+                .expect("fill")
+                .len(),
+            1
+        );
+        assert_eq!(password_health().expect("health").total, 1);
+        assert_eq!(expiring_records(30).expect("expiring").len(), 1);
+
+        trash_record(login.clone()).expect("trash login");
+        trash_record(card.clone()).expect("trash card");
+
+        assert!(
+            fill_records_for_domain("github.com".to_string(), String::new(), "login".to_string())
+                .expect("fill")
+                .is_empty(),
+            "a trashed login must never be offered to autofill"
+        );
+        assert!(
+            matches!(
+                fill_record_password(login.clone()),
+                Err(NexxError::RecordNotFound)
+            ),
+            "a direct fill of a trashed login must fail closed"
+        );
+        assert!(
+            matches!(
+                fill_record_card(card.clone()),
+                Err(NexxError::RecordNotFound)
+            ),
+            "a direct fill of a trashed card must fail closed"
+        );
+        assert_eq!(
+            password_health().expect("health").total,
+            0,
+            "a trashed login must not be audited"
+        );
+        assert!(
+            expiring_records(30).expect("expiring").is_empty(),
+            "a trashed card must not raise an expiry reminder"
+        );
+        assert!(list_records().expect("list").is_empty());
+
+        // Restoring brings all three surfaces back.
+        restore_record(login.clone()).expect("restore login");
+        restore_record(card.clone()).expect("restore card");
+        assert_eq!(
+            fill_records_for_domain("github.com".to_string(), String::new(), "login".to_string())
+                .expect("fill")
+                .len(),
+            1
+        );
+        assert_eq!(password_health().expect("health").total, 1);
+        assert_eq!(expiring_records(30).expect("expiring").len(), 1);
+
+        lock_vault().expect("lock");
+    }
+
+    // ── Expiry reminders ──────────────────────────────────────────────────
+
+    #[test]
+    fn test_expiring_records_reports_cards_and_documents() {
+        let (_tmp, _path, _guard) = open_vault();
+
+        // Already expired card.
+        let card = add_record(NewRecord {
+            title: "Old card".to_string(),
+            record_type: RecordType::Card,
+            card: Some(CardData {
+                exp_month: Some(1),
+                exp_year: Some(1970),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .expect("card");
+
+        // Expired passport.
+        let passport = add_record(NewRecord {
+            title: "Passport".to_string(),
+            record_type: RecordType::Identity,
+            identity: Some(IdentityData {
+                passport_expiry_date: Some("2000-01-01".to_string()),
+                license_expiry_date: Some("2999-12-31".to_string()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .expect("passport");
+
+        // A login has no expiry and must never appear.
+        add_login("No dates");
+
+        let items = expiring_records(30).expect("expiring");
+        assert_eq!(items.len(), 2, "card + passport; licence is far away");
+        assert!(
+            items.iter().all(|i| i.days_left < 0),
+            "both dates are in the past"
+        );
+        assert!(items.iter().any(|i| i.uuid == card && i.kind == "card"));
+        assert!(items
+            .iter()
+            .any(|i| i.uuid == passport && i.kind == "passport"));
+        assert!(
+            items.windows(2).all(|w| w[0].days_left <= w[1].days_left),
+            "soonest (most overdue) first"
+        );
+
+        // A narrow window cannot hide an already-expired item.
+        assert_eq!(expiring_records(0).expect("expiring").len(), 2);
+
+        lock_vault().expect("lock");
+    }
+}

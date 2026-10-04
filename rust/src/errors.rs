@@ -22,6 +22,14 @@ pub enum NexxError {
     VaultIntegrityError { kind: IntegrityFailureKind },
     /// The requested record UUID was not found.
     RecordNotFound,
+    /// The requested folder UUID was not found.
+    FolderNotFound,
+    /// The requested attachment id was not found on the record.
+    AttachmentNotFound,
+    /// An attachment exceeded the maximum size this build accepts.
+    AttachmentTooLarge { limit: u64 },
+    /// A folder move would make a folder its own ancestor.
+    FolderCycle,
     /// An underlying SQLite storage error occurred.
     StorageError(String),
     /// An underlying cryptographic error occurred.
@@ -56,6 +64,12 @@ impl fmt::Display for NexxError {
                 write!(f, "Vault integrity error: {:?}", kind)
             }
             NexxError::RecordNotFound => write!(f, "Record not found"),
+            NexxError::FolderNotFound => write!(f, "Folder not found"),
+            NexxError::AttachmentNotFound => write!(f, "Attachment not found"),
+            NexxError::AttachmentTooLarge { limit } => {
+                write!(f, "Attachment exceeds the {} byte limit", limit)
+            }
+            NexxError::FolderCycle => write!(f, "A folder cannot be moved inside itself"),
             NexxError::StorageError(msg) => write!(f, "Storage error: {}", msg),
             NexxError::CryptoError(msg) => write!(f, "Crypto error: {}", msg),
             NexxError::UnsupportedFormatVersion { found, supported } => write!(

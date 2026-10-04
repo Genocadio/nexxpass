@@ -1,6 +1,6 @@
 # NexxPass — Feature Status
 
-> Last updated: October 2, 2026
+> Last updated: October 4, 2026
 > Build: Flutter 3.47.4, Rust stable, Android API 37
 
 This document tracks what is implemented, what works, what is partially done,
@@ -23,6 +23,45 @@ successfully on Android.
 - **Change master password** — re-wraps DEK, re-encrypts all records atomically
 - **Password generator** — 8–128 chars, configurable character classes, uniform distribution
 - **Password strength estimation** — zxcvbn-based, advisory only
+
+### Vault Organization & System Metadata
+- **Encrypted attachments** — files up to 10 MiB (bridge-enforced limit; the
+  UI takes photos, `.key` recovery keys and PDFs) ride beside the record in
+  their own padded AEAD envelope in the v2 `attachments` table. File name, MIME
+  type and bytes are all encrypted; images preview inline, other types export
+  through Android Downloads (`MediaStore` on API 29+). Listed on the record
+  detail screen, removable with confirmation
+- **Hierarchical folders** — nestable (Work/AWS, Personal/Finance), with a
+  vault-wide folder tree, rename/delete, and a folder picker in the editor.
+  Deleting a folder re-parents its subfolders and records to the parent instead
+  of losing them; moving a folder into its own subtree is rejected
+  (`FolderCycleError`). Home-screen folder chips scope the list (All → Up →
+  current + subfolders + New)
+- **Trash / soft delete** — deleting a record sets `trashed_at` inside its
+  encrypted payload rather than removing rows. 30-day retention: *Recently
+  Deleted* lists entries with "Deleted N days ago", supports Restore and Delete
+  forever, and expired items are purged best-effort on unlock. Trashed records
+  are excluded from the record list, autofill matching, password health and
+  expiry reminders
+- **Expiry reminders** — cards, passports and driver's licences whose expiry
+  (passport/licence full date, card month-end) falls within 30 days raise a
+  home-screen banner and feed `expiringRecords(30)`
+- **Manifest coverage** — folders and per-record attachments are hashed in the
+  v2 manifest, so a deleted or substituted blob row fails unlock exactly like a
+  tampered record (`MissingRecord` / `CiphertextHashMismatch` /
+  `UnexpectedRecord`)
+- **Identity missing fields** — date of birth, gender/pronouns, passport
+  (issuing country/authority, issue/expiry dates), driver's licence (issuing
+  state/province, issue/expiry dates), tax ID (National Insurance / NIE / CPF /
+  VAT), emergency contact (name, relationship, phone)
+- **Card missing fields** — PIN / ATM code (separate from CVV), valid-from
+  (issue) month/year, card type (physical / virtual / single-use), and a linked
+  billing address (point at an identity record or enter explicit address
+  fields)
+- **No format migration** — the new record fields are optional and
+  `#[serde(default)]`; folders/attachments are additive v2 tables
+  (`vault-format.md` §9). Vaults still on the v1 format report a clear "unlock
+  once to upgrade" error until migrated
 
 ### Authenticator (2FA)
 - **RFC 6238 TOTP engine (Rust)** — HMAC-SHA1/256/512 (`hmac`/`sha1`/`sha2`),
@@ -189,7 +228,9 @@ successfully on Android.
   and tested (passwords fetched per-record, zeroed after use)
 
 ### Navigation & UI
-- **GoRouter** — onboarding → create vault → unlock → vault home → record detail/edit
+- **GoRouter** — onboarding → create vault → unlock → vault home → record
+  detail/edit; the guard redirect answers **synchronously** from a provider
+  seeded once at bootstrap (it used to await a disk probe on every navigation)
 - **Riverpod** — feature-scoped providers, no god-provider
 - **Material 3** — clean password-manager theme (indigo seed)
 - **Responsive** — works on phone and tablet layouts
@@ -215,6 +256,9 @@ successfully on Android.
   in to), filters combine AND-style with search, say "No results found." when a
   filter empties the list, and reset on lock. Failed list loads say so with
   a pull-to-retry snackbar instead of failing silently
+- **Search** — the query matches title, username, card brand, site (URL),
+  notes and tags; notes/tags ride the list projection, so a search never
+  needs a second per-row read, and the type filter is ANDed on top
 - **Favicon disk cache** — icons are downloaded once, in the background and
   silently (single-flight, ≤4 concurrent, no snackbar), into
   `<support>/favicons/<fnv1a(domain)>.png` and served from disk afterwards —
@@ -337,24 +381,27 @@ These features are designed but not yet built.
 
 ## 🧪 Test Coverage
 
-### Rust (129 tests)
+### Rust (150 tests)
 | Category | Tests | Status |
 |---|---|---|
 | Vault create/unlock + record CRUD | 7 | ✅ All pass |
 | Tamper detection | 7 | ✅ All pass |
 | Biometric unlock | 11 | ✅ All pass |
-| Autofill matching & ranking | 43 | ✅ All pass |
+| Autofill matching & ranking (incl. favourite tie-break) | 44 | ✅ All pass |
+| Password health (weak/reuse/2FA; no secret crosses the bridge) | 3 | ✅ All pass |
 | Crypto known-answer (KAT) | 6 | ✅ All pass |
 | Password generator | 20 | ✅ All pass |
 | Format v2 (header/padding/envelope) | 7 | ✅ All pass |
 | v1 → v2 migration | 6 | ✅ All pass |
 | Authenticator TOTP (RFC 4226/6238/4648 vectors) | 21 | ✅ All pass |
-| Core version | 1 | ✅ Pass |
+| Organization (folders, attachments, trash, expiry) | 12 | ✅ All pass |
+| Importers (1PUX, Bitwarden JSON, universal CSV, 1Password JSON) | 4 | ✅ All pass |
+| Core version | 2 | ✅ All pass |
 
-### Flutter (127 tests)
+### Flutter (154 tests)
 | Category | Tests | Status |
 |---|---|---|
-| UI, vault flow, clipboard, settings persistence | 17 | ✅ All pass |
+| UI, vault flow, clipboard, settings persistence | 18 | ✅ All pass |
 | Vault favicon / record list widgets | 13 | ✅ All pass |
 | Autofill save (capture, update, new, discard) | 6 | ✅ All pass |
 | Autofill identity save | 14 | ✅ All pass |
@@ -363,12 +410,21 @@ These features are designed but not yet built.
 | Autofill settings screen (incl. suggestion style) | 5 | ✅ All pass |
 | Autofill conflict dialog | 3 | ✅ All pass |
 | Autofill card conflict | 2 | ✅ All pass |
-| Record editor (card form + authenticator + QR/link flow + add-menu kind) | 21 | ✅ All pass |
+| Record editor (card form) | 6 | ✅ All pass |
+| Record editor (authenticator + QR/link flow) | 16 | ✅ All pass |
+| Record editor (identity fields survive an edit) | 4 | ✅ All pass |
+| Record editor (URI rows stay in sync when one is deleted) | 1 | ✅ All pass |
 | Record detail (authenticator code tile + Add 2FA) | 7 | ✅ All pass |
 | Authenticator code widget (countdown/rollover/copy) | 8 | ✅ All pass |
-| Floating dock: filters, shield/add popups, hold-to-hide, header | 13 | ✅ All pass |
+| Floating dock: filters, shield/add popups, hold-to-hide, header | 12 | ✅ All pass |
 | List clock-ring copy button (code never rendered, tap copies) | 2 | ✅ All pass |
-| Auto-lock lifecycle (open/interact/mid-touch/background/suspend) | 6 | ✅ All pass |
+| Auto-lock lifecycle (open/interact/mid-touch/background/suspend/autofill retry) | 7 | ✅ All pass |
+| Password generator screen (copy + failure path) | 2 | ✅ All pass |
+| Record list search (site/notes/tags + AND filter) | 2 | ✅ All pass |
+| Favorites (starred-first ordering, star tag not searchable, star toggle) | 6 | ✅ All pass |
+| Password health screen (weak/reuse/2FA + empty states) | 4 | ✅ All pass |
+| Settings import (dialog + pasted-text apply) | 4 | ✅ All pass |
+| Vault organization (folder chips, expiry banner, trash) | 3 | ✅ All pass |
 
 ### Android unit tests (70 tests)
 | Category | Tests | Status |
@@ -411,7 +467,7 @@ flutter test integration_test -d <device-id> --no-uninstall
 ```bash
 # Flutter
 flutter analyze          # 0 issues
-flutter test             # 112 pass
+flutter test             # 154 pass
 flutter build apk --debug
 flutter build apk --release
 
@@ -421,7 +477,7 @@ cd android && ./gradlew :app:testDebugUnitTest   # 70 pass
 # Rust
 cd rust && cargo fmt --check
 cd rust && cargo clippy --all-targets --all-features -- -D warnings  # clean
-cd rust && cargo test    # 129 pass
+cd rust && cargo test    # 150 pass
 ```
 
 ---

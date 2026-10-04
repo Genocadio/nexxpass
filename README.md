@@ -39,6 +39,11 @@ what's supported, and what's not yet implemented.
 | Vault creation with master password | ✅ Working |
 | Vault unlock with master password | ✅ Working |
 | Record CRUD (add/edit/delete) | ✅ Working |
+| Card & identity records (PIN, valid-from, type, billing address; DOB, passport, licence, tax ID, emergency contact) | ✅ Working |
+| Encrypted attachments (photos, keys, PDFs ≤ 10 MiB) | ✅ Working (v2 vaults) |
+| Folders / categories (hierarchical) | ✅ Working |
+| Trash / recently deleted (30-day retention) | ✅ Working |
+| Expiry reminders (card / passport / licence, 30 days) | ✅ Working |
 | Password generator | ✅ Working |
 | Password strength estimation | ✅ Working |
 | Auto-lock on background/inactivity | ✅ Working |
@@ -148,8 +153,8 @@ See [`docs/security.md`](docs/security.md) for full security principles.
 
 | Layer | Count | Command |
 |---|---|---|
-| Rust unit + integration | 88 | `cd rust && cargo test` |
-| Flutter widget | 49 | `flutter test` |
+| Rust unit + integration | 150 | `cd rust && cargo test` |
+| Flutter widget | 154 | `flutter test` |
 | Android unit | 70 | `cd android && ./gradlew :app:testDebugUnitTest` |
 | Integration (device) | 3 | `flutter test integration_test -d <device>` |
 

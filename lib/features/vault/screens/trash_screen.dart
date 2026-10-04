@@ -1,0 +1,262 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../core/errors/vault_errors.dart';
+import '../../../core/rust/api/core.dart' as rust;
+import '../../../services/vault_service.dart';
+import '../providers/vault_provider.dart';
+
+/// Recently Deleted: records that were moved to the trash and are purged
+/// automatically 30 days after deletion.
+///
+/// Every row can be restored or deleted for good. Restoring refreshes the
+/// vault list provider so the record reappears the moment the user goes back.
+class TrashScreen extends ConsumerStatefulWidget {
+  const TrashScreen({super.key});
+
+  @override
+  ConsumerState<TrashScreen> createState() => _TrashScreenState();
+}
+
+class _TrashScreenState extends ConsumerState<TrashScreen> {
+  List<rust.RecordListItem> _items = [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      // Housekeeping first: anything past the 30-day window is gone for good.
+      await VaultService.instance.purgeExpiredTrash();
+      final items = await VaultService.instance.listTrashedRecords();
+      if (!mounted) return;
+      setState(() {
+        _items = items;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = e is VaultError ? e.userMessage : 'Could not open the trash.';
+      });
+    }
+  }
+
+  Future<void> _refreshVaultList() async {
+    try {
+      final records = await VaultService.instance.listRecords();
+      if (!mounted) return;
+      ref.read(recordsProvider.notifier).state = records;
+    } catch (_) {}
+  }
+
+  Future<void> _restore(rust.RecordListItem item) async {
+    try {
+      await VaultService.instance.restoreRecord(item.uuid);
+      await _refreshVaultList();
+      if (!mounted) return;
+      setState(() => _items = _items.where((i) => i.uuid != item.uuid).toList());
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('Restored "${item.title}".')));
+    } on VaultError catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(e.userMessage)));
+      }
+    }
+  }
+
+  Future<void> _purge(rust.RecordListItem item) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete forever?'),
+        content: Text(
+          '"${item.title}" and everything attached to it will be deleted '
+          'permanently. This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Delete forever'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await VaultService.instance.purgeRecord(item.uuid);
+      if (!mounted) return;
+      setState(() => _items = _items.where((i) => i.uuid != item.uuid).toList());
+    } on VaultError catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(e.userMessage)));
+      }
+    }
+  }
+
+  /// "3 days ago" — a deletion age the user can read at a glance.
+  static String _ageLabel(int? trashedAt) {
+    if (trashedAt == null) return 'Deleted';
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final days = ((now - trashedAt) / 86400).floor();
+    if (days <= 0) return 'Deleted today';
+    if (days == 1) return 'Deleted yesterday';
+    return 'Deleted $days days ago';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Scaffold(
+      appBar: AppBar(title: const Text('Recently deleted')),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+          ? _ErrorState(message: _error!, onRetry: _load)
+          : RefreshIndicator(
+              onRefresh: _load,
+              child: _items.isEmpty
+                  ? ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      children: [
+                        const SizedBox(height: 120),
+                        Icon(
+                          Icons.delete_outline,
+                          size: 56,
+                          color: theme.colorScheme.outline,
+                        ),
+                        const SizedBox(height: 12),
+                        Center(
+                          child: Text(
+                            'The trash is empty',
+                            style: theme.textTheme.titleMedium,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 32),
+                          child: Text(
+                            'Deleted items stay here for 30 days, then are '
+                            'removed for good.',
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: theme.colorScheme.outline,
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  : ListView(
+                      padding: const EdgeInsets.fromLTRB(8, 8, 8, 32),
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                          child: Text(
+                            'Items are permanently deleted 30 days after they '
+                            'were moved to the trash.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.outline,
+                            ),
+                          ),
+                        ),
+                        for (final item in _items)
+                          Card(
+                            margin: const EdgeInsets.symmetric(vertical: 4),
+                            child: ListTile(
+                              leading: const Icon(Icons.restore_from_trash_outlined),
+                              title: Text(
+                                item.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              subtitle: Text(
+                                '${_ageLabel(item.trashedAt)}'
+                                '${item.attachmentCount > 0 ? ' · ${item.attachmentCount} attachment${item.attachmentCount == 1 ? '' : 's'}' : ''}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  TextButton(
+                                    onPressed: () => _restore(item),
+                                    child: const Text('Restore'),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Delete forever',
+                                    icon: const Icon(Icons.delete_forever_outlined),
+                                    onPressed: () => _purge(item),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+            ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          child: OutlinedButton.icon(
+            onPressed: () => context.pop(),
+            icon: const Icon(Icons.arrow_back),
+            label: const Text('Back to vault'),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ErrorState extends StatelessWidget {
+  final String message;
+  final VoidCallback onRetry;
+  const _ErrorState({required this.message, required this.onRetry});
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.error_outline,
+              size: 48,
+              color: Theme.of(context).colorScheme.error,
+            ),
+            const SizedBox(height: 16),
+            Text(message, textAlign: TextAlign.center),
+            const SizedBox(height: 16),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.refresh),
+              label: const Text('Try again'),
+              onPressed: onRetry,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

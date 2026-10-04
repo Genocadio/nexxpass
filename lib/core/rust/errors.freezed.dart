@@ -25,6 +25,10 @@ mixin _$NexxError {
     required TResult Function() vaultLocked,
     required TResult Function(IntegrityFailureKind kind) vaultIntegrityError,
     required TResult Function() recordNotFound,
+    required TResult Function() folderNotFound,
+    required TResult Function() attachmentNotFound,
+    required TResult Function(BigInt limit) attachmentTooLarge,
+    required TResult Function() folderCycle,
     required TResult Function(String field0) storageError,
     required TResult Function(String field0) cryptoError,
     required TResult Function(int found, int supported)
@@ -39,6 +43,10 @@ mixin _$NexxError {
     TResult? Function()? vaultLocked,
     TResult? Function(IntegrityFailureKind kind)? vaultIntegrityError,
     TResult? Function()? recordNotFound,
+    TResult? Function()? folderNotFound,
+    TResult? Function()? attachmentNotFound,
+    TResult? Function(BigInt limit)? attachmentTooLarge,
+    TResult? Function()? folderCycle,
     TResult? Function(String field0)? storageError,
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
@@ -52,6 +60,10 @@ mixin _$NexxError {
     TResult Function()? vaultLocked,
     TResult Function(IntegrityFailureKind kind)? vaultIntegrityError,
     TResult Function()? recordNotFound,
+    TResult Function()? folderNotFound,
+    TResult Function()? attachmentNotFound,
+    TResult Function(BigInt limit)? attachmentTooLarge,
+    TResult Function()? folderCycle,
     TResult Function(String field0)? storageError,
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
@@ -69,6 +81,12 @@ mixin _$NexxError {
     required TResult Function(NexxError_VaultIntegrityError value)
     vaultIntegrityError,
     required TResult Function(NexxError_RecordNotFound value) recordNotFound,
+    required TResult Function(NexxError_FolderNotFound value) folderNotFound,
+    required TResult Function(NexxError_AttachmentNotFound value)
+    attachmentNotFound,
+    required TResult Function(NexxError_AttachmentTooLarge value)
+    attachmentTooLarge,
+    required TResult Function(NexxError_FolderCycle value) folderCycle,
     required TResult Function(NexxError_StorageError value) storageError,
     required TResult Function(NexxError_CryptoError value) cryptoError,
     required TResult Function(NexxError_UnsupportedFormatVersion value)
@@ -85,6 +103,10 @@ mixin _$NexxError {
     TResult? Function(NexxError_VaultLocked value)? vaultLocked,
     TResult? Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
     TResult? Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult? Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult? Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult? Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult? Function(NexxError_FolderCycle value)? folderCycle,
     TResult? Function(NexxError_StorageError value)? storageError,
     TResult? Function(NexxError_CryptoError value)? cryptoError,
     TResult? Function(NexxError_UnsupportedFormatVersion value)?
@@ -101,6 +123,10 @@ mixin _$NexxError {
     TResult Function(NexxError_VaultLocked value)? vaultLocked,
     TResult Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
     TResult Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult Function(NexxError_FolderCycle value)? folderCycle,
     TResult Function(NexxError_StorageError value)? storageError,
     TResult Function(NexxError_CryptoError value)? cryptoError,
     TResult Function(NexxError_UnsupportedFormatVersion value)?
@@ -181,6 +207,10 @@ class _$NexxError_VaultNotFoundImpl extends NexxError_VaultNotFound {
     required TResult Function() vaultLocked,
     required TResult Function(IntegrityFailureKind kind) vaultIntegrityError,
     required TResult Function() recordNotFound,
+    required TResult Function() folderNotFound,
+    required TResult Function() attachmentNotFound,
+    required TResult Function(BigInt limit) attachmentTooLarge,
+    required TResult Function() folderCycle,
     required TResult Function(String field0) storageError,
     required TResult Function(String field0) cryptoError,
     required TResult Function(int found, int supported)
@@ -199,6 +229,10 @@ class _$NexxError_VaultNotFoundImpl extends NexxError_VaultNotFound {
     TResult? Function()? vaultLocked,
     TResult? Function(IntegrityFailureKind kind)? vaultIntegrityError,
     TResult? Function()? recordNotFound,
+    TResult? Function()? folderNotFound,
+    TResult? Function()? attachmentNotFound,
+    TResult? Function(BigInt limit)? attachmentTooLarge,
+    TResult? Function()? folderCycle,
     TResult? Function(String field0)? storageError,
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
@@ -216,6 +250,10 @@ class _$NexxError_VaultNotFoundImpl extends NexxError_VaultNotFound {
     TResult Function()? vaultLocked,
     TResult Function(IntegrityFailureKind kind)? vaultIntegrityError,
     TResult Function()? recordNotFound,
+    TResult Function()? folderNotFound,
+    TResult Function()? attachmentNotFound,
+    TResult Function(BigInt limit)? attachmentTooLarge,
+    TResult Function()? folderCycle,
     TResult Function(String field0)? storageError,
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
@@ -240,6 +278,12 @@ class _$NexxError_VaultNotFoundImpl extends NexxError_VaultNotFound {
     required TResult Function(NexxError_VaultIntegrityError value)
     vaultIntegrityError,
     required TResult Function(NexxError_RecordNotFound value) recordNotFound,
+    required TResult Function(NexxError_FolderNotFound value) folderNotFound,
+    required TResult Function(NexxError_AttachmentNotFound value)
+    attachmentNotFound,
+    required TResult Function(NexxError_AttachmentTooLarge value)
+    attachmentTooLarge,
+    required TResult Function(NexxError_FolderCycle value) folderCycle,
     required TResult Function(NexxError_StorageError value) storageError,
     required TResult Function(NexxError_CryptoError value) cryptoError,
     required TResult Function(NexxError_UnsupportedFormatVersion value)
@@ -260,6 +304,10 @@ class _$NexxError_VaultNotFoundImpl extends NexxError_VaultNotFound {
     TResult? Function(NexxError_VaultLocked value)? vaultLocked,
     TResult? Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
     TResult? Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult? Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult? Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult? Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult? Function(NexxError_FolderCycle value)? folderCycle,
     TResult? Function(NexxError_StorageError value)? storageError,
     TResult? Function(NexxError_CryptoError value)? cryptoError,
     TResult? Function(NexxError_UnsupportedFormatVersion value)?
@@ -280,6 +328,10 @@ class _$NexxError_VaultNotFoundImpl extends NexxError_VaultNotFound {
     TResult Function(NexxError_VaultLocked value)? vaultLocked,
     TResult Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
     TResult Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult Function(NexxError_FolderCycle value)? folderCycle,
     TResult Function(NexxError_StorageError value)? storageError,
     TResult Function(NexxError_CryptoError value)? cryptoError,
     TResult Function(NexxError_UnsupportedFormatVersion value)?
@@ -350,6 +402,10 @@ class _$NexxError_VaultAlreadyExistsImpl extends NexxError_VaultAlreadyExists {
     required TResult Function() vaultLocked,
     required TResult Function(IntegrityFailureKind kind) vaultIntegrityError,
     required TResult Function() recordNotFound,
+    required TResult Function() folderNotFound,
+    required TResult Function() attachmentNotFound,
+    required TResult Function(BigInt limit) attachmentTooLarge,
+    required TResult Function() folderCycle,
     required TResult Function(String field0) storageError,
     required TResult Function(String field0) cryptoError,
     required TResult Function(int found, int supported)
@@ -368,6 +424,10 @@ class _$NexxError_VaultAlreadyExistsImpl extends NexxError_VaultAlreadyExists {
     TResult? Function()? vaultLocked,
     TResult? Function(IntegrityFailureKind kind)? vaultIntegrityError,
     TResult? Function()? recordNotFound,
+    TResult? Function()? folderNotFound,
+    TResult? Function()? attachmentNotFound,
+    TResult? Function(BigInt limit)? attachmentTooLarge,
+    TResult? Function()? folderCycle,
     TResult? Function(String field0)? storageError,
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
@@ -385,6 +445,10 @@ class _$NexxError_VaultAlreadyExistsImpl extends NexxError_VaultAlreadyExists {
     TResult Function()? vaultLocked,
     TResult Function(IntegrityFailureKind kind)? vaultIntegrityError,
     TResult Function()? recordNotFound,
+    TResult Function()? folderNotFound,
+    TResult Function()? attachmentNotFound,
+    TResult Function(BigInt limit)? attachmentTooLarge,
+    TResult Function()? folderCycle,
     TResult Function(String field0)? storageError,
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
@@ -409,6 +473,12 @@ class _$NexxError_VaultAlreadyExistsImpl extends NexxError_VaultAlreadyExists {
     required TResult Function(NexxError_VaultIntegrityError value)
     vaultIntegrityError,
     required TResult Function(NexxError_RecordNotFound value) recordNotFound,
+    required TResult Function(NexxError_FolderNotFound value) folderNotFound,
+    required TResult Function(NexxError_AttachmentNotFound value)
+    attachmentNotFound,
+    required TResult Function(NexxError_AttachmentTooLarge value)
+    attachmentTooLarge,
+    required TResult Function(NexxError_FolderCycle value) folderCycle,
     required TResult Function(NexxError_StorageError value) storageError,
     required TResult Function(NexxError_CryptoError value) cryptoError,
     required TResult Function(NexxError_UnsupportedFormatVersion value)
@@ -429,6 +499,10 @@ class _$NexxError_VaultAlreadyExistsImpl extends NexxError_VaultAlreadyExists {
     TResult? Function(NexxError_VaultLocked value)? vaultLocked,
     TResult? Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
     TResult? Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult? Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult? Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult? Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult? Function(NexxError_FolderCycle value)? folderCycle,
     TResult? Function(NexxError_StorageError value)? storageError,
     TResult? Function(NexxError_CryptoError value)? cryptoError,
     TResult? Function(NexxError_UnsupportedFormatVersion value)?
@@ -449,6 +523,10 @@ class _$NexxError_VaultAlreadyExistsImpl extends NexxError_VaultAlreadyExists {
     TResult Function(NexxError_VaultLocked value)? vaultLocked,
     TResult Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
     TResult Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult Function(NexxError_FolderCycle value)? folderCycle,
     TResult Function(NexxError_StorageError value)? storageError,
     TResult Function(NexxError_CryptoError value)? cryptoError,
     TResult Function(NexxError_UnsupportedFormatVersion value)?
@@ -521,6 +599,10 @@ class _$NexxError_InvalidMasterPasswordImpl
     required TResult Function() vaultLocked,
     required TResult Function(IntegrityFailureKind kind) vaultIntegrityError,
     required TResult Function() recordNotFound,
+    required TResult Function() folderNotFound,
+    required TResult Function() attachmentNotFound,
+    required TResult Function(BigInt limit) attachmentTooLarge,
+    required TResult Function() folderCycle,
     required TResult Function(String field0) storageError,
     required TResult Function(String field0) cryptoError,
     required TResult Function(int found, int supported)
@@ -539,6 +621,10 @@ class _$NexxError_InvalidMasterPasswordImpl
     TResult? Function()? vaultLocked,
     TResult? Function(IntegrityFailureKind kind)? vaultIntegrityError,
     TResult? Function()? recordNotFound,
+    TResult? Function()? folderNotFound,
+    TResult? Function()? attachmentNotFound,
+    TResult? Function(BigInt limit)? attachmentTooLarge,
+    TResult? Function()? folderCycle,
     TResult? Function(String field0)? storageError,
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
@@ -556,6 +642,10 @@ class _$NexxError_InvalidMasterPasswordImpl
     TResult Function()? vaultLocked,
     TResult Function(IntegrityFailureKind kind)? vaultIntegrityError,
     TResult Function()? recordNotFound,
+    TResult Function()? folderNotFound,
+    TResult Function()? attachmentNotFound,
+    TResult Function(BigInt limit)? attachmentTooLarge,
+    TResult Function()? folderCycle,
     TResult Function(String field0)? storageError,
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
@@ -580,6 +670,12 @@ class _$NexxError_InvalidMasterPasswordImpl
     required TResult Function(NexxError_VaultIntegrityError value)
     vaultIntegrityError,
     required TResult Function(NexxError_RecordNotFound value) recordNotFound,
+    required TResult Function(NexxError_FolderNotFound value) folderNotFound,
+    required TResult Function(NexxError_AttachmentNotFound value)
+    attachmentNotFound,
+    required TResult Function(NexxError_AttachmentTooLarge value)
+    attachmentTooLarge,
+    required TResult Function(NexxError_FolderCycle value) folderCycle,
     required TResult Function(NexxError_StorageError value) storageError,
     required TResult Function(NexxError_CryptoError value) cryptoError,
     required TResult Function(NexxError_UnsupportedFormatVersion value)
@@ -600,6 +696,10 @@ class _$NexxError_InvalidMasterPasswordImpl
     TResult? Function(NexxError_VaultLocked value)? vaultLocked,
     TResult? Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
     TResult? Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult? Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult? Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult? Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult? Function(NexxError_FolderCycle value)? folderCycle,
     TResult? Function(NexxError_StorageError value)? storageError,
     TResult? Function(NexxError_CryptoError value)? cryptoError,
     TResult? Function(NexxError_UnsupportedFormatVersion value)?
@@ -620,6 +720,10 @@ class _$NexxError_InvalidMasterPasswordImpl
     TResult Function(NexxError_VaultLocked value)? vaultLocked,
     TResult Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
     TResult Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult Function(NexxError_FolderCycle value)? folderCycle,
     TResult Function(NexxError_StorageError value)? storageError,
     TResult Function(NexxError_CryptoError value)? cryptoError,
     TResult Function(NexxError_UnsupportedFormatVersion value)?
@@ -691,6 +795,10 @@ class _$NexxError_VaultLockedImpl extends NexxError_VaultLocked {
     required TResult Function() vaultLocked,
     required TResult Function(IntegrityFailureKind kind) vaultIntegrityError,
     required TResult Function() recordNotFound,
+    required TResult Function() folderNotFound,
+    required TResult Function() attachmentNotFound,
+    required TResult Function(BigInt limit) attachmentTooLarge,
+    required TResult Function() folderCycle,
     required TResult Function(String field0) storageError,
     required TResult Function(String field0) cryptoError,
     required TResult Function(int found, int supported)
@@ -709,6 +817,10 @@ class _$NexxError_VaultLockedImpl extends NexxError_VaultLocked {
     TResult? Function()? vaultLocked,
     TResult? Function(IntegrityFailureKind kind)? vaultIntegrityError,
     TResult? Function()? recordNotFound,
+    TResult? Function()? folderNotFound,
+    TResult? Function()? attachmentNotFound,
+    TResult? Function(BigInt limit)? attachmentTooLarge,
+    TResult? Function()? folderCycle,
     TResult? Function(String field0)? storageError,
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
@@ -726,6 +838,10 @@ class _$NexxError_VaultLockedImpl extends NexxError_VaultLocked {
     TResult Function()? vaultLocked,
     TResult Function(IntegrityFailureKind kind)? vaultIntegrityError,
     TResult Function()? recordNotFound,
+    TResult Function()? folderNotFound,
+    TResult Function()? attachmentNotFound,
+    TResult Function(BigInt limit)? attachmentTooLarge,
+    TResult Function()? folderCycle,
     TResult Function(String field0)? storageError,
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
@@ -750,6 +866,12 @@ class _$NexxError_VaultLockedImpl extends NexxError_VaultLocked {
     required TResult Function(NexxError_VaultIntegrityError value)
     vaultIntegrityError,
     required TResult Function(NexxError_RecordNotFound value) recordNotFound,
+    required TResult Function(NexxError_FolderNotFound value) folderNotFound,
+    required TResult Function(NexxError_AttachmentNotFound value)
+    attachmentNotFound,
+    required TResult Function(NexxError_AttachmentTooLarge value)
+    attachmentTooLarge,
+    required TResult Function(NexxError_FolderCycle value) folderCycle,
     required TResult Function(NexxError_StorageError value) storageError,
     required TResult Function(NexxError_CryptoError value) cryptoError,
     required TResult Function(NexxError_UnsupportedFormatVersion value)
@@ -770,6 +892,10 @@ class _$NexxError_VaultLockedImpl extends NexxError_VaultLocked {
     TResult? Function(NexxError_VaultLocked value)? vaultLocked,
     TResult? Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
     TResult? Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult? Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult? Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult? Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult? Function(NexxError_FolderCycle value)? folderCycle,
     TResult? Function(NexxError_StorageError value)? storageError,
     TResult? Function(NexxError_CryptoError value)? cryptoError,
     TResult? Function(NexxError_UnsupportedFormatVersion value)?
@@ -790,6 +916,10 @@ class _$NexxError_VaultLockedImpl extends NexxError_VaultLocked {
     TResult Function(NexxError_VaultLocked value)? vaultLocked,
     TResult Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
     TResult Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult Function(NexxError_FolderCycle value)? folderCycle,
     TResult Function(NexxError_StorageError value)? storageError,
     TResult Function(NexxError_CryptoError value)? cryptoError,
     TResult Function(NexxError_UnsupportedFormatVersion value)?
@@ -892,6 +1022,10 @@ class _$NexxError_VaultIntegrityErrorImpl
     required TResult Function() vaultLocked,
     required TResult Function(IntegrityFailureKind kind) vaultIntegrityError,
     required TResult Function() recordNotFound,
+    required TResult Function() folderNotFound,
+    required TResult Function() attachmentNotFound,
+    required TResult Function(BigInt limit) attachmentTooLarge,
+    required TResult Function() folderCycle,
     required TResult Function(String field0) storageError,
     required TResult Function(String field0) cryptoError,
     required TResult Function(int found, int supported)
@@ -910,6 +1044,10 @@ class _$NexxError_VaultIntegrityErrorImpl
     TResult? Function()? vaultLocked,
     TResult? Function(IntegrityFailureKind kind)? vaultIntegrityError,
     TResult? Function()? recordNotFound,
+    TResult? Function()? folderNotFound,
+    TResult? Function()? attachmentNotFound,
+    TResult? Function(BigInt limit)? attachmentTooLarge,
+    TResult? Function()? folderCycle,
     TResult? Function(String field0)? storageError,
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
@@ -927,6 +1065,10 @@ class _$NexxError_VaultIntegrityErrorImpl
     TResult Function()? vaultLocked,
     TResult Function(IntegrityFailureKind kind)? vaultIntegrityError,
     TResult Function()? recordNotFound,
+    TResult Function()? folderNotFound,
+    TResult Function()? attachmentNotFound,
+    TResult Function(BigInt limit)? attachmentTooLarge,
+    TResult Function()? folderCycle,
     TResult Function(String field0)? storageError,
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
@@ -951,6 +1093,12 @@ class _$NexxError_VaultIntegrityErrorImpl
     required TResult Function(NexxError_VaultIntegrityError value)
     vaultIntegrityError,
     required TResult Function(NexxError_RecordNotFound value) recordNotFound,
+    required TResult Function(NexxError_FolderNotFound value) folderNotFound,
+    required TResult Function(NexxError_AttachmentNotFound value)
+    attachmentNotFound,
+    required TResult Function(NexxError_AttachmentTooLarge value)
+    attachmentTooLarge,
+    required TResult Function(NexxError_FolderCycle value) folderCycle,
     required TResult Function(NexxError_StorageError value) storageError,
     required TResult Function(NexxError_CryptoError value) cryptoError,
     required TResult Function(NexxError_UnsupportedFormatVersion value)
@@ -971,6 +1119,10 @@ class _$NexxError_VaultIntegrityErrorImpl
     TResult? Function(NexxError_VaultLocked value)? vaultLocked,
     TResult? Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
     TResult? Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult? Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult? Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult? Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult? Function(NexxError_FolderCycle value)? folderCycle,
     TResult? Function(NexxError_StorageError value)? storageError,
     TResult? Function(NexxError_CryptoError value)? cryptoError,
     TResult? Function(NexxError_UnsupportedFormatVersion value)?
@@ -991,6 +1143,10 @@ class _$NexxError_VaultIntegrityErrorImpl
     TResult Function(NexxError_VaultLocked value)? vaultLocked,
     TResult Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
     TResult Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult Function(NexxError_FolderCycle value)? folderCycle,
     TResult Function(NexxError_StorageError value)? storageError,
     TResult Function(NexxError_CryptoError value)? cryptoError,
     TResult Function(NexxError_UnsupportedFormatVersion value)?
@@ -1073,6 +1229,10 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
     required TResult Function() vaultLocked,
     required TResult Function(IntegrityFailureKind kind) vaultIntegrityError,
     required TResult Function() recordNotFound,
+    required TResult Function() folderNotFound,
+    required TResult Function() attachmentNotFound,
+    required TResult Function(BigInt limit) attachmentTooLarge,
+    required TResult Function() folderCycle,
     required TResult Function(String field0) storageError,
     required TResult Function(String field0) cryptoError,
     required TResult Function(int found, int supported)
@@ -1091,6 +1251,10 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
     TResult? Function()? vaultLocked,
     TResult? Function(IntegrityFailureKind kind)? vaultIntegrityError,
     TResult? Function()? recordNotFound,
+    TResult? Function()? folderNotFound,
+    TResult? Function()? attachmentNotFound,
+    TResult? Function(BigInt limit)? attachmentTooLarge,
+    TResult? Function()? folderCycle,
     TResult? Function(String field0)? storageError,
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
@@ -1108,6 +1272,10 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
     TResult Function()? vaultLocked,
     TResult Function(IntegrityFailureKind kind)? vaultIntegrityError,
     TResult Function()? recordNotFound,
+    TResult Function()? folderNotFound,
+    TResult Function()? attachmentNotFound,
+    TResult Function(BigInt limit)? attachmentTooLarge,
+    TResult Function()? folderCycle,
     TResult Function(String field0)? storageError,
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
@@ -1132,6 +1300,12 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
     required TResult Function(NexxError_VaultIntegrityError value)
     vaultIntegrityError,
     required TResult Function(NexxError_RecordNotFound value) recordNotFound,
+    required TResult Function(NexxError_FolderNotFound value) folderNotFound,
+    required TResult Function(NexxError_AttachmentNotFound value)
+    attachmentNotFound,
+    required TResult Function(NexxError_AttachmentTooLarge value)
+    attachmentTooLarge,
+    required TResult Function(NexxError_FolderCycle value) folderCycle,
     required TResult Function(NexxError_StorageError value) storageError,
     required TResult Function(NexxError_CryptoError value) cryptoError,
     required TResult Function(NexxError_UnsupportedFormatVersion value)
@@ -1152,6 +1326,10 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
     TResult? Function(NexxError_VaultLocked value)? vaultLocked,
     TResult? Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
     TResult? Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult? Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult? Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult? Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult? Function(NexxError_FolderCycle value)? folderCycle,
     TResult? Function(NexxError_StorageError value)? storageError,
     TResult? Function(NexxError_CryptoError value)? cryptoError,
     TResult? Function(NexxError_UnsupportedFormatVersion value)?
@@ -1172,6 +1350,10 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
     TResult Function(NexxError_VaultLocked value)? vaultLocked,
     TResult Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
     TResult Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult Function(NexxError_FolderCycle value)? folderCycle,
     TResult Function(NexxError_StorageError value)? storageError,
     TResult Function(NexxError_CryptoError value)? cryptoError,
     TResult Function(NexxError_UnsupportedFormatVersion value)?
@@ -1190,6 +1372,829 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
 abstract class NexxError_RecordNotFound extends NexxError {
   const factory NexxError_RecordNotFound() = _$NexxError_RecordNotFoundImpl;
   const NexxError_RecordNotFound._() : super._();
+}
+
+/// @nodoc
+abstract class _$$NexxError_FolderNotFoundImplCopyWith<$Res> {
+  factory _$$NexxError_FolderNotFoundImplCopyWith(
+    _$NexxError_FolderNotFoundImpl value,
+    $Res Function(_$NexxError_FolderNotFoundImpl) then,
+  ) = __$$NexxError_FolderNotFoundImplCopyWithImpl<$Res>;
+}
+
+/// @nodoc
+class __$$NexxError_FolderNotFoundImplCopyWithImpl<$Res>
+    extends _$NexxErrorCopyWithImpl<$Res, _$NexxError_FolderNotFoundImpl>
+    implements _$$NexxError_FolderNotFoundImplCopyWith<$Res> {
+  __$$NexxError_FolderNotFoundImplCopyWithImpl(
+    _$NexxError_FolderNotFoundImpl _value,
+    $Res Function(_$NexxError_FolderNotFoundImpl) _then,
+  ) : super(_value, _then);
+
+  /// Create a copy of NexxError
+  /// with the given fields replaced by the non-null parameter values.
+}
+
+/// @nodoc
+
+class _$NexxError_FolderNotFoundImpl extends NexxError_FolderNotFound {
+  const _$NexxError_FolderNotFoundImpl() : super._();
+
+  @override
+  String toString() {
+    return 'NexxError.folderNotFound()';
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other.runtimeType == runtimeType &&
+            other is _$NexxError_FolderNotFoundImpl);
+  }
+
+  @override
+  int get hashCode => runtimeType.hashCode;
+
+  @override
+  @optionalTypeArgs
+  TResult when<TResult extends Object?>({
+    required TResult Function() vaultNotFound,
+    required TResult Function() vaultAlreadyExists,
+    required TResult Function() invalidMasterPassword,
+    required TResult Function() vaultLocked,
+    required TResult Function(IntegrityFailureKind kind) vaultIntegrityError,
+    required TResult Function() recordNotFound,
+    required TResult Function() folderNotFound,
+    required TResult Function() attachmentNotFound,
+    required TResult Function(BigInt limit) attachmentTooLarge,
+    required TResult Function() folderCycle,
+    required TResult Function(String field0) storageError,
+    required TResult Function(String field0) cryptoError,
+    required TResult Function(int found, int supported)
+    unsupportedFormatVersion,
+    required TResult Function(int found) unsupportedCryptoProfile,
+  }) {
+    return folderNotFound();
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult? whenOrNull<TResult extends Object?>({
+    TResult? Function()? vaultNotFound,
+    TResult? Function()? vaultAlreadyExists,
+    TResult? Function()? invalidMasterPassword,
+    TResult? Function()? vaultLocked,
+    TResult? Function(IntegrityFailureKind kind)? vaultIntegrityError,
+    TResult? Function()? recordNotFound,
+    TResult? Function()? folderNotFound,
+    TResult? Function()? attachmentNotFound,
+    TResult? Function(BigInt limit)? attachmentTooLarge,
+    TResult? Function()? folderCycle,
+    TResult? Function(String field0)? storageError,
+    TResult? Function(String field0)? cryptoError,
+    TResult? Function(int found, int supported)? unsupportedFormatVersion,
+    TResult? Function(int found)? unsupportedCryptoProfile,
+  }) {
+    return folderNotFound?.call();
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult maybeWhen<TResult extends Object?>({
+    TResult Function()? vaultNotFound,
+    TResult Function()? vaultAlreadyExists,
+    TResult Function()? invalidMasterPassword,
+    TResult Function()? vaultLocked,
+    TResult Function(IntegrityFailureKind kind)? vaultIntegrityError,
+    TResult Function()? recordNotFound,
+    TResult Function()? folderNotFound,
+    TResult Function()? attachmentNotFound,
+    TResult Function(BigInt limit)? attachmentTooLarge,
+    TResult Function()? folderCycle,
+    TResult Function(String field0)? storageError,
+    TResult Function(String field0)? cryptoError,
+    TResult Function(int found, int supported)? unsupportedFormatVersion,
+    TResult Function(int found)? unsupportedCryptoProfile,
+    required TResult orElse(),
+  }) {
+    if (folderNotFound != null) {
+      return folderNotFound();
+    }
+    return orElse();
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult map<TResult extends Object?>({
+    required TResult Function(NexxError_VaultNotFound value) vaultNotFound,
+    required TResult Function(NexxError_VaultAlreadyExists value)
+    vaultAlreadyExists,
+    required TResult Function(NexxError_InvalidMasterPassword value)
+    invalidMasterPassword,
+    required TResult Function(NexxError_VaultLocked value) vaultLocked,
+    required TResult Function(NexxError_VaultIntegrityError value)
+    vaultIntegrityError,
+    required TResult Function(NexxError_RecordNotFound value) recordNotFound,
+    required TResult Function(NexxError_FolderNotFound value) folderNotFound,
+    required TResult Function(NexxError_AttachmentNotFound value)
+    attachmentNotFound,
+    required TResult Function(NexxError_AttachmentTooLarge value)
+    attachmentTooLarge,
+    required TResult Function(NexxError_FolderCycle value) folderCycle,
+    required TResult Function(NexxError_StorageError value) storageError,
+    required TResult Function(NexxError_CryptoError value) cryptoError,
+    required TResult Function(NexxError_UnsupportedFormatVersion value)
+    unsupportedFormatVersion,
+    required TResult Function(NexxError_UnsupportedCryptoProfile value)
+    unsupportedCryptoProfile,
+  }) {
+    return folderNotFound(this);
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult? mapOrNull<TResult extends Object?>({
+    TResult? Function(NexxError_VaultNotFound value)? vaultNotFound,
+    TResult? Function(NexxError_VaultAlreadyExists value)? vaultAlreadyExists,
+    TResult? Function(NexxError_InvalidMasterPassword value)?
+    invalidMasterPassword,
+    TResult? Function(NexxError_VaultLocked value)? vaultLocked,
+    TResult? Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
+    TResult? Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult? Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult? Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult? Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult? Function(NexxError_FolderCycle value)? folderCycle,
+    TResult? Function(NexxError_StorageError value)? storageError,
+    TResult? Function(NexxError_CryptoError value)? cryptoError,
+    TResult? Function(NexxError_UnsupportedFormatVersion value)?
+    unsupportedFormatVersion,
+    TResult? Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
+  }) {
+    return folderNotFound?.call(this);
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult maybeMap<TResult extends Object?>({
+    TResult Function(NexxError_VaultNotFound value)? vaultNotFound,
+    TResult Function(NexxError_VaultAlreadyExists value)? vaultAlreadyExists,
+    TResult Function(NexxError_InvalidMasterPassword value)?
+    invalidMasterPassword,
+    TResult Function(NexxError_VaultLocked value)? vaultLocked,
+    TResult Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
+    TResult Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult Function(NexxError_FolderCycle value)? folderCycle,
+    TResult Function(NexxError_StorageError value)? storageError,
+    TResult Function(NexxError_CryptoError value)? cryptoError,
+    TResult Function(NexxError_UnsupportedFormatVersion value)?
+    unsupportedFormatVersion,
+    TResult Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
+    required TResult orElse(),
+  }) {
+    if (folderNotFound != null) {
+      return folderNotFound(this);
+    }
+    return orElse();
+  }
+}
+
+abstract class NexxError_FolderNotFound extends NexxError {
+  const factory NexxError_FolderNotFound() = _$NexxError_FolderNotFoundImpl;
+  const NexxError_FolderNotFound._() : super._();
+}
+
+/// @nodoc
+abstract class _$$NexxError_AttachmentNotFoundImplCopyWith<$Res> {
+  factory _$$NexxError_AttachmentNotFoundImplCopyWith(
+    _$NexxError_AttachmentNotFoundImpl value,
+    $Res Function(_$NexxError_AttachmentNotFoundImpl) then,
+  ) = __$$NexxError_AttachmentNotFoundImplCopyWithImpl<$Res>;
+}
+
+/// @nodoc
+class __$$NexxError_AttachmentNotFoundImplCopyWithImpl<$Res>
+    extends _$NexxErrorCopyWithImpl<$Res, _$NexxError_AttachmentNotFoundImpl>
+    implements _$$NexxError_AttachmentNotFoundImplCopyWith<$Res> {
+  __$$NexxError_AttachmentNotFoundImplCopyWithImpl(
+    _$NexxError_AttachmentNotFoundImpl _value,
+    $Res Function(_$NexxError_AttachmentNotFoundImpl) _then,
+  ) : super(_value, _then);
+
+  /// Create a copy of NexxError
+  /// with the given fields replaced by the non-null parameter values.
+}
+
+/// @nodoc
+
+class _$NexxError_AttachmentNotFoundImpl extends NexxError_AttachmentNotFound {
+  const _$NexxError_AttachmentNotFoundImpl() : super._();
+
+  @override
+  String toString() {
+    return 'NexxError.attachmentNotFound()';
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other.runtimeType == runtimeType &&
+            other is _$NexxError_AttachmentNotFoundImpl);
+  }
+
+  @override
+  int get hashCode => runtimeType.hashCode;
+
+  @override
+  @optionalTypeArgs
+  TResult when<TResult extends Object?>({
+    required TResult Function() vaultNotFound,
+    required TResult Function() vaultAlreadyExists,
+    required TResult Function() invalidMasterPassword,
+    required TResult Function() vaultLocked,
+    required TResult Function(IntegrityFailureKind kind) vaultIntegrityError,
+    required TResult Function() recordNotFound,
+    required TResult Function() folderNotFound,
+    required TResult Function() attachmentNotFound,
+    required TResult Function(BigInt limit) attachmentTooLarge,
+    required TResult Function() folderCycle,
+    required TResult Function(String field0) storageError,
+    required TResult Function(String field0) cryptoError,
+    required TResult Function(int found, int supported)
+    unsupportedFormatVersion,
+    required TResult Function(int found) unsupportedCryptoProfile,
+  }) {
+    return attachmentNotFound();
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult? whenOrNull<TResult extends Object?>({
+    TResult? Function()? vaultNotFound,
+    TResult? Function()? vaultAlreadyExists,
+    TResult? Function()? invalidMasterPassword,
+    TResult? Function()? vaultLocked,
+    TResult? Function(IntegrityFailureKind kind)? vaultIntegrityError,
+    TResult? Function()? recordNotFound,
+    TResult? Function()? folderNotFound,
+    TResult? Function()? attachmentNotFound,
+    TResult? Function(BigInt limit)? attachmentTooLarge,
+    TResult? Function()? folderCycle,
+    TResult? Function(String field0)? storageError,
+    TResult? Function(String field0)? cryptoError,
+    TResult? Function(int found, int supported)? unsupportedFormatVersion,
+    TResult? Function(int found)? unsupportedCryptoProfile,
+  }) {
+    return attachmentNotFound?.call();
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult maybeWhen<TResult extends Object?>({
+    TResult Function()? vaultNotFound,
+    TResult Function()? vaultAlreadyExists,
+    TResult Function()? invalidMasterPassword,
+    TResult Function()? vaultLocked,
+    TResult Function(IntegrityFailureKind kind)? vaultIntegrityError,
+    TResult Function()? recordNotFound,
+    TResult Function()? folderNotFound,
+    TResult Function()? attachmentNotFound,
+    TResult Function(BigInt limit)? attachmentTooLarge,
+    TResult Function()? folderCycle,
+    TResult Function(String field0)? storageError,
+    TResult Function(String field0)? cryptoError,
+    TResult Function(int found, int supported)? unsupportedFormatVersion,
+    TResult Function(int found)? unsupportedCryptoProfile,
+    required TResult orElse(),
+  }) {
+    if (attachmentNotFound != null) {
+      return attachmentNotFound();
+    }
+    return orElse();
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult map<TResult extends Object?>({
+    required TResult Function(NexxError_VaultNotFound value) vaultNotFound,
+    required TResult Function(NexxError_VaultAlreadyExists value)
+    vaultAlreadyExists,
+    required TResult Function(NexxError_InvalidMasterPassword value)
+    invalidMasterPassword,
+    required TResult Function(NexxError_VaultLocked value) vaultLocked,
+    required TResult Function(NexxError_VaultIntegrityError value)
+    vaultIntegrityError,
+    required TResult Function(NexxError_RecordNotFound value) recordNotFound,
+    required TResult Function(NexxError_FolderNotFound value) folderNotFound,
+    required TResult Function(NexxError_AttachmentNotFound value)
+    attachmentNotFound,
+    required TResult Function(NexxError_AttachmentTooLarge value)
+    attachmentTooLarge,
+    required TResult Function(NexxError_FolderCycle value) folderCycle,
+    required TResult Function(NexxError_StorageError value) storageError,
+    required TResult Function(NexxError_CryptoError value) cryptoError,
+    required TResult Function(NexxError_UnsupportedFormatVersion value)
+    unsupportedFormatVersion,
+    required TResult Function(NexxError_UnsupportedCryptoProfile value)
+    unsupportedCryptoProfile,
+  }) {
+    return attachmentNotFound(this);
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult? mapOrNull<TResult extends Object?>({
+    TResult? Function(NexxError_VaultNotFound value)? vaultNotFound,
+    TResult? Function(NexxError_VaultAlreadyExists value)? vaultAlreadyExists,
+    TResult? Function(NexxError_InvalidMasterPassword value)?
+    invalidMasterPassword,
+    TResult? Function(NexxError_VaultLocked value)? vaultLocked,
+    TResult? Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
+    TResult? Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult? Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult? Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult? Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult? Function(NexxError_FolderCycle value)? folderCycle,
+    TResult? Function(NexxError_StorageError value)? storageError,
+    TResult? Function(NexxError_CryptoError value)? cryptoError,
+    TResult? Function(NexxError_UnsupportedFormatVersion value)?
+    unsupportedFormatVersion,
+    TResult? Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
+  }) {
+    return attachmentNotFound?.call(this);
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult maybeMap<TResult extends Object?>({
+    TResult Function(NexxError_VaultNotFound value)? vaultNotFound,
+    TResult Function(NexxError_VaultAlreadyExists value)? vaultAlreadyExists,
+    TResult Function(NexxError_InvalidMasterPassword value)?
+    invalidMasterPassword,
+    TResult Function(NexxError_VaultLocked value)? vaultLocked,
+    TResult Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
+    TResult Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult Function(NexxError_FolderCycle value)? folderCycle,
+    TResult Function(NexxError_StorageError value)? storageError,
+    TResult Function(NexxError_CryptoError value)? cryptoError,
+    TResult Function(NexxError_UnsupportedFormatVersion value)?
+    unsupportedFormatVersion,
+    TResult Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
+    required TResult orElse(),
+  }) {
+    if (attachmentNotFound != null) {
+      return attachmentNotFound(this);
+    }
+    return orElse();
+  }
+}
+
+abstract class NexxError_AttachmentNotFound extends NexxError {
+  const factory NexxError_AttachmentNotFound() =
+      _$NexxError_AttachmentNotFoundImpl;
+  const NexxError_AttachmentNotFound._() : super._();
+}
+
+/// @nodoc
+abstract class _$$NexxError_AttachmentTooLargeImplCopyWith<$Res> {
+  factory _$$NexxError_AttachmentTooLargeImplCopyWith(
+    _$NexxError_AttachmentTooLargeImpl value,
+    $Res Function(_$NexxError_AttachmentTooLargeImpl) then,
+  ) = __$$NexxError_AttachmentTooLargeImplCopyWithImpl<$Res>;
+  @useResult
+  $Res call({BigInt limit});
+}
+
+/// @nodoc
+class __$$NexxError_AttachmentTooLargeImplCopyWithImpl<$Res>
+    extends _$NexxErrorCopyWithImpl<$Res, _$NexxError_AttachmentTooLargeImpl>
+    implements _$$NexxError_AttachmentTooLargeImplCopyWith<$Res> {
+  __$$NexxError_AttachmentTooLargeImplCopyWithImpl(
+    _$NexxError_AttachmentTooLargeImpl _value,
+    $Res Function(_$NexxError_AttachmentTooLargeImpl) _then,
+  ) : super(_value, _then);
+
+  /// Create a copy of NexxError
+  /// with the given fields replaced by the non-null parameter values.
+  @pragma('vm:prefer-inline')
+  @override
+  $Res call({Object? limit = null}) {
+    return _then(
+      _$NexxError_AttachmentTooLargeImpl(
+        limit: null == limit
+            ? _value.limit
+            : limit // ignore: cast_nullable_to_non_nullable
+                  as BigInt,
+      ),
+    );
+  }
+}
+
+/// @nodoc
+
+class _$NexxError_AttachmentTooLargeImpl extends NexxError_AttachmentTooLarge {
+  const _$NexxError_AttachmentTooLargeImpl({required this.limit}) : super._();
+
+  @override
+  final BigInt limit;
+
+  @override
+  String toString() {
+    return 'NexxError.attachmentTooLarge(limit: $limit)';
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other.runtimeType == runtimeType &&
+            other is _$NexxError_AttachmentTooLargeImpl &&
+            (identical(other.limit, limit) || other.limit == limit));
+  }
+
+  @override
+  int get hashCode => Object.hash(runtimeType, limit);
+
+  /// Create a copy of NexxError
+  /// with the given fields replaced by the non-null parameter values.
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  @override
+  @pragma('vm:prefer-inline')
+  _$$NexxError_AttachmentTooLargeImplCopyWith<
+    _$NexxError_AttachmentTooLargeImpl
+  >
+  get copyWith =>
+      __$$NexxError_AttachmentTooLargeImplCopyWithImpl<
+        _$NexxError_AttachmentTooLargeImpl
+      >(this, _$identity);
+
+  @override
+  @optionalTypeArgs
+  TResult when<TResult extends Object?>({
+    required TResult Function() vaultNotFound,
+    required TResult Function() vaultAlreadyExists,
+    required TResult Function() invalidMasterPassword,
+    required TResult Function() vaultLocked,
+    required TResult Function(IntegrityFailureKind kind) vaultIntegrityError,
+    required TResult Function() recordNotFound,
+    required TResult Function() folderNotFound,
+    required TResult Function() attachmentNotFound,
+    required TResult Function(BigInt limit) attachmentTooLarge,
+    required TResult Function() folderCycle,
+    required TResult Function(String field0) storageError,
+    required TResult Function(String field0) cryptoError,
+    required TResult Function(int found, int supported)
+    unsupportedFormatVersion,
+    required TResult Function(int found) unsupportedCryptoProfile,
+  }) {
+    return attachmentTooLarge(limit);
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult? whenOrNull<TResult extends Object?>({
+    TResult? Function()? vaultNotFound,
+    TResult? Function()? vaultAlreadyExists,
+    TResult? Function()? invalidMasterPassword,
+    TResult? Function()? vaultLocked,
+    TResult? Function(IntegrityFailureKind kind)? vaultIntegrityError,
+    TResult? Function()? recordNotFound,
+    TResult? Function()? folderNotFound,
+    TResult? Function()? attachmentNotFound,
+    TResult? Function(BigInt limit)? attachmentTooLarge,
+    TResult? Function()? folderCycle,
+    TResult? Function(String field0)? storageError,
+    TResult? Function(String field0)? cryptoError,
+    TResult? Function(int found, int supported)? unsupportedFormatVersion,
+    TResult? Function(int found)? unsupportedCryptoProfile,
+  }) {
+    return attachmentTooLarge?.call(limit);
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult maybeWhen<TResult extends Object?>({
+    TResult Function()? vaultNotFound,
+    TResult Function()? vaultAlreadyExists,
+    TResult Function()? invalidMasterPassword,
+    TResult Function()? vaultLocked,
+    TResult Function(IntegrityFailureKind kind)? vaultIntegrityError,
+    TResult Function()? recordNotFound,
+    TResult Function()? folderNotFound,
+    TResult Function()? attachmentNotFound,
+    TResult Function(BigInt limit)? attachmentTooLarge,
+    TResult Function()? folderCycle,
+    TResult Function(String field0)? storageError,
+    TResult Function(String field0)? cryptoError,
+    TResult Function(int found, int supported)? unsupportedFormatVersion,
+    TResult Function(int found)? unsupportedCryptoProfile,
+    required TResult orElse(),
+  }) {
+    if (attachmentTooLarge != null) {
+      return attachmentTooLarge(limit);
+    }
+    return orElse();
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult map<TResult extends Object?>({
+    required TResult Function(NexxError_VaultNotFound value) vaultNotFound,
+    required TResult Function(NexxError_VaultAlreadyExists value)
+    vaultAlreadyExists,
+    required TResult Function(NexxError_InvalidMasterPassword value)
+    invalidMasterPassword,
+    required TResult Function(NexxError_VaultLocked value) vaultLocked,
+    required TResult Function(NexxError_VaultIntegrityError value)
+    vaultIntegrityError,
+    required TResult Function(NexxError_RecordNotFound value) recordNotFound,
+    required TResult Function(NexxError_FolderNotFound value) folderNotFound,
+    required TResult Function(NexxError_AttachmentNotFound value)
+    attachmentNotFound,
+    required TResult Function(NexxError_AttachmentTooLarge value)
+    attachmentTooLarge,
+    required TResult Function(NexxError_FolderCycle value) folderCycle,
+    required TResult Function(NexxError_StorageError value) storageError,
+    required TResult Function(NexxError_CryptoError value) cryptoError,
+    required TResult Function(NexxError_UnsupportedFormatVersion value)
+    unsupportedFormatVersion,
+    required TResult Function(NexxError_UnsupportedCryptoProfile value)
+    unsupportedCryptoProfile,
+  }) {
+    return attachmentTooLarge(this);
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult? mapOrNull<TResult extends Object?>({
+    TResult? Function(NexxError_VaultNotFound value)? vaultNotFound,
+    TResult? Function(NexxError_VaultAlreadyExists value)? vaultAlreadyExists,
+    TResult? Function(NexxError_InvalidMasterPassword value)?
+    invalidMasterPassword,
+    TResult? Function(NexxError_VaultLocked value)? vaultLocked,
+    TResult? Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
+    TResult? Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult? Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult? Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult? Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult? Function(NexxError_FolderCycle value)? folderCycle,
+    TResult? Function(NexxError_StorageError value)? storageError,
+    TResult? Function(NexxError_CryptoError value)? cryptoError,
+    TResult? Function(NexxError_UnsupportedFormatVersion value)?
+    unsupportedFormatVersion,
+    TResult? Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
+  }) {
+    return attachmentTooLarge?.call(this);
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult maybeMap<TResult extends Object?>({
+    TResult Function(NexxError_VaultNotFound value)? vaultNotFound,
+    TResult Function(NexxError_VaultAlreadyExists value)? vaultAlreadyExists,
+    TResult Function(NexxError_InvalidMasterPassword value)?
+    invalidMasterPassword,
+    TResult Function(NexxError_VaultLocked value)? vaultLocked,
+    TResult Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
+    TResult Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult Function(NexxError_FolderCycle value)? folderCycle,
+    TResult Function(NexxError_StorageError value)? storageError,
+    TResult Function(NexxError_CryptoError value)? cryptoError,
+    TResult Function(NexxError_UnsupportedFormatVersion value)?
+    unsupportedFormatVersion,
+    TResult Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
+    required TResult orElse(),
+  }) {
+    if (attachmentTooLarge != null) {
+      return attachmentTooLarge(this);
+    }
+    return orElse();
+  }
+}
+
+abstract class NexxError_AttachmentTooLarge extends NexxError {
+  const factory NexxError_AttachmentTooLarge({required BigInt limit}) =
+      _$NexxError_AttachmentTooLargeImpl;
+  const NexxError_AttachmentTooLarge._() : super._();
+
+  BigInt get limit;
+
+  /// Create a copy of NexxError
+  /// with the given fields replaced by the non-null parameter values.
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  _$$NexxError_AttachmentTooLargeImplCopyWith<
+    _$NexxError_AttachmentTooLargeImpl
+  >
+  get copyWith => throw _privateConstructorUsedError;
+}
+
+/// @nodoc
+abstract class _$$NexxError_FolderCycleImplCopyWith<$Res> {
+  factory _$$NexxError_FolderCycleImplCopyWith(
+    _$NexxError_FolderCycleImpl value,
+    $Res Function(_$NexxError_FolderCycleImpl) then,
+  ) = __$$NexxError_FolderCycleImplCopyWithImpl<$Res>;
+}
+
+/// @nodoc
+class __$$NexxError_FolderCycleImplCopyWithImpl<$Res>
+    extends _$NexxErrorCopyWithImpl<$Res, _$NexxError_FolderCycleImpl>
+    implements _$$NexxError_FolderCycleImplCopyWith<$Res> {
+  __$$NexxError_FolderCycleImplCopyWithImpl(
+    _$NexxError_FolderCycleImpl _value,
+    $Res Function(_$NexxError_FolderCycleImpl) _then,
+  ) : super(_value, _then);
+
+  /// Create a copy of NexxError
+  /// with the given fields replaced by the non-null parameter values.
+}
+
+/// @nodoc
+
+class _$NexxError_FolderCycleImpl extends NexxError_FolderCycle {
+  const _$NexxError_FolderCycleImpl() : super._();
+
+  @override
+  String toString() {
+    return 'NexxError.folderCycle()';
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other.runtimeType == runtimeType &&
+            other is _$NexxError_FolderCycleImpl);
+  }
+
+  @override
+  int get hashCode => runtimeType.hashCode;
+
+  @override
+  @optionalTypeArgs
+  TResult when<TResult extends Object?>({
+    required TResult Function() vaultNotFound,
+    required TResult Function() vaultAlreadyExists,
+    required TResult Function() invalidMasterPassword,
+    required TResult Function() vaultLocked,
+    required TResult Function(IntegrityFailureKind kind) vaultIntegrityError,
+    required TResult Function() recordNotFound,
+    required TResult Function() folderNotFound,
+    required TResult Function() attachmentNotFound,
+    required TResult Function(BigInt limit) attachmentTooLarge,
+    required TResult Function() folderCycle,
+    required TResult Function(String field0) storageError,
+    required TResult Function(String field0) cryptoError,
+    required TResult Function(int found, int supported)
+    unsupportedFormatVersion,
+    required TResult Function(int found) unsupportedCryptoProfile,
+  }) {
+    return folderCycle();
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult? whenOrNull<TResult extends Object?>({
+    TResult? Function()? vaultNotFound,
+    TResult? Function()? vaultAlreadyExists,
+    TResult? Function()? invalidMasterPassword,
+    TResult? Function()? vaultLocked,
+    TResult? Function(IntegrityFailureKind kind)? vaultIntegrityError,
+    TResult? Function()? recordNotFound,
+    TResult? Function()? folderNotFound,
+    TResult? Function()? attachmentNotFound,
+    TResult? Function(BigInt limit)? attachmentTooLarge,
+    TResult? Function()? folderCycle,
+    TResult? Function(String field0)? storageError,
+    TResult? Function(String field0)? cryptoError,
+    TResult? Function(int found, int supported)? unsupportedFormatVersion,
+    TResult? Function(int found)? unsupportedCryptoProfile,
+  }) {
+    return folderCycle?.call();
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult maybeWhen<TResult extends Object?>({
+    TResult Function()? vaultNotFound,
+    TResult Function()? vaultAlreadyExists,
+    TResult Function()? invalidMasterPassword,
+    TResult Function()? vaultLocked,
+    TResult Function(IntegrityFailureKind kind)? vaultIntegrityError,
+    TResult Function()? recordNotFound,
+    TResult Function()? folderNotFound,
+    TResult Function()? attachmentNotFound,
+    TResult Function(BigInt limit)? attachmentTooLarge,
+    TResult Function()? folderCycle,
+    TResult Function(String field0)? storageError,
+    TResult Function(String field0)? cryptoError,
+    TResult Function(int found, int supported)? unsupportedFormatVersion,
+    TResult Function(int found)? unsupportedCryptoProfile,
+    required TResult orElse(),
+  }) {
+    if (folderCycle != null) {
+      return folderCycle();
+    }
+    return orElse();
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult map<TResult extends Object?>({
+    required TResult Function(NexxError_VaultNotFound value) vaultNotFound,
+    required TResult Function(NexxError_VaultAlreadyExists value)
+    vaultAlreadyExists,
+    required TResult Function(NexxError_InvalidMasterPassword value)
+    invalidMasterPassword,
+    required TResult Function(NexxError_VaultLocked value) vaultLocked,
+    required TResult Function(NexxError_VaultIntegrityError value)
+    vaultIntegrityError,
+    required TResult Function(NexxError_RecordNotFound value) recordNotFound,
+    required TResult Function(NexxError_FolderNotFound value) folderNotFound,
+    required TResult Function(NexxError_AttachmentNotFound value)
+    attachmentNotFound,
+    required TResult Function(NexxError_AttachmentTooLarge value)
+    attachmentTooLarge,
+    required TResult Function(NexxError_FolderCycle value) folderCycle,
+    required TResult Function(NexxError_StorageError value) storageError,
+    required TResult Function(NexxError_CryptoError value) cryptoError,
+    required TResult Function(NexxError_UnsupportedFormatVersion value)
+    unsupportedFormatVersion,
+    required TResult Function(NexxError_UnsupportedCryptoProfile value)
+    unsupportedCryptoProfile,
+  }) {
+    return folderCycle(this);
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult? mapOrNull<TResult extends Object?>({
+    TResult? Function(NexxError_VaultNotFound value)? vaultNotFound,
+    TResult? Function(NexxError_VaultAlreadyExists value)? vaultAlreadyExists,
+    TResult? Function(NexxError_InvalidMasterPassword value)?
+    invalidMasterPassword,
+    TResult? Function(NexxError_VaultLocked value)? vaultLocked,
+    TResult? Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
+    TResult? Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult? Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult? Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult? Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult? Function(NexxError_FolderCycle value)? folderCycle,
+    TResult? Function(NexxError_StorageError value)? storageError,
+    TResult? Function(NexxError_CryptoError value)? cryptoError,
+    TResult? Function(NexxError_UnsupportedFormatVersion value)?
+    unsupportedFormatVersion,
+    TResult? Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
+  }) {
+    return folderCycle?.call(this);
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult maybeMap<TResult extends Object?>({
+    TResult Function(NexxError_VaultNotFound value)? vaultNotFound,
+    TResult Function(NexxError_VaultAlreadyExists value)? vaultAlreadyExists,
+    TResult Function(NexxError_InvalidMasterPassword value)?
+    invalidMasterPassword,
+    TResult Function(NexxError_VaultLocked value)? vaultLocked,
+    TResult Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
+    TResult Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult Function(NexxError_FolderCycle value)? folderCycle,
+    TResult Function(NexxError_StorageError value)? storageError,
+    TResult Function(NexxError_CryptoError value)? cryptoError,
+    TResult Function(NexxError_UnsupportedFormatVersion value)?
+    unsupportedFormatVersion,
+    TResult Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
+    required TResult orElse(),
+  }) {
+    if (folderCycle != null) {
+      return folderCycle(this);
+    }
+    return orElse();
+  }
+}
+
+abstract class NexxError_FolderCycle extends NexxError {
+  const factory NexxError_FolderCycle() = _$NexxError_FolderCycleImpl;
+  const NexxError_FolderCycle._() : super._();
 }
 
 /// @nodoc
@@ -1272,6 +2277,10 @@ class _$NexxError_StorageErrorImpl extends NexxError_StorageError {
     required TResult Function() vaultLocked,
     required TResult Function(IntegrityFailureKind kind) vaultIntegrityError,
     required TResult Function() recordNotFound,
+    required TResult Function() folderNotFound,
+    required TResult Function() attachmentNotFound,
+    required TResult Function(BigInt limit) attachmentTooLarge,
+    required TResult Function() folderCycle,
     required TResult Function(String field0) storageError,
     required TResult Function(String field0) cryptoError,
     required TResult Function(int found, int supported)
@@ -1290,6 +2299,10 @@ class _$NexxError_StorageErrorImpl extends NexxError_StorageError {
     TResult? Function()? vaultLocked,
     TResult? Function(IntegrityFailureKind kind)? vaultIntegrityError,
     TResult? Function()? recordNotFound,
+    TResult? Function()? folderNotFound,
+    TResult? Function()? attachmentNotFound,
+    TResult? Function(BigInt limit)? attachmentTooLarge,
+    TResult? Function()? folderCycle,
     TResult? Function(String field0)? storageError,
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
@@ -1307,6 +2320,10 @@ class _$NexxError_StorageErrorImpl extends NexxError_StorageError {
     TResult Function()? vaultLocked,
     TResult Function(IntegrityFailureKind kind)? vaultIntegrityError,
     TResult Function()? recordNotFound,
+    TResult Function()? folderNotFound,
+    TResult Function()? attachmentNotFound,
+    TResult Function(BigInt limit)? attachmentTooLarge,
+    TResult Function()? folderCycle,
     TResult Function(String field0)? storageError,
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
@@ -1331,6 +2348,12 @@ class _$NexxError_StorageErrorImpl extends NexxError_StorageError {
     required TResult Function(NexxError_VaultIntegrityError value)
     vaultIntegrityError,
     required TResult Function(NexxError_RecordNotFound value) recordNotFound,
+    required TResult Function(NexxError_FolderNotFound value) folderNotFound,
+    required TResult Function(NexxError_AttachmentNotFound value)
+    attachmentNotFound,
+    required TResult Function(NexxError_AttachmentTooLarge value)
+    attachmentTooLarge,
+    required TResult Function(NexxError_FolderCycle value) folderCycle,
     required TResult Function(NexxError_StorageError value) storageError,
     required TResult Function(NexxError_CryptoError value) cryptoError,
     required TResult Function(NexxError_UnsupportedFormatVersion value)
@@ -1351,6 +2374,10 @@ class _$NexxError_StorageErrorImpl extends NexxError_StorageError {
     TResult? Function(NexxError_VaultLocked value)? vaultLocked,
     TResult? Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
     TResult? Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult? Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult? Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult? Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult? Function(NexxError_FolderCycle value)? folderCycle,
     TResult? Function(NexxError_StorageError value)? storageError,
     TResult? Function(NexxError_CryptoError value)? cryptoError,
     TResult? Function(NexxError_UnsupportedFormatVersion value)?
@@ -1371,6 +2398,10 @@ class _$NexxError_StorageErrorImpl extends NexxError_StorageError {
     TResult Function(NexxError_VaultLocked value)? vaultLocked,
     TResult Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
     TResult Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult Function(NexxError_FolderCycle value)? folderCycle,
     TResult Function(NexxError_StorageError value)? storageError,
     TResult Function(NexxError_CryptoError value)? cryptoError,
     TResult Function(NexxError_UnsupportedFormatVersion value)?
@@ -1480,6 +2511,10 @@ class _$NexxError_CryptoErrorImpl extends NexxError_CryptoError {
     required TResult Function() vaultLocked,
     required TResult Function(IntegrityFailureKind kind) vaultIntegrityError,
     required TResult Function() recordNotFound,
+    required TResult Function() folderNotFound,
+    required TResult Function() attachmentNotFound,
+    required TResult Function(BigInt limit) attachmentTooLarge,
+    required TResult Function() folderCycle,
     required TResult Function(String field0) storageError,
     required TResult Function(String field0) cryptoError,
     required TResult Function(int found, int supported)
@@ -1498,6 +2533,10 @@ class _$NexxError_CryptoErrorImpl extends NexxError_CryptoError {
     TResult? Function()? vaultLocked,
     TResult? Function(IntegrityFailureKind kind)? vaultIntegrityError,
     TResult? Function()? recordNotFound,
+    TResult? Function()? folderNotFound,
+    TResult? Function()? attachmentNotFound,
+    TResult? Function(BigInt limit)? attachmentTooLarge,
+    TResult? Function()? folderCycle,
     TResult? Function(String field0)? storageError,
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
@@ -1515,6 +2554,10 @@ class _$NexxError_CryptoErrorImpl extends NexxError_CryptoError {
     TResult Function()? vaultLocked,
     TResult Function(IntegrityFailureKind kind)? vaultIntegrityError,
     TResult Function()? recordNotFound,
+    TResult Function()? folderNotFound,
+    TResult Function()? attachmentNotFound,
+    TResult Function(BigInt limit)? attachmentTooLarge,
+    TResult Function()? folderCycle,
     TResult Function(String field0)? storageError,
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
@@ -1539,6 +2582,12 @@ class _$NexxError_CryptoErrorImpl extends NexxError_CryptoError {
     required TResult Function(NexxError_VaultIntegrityError value)
     vaultIntegrityError,
     required TResult Function(NexxError_RecordNotFound value) recordNotFound,
+    required TResult Function(NexxError_FolderNotFound value) folderNotFound,
+    required TResult Function(NexxError_AttachmentNotFound value)
+    attachmentNotFound,
+    required TResult Function(NexxError_AttachmentTooLarge value)
+    attachmentTooLarge,
+    required TResult Function(NexxError_FolderCycle value) folderCycle,
     required TResult Function(NexxError_StorageError value) storageError,
     required TResult Function(NexxError_CryptoError value) cryptoError,
     required TResult Function(NexxError_UnsupportedFormatVersion value)
@@ -1559,6 +2608,10 @@ class _$NexxError_CryptoErrorImpl extends NexxError_CryptoError {
     TResult? Function(NexxError_VaultLocked value)? vaultLocked,
     TResult? Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
     TResult? Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult? Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult? Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult? Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult? Function(NexxError_FolderCycle value)? folderCycle,
     TResult? Function(NexxError_StorageError value)? storageError,
     TResult? Function(NexxError_CryptoError value)? cryptoError,
     TResult? Function(NexxError_UnsupportedFormatVersion value)?
@@ -1579,6 +2632,10 @@ class _$NexxError_CryptoErrorImpl extends NexxError_CryptoError {
     TResult Function(NexxError_VaultLocked value)? vaultLocked,
     TResult Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
     TResult Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult Function(NexxError_FolderCycle value)? folderCycle,
     TResult Function(NexxError_StorageError value)? storageError,
     TResult Function(NexxError_CryptoError value)? cryptoError,
     TResult Function(NexxError_UnsupportedFormatVersion value)?
@@ -1702,6 +2759,10 @@ class _$NexxError_UnsupportedFormatVersionImpl
     required TResult Function() vaultLocked,
     required TResult Function(IntegrityFailureKind kind) vaultIntegrityError,
     required TResult Function() recordNotFound,
+    required TResult Function() folderNotFound,
+    required TResult Function() attachmentNotFound,
+    required TResult Function(BigInt limit) attachmentTooLarge,
+    required TResult Function() folderCycle,
     required TResult Function(String field0) storageError,
     required TResult Function(String field0) cryptoError,
     required TResult Function(int found, int supported)
@@ -1720,6 +2781,10 @@ class _$NexxError_UnsupportedFormatVersionImpl
     TResult? Function()? vaultLocked,
     TResult? Function(IntegrityFailureKind kind)? vaultIntegrityError,
     TResult? Function()? recordNotFound,
+    TResult? Function()? folderNotFound,
+    TResult? Function()? attachmentNotFound,
+    TResult? Function(BigInt limit)? attachmentTooLarge,
+    TResult? Function()? folderCycle,
     TResult? Function(String field0)? storageError,
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
@@ -1737,6 +2802,10 @@ class _$NexxError_UnsupportedFormatVersionImpl
     TResult Function()? vaultLocked,
     TResult Function(IntegrityFailureKind kind)? vaultIntegrityError,
     TResult Function()? recordNotFound,
+    TResult Function()? folderNotFound,
+    TResult Function()? attachmentNotFound,
+    TResult Function(BigInt limit)? attachmentTooLarge,
+    TResult Function()? folderCycle,
     TResult Function(String field0)? storageError,
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
@@ -1761,6 +2830,12 @@ class _$NexxError_UnsupportedFormatVersionImpl
     required TResult Function(NexxError_VaultIntegrityError value)
     vaultIntegrityError,
     required TResult Function(NexxError_RecordNotFound value) recordNotFound,
+    required TResult Function(NexxError_FolderNotFound value) folderNotFound,
+    required TResult Function(NexxError_AttachmentNotFound value)
+    attachmentNotFound,
+    required TResult Function(NexxError_AttachmentTooLarge value)
+    attachmentTooLarge,
+    required TResult Function(NexxError_FolderCycle value) folderCycle,
     required TResult Function(NexxError_StorageError value) storageError,
     required TResult Function(NexxError_CryptoError value) cryptoError,
     required TResult Function(NexxError_UnsupportedFormatVersion value)
@@ -1781,6 +2856,10 @@ class _$NexxError_UnsupportedFormatVersionImpl
     TResult? Function(NexxError_VaultLocked value)? vaultLocked,
     TResult? Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
     TResult? Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult? Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult? Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult? Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult? Function(NexxError_FolderCycle value)? folderCycle,
     TResult? Function(NexxError_StorageError value)? storageError,
     TResult? Function(NexxError_CryptoError value)? cryptoError,
     TResult? Function(NexxError_UnsupportedFormatVersion value)?
@@ -1801,6 +2880,10 @@ class _$NexxError_UnsupportedFormatVersionImpl
     TResult Function(NexxError_VaultLocked value)? vaultLocked,
     TResult Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
     TResult Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult Function(NexxError_FolderCycle value)? folderCycle,
     TResult Function(NexxError_StorageError value)? storageError,
     TResult Function(NexxError_CryptoError value)? cryptoError,
     TResult Function(NexxError_UnsupportedFormatVersion value)?
@@ -1919,6 +3002,10 @@ class _$NexxError_UnsupportedCryptoProfileImpl
     required TResult Function() vaultLocked,
     required TResult Function(IntegrityFailureKind kind) vaultIntegrityError,
     required TResult Function() recordNotFound,
+    required TResult Function() folderNotFound,
+    required TResult Function() attachmentNotFound,
+    required TResult Function(BigInt limit) attachmentTooLarge,
+    required TResult Function() folderCycle,
     required TResult Function(String field0) storageError,
     required TResult Function(String field0) cryptoError,
     required TResult Function(int found, int supported)
@@ -1937,6 +3024,10 @@ class _$NexxError_UnsupportedCryptoProfileImpl
     TResult? Function()? vaultLocked,
     TResult? Function(IntegrityFailureKind kind)? vaultIntegrityError,
     TResult? Function()? recordNotFound,
+    TResult? Function()? folderNotFound,
+    TResult? Function()? attachmentNotFound,
+    TResult? Function(BigInt limit)? attachmentTooLarge,
+    TResult? Function()? folderCycle,
     TResult? Function(String field0)? storageError,
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
@@ -1954,6 +3045,10 @@ class _$NexxError_UnsupportedCryptoProfileImpl
     TResult Function()? vaultLocked,
     TResult Function(IntegrityFailureKind kind)? vaultIntegrityError,
     TResult Function()? recordNotFound,
+    TResult Function()? folderNotFound,
+    TResult Function()? attachmentNotFound,
+    TResult Function(BigInt limit)? attachmentTooLarge,
+    TResult Function()? folderCycle,
     TResult Function(String field0)? storageError,
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
@@ -1978,6 +3073,12 @@ class _$NexxError_UnsupportedCryptoProfileImpl
     required TResult Function(NexxError_VaultIntegrityError value)
     vaultIntegrityError,
     required TResult Function(NexxError_RecordNotFound value) recordNotFound,
+    required TResult Function(NexxError_FolderNotFound value) folderNotFound,
+    required TResult Function(NexxError_AttachmentNotFound value)
+    attachmentNotFound,
+    required TResult Function(NexxError_AttachmentTooLarge value)
+    attachmentTooLarge,
+    required TResult Function(NexxError_FolderCycle value) folderCycle,
     required TResult Function(NexxError_StorageError value) storageError,
     required TResult Function(NexxError_CryptoError value) cryptoError,
     required TResult Function(NexxError_UnsupportedFormatVersion value)
@@ -1998,6 +3099,10 @@ class _$NexxError_UnsupportedCryptoProfileImpl
     TResult? Function(NexxError_VaultLocked value)? vaultLocked,
     TResult? Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
     TResult? Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult? Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult? Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult? Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult? Function(NexxError_FolderCycle value)? folderCycle,
     TResult? Function(NexxError_StorageError value)? storageError,
     TResult? Function(NexxError_CryptoError value)? cryptoError,
     TResult? Function(NexxError_UnsupportedFormatVersion value)?
@@ -2018,6 +3123,10 @@ class _$NexxError_UnsupportedCryptoProfileImpl
     TResult Function(NexxError_VaultLocked value)? vaultLocked,
     TResult Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
     TResult Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult Function(NexxError_FolderCycle value)? folderCycle,
     TResult Function(NexxError_StorageError value)? storageError,
     TResult Function(NexxError_CryptoError value)? cryptoError,
     TResult Function(NexxError_UnsupportedFormatVersion value)?

@@ -8,9 +8,9 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `as_bytes`, `authenticator_subtitle`, `boot_time_ms`, `contains_word`, `db_path`, `domain_match_score`, `extract_domain_label`, `extract_package_label`, `from_stored_card`, `from_stored_identity`, `from_stored_uris`, `generate`, `header_is_v2`, `is_android_uri`, `is_generic_package_label`, `join_address`, `load_all_decrypted`, `looks_like_package`, `normalise_domain`, `notes_match_score`, `now_unix`, `package_match_score`, `parse_uri_match_mode`, `record_from_plaintext`, `record_type_name`, `registrable_domain`, `slot_aad`, `strip_scheme`, `title_match_score`, `to_stored_card`, `to_stored_identity`, `to_stored_uris`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `uri_entry_score`, `uri_match_mode_name`, `vault_db_path`, `verify_schema_consistency`, `verify_vault_integrity`
+// These functions are ignored because they are not marked as `pub`: `as_bytes`, `attachment_info`, `attachment_manifest_entries`, `authenticator_subtitle`, `boot_time_ms`, `civil_from_days`, `clean_folder_name`, `contains_word`, `days_from_civil`, `days_until`, `db_path`, `delete_record_attachments`, `domain_match_score`, `expiry_month_end_days`, `extract_domain_label`, `extract_package_label`, `folder_from_plaintext`, `from_stored_attachments`, `from_stored_card`, `from_stored_identity`, `from_stored_uris`, `generate`, `header_is_v2`, `is_android_uri`, `is_generic_package_label`, `iso_date`, `join_address`, `load_all_decrypted`, `load_folders_decrypted`, `looks_like_package`, `non_empty`, `normalise_domain`, `notes_match_score`, `now_unix`, `package_match_score`, `parse_iso_date`, `parse_uri_match_mode`, `record_expiries`, `record_from_plaintext`, `record_type_name`, `registrable_domain`, `require_v2`, `rewrite_record_v2`, `sanitize_filename`, `set_record_trashed`, `slot_aad`, `strip_scheme`, `title_match_score`, `to_stored_attachments`, `to_stored_card`, `to_stored_identity`, `to_stored_uris`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `uri_entry_score`, `uri_match_mode_name`, `vault_db_path`, `verify_schema_consistency`, `verify_vault_integrity`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BiometricSecret`, `CardFieldValue`, `StoredRecord`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Register (or update) the vault database path.
 Future<void> setDbPath({required String path}) =>
@@ -113,6 +113,101 @@ Future<void> updateRecord({required Record record}) =>
 /// Delete a record by UUID.
 Future<void> deleteRecord({required String uuid}) =>
     RustLib.instance.api.crateApiCoreDeleteRecord(uuid: uuid);
+
+/// List every folder, flat. The caller rebuilds the tree from `parent_uuid`.
+Future<List<Folder>> listFolders() =>
+    RustLib.instance.api.crateApiCoreListFolders();
+
+/// Create a folder, optionally nested under `parent_uuid`. Returns its UUID.
+Future<String> addFolder({required String name, String? parentUuid}) => RustLib
+    .instance
+    .api
+    .crateApiCoreAddFolder(name: name, parentUuid: parentUuid);
+
+/// Rename and/or move a folder.
+///
+/// Moving a folder inside one of its own descendants is rejected
+/// ([`NexxError::FolderCycle`]) so the tree can never become a cycle.
+Future<void> updateFolder({
+  required String uuid,
+  required String name,
+  String? parentUuid,
+}) => RustLib.instance.api.crateApiCoreUpdateFolder(
+  uuid: uuid,
+  name: name,
+  parentUuid: parentUuid,
+);
+
+/// Delete a folder. Its child folders and every record inside it are moved up
+/// to the deleted folder's parent — a folder deletion never destroys data.
+Future<void> deleteFolder({required String uuid}) =>
+    RustLib.instance.api.crateApiCoreDeleteFolder(uuid: uuid);
+
+/// Attach a file (photo, PDF, recovery key, …) to a record.
+///
+/// The bytes are sealed with the vault DEK in their own AEAD envelope; the
+/// record only gains a metadata reference. The record and its manifest entry
+/// are rewritten in the same transaction, so a crash can never leave a blob
+/// that the manifest cannot vouch for.
+Future<AttachmentInfo> addAttachment({
+  required String uuid,
+  required String filename,
+  required String mime,
+  required List<int> data,
+}) => RustLib.instance.api.crateApiCoreAddAttachment(
+  uuid: uuid,
+  filename: filename,
+  mime: mime,
+  data: data,
+);
+
+/// List one record's attachments (metadata only — never bytes).
+Future<List<AttachmentInfo>> listAttachments({required String uuid}) =>
+    RustLib.instance.api.crateApiCoreListAttachments(uuid: uuid);
+
+/// Decrypt one attachment's bytes. The caller owns the returned buffer and
+/// should drop it as soon as it has been consumed.
+Future<Uint8List> readAttachment({
+  required String uuid,
+  required PlatformInt64 aid,
+}) => RustLib.instance.api.crateApiCoreReadAttachment(uuid: uuid, aid: aid);
+
+/// Remove an attachment from a record and delete its blob.
+Future<void> deleteAttachment({
+  required String uuid,
+  required PlatformInt64 aid,
+}) => RustLib.instance.api.crateApiCoreDeleteAttachment(uuid: uuid, aid: aid);
+
+/// Move a record to the trash. It disappears from `list_records` but keeps
+/// its envelope, attachments and manifest entry, and can be restored.
+Future<void> trashRecord({required String uuid}) =>
+    RustLib.instance.api.crateApiCoreTrashRecord(uuid: uuid);
+
+/// Restore a trashed record to the live list.
+Future<void> restoreRecord({required String uuid}) =>
+    RustLib.instance.api.crateApiCoreRestoreRecord(uuid: uuid);
+
+/// The Recently Deleted view: every trashed record, newest deletion first.
+Future<List<RecordListItem>> listTrashedRecords() =>
+    RustLib.instance.api.crateApiCoreListTrashedRecords();
+
+/// Permanently delete one record (and its attachments). The UI calls this
+/// only from the trash; live records go through [`trash_record`] first.
+Future<void> purgeRecord({required String uuid}) =>
+    RustLib.instance.api.crateApiCorePurgeRecord(uuid: uuid);
+
+/// Purge trashed records older than the 30-day retention window. Returns how
+/// many were purged.
+Future<int> purgeExpiredTrash() =>
+    RustLib.instance.api.crateApiCorePurgeExpiredTrash();
+
+/// Cards, passports and licences expiring within `days_ahead` days (expired
+/// ones included, with a negative `days_left`). Sorted soonest-first.
+///
+/// Dates live inside encrypted payloads, so this only works with an unlocked
+/// vault — and it never returns anything but identification and a date.
+Future<List<ExpiringItem>> expiringRecords({required int daysAhead}) =>
+    RustLib.instance.api.crateApiCoreExpiringRecords(daysAhead: daysAhead);
 
 /// Change the master password. The old password must be correct.
 /// On success, the vault's master-password key slot is re-wrapped with the new
@@ -276,6 +371,20 @@ Future<double> passphraseEntropyBits({
 Future<PasswordStrengthReport> estimateStrength({required String password}) =>
     RustLib.instance.api.crateApiCoreEstimateStrength(password: password);
 
+/// Audit every login's password without ever returning one.
+///
+/// Requires an unlocked session. Strength comes from the same generator the
+/// create-vault screen uses, so "weak" here means exactly what the meter
+/// there means. Reuse is detected by hashing each password first: the hash
+/// never leaves this function, and the plaintext is dropped as soon as the
+/// groups are built.
+Future<PasswordHealth> passwordHealth() =>
+    RustLib.instance.api.crateApiCorePasswordHealth();
+
+/// Whether a record's tags mark it as a favourite.
+Future<bool> isFavorite({required List<String> tags}) =>
+    RustLib.instance.api.crateApiCoreIsFavorite(tags: tags);
+
 /// Return records matching a domain and/or Android package name, best match
 /// first.
 ///
@@ -363,6 +472,54 @@ Future<void> initApp() => RustLib.instance.api.crateApiCoreInitApp();
 /// Returns the core library version string.
 Future<String> coreVersion() => RustLib.instance.api.crateApiCoreCoreVersion();
 
+/// Ingests and batch-imports records from raw payload bytes (JSON, CSV, or .1pux zip) into the active unlocked vault.
+Future<ImportResult> importVaultRecords({
+  required List<int> payload,
+  required ImportFormat format,
+}) => RustLib.instance.api.crateApiCoreImportVaultRecords(
+  payload: payload,
+  format: format,
+);
+
+/// One attachment's metadata (never its bytes).
+class AttachmentInfo {
+  final PlatformInt64 aid;
+  final String filename;
+  final String mime;
+  final PlatformInt64 size;
+  final PlatformInt64 createdAt;
+
+  const AttachmentInfo({
+    required this.aid,
+    required this.filename,
+    required this.mime,
+    required this.size,
+    required this.createdAt,
+  });
+
+  static Future<AttachmentInfo> default_() =>
+      RustLib.instance.api.crateApiCoreAttachmentInfoDefault();
+
+  @override
+  int get hashCode =>
+      aid.hashCode ^
+      filename.hashCode ^
+      mime.hashCode ^
+      size.hashCode ^
+      createdAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AttachmentInfo &&
+          runtimeType == other.runtimeType &&
+          aid == other.aid &&
+          filename == other.filename &&
+          mime == other.mime &&
+          size == other.size &&
+          createdAt == other.createdAt;
+}
+
 /// A record summary suitable for autofill (no password — fetched separately).
 class AutofillRecord {
   final String uuid;
@@ -383,6 +540,12 @@ class AutofillRecord {
   /// decrypting the number.
   final String? cardBrand;
 
+  /// Whether the user starred this entry. It never outranks a better site
+  /// match (a favourite for another host must not beat an exact match), but
+  /// it breaks ties — so with several logins for one app, the favourite is
+  /// offered first.
+  final bool favorite;
+
   const AutofillRecord({
     required this.uuid,
     required this.title,
@@ -391,6 +554,7 @@ class AutofillRecord {
     required this.matchScore,
     required this.recordType,
     this.cardBrand,
+    required this.favorite,
   });
 
   @override
@@ -401,7 +565,8 @@ class AutofillRecord {
       url.hashCode ^
       matchScore.hashCode ^
       recordType.hashCode ^
-      cardBrand.hashCode;
+      cardBrand.hashCode ^
+      favorite.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -414,7 +579,8 @@ class AutofillRecord {
           url == other.url &&
           matchScore == other.matchScore &&
           recordType == other.recordType &&
-          cardBrand == other.cardBrand;
+          cardBrand == other.cardBrand &&
+          favorite == other.favorite;
 }
 
 /// Non-secret biometric enrolment metadata, as stored in `biometric_meta`.
@@ -467,6 +633,27 @@ class CardData {
   final String code;
   final String? brand;
 
+  /// ATM / card PIN, stored separately from the CVV.
+  final String? pin;
+
+  /// `valid_from` (issue) month and year; distinct from expiry.
+  final PlatformInt64? validFromMonth;
+  final PlatformInt64? validFromYear;
+
+  /// `"physical"`, `"virtual"`, `"single_use"` or unset.
+  final String? cardType;
+
+  /// Identity record holding the billing address, if linked.
+  final String? billingIdentityUuid;
+
+  /// Inline billing address (used when no identity is linked).
+  final String? billingAddressLine1;
+  final String? billingAddressLine2;
+  final String? billingCity;
+  final String? billingRegion;
+  final String? billingPostalCode;
+  final String? billingCountry;
+
   const CardData({
     required this.cardholderName,
     required this.number,
@@ -474,6 +661,17 @@ class CardData {
     this.expYear,
     required this.code,
     this.brand,
+    this.pin,
+    this.validFromMonth,
+    this.validFromYear,
+    this.cardType,
+    this.billingIdentityUuid,
+    this.billingAddressLine1,
+    this.billingAddressLine2,
+    this.billingCity,
+    this.billingRegion,
+    this.billingPostalCode,
+    this.billingCountry,
   });
 
   static Future<CardData> default_() =>
@@ -486,7 +684,18 @@ class CardData {
       expMonth.hashCode ^
       expYear.hashCode ^
       code.hashCode ^
-      brand.hashCode;
+      brand.hashCode ^
+      pin.hashCode ^
+      validFromMonth.hashCode ^
+      validFromYear.hashCode ^
+      cardType.hashCode ^
+      billingIdentityUuid.hashCode ^
+      billingAddressLine1.hashCode ^
+      billingAddressLine2.hashCode ^
+      billingCity.hashCode ^
+      billingRegion.hashCode ^
+      billingPostalCode.hashCode ^
+      billingCountry.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -498,7 +707,18 @@ class CardData {
           expMonth == other.expMonth &&
           expYear == other.expYear &&
           code == other.code &&
-          brand == other.brand;
+          brand == other.brand &&
+          pin == other.pin &&
+          validFromMonth == other.validFromMonth &&
+          validFromYear == other.validFromYear &&
+          cardType == other.cardType &&
+          billingIdentityUuid == other.billingIdentityUuid &&
+          billingAddressLine1 == other.billingAddressLine1 &&
+          billingAddressLine2 == other.billingAddressLine2 &&
+          billingCity == other.billingCity &&
+          billingRegion == other.billingRegion &&
+          billingPostalCode == other.billingPostalCode &&
+          billingCountry == other.billingCountry;
 }
 
 /// The secret parts of a card, decrypted together in one call so the service
@@ -542,12 +762,99 @@ class CardSecrets {
           expiryYear == other.expiryYear;
 }
 
+/// Something approaching its expiry date (a card, passport or licence).
+class ExpiringItem {
+  final String uuid;
+  final String title;
+
+  /// `"card"`, `"passport"` or `"license"`.
+  final String kind;
+
+  /// Which date is running out (`"expiry"`).
+  final String field;
+
+  /// ISO-8601 `YYYY-MM-DD` expiry, as derived from the record's fields.
+  final String expiresOn;
+
+  /// Negative once expired; 0 means it expires today.
+  final PlatformInt64 daysLeft;
+
+  const ExpiringItem({
+    required this.uuid,
+    required this.title,
+    required this.kind,
+    required this.field,
+    required this.expiresOn,
+    required this.daysLeft,
+  });
+
+  @override
+  int get hashCode =>
+      uuid.hashCode ^
+      title.hashCode ^
+      kind.hashCode ^
+      field.hashCode ^
+      expiresOn.hashCode ^
+      daysLeft.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ExpiringItem &&
+          runtimeType == other.runtimeType &&
+          uuid == other.uuid &&
+          title == other.title &&
+          kind == other.kind &&
+          field == other.field &&
+          expiresOn == other.expiresOn &&
+          daysLeft == other.daysLeft;
+}
+
+/// A folder in the vault's encrypted hierarchy.
+class Folder {
+  final String uuid;
+  final String name;
+
+  /// `None` for a top-level folder.
+  final String? parentUuid;
+  final PlatformInt64 createdAt;
+  final PlatformInt64 updatedAt;
+
+  const Folder({
+    required this.uuid,
+    required this.name,
+    this.parentUuid,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  @override
+  int get hashCode =>
+      uuid.hashCode ^
+      name.hashCode ^
+      parentUuid.hashCode ^
+      createdAt.hashCode ^
+      updatedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Folder &&
+          runtimeType == other.runtimeType &&
+          uuid == other.uuid &&
+          name == other.name &&
+          parentUuid == other.parentUuid &&
+          createdAt == other.createdAt &&
+          updatedAt == other.updatedAt;
+}
+
 /// Personal details for a checkout or account form.
 ///
 /// Every field is a `String` rather than an `Option` so the Flutter layer can
 /// bind a text controller to it directly; an unset field is the empty string.
 class IdentityData {
   final String email;
+  final List<String> emails;
   final String prefix;
   final String fullName;
   final String givenName;
@@ -561,13 +868,30 @@ class IdentityData {
   final String country;
   final String postalCode;
   final String phone;
+  final List<String> phones;
   final String company;
   final String ssn;
   final String passportNumber;
   final String licenseNumber;
+  final String? linkedCardUuid;
+  final String? dateOfBirth;
+  final String? gender;
+  final String? pronouns;
+  final String? passportIssuingCountry;
+  final String? passportIssuingAuthority;
+  final String? passportIssueDate;
+  final String? passportExpiryDate;
+  final String? licenseIssuingRegion;
+  final String? licenseIssueDate;
+  final String? licenseExpiryDate;
+  final String? taxId;
+  final String? emergencyContactName;
+  final String? emergencyContactRelationship;
+  final String? emergencyContactPhone;
 
   const IdentityData({
     required this.email,
+    required this.emails,
     required this.prefix,
     required this.fullName,
     required this.givenName,
@@ -581,10 +905,26 @@ class IdentityData {
     required this.country,
     required this.postalCode,
     required this.phone,
+    required this.phones,
     required this.company,
     required this.ssn,
     required this.passportNumber,
     required this.licenseNumber,
+    this.linkedCardUuid,
+    this.dateOfBirth,
+    this.gender,
+    this.pronouns,
+    this.passportIssuingCountry,
+    this.passportIssuingAuthority,
+    this.passportIssueDate,
+    this.passportExpiryDate,
+    this.licenseIssuingRegion,
+    this.licenseIssueDate,
+    this.licenseExpiryDate,
+    this.taxId,
+    this.emergencyContactName,
+    this.emergencyContactRelationship,
+    this.emergencyContactPhone,
   });
 
   static Future<IdentityData> default_() =>
@@ -593,6 +933,7 @@ class IdentityData {
   @override
   int get hashCode =>
       email.hashCode ^
+      emails.hashCode ^
       prefix.hashCode ^
       fullName.hashCode ^
       givenName.hashCode ^
@@ -606,10 +947,26 @@ class IdentityData {
       country.hashCode ^
       postalCode.hashCode ^
       phone.hashCode ^
+      phones.hashCode ^
       company.hashCode ^
       ssn.hashCode ^
       passportNumber.hashCode ^
-      licenseNumber.hashCode;
+      licenseNumber.hashCode ^
+      linkedCardUuid.hashCode ^
+      dateOfBirth.hashCode ^
+      gender.hashCode ^
+      pronouns.hashCode ^
+      passportIssuingCountry.hashCode ^
+      passportIssuingAuthority.hashCode ^
+      passportIssueDate.hashCode ^
+      passportExpiryDate.hashCode ^
+      licenseIssuingRegion.hashCode ^
+      licenseIssueDate.hashCode ^
+      licenseExpiryDate.hashCode ^
+      taxId.hashCode ^
+      emergencyContactName.hashCode ^
+      emergencyContactRelationship.hashCode ^
+      emergencyContactPhone.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -617,6 +974,7 @@ class IdentityData {
       other is IdentityData &&
           runtimeType == other.runtimeType &&
           email == other.email &&
+          emails == other.emails &&
           prefix == other.prefix &&
           fullName == other.fullName &&
           givenName == other.givenName &&
@@ -630,10 +988,70 @@ class IdentityData {
           country == other.country &&
           postalCode == other.postalCode &&
           phone == other.phone &&
+          phones == other.phones &&
           company == other.company &&
           ssn == other.ssn &&
           passportNumber == other.passportNumber &&
-          licenseNumber == other.licenseNumber;
+          licenseNumber == other.licenseNumber &&
+          linkedCardUuid == other.linkedCardUuid &&
+          dateOfBirth == other.dateOfBirth &&
+          gender == other.gender &&
+          pronouns == other.pronouns &&
+          passportIssuingCountry == other.passportIssuingCountry &&
+          passportIssuingAuthority == other.passportIssuingAuthority &&
+          passportIssueDate == other.passportIssueDate &&
+          passportExpiryDate == other.passportExpiryDate &&
+          licenseIssuingRegion == other.licenseIssuingRegion &&
+          licenseIssueDate == other.licenseIssueDate &&
+          licenseExpiryDate == other.licenseExpiryDate &&
+          taxId == other.taxId &&
+          emergencyContactName == other.emergencyContactName &&
+          emergencyContactRelationship == other.emergencyContactRelationship &&
+          emergencyContactPhone == other.emergencyContactPhone;
+}
+
+/// Supported import formats exposed to Dart.
+enum ImportFormat {
+  autoDetect,
+  bitwardenJson,
+  chromeCsv,
+  onePassword1Pux,
+  onePasswordJson,
+}
+
+/// Result summary of an import operation.
+class ImportResult {
+  final int totalFound;
+  final int importedCount;
+  final int skippedCount;
+  final List<String> errors;
+
+  const ImportResult({
+    required this.totalFound,
+    required this.importedCount,
+    required this.skippedCount,
+    required this.errors,
+  });
+
+  static Future<ImportResult> default_() =>
+      RustLib.instance.api.crateApiCoreImportResultDefault();
+
+  @override
+  int get hashCode =>
+      totalFound.hashCode ^
+      importedCount.hashCode ^
+      skippedCount.hashCode ^
+      errors.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ImportResult &&
+          runtimeType == other.runtimeType &&
+          totalFound == other.totalFound &&
+          importedCount == other.importedCount &&
+          skippedCount == other.skippedCount &&
+          errors == other.errors;
 }
 
 /// Data required to create a new record.
@@ -655,6 +1073,9 @@ class NewRecord {
   final IdentityData? identity;
   final List<RecordUri> uris;
 
+  /// Folder this record lives in; `None` means the vault root.
+  final String? folderUuid;
+
   const NewRecord({
     required this.title,
     required this.username,
@@ -667,6 +1088,7 @@ class NewRecord {
     this.card,
     this.identity,
     required this.uris,
+    this.folderUuid,
   });
 
   static Future<NewRecord> default_() =>
@@ -684,7 +1106,8 @@ class NewRecord {
       recordType.hashCode ^
       card.hashCode ^
       identity.hashCode ^
-      uris.hashCode;
+      uris.hashCode ^
+      folderUuid.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -701,7 +1124,8 @@ class NewRecord {
           recordType == other.recordType &&
           card == other.card &&
           identity == other.identity &&
-          uris == other.uris;
+          uris == other.uris &&
+          folderUuid == other.folderUuid;
 }
 
 /// Passphrase generator options from the Flutter layer.
@@ -779,6 +1203,127 @@ class PasswordGeneratorOptions {
           excludeAmbiguous == other.excludeAmbiguous;
 }
 
+/// Aggregated report behind the password-analytics screen.
+class PasswordHealth {
+  /// Login records with a non-empty password — the denominator for the
+  /// strength and reuse figures.
+  final int total;
+
+  /// Login records with no password at all (nothing to audit).
+  final int empty;
+
+  /// Strength histogram, index 0..=4: `score_counts[0]` is the weakest.
+  final Int32List scoreCounts;
+
+  /// Score 0..=1 — guessable in practice, weakest first.
+  final List<PasswordHealthItem> weak;
+
+  /// Passwords reused by two or more entries, largest group first.
+  final List<PasswordReuseGroup> reused;
+
+  /// How many entries the [Self::reused] groups cover.
+  final int reusedCount;
+
+  /// Login records with no authenticator key.
+  final int noTwoFactor;
+
+  const PasswordHealth({
+    required this.total,
+    required this.empty,
+    required this.scoreCounts,
+    required this.weak,
+    required this.reused,
+    required this.reusedCount,
+    required this.noTwoFactor,
+  });
+
+  @override
+  int get hashCode =>
+      total.hashCode ^
+      empty.hashCode ^
+      scoreCounts.hashCode ^
+      weak.hashCode ^
+      reused.hashCode ^
+      reusedCount.hashCode ^
+      noTwoFactor.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PasswordHealth &&
+          runtimeType == other.runtimeType &&
+          total == other.total &&
+          empty == other.empty &&
+          scoreCounts == other.scoreCounts &&
+          weak == other.weak &&
+          reused == other.reused &&
+          reusedCount == other.reusedCount &&
+          noTwoFactor == other.noTwoFactor;
+}
+
+/// One entry in the health report: enough for the screen to identify and open
+/// it, plus the verdict. **Never carries the password** — nothing that could
+/// leak a secret crosses this boundary, only what the screen displays.
+class PasswordHealthItem {
+  final String uuid;
+  final String title;
+  final String username;
+
+  /// Core strength score: 0 = guessable in seconds … 4 = very strong.
+  final int score;
+
+  /// How long a brute-force attacker would need, in the generator's words.
+  final String crackTime;
+  final bool hasTwoFactor;
+
+  const PasswordHealthItem({
+    required this.uuid,
+    required this.title,
+    required this.username,
+    required this.score,
+    required this.crackTime,
+    required this.hasTwoFactor,
+  });
+
+  @override
+  int get hashCode =>
+      uuid.hashCode ^
+      title.hashCode ^
+      username.hashCode ^
+      score.hashCode ^
+      crackTime.hashCode ^
+      hasTwoFactor.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PasswordHealthItem &&
+          runtimeType == other.runtimeType &&
+          uuid == other.uuid &&
+          title == other.title &&
+          username == other.username &&
+          score == other.score &&
+          crackTime == other.crackTime &&
+          hasTwoFactor == other.hasTwoFactor;
+}
+
+/// Entries that all share one password (two or more), biggest group first.
+class PasswordReuseGroup {
+  final List<PasswordHealthItem> items;
+
+  const PasswordReuseGroup({required this.items});
+
+  @override
+  int get hashCode => items.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PasswordReuseGroup &&
+          runtimeType == other.runtimeType &&
+          items == other.items;
+}
+
 /// Password strength estimate.
 class PasswordStrengthReport {
   final int score;
@@ -822,6 +1367,16 @@ class Record {
   final IdentityData? identity;
   final List<RecordUri> uris;
 
+  /// Folder this record lives in; `None` means the vault root.
+  final String? folderUuid;
+
+  /// Attachment metadata. The bytes are fetched separately by `aid`, so a
+  /// record read never pulls a multi-megabyte file with it.
+  final List<AttachmentInfo> attachments;
+
+  /// Unix seconds when the record was trashed, or `None` when live.
+  final PlatformInt64? trashedAt;
+
   const Record({
     required this.uuid,
     required this.title,
@@ -837,6 +1392,9 @@ class Record {
     this.card,
     this.identity,
     required this.uris,
+    this.folderUuid,
+    required this.attachments,
+    this.trashedAt,
   });
 
   @override
@@ -854,7 +1412,10 @@ class Record {
       recordType.hashCode ^
       card.hashCode ^
       identity.hashCode ^
-      uris.hashCode;
+      uris.hashCode ^
+      folderUuid.hashCode ^
+      attachments.hashCode ^
+      trashedAt.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -874,7 +1435,10 @@ class Record {
           recordType == other.recordType &&
           card == other.card &&
           identity == other.identity &&
-          uris == other.uris;
+          uris == other.uris &&
+          folderUuid == other.folderUuid &&
+          attachments == other.attachments &&
+          trashedAt == other.trashedAt;
 }
 
 /// Summary used for the list view (no sensitive fields).
@@ -895,6 +1459,31 @@ class RecordListItem {
   /// does not already imply for an authenticator record.
   final bool hasTotp;
 
+  /// The record's primary site, projected from the already-decrypted
+  /// plaintext so the list can match a search on it and pick the right
+  /// favicon without a second per-row read. Falls back to the first web
+  /// URI when the record only carries URIs (an autofill capture from a
+  /// native app stores its site there); `androidapp://` URIs are never
+  /// useful as a display URL, so they are skipped.
+  final String? url;
+
+  /// Free-text notes and tags, projected so the list screen can search
+  /// them like title and username. They are already decrypted while the
+  /// list is built, so this widens nothing but Dart-side memory — and it
+  /// stays a projection (no second read, no new crypto surface).
+  final List<String> tags;
+  final String? notes;
+
+  /// Folder this record lives in; `None` means the vault root. The list can
+  /// therefore group and filter by folder without a per-row read.
+  final String? folderUuid;
+
+  /// How many attachments the record carries (a count, never a name).
+  final int attachmentCount;
+
+  /// Unix seconds when the record was trashed, or `None` while live.
+  final PlatformInt64? trashedAt;
+
   const RecordListItem({
     required this.uuid,
     required this.title,
@@ -903,6 +1492,12 @@ class RecordListItem {
     required this.recordType,
     this.cardBrand,
     required this.hasTotp,
+    this.url,
+    required this.tags,
+    this.notes,
+    this.folderUuid,
+    required this.attachmentCount,
+    this.trashedAt,
   });
 
   @override
@@ -913,7 +1508,13 @@ class RecordListItem {
       updatedAt.hashCode ^
       recordType.hashCode ^
       cardBrand.hashCode ^
-      hasTotp.hashCode;
+      hasTotp.hashCode ^
+      url.hashCode ^
+      tags.hashCode ^
+      notes.hashCode ^
+      folderUuid.hashCode ^
+      attachmentCount.hashCode ^
+      trashedAt.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -926,7 +1527,13 @@ class RecordListItem {
           updatedAt == other.updatedAt &&
           recordType == other.recordType &&
           cardBrand == other.cardBrand &&
-          hasTotp == other.hasTotp;
+          hasTotp == other.hasTotp &&
+          url == other.url &&
+          tags == other.tags &&
+          notes == other.notes &&
+          folderUuid == other.folderUuid &&
+          attachmentCount == other.attachmentCount &&
+          trashedAt == other.trashedAt;
 }
 
 /// What a record holds, so the autofill layer knows which fields to offer it on.

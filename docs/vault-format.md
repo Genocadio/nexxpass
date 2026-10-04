@@ -11,6 +11,8 @@ The NexxPass vault is a single SQLite database (WAL mode) containing:
 - **`vault_meta`**: Serialized binary header with KDF parameters and key slots wrapping the Data Encryption Key (DEK).
 - **`manifest`**: Encrypted, authenticated index of all records with per-record version counters and ciphertext hashes.
 - **`records`**: Authenticated encrypted records storing sensitive credentials.
+- **`folders` / `attachments`** (v2): Sealed side-channel blobs — the folder
+tree and attached files — each in its own padded AEAD envelope (§9).
 
 All cryptographic operations execute strictly within the Rust core using
 established, standardized primitives (`argon2`, `chacha20poly1305`, `blake3`).
@@ -306,7 +308,8 @@ CREATE TABLE records (
 ```
 plaintext = u32_le(json_len) || record_json || 0x00 padding
 record_json = { uuid, title, username, password, url, notes, totp_secret,
-                tags, created_at, updated_at, record_version }
+                tags, created_at, updated_at, record_version,
+                folder_uuid?, attachments?, trashed_at? }
 aad = blake3(header_bytes[0..28]) || rid_le_u64
 ```
 
@@ -322,6 +325,15 @@ aad = blake3(header_bytes[0..28]) || rid_le_u64
   readers — no migration. Forward-compat caveat: a build that predates the
   `Authenticator` variant cannot deserialize a record carrying it, the same
   caveat that applied when `Card` and `Identity` were introduced.
+- **Organization fields (additive).** `folder_uuid` (folder membership, §9.1),
+  `attachments` (references to sealed attachment blobs — file name, MIME type,
+  size and creation time; the bytes live in the `attachments` table, §9.2) and
+  `trashed_at` (soft-delete marker, §9.3) are optional and `#[serde(default)]`.
+  The `card` and `identity` sub-objects likewise gained optional fields (card
+  PIN, valid-from date, card type, billing address; date of birth, passport,
+  driver's licence, tax ID, emergency contact). Older builds ignore the new
+  fields, and current builds read older records unchanged — no format
+  migration is involved.
 - The length prefix makes padding reversible; trailing zeros are ignored after
   `json_len`.
 - **Padding buckets:** `padded_len = max(512, round_up(4 + json_len, 256))`.
@@ -347,7 +359,9 @@ CREATE TABLE manifest (
 ```
 plaintext = u32_le(json_len) || manifest_json || 0x00 padding
 manifest_json = { manifest_version: u64,
-                  entries: [ { rid: u64, envelope_hash: <hex blake3 of envelope> } ] }
+                  entries: [ { rid: u64, envelope_hash: <hex blake3>,
+                               attachments: [ { id: aid, envelope_hash } ] } ],
+                  folders: [ { id: fid, envelope_hash } ] }
 aad = blake3(header_bytes[0..28])
 padded_len = max(4096, round_up(4 + json_len, 4096))
 ```
@@ -362,6 +376,13 @@ padded_len = max(4096, round_up(4 + json_len, 4096))
   3. Duplicate `rid` in the manifest → `UnexpectedRecord`.
   4. Every envelope decrypts (AAD binds `rid`); decryption failure is an
      integrity error, not a password error.
+  5. Every folder in `manifest.folders` has a matching `folders` row whose
+     `blake3(envelope)` matches the entry (and vice versa), and every
+     attachment listed under a record's manifest entry has a matching
+     `attachments` row (and vice versa). A missing row is `MissingRecord`, a
+     hash mismatch `CiphertextHashMismatch`, and a duplicate or unreferenced
+     row `UnexpectedRecord` — so deleting or substituting a folder/attachment
+     row is detected at unlock, exactly like a tampered record.
 - Rollback of a whole vault (older manifest + matching records) remains
   internally consistent. Fast-fail against that needs an **external** last-seen
   sequence pointer stored by the app *outside the vault file* (design D8):
@@ -445,3 +466,132 @@ migration call); run the existing unit + on-device integration suites.
 | 4 | Migration API shape | explicit `migrate_vault_to_v2` after master unlock |
 | 5 | Non-master slots during migration | drop; require re-enrollment |
 | 6 | When migration runs | explicit call from Flutter after master unlock |
+
+---
+
+## 9. Organization Blobs — Folders, Attachments & Trash (additive to v2)
+
+> **Status:** Implemented and covered by tests. This section specifies the
+> folders/attachments side-channel and soft delete. It is **additive to the v2
+> format** — the record envelope (§8.5) and header (§8.2) are unchanged, and no
+> migration is needed; older v2 vaults simply have no blob rows until the
+> feature is used.
+
+Folders and attachments cannot ride inside the record envelope: folders are
+vault-wide (listed in the manifest separately), attachments can be megabytes
+(where per-record padding would waste space), and both need their own row ids
+for CRUD. They therefore get their own tables and their own sealed envelopes,
+but **the v2 manifest still covers them**, so a removed or substituted row is
+a hard integrity failure at unlock — never silent loss.
+
+### 9.1 Schema
+
+```sql
+CREATE TABLE folders (
+    fid       INTEGER PRIMARY KEY AUTOINCREMENT,
+    envelope  BLOB NOT NULL
+);
+
+CREATE TABLE attachments (
+    aid       INTEGER PRIMARY KEY AUTOINCREMENT,
+    envelope  BLOB NOT NULL
+);
+```
+
+The tables are created inside `create_v2_schema`; v1 vaults do not have them
+(see §9.6).
+
+### 9.2 Envelope layout & AAD
+
+```
+envelope   = nonce(24) || AEAD_ct
+aad        = blake3(header_bytes[0..28]) || domain_byte || id_le_u64
+plaintext  = u32_le(meta_len) || meta_json || payload || 0x00 padding
+```
+
+- `id` is the row's `fid`/`aid`; binding it means a blob cannot be relocated to
+  another row, and binding `blake3(header_config_bytes)` means it cannot be
+  replayed into another vault.
+- **Domain separation:** `domain_byte = 0x01` for folders, `0x02` for
+  attachments. A folder ciphertext can never be replayed as an attachment or
+  vice versa (and neither as a record, whose AAD has no domain byte).
+- The length prefix frames the metadata JSON; trailing padding is zero bytes.
+
+| Blob | `meta_json` | `payload` | Padding | Limit |
+|---|---|---|---|---|
+| Folder | `{ uuid, name, parent_uuid, created_at, updated_at }` | empty | 1 KiB buckets (`FOLDER_PAD_STEP`) | — |
+| Attachment | `{ filename, mime, created_at }` | raw file bytes | 16 KiB buckets (`ATTACHMENT_PAD_STEP`) | `MAX_ATTACHMENT_BYTES` = 10 MiB, enforced in Rust |
+
+- No folder name, file name, MIME type, path, or size ever appears in clear
+  text: everything except each row's existence and its padded ciphertext size
+  is encrypted.
+- Small folders and files have their exact size hidden; a multi-megabyte
+  attachment's size is only visible to a 16 KiB granularity. That residual leak
+  is unavoidable for large payloads and is accepted (design Q7 scope: hide
+  contents/patterns/counts, not the existence of a vault).
+- Attachment bytes are zeroized after use on both the Rust and Dart sides.
+
+### 9.3 Folder model
+
+- A folder is `{ uuid, name, parent_uuid?, created_at, updated_at }`;
+  `parent_uuid = null` is a root folder, so the tree is fully hierarchical
+  (e.g. `Work/AWS`, `Personal/Finance`).
+- Record membership lives **in the record's own encrypted payload**
+  (`folder_uuid`) — moving a record between folders re-encrypts only that
+  record.
+- Deleting a folder re-parents its child folders **and** its records to the
+  deleted folder's parent (root if it had none). Deleting a folder can never
+  delete or orphan data.
+- Moving a folder into its own subtree is rejected with `FolderCycle`. Folder
+  ids are never reused.
+
+### 9.4 Trash / soft delete
+
+- Deletion sets `trashed_at` (unix seconds) inside the record payload and does
+  not touch the `records` row: a trashed record remains a normal manifest entry
+  and a normal envelope, so integrity verification is unchanged.
+- `TRASH_RETENTION_SECONDS` = 30 days. `list_records`,
+  `fill_records_for_domain`, `password_health` and `expiring_records` exclude
+  trashed records, and the direct `fill_record_password`/`fill_record_card`
+  calls refuse a trashed id with `RecordNotFound`; `list_trashed_records`
+  returns them with their `trashed_at`.
+- Restoring clears `trashed_at`. Permanent purge deletes the record row, its
+  attachment rows and its manifest entries in one commit.
+- `purge_expired_trash` is best-effort on every successful unlock (never blocks
+  unlocking) and runs again from the Trash screen; it reports how many records
+  it purged.
+
+### 9.5 API & errors
+
+- New bridge APIs: `list_folders`, `add_folder`, `update_folder`,
+  `delete_folder`, `add_attachment`, `list_attachments`, `read_attachment`,
+  `delete_attachment`, `trash_record`, `restore_record`,
+  `list_trashed_records`, `purge_record`, `purge_expired_trash`,
+  `expiring_records(days_ahead)`, plus the extended `Record`/`NewRecord`
+  fields. Attachment metadata is mirrored on the record (`AttachmentInfo`) so
+  the list/detail screens never decrypt file bytes.
+- New error variants: `FolderNotFound`, `AttachmentNotFound`,
+  `AttachmentTooLarge { limit }`, `FolderCycle`.
+
+### 9.6 v1 compatibility
+
+A v1 vault has no `folders`/`attachments` tables, so every organization API
+first calls `require_v2` and returns a `StorageError` ("This vault uses the v1
+format; unlock once to upgrade it.") until the vault is migrated. The migration
+itself (§8.7) only produces the v2 schema; blobs are created from then on.
+Record-level additions (`folder_uuid`, `attachments`, `trashed_at`, the
+card/identity fields) are optional JSON, so a v1-migrated record reads fine.
+
+### 9.7 Tests
+
+`rust/src/tests/organization_tests.rs` (12 tests): extended card/identity
+round-trips, folder tree nesting/move/cycle rejection, record membership and
+folder-delete re-parenting, removed folder row detected at unlock, attachment
+round-trip/delete/limit enforcement, removed attachment row detected at unlock,
+trash/restore/permanent purge, editing a trashed record does not untrash it,
+trash requires an unlocked vault, expiry reporting, and trashed records
+leaving autofill, password health and expiry reminders.
+
+Results: `cargo test` — 150 passed (138 prior + 12 organization), 0 failed;
+`cargo clippy --all-targets --all-features -- -D warnings` and `cargo fmt
+--check` clean.

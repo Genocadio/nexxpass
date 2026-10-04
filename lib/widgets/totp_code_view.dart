@@ -1,9 +1,8 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import '../services/clipboard_service.dart';
 import '../services/totp_service.dart';
+import 'totp_ticker.dart';
 
 /// Seconds left in the current step of a [period]-second TOTP window at
 /// [epochSeconds].
@@ -67,7 +66,9 @@ class TotpCodeView extends StatefulWidget {
 }
 
 class _TotpCodeViewState extends State<TotpCodeView> {
-  Timer? _timer;
+  /// Whether this view is subscribed to the shared [TotpTicker] — one timer
+  /// for the whole app, not one per code on screen.
+  bool _listening = false;
   String? _code;
   String? _error;
   int _period = 30;
@@ -81,11 +82,18 @@ class _TotpCodeViewState extends State<TotpCodeView> {
   }
 
   /// The countdown only ticks while there is (or becomes) something to
-  /// count down: an empty field runs no timer at all.
+  /// count down: an empty field subscribes to nothing at all.
   void _startTickerIfLive() {
-    if (widget.stored.isNotEmpty && _timer == null) {
-      _timer = Timer.periodic(const Duration(seconds: 1), _tick);
+    if (widget.stored.isNotEmpty && !_listening) {
+      _listening = true;
+      TotpTicker.instance.addListener(_onTick);
     }
+  }
+
+  void _stopTicking() {
+    if (!_listening) return;
+    _listening = false;
+    TotpTicker.instance.removeListener(_onTick);
   }
 
   @override
@@ -93,8 +101,7 @@ class _TotpCodeViewState extends State<TotpCodeView> {
     super.didUpdateWidget(old);
     if (old.stored != widget.stored) {
       if (widget.stored.isEmpty) {
-        _timer?.cancel();
-        _timer = null;
+        _stopTicking();
         setState(() {
           _code = null;
           _error = null;
@@ -109,7 +116,7 @@ class _TotpCodeViewState extends State<TotpCodeView> {
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _stopTicking();
     super.dispose();
   }
 
@@ -139,9 +146,16 @@ class _TotpCodeViewState extends State<TotpCodeView> {
     });
   }
 
-  void _tick(_) {
+  void _onTick() {
+    if (!mounted) return;
+    // The shared ticker is finer-grained than the countdown: only re-render
+    // when the second actually changed (or the step rolled over).
+    _tick();
+  }
+
+  void _tick() {
     // Nothing to refresh while a fetch is in flight or the setup is invalid
-    // (parse failures are deterministic, so retrying every second is wasted).
+    // (parse failures are deterministic, so retrying every tick is wasted).
     if (_code == null || _period <= 0) return;
     final remaining = totpRemainingFor(_period, _nowSeconds);
     if (remaining > _remaining) {

@@ -43,4 +43,24 @@ class PlatformService {
     await Clipboard.setData(ClipboardData(text: text));
   }
 
+  /// Writes decrypted attachment [bytes] into the device's Downloads
+  /// collection, returning a human-readable location (or null when the export
+  /// was refused or unsupported).
+  static Future<String?> exportAttachment({
+    required Uint8List bytes,
+    required String filename,
+    required String mime,
+  }) async {
+    try {
+      return await _channel.invokeMethod<String>('saveToDownloads', {
+        'bytes': bytes,
+        'filename': filename,
+        'mime': mime,
+      });
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
 }

@@ -58,6 +58,37 @@ pub struct CardData {
     /// CVV / CVC / CID.
     pub code: String,
     pub brand: Option<String>,
+    /// Card PIN / ATM code. Separate from the CVV: a PIN is chosen by the
+    /// cardholder and reused across the physical card's life, never printed
+    /// on it, so it is stored (and revealed) independently.
+    #[serde(default)]
+    pub pin: String,
+    /// `valid_from` — the month/year the card becomes valid ("08/25").
+    /// Distinct from expiry: some cards print both, and a virtual card's
+    /// start date is when it was issued.
+    #[serde(default)]
+    pub valid_from_month: Option<u32>,
+    #[serde(default)]
+    pub valid_from_year: Option<u32>,
+    /// `"physical"`, `"virtual"` or `"single_use"`; empty when unset.
+    #[serde(default)]
+    pub card_type: String,
+    /// UUID of an identity record holding the billing address, or `None`.
+    #[serde(default)]
+    pub billing_identity_uuid: Option<String>,
+    /// Inline billing address, used when no identity record is linked.
+    #[serde(default)]
+    pub billing_address_line1: String,
+    #[serde(default)]
+    pub billing_address_line2: String,
+    #[serde(default)]
+    pub billing_city: String,
+    #[serde(default)]
+    pub billing_region: String,
+    #[serde(default)]
+    pub billing_postal_code: String,
+    #[serde(default)]
+    pub billing_country: String,
 }
 
 /// Personal details for a checkout or account form.
@@ -78,6 +109,8 @@ pub struct CardData {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct IdentityData {
     pub email: String,
+    #[serde(default)]
+    pub emails: Vec<String>,
     /// Honourific / title ("Dr", "Mx").
     pub prefix: String,
     pub full_name: String,
@@ -96,6 +129,8 @@ pub struct IdentityData {
     pub country: String,
     pub postal_code: String,
     pub phone: String,
+    #[serde(default)]
+    pub phones: Vec<String>,
     pub company: String,
     /// Social security number. Classified on narrow terms only — a false
     /// positive here writes a government identifier where the user expected
@@ -103,6 +138,69 @@ pub struct IdentityData {
     pub ssn: String,
     pub passport_number: String,
     pub license_number: String,
+    /// Optional UUID of a linked vault card record, or None if inline / unlinked.
+    #[serde(default)]
+    pub linked_card_uuid: Option<String>,
+
+    // ── Personal details ────────────────────────────────────────────────────
+    /// ISO-8601 `YYYY-MM-DD`; empty when unset.
+    #[serde(default)]
+    pub date_of_birth: String,
+    /// Free text ("Female", "Male", "Non-binary", "Prefer not to say").
+    #[serde(default)]
+    pub gender: String,
+    /// Free text ("she/her", "he/him", "they/them").
+    #[serde(default)]
+    pub pronouns: String,
+
+    // ── Passport ────────────────────────────────────────────────────────────
+    #[serde(default)]
+    pub passport_issuing_country: String,
+    #[serde(default)]
+    pub passport_issuing_authority: String,
+    /// ISO-8601 `YYYY-MM-DD`; empty when unset.
+    #[serde(default)]
+    pub passport_issue_date: String,
+    #[serde(default)]
+    pub passport_expiry_date: String,
+
+    // ── Driver's licence ────────────────────────────────────────────────────
+    /// State / province that issued the licence ("CA", "Ontario").
+    #[serde(default)]
+    pub license_issuing_region: String,
+    #[serde(default)]
+    pub license_issue_date: String,
+    #[serde(default)]
+    pub license_expiry_date: String,
+
+    // ── Tax identification ──────────────────────────────────────────────────
+    /// Tax ID / National Insurance / NIE / CPF / VAT ID, as the user labels it.
+    #[serde(default)]
+    pub tax_id: String,
+
+    // ── Emergency contact ───────────────────────────────────────────────────
+    #[serde(default)]
+    pub emergency_contact_name: String,
+    #[serde(default)]
+    pub emergency_contact_relationship: String,
+    #[serde(default)]
+    pub emergency_contact_phone: String,
+}
+
+/// One attachment's metadata, stored inside its owning record's encrypted
+/// envelope.
+///
+/// Only the blob row's id is needed to fetch the bytes; the file name, MIME
+/// type and size ride here so the record itself is the single source of truth
+/// (and so no attachment metadata is ever written in the clear).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct AttachmentRef {
+    /// Row id in the `attachments` table.
+    pub aid: u64,
+    pub filename: String,
+    pub mime: String,
+    pub size: u64,
+    pub created_at: i64,
 }
 
 /// How a stored URI is compared against the site requesting a fill.
@@ -183,6 +281,19 @@ pub struct RecordPlaintext {
     pub identity: Option<IdentityData>,
     #[serde(default)]
     pub uris: Vec<RecordUri>,
+    /// UUID of the folder this record lives in, or `None` for the root.
+    /// Inside the encrypted payload, so folder membership never leaks.
+    #[serde(default)]
+    pub folder_uuid: Option<String>,
+    /// Every attachment this record owns. The blob bytes live in the
+    /// `attachments` table (also AEAD-sealed); this is the index.
+    #[serde(default)]
+    pub attachments: Vec<AttachmentRef>,
+    /// Unix seconds when the user moved this record to the trash, or `None`
+    /// when it is live. Inside the payload so nobody can silently un-trash a
+    /// record without the DEK (and the manifest still covers the envelope).
+    #[serde(default)]
+    pub trashed_at: Option<i64>,
 }
 
 /// Prefix used by the pre-`uris` autofill capture to stash the Android package
@@ -247,11 +358,7 @@ impl RecordPlaintext {
         let mut out = String::new();
         let (before, rest) = notes.split_at(start);
         out.push_str(before);
-        out.push_str(
-            rest.split_once('\n')
-                .map(|(_, after)| after)
-                .unwrap_or(""),
-        );
+        out.push_str(rest.split_once('\n').map(|(_, after)| after).unwrap_or(""));
         let trimmed = out.trim().to_string();
         if trimmed.is_empty() {
             None
@@ -259,6 +366,22 @@ impl RecordPlaintext {
             Some(trimmed)
         }
     }
+}
+
+/// Folder metadata as stored inside a folder envelope.
+///
+/// Folders are a separate encrypted tree rather than a field on the record so
+/// a rename or move rewrites one small envelope instead of every member
+/// record. Membership is recorded on the record (`folder_uuid`), keeping a
+/// single source of truth and no plaintext parent links anywhere on disk.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct FolderPlaintext {
+    pub uuid: String,
+    pub name: String,
+    /// Parent folder UUID, or `None` for a top-level folder.
+    pub parent_uuid: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
 }
 
 /// A summary view of a record (UUID + display fields only), for the list view.

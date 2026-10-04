@@ -11,9 +11,17 @@ import '../../biometric/biometric_unlock_service.dart';
 import '../../biometric/providers/biometric_providers.dart';
 import '../providers/settings_provider.dart';
 import '../../vault/providers/vault_provider.dart';
+import '../widgets/import_data_dialog.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
-  const SettingsScreen({super.key});
+  final bool showAppBar;
+  final EdgeInsets? padding;
+
+  const SettingsScreen({
+    super.key,
+    this.showAppBar = true,
+    this.padding,
+  });
 
   @override
   ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
@@ -49,7 +57,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         }
         await VaultService.instance.removeBiometricSlot();
         await VaultService.instance.clearBiometricMeta();
-        await refreshBiometricState(ref);
+        // `ref` dies with this screen: never refresh (or touch a provider)
+        // after the awaits below if the widget went away.
+        if (mounted) await refreshBiometricState(ref);
       } on BiometricException catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -85,6 +95,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
     try {
       await _enrollBiometric(masterPassword);
+      if (!mounted) return;
       await refreshBiometricState(ref);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -111,7 +122,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Future<void> _enrollBiometric(String masterPassword) async {
     // The re-entry dialog already verified the password; the Rust core
     // re-checks it anyway and returns the one-time secret S.
-    final masterBytes = Uint8List.fromList(masterPassword.codeUnits);
+    final masterBytes = encodeMasterPassword(masterPassword);
     List<int> s = const [];
     try {
       s = await VaultService.instance.enrollBiometricSlot(masterBytes);
@@ -151,10 +162,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final reverifyDays = ref.watch(reverifyIntervalDaysProvider);
     final pinFallback = ref.watch(pinFallbackEnabledProvider);
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
-      body: ListView(
-        children: [
+    final list = ListView(
+      padding: widget.padding ??
+          (widget.showAppBar
+              ? EdgeInsets.zero
+              : const EdgeInsets.fromLTRB(0, 16, 0, 96)),
+      children: [
           _SectionHeader(title: 'Security'),
           ListTile(
             leading: const Icon(Icons.password_outlined),
@@ -170,11 +183,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             trailing: DropdownButton<int>(
               value: clipTimeout,
               underline: const SizedBox(),
-              items: const [
-                DropdownMenuItem(value: 10, child: Text('10s')),
-                DropdownMenuItem(value: 30, child: Text('30s')),
-                DropdownMenuItem(value: 60, child: Text('60s')),
-                DropdownMenuItem(value: 120, child: Text('2 min')),
+              items: [
+                if (![10, 30, 60, 120].contains(clipTimeout))
+                  DropdownMenuItem(value: clipTimeout, child: Text('${clipTimeout}s')),
+                const DropdownMenuItem(value: 10, child: Text('10s')),
+                const DropdownMenuItem(value: 30, child: Text('30s')),
+                const DropdownMenuItem(value: 60, child: Text('60s')),
+                const DropdownMenuItem(value: 120, child: Text('2 min')),
               ],
               onChanged: (val) {
                 if (val != null) {
@@ -194,13 +209,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             trailing: DropdownButton<int>(
               value: autoLockTimeout,
               underline: const SizedBox(),
-              items: const [
-                DropdownMenuItem(value: 0, child: Text('Immediately')),
-                DropdownMenuItem(value: 60, child: Text('1 min')),
-                DropdownMenuItem(value: 120, child: Text('2 min')),
-                DropdownMenuItem(value: 300, child: Text('5 min')),
-                DropdownMenuItem(value: 900, child: Text('15 min')),
-                DropdownMenuItem(value: -1, child: Text('Never')),
+              items: [
+                if (![0, 60, 120, 300, 900, -1].contains(autoLockTimeout))
+                  DropdownMenuItem(value: autoLockTimeout, child: Text('${autoLockTimeout}s')),
+                const DropdownMenuItem(value: 0, child: Text('Immediately')),
+                const DropdownMenuItem(value: 60, child: Text('1 min')),
+                const DropdownMenuItem(value: 120, child: Text('2 min')),
+                const DropdownMenuItem(value: 300, child: Text('5 min')),
+                const DropdownMenuItem(value: 900, child: Text('15 min')),
+                const DropdownMenuItem(value: -1, child: Text('Never')),
               ],
               onChanged: (val) {
                 if (val != null) {
@@ -285,6 +302,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ],
           const Divider(),
+          _SectionHeader(title: 'Vault & Data'),
+          ListTile(
+            leading: const Icon(Icons.file_download_outlined),
+            title: const Text('Import data'),
+            subtitle: const Text('Bitwarden, Chrome/Browser CSV, 1Password (.1pux)'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _showImportDialog(context),
+          ),
+          const Divider(),
           _SectionHeader(title: 'Autofill'),
           ListTile(
             leading: const Icon(Icons.autorenew),
@@ -293,15 +319,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 'Fill saved credentials in other apps and browsers'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => context.push('/autofill'),
-          ),
-          const Divider(),
-          _SectionHeader(title: 'Tools'),
-          ListTile(
-            leading: const Icon(Icons.auto_fix_high_outlined),
-            title: const Text('Password generator'),
-            subtitle: const Text('Generate strong random passwords'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => context.push('/password-generator'),
           ),
           const Divider(),
           _SectionHeader(title: 'About'),
@@ -342,7 +359,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           const SizedBox(height: 32),
         ],
-      ),
+      );
+
+    if (!widget.showAppBar) {
+      return list;
+    }
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Settings')),
+      body: list,
+    );
+  }
+
+  void _showImportDialog(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (ctx) => const ImportDataDialog(),
     );
   }
 
@@ -483,8 +515,8 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
     });
 
     try {
-      final oldBytes = Uint8List.fromList(oldPass.codeUnits);
-      final newBytes = Uint8List.fromList(newPass.codeUnits);
+      final oldBytes = encodeMasterPassword(oldPass);
+      final newBytes = encodeMasterPassword(newPass);
       await VaultService.instance.changeMasterPassword(
         oldPassword: oldBytes,
         newPassword: newBytes,

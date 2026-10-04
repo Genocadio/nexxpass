@@ -156,6 +156,19 @@ pub struct ManifestEntryV2 {
     pub rid: u64,
     /// hex-encoded blake3 hash of the full envelope blob.
     pub envelope_hash: String,
+    /// Every attachment owned by this record. `fid`/`aid` live in their own
+    /// tables; this is what makes a deleted or substituted attachment row a
+    /// detected integrity failure instead of silent data loss.
+    #[serde(default)]
+    pub attachments: Vec<ManifestBlobEntry>,
+}
+
+/// One sealed blob (folder or attachment) in the manifest: its row id and the
+/// blake3 hash of its envelope.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ManifestBlobEntry {
+    pub id: u64,
+    pub envelope_hash: String,
 }
 
 /// The v2 manifest. The rollback counter lives *inside* this encrypted
@@ -164,6 +177,11 @@ pub struct ManifestEntryV2 {
 pub struct ManifestV2 {
     pub manifest_version: u64,
     pub entries: Vec<ManifestEntryV2>,
+    /// Folders are vault-wide, not owned by one record, so they are listed
+    /// separately. Absent in manifests written before folders existed, which
+    /// is why this is `#[serde(default)]`.
+    #[serde(default)]
+    pub folders: Vec<ManifestBlobEntry>,
 }
 
 impl ManifestV2 {
@@ -171,6 +189,7 @@ impl ManifestV2 {
         ManifestV2 {
             manifest_version: 0,
             entries: Vec::new(),
+            folders: Vec::new(),
         }
     }
 
@@ -250,12 +269,17 @@ pub fn decrypt_manifest_v2(
 ///     (`MissingRecord` / `CiphertextHashMismatch`).
 ///  2. Every row `rid` appears in the manifest (`UnexpectedRecord`).
 ///  3. Duplicate `rid` entries are rejected (`UnexpectedRecord`).
+///  4. The same rules apply to folders (`folders.fid`) and to each record's
+///     attachments (`attachments.aid`), so deleting or swapping a folder or
+///     an attachment row is caught exactly like a record.
 ///
 /// Envelope relocation/reordering is detected separately by AEAD because `rid`
-/// is bound into the record AAD.
+/// is bound into the record AAD (and `fid`/`aid` into the blob AAD).
 pub fn verify_manifest_v2(
     manifest: &ManifestV2,
     db_records: &[crate::database::RawEnvelopeRecord],
+    db_folders: &[crate::database::RawFolderRecord],
+    db_attachments: &[crate::database::RawAttachmentRecord],
 ) -> Result<(), NexxError> {
     use std::collections::{HashMap, HashSet};
 
@@ -263,6 +287,7 @@ pub fn verify_manifest_v2(
         db_records.iter().map(|r| (r.rid, r)).collect();
 
     let mut manifest_rids: HashSet<u64> = HashSet::with_capacity(manifest.entries.len());
+    let mut manifest_aids: HashSet<u64> = HashSet::new();
     for entry in &manifest.entries {
         if !manifest_rids.insert(entry.rid) {
             return Err(NexxError::VaultIntegrityError {
@@ -280,10 +305,71 @@ pub fn verify_manifest_v2(
                 kind: IntegrityFailureKind::CiphertextHashMismatch,
             });
         }
+
+        // Every declared attachment must exist, be unique, and hash cleanly.
+        for att in &entry.attachments {
+            if !manifest_aids.insert(att.id) {
+                return Err(NexxError::VaultIntegrityError {
+                    kind: IntegrityFailureKind::UnexpectedRecord,
+                });
+            }
+            let row = db_attachments
+                .iter()
+                .find(|a| a.aid as u64 == att.id)
+                .ok_or(NexxError::VaultIntegrityError {
+                    kind: IntegrityFailureKind::MissingRecord,
+                })?;
+            let actual = blake3::hash(&row.envelope).to_hex().to_string();
+            if actual != att.envelope_hash {
+                return Err(NexxError::VaultIntegrityError {
+                    kind: IntegrityFailureKind::CiphertextHashMismatch,
+                });
+            }
+        }
     }
 
     for rec in db_records {
         if !manifest_rids.contains(&(rec.rid as u64)) {
+            return Err(NexxError::VaultIntegrityError {
+                kind: IntegrityFailureKind::UnexpectedRecord,
+            });
+        }
+    }
+
+    // Attachment rows not referenced by any manifest entry are phantoms.
+    for row in db_attachments {
+        if !manifest_aids.contains(&(row.aid as u64)) {
+            return Err(NexxError::VaultIntegrityError {
+                kind: IntegrityFailureKind::UnexpectedRecord,
+            });
+        }
+    }
+
+    // Folders: same rules as records, keyed by `fid`.
+    let mut manifest_fids: HashSet<u64> = HashSet::with_capacity(manifest.folders.len());
+    let db_folder_map: HashMap<i64, &crate::database::RawFolderRecord> =
+        db_folders.iter().map(|f| (f.fid, f)).collect();
+    for entry in &manifest.folders {
+        if !manifest_fids.insert(entry.id) {
+            return Err(NexxError::VaultIntegrityError {
+                kind: IntegrityFailureKind::UnexpectedRecord,
+            });
+        }
+        let folder =
+            db_folder_map
+                .get(&(entry.id as i64))
+                .ok_or(NexxError::VaultIntegrityError {
+                    kind: IntegrityFailureKind::MissingRecord,
+                })?;
+        let actual = blake3::hash(&folder.envelope).to_hex().to_string();
+        if actual != entry.envelope_hash {
+            return Err(NexxError::VaultIntegrityError {
+                kind: IntegrityFailureKind::CiphertextHashMismatch,
+            });
+        }
+    }
+    for row in db_folders {
+        if !manifest_fids.contains(&(row.fid as u64)) {
             return Err(NexxError::VaultIntegrityError {
                 kind: IntegrityFailureKind::UnexpectedRecord,
             });

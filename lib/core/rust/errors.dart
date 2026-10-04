@@ -50,6 +50,19 @@ sealed class NexxError with _$NexxError implements FrbException {
   /// The requested record UUID was not found.
   const factory NexxError.recordNotFound() = NexxError_RecordNotFound;
 
+  /// The requested folder UUID was not found.
+  const factory NexxError.folderNotFound() = NexxError_FolderNotFound;
+
+  /// The requested attachment id was not found on the record.
+  const factory NexxError.attachmentNotFound() = NexxError_AttachmentNotFound;
+
+  /// An attachment exceeded the maximum size this build accepts.
+  const factory NexxError.attachmentTooLarge({required BigInt limit}) =
+      NexxError_AttachmentTooLarge;
+
+  /// A folder move would make a folder its own ancestor.
+  const factory NexxError.folderCycle() = NexxError_FolderCycle;
+
   /// An underlying SQLite storage error occurred.
   const factory NexxError.storageError(String field0) = NexxError_StorageError;
 

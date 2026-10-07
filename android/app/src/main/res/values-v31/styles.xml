@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- API 31+: the system splash screen (not LaunchTheme's windowBackground)
+         is shown from process start until the app draws its first frame — the
+         whole engine + Rust-core load. Its background defaults to
+         ?android:colorBackground, i.e. pure white, which read as a white boot
+         screen. Pin it (and the window behind the first frame) to the app's
+         light surface color so the splash blends into the UI. -->
+    <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowBackground">@drawable/launch_background</item>
+        <item name="android:windowSplashScreenBackground">@color/nexxpass_surface_light</item>
+    </style>
+    <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowBackground">@color/nexxpass_surface_light</item>
+    </style>
+</resources>

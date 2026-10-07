@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Window/splash colors for the launch and normal themes.
+
+         They must match the Flutter side so the hand-off from the system
+         splash to the first Flutter frame is invisible instead of flashing
+         white on every cold start (the surface the bootstrap gate renders is
+         a full-screen Scaffold of theme.colorScheme.surface). -->
+    <color name="nexxpass_surface_light">#FAF8FF</color>
+    <color name="nexxpass_surface_dark">#121318</color>
+    <!-- Seed color from lib/app/theme.dart (secure indigo/slate). -->
+    <color name="nexxpass_seed">#1E3A8A</color>
+</resources>

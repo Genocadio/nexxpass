@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launch splash, dark mode (night-qualified variant of
+     drawable/launch_background.xml).
+
+     The background is the app's own dark surface color, so a cold start in
+     dark mode no longer flashes white (and then black) before the first
+     Flutter frame. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/nexxpass_surface_dark" />
+    <item android:gravity="center">
+        <vector
+            android:width="96dp"
+            android:height="96dp"
+            android:viewportWidth="24"
+            android:viewportHeight="24">
+            <path
+                android:fillColor="#E3E7FF"
+                android:pathData="M12,1L3,5v6c0,5.55 3.84,10.74 9,12 5.16,-1.26 9,-6.45 9,-12V5L12,1z" />
+        </vector>
+    </item>
+</layer-list>

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+
 import '../../../core/errors/vault_errors.dart';
 import '../../../core/rust/api/core.dart' as rust;
 import '../../../services/vault_service.dart';
@@ -66,67 +67,61 @@ class _PasswordHealthScreenState extends State<PasswordHealthScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
-              ? _ErrorState(message: _error!, onRetry: _load)
-              : health == null || health.total + health.empty == 0
-                  ? const _EmptyState()
-                  : RefreshIndicator(
-                      onRefresh: _load,
-                      child: ListView(
-                        padding: const EdgeInsets.all(16),
-                        children: [
-                          _SummaryGrid(health: health),
-                          const SizedBox(height: 8),
-                          if (health.weak.isNotEmpty) ...[
-                            _SectionHeader(
-                              title: 'Weak passwords',
-                              subtitle:
-                                  '${health.weak.length} guessable in practice',
-                            ),
-                            for (final item in health.weak)
-                              _HealthRow(
-                                item: item,
-                                verdict: _scoreLabel(item.score),
-                                tone: theme.colorScheme.error,
-                                showTwoFactor: true,
-                                onTap: () => _openRecord(item.uuid),
-                              ),
-                          ],
-                          if (health.reused.isNotEmpty) ...[
-                            _SectionHeader(
-                              title: 'Reused passwords',
-                              subtitle:
-                                  '${health.reusedCount} entries share a password',
-                            ),
-                            for (final group in health.reused)
-                              _ReuseGroup(
-                                group: group,
-                                onOpen: _openRecord,
-                              ),
-                          ],
-                          if (health.noTwoFactor > 0) ...[
-                            _SectionHeader(
-                              title: 'Without 2FA',
-                              subtitle:
-                                  '${
-                                    health.noTwoFactor
-                                  } logins rely on the password alone',
-                            ),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              child: Text(
-                                'Open an entry from Weak or Reused — or search '
-                                'your vault — and link an authenticator key to '
-                                'close this gap.',
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: theme.colorScheme.outline,
-                                ),
-                              ),
-                            ),
-                          ],
-                          const SizedBox(height: 24),
-                        ],
+          ? _ErrorState(message: _error!, onRetry: _load)
+          : health == null || health.total + health.empty == 0
+          ? const _EmptyState()
+          : RefreshIndicator(
+              onRefresh: _load,
+              child: ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  _SummaryGrid(health: health),
+                  const SizedBox(height: 8),
+                  if (health.weak.isNotEmpty) ...[
+                    _SectionHeader(
+                      title: 'Weak passwords',
+                      subtitle: '${health.weak.length} guessable in practice',
+                    ),
+                    for (final item in health.weak)
+                      _HealthRow(
+                        item: item,
+                        verdict: _scoreLabel(item.score),
+                        tone: theme.colorScheme.error,
+                        showTwoFactor: true,
+                        onTap: () => _openRecord(item.uuid),
+                      ),
+                  ],
+                  if (health.reused.isNotEmpty) ...[
+                    _SectionHeader(
+                      title: 'Reused passwords',
+                      subtitle:
+                          '${health.reusedCount} entries share a password',
+                    ),
+                    for (final group in health.reused)
+                      _ReuseGroup(group: group, onOpen: _openRecord),
+                  ],
+                  if (health.noTwoFactor > 0) ...[
+                    _SectionHeader(
+                      title: 'Without 2FA',
+                      subtitle:
+                          '${health.noTwoFactor} logins rely on the password alone',
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        'Open an entry from Weak or Reused — or search '
+                        'your vault — and link an authenticator key to '
+                        'close this gap.',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.outline,
+                        ),
                       ),
                     ),
+                  ],
+                  const SizedBox(height: 24),
+                ],
+              ),
+            ),
     );
   }
 }
@@ -147,12 +142,7 @@ class _SummaryGrid extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final stats = <(String, String, IconData, Color?)>[
-      (
-        '${health.total}',
-        'with password',
-        Icons.password_outlined,
-        null,
-      ),
+      ('${health.total}', 'with password', Icons.password_outlined, null),
       (
         '${health.weak.length}',
         'weak',
@@ -361,10 +351,7 @@ class _EmptyState extends StatelessWidget {
               color: theme.colorScheme.outline,
             ),
             const SizedBox(height: 16),
-            Text(
-              'Nothing to audit yet',
-              style: theme.textTheme.titleMedium,
-            ),
+            Text('Nothing to audit yet', style: theme.textTheme.titleMedium),
             const SizedBox(height: 8),
             Text(
               'Saved logins will be checked for weak, reused and '

@@ -99,16 +99,16 @@ abstract class BiometricUnlockService {
 class ChannelBiometricUnlockService implements BiometricUnlockService {
   const ChannelBiometricUnlockService();
 
-  static const MethodChannel _channel =
-      MethodChannel('com.nexxserve.nexxpass/biometric');
+  static const MethodChannel _channel = MethodChannel(
+    'com.nexxserve.nexxpass/biometric',
+  );
 
   @override
   Future<bool> isAvailable() async =>
       await _invoke<bool>('isAvailable') ?? false;
 
   @override
-  Future<bool> isEnrolled() async =>
-      await _invoke<bool>('isEnrolled') ?? false;
+  Future<bool> isEnrolled() async => await _invoke<bool>('isEnrolled') ?? false;
 
   @override
   Future<BiometricSeal> enroll({
@@ -126,9 +126,7 @@ class ChannelBiometricUnlockService implements BiometricUnlockService {
     final wrappedSecret = result['wrappedSecret'];
     return BiometricSeal(
       keyAlias: result['keyAlias'] as String,
-      iv: iv is Uint8List
-          ? iv
-          : Uint8List.fromList((iv as List).cast<int>()),
+      iv: iv is Uint8List ? iv : Uint8List.fromList((iv as List).cast<int>()),
       wrappedSecret: wrappedSecret is Uint8List
           ? wrappedSecret
           : Uint8List.fromList((wrappedSecret as List).cast<int>()),
@@ -172,7 +170,8 @@ class ChannelBiometricUnlockService implements BiometricUnlockService {
       // No host implementation (e.g. widget tests, unsupported embedder).
       // Treated as "nothing is available / nothing is enrolled".
       throw const BiometricNotAvailableException(
-          'Biometric support is unavailable on this platform.');
+        'Biometric support is unavailable on this platform.',
+      );
     }
   }
 

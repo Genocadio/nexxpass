@@ -70,8 +70,9 @@ abstract class AutofillPlatformService {
 class ChannelAutofillPlatformService extends AutofillPlatformService {
   const ChannelAutofillPlatformService();
 
-  static const MethodChannel _channel =
-      MethodChannel('com.nexxserve.nexxpass/autofill_host');
+  static const MethodChannel _channel = MethodChannel(
+    'com.nexxserve.nexxpass/autofill_host',
+  );
 
   @override
   Future<bool> isActive() async {
@@ -120,10 +121,9 @@ class ChannelAutofillPlatformService extends AutofillPlatformService {
   @override
   Future<void> setInlineSuggestions(bool enabled) async {
     try {
-      await _channel.invokeMethod<void>(
-        'setInlineSuggestions',
-        {'enabled': enabled},
-      );
+      await _channel.invokeMethod<void>('setInlineSuggestions', {
+        'enabled': enabled,
+      });
     } on PlatformException {
       // Best-effort — the choice is persisted natively.
     } on MissingPluginException {

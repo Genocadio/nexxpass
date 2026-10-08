@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../../core/rust/api/core.dart' as rust;
 
 /// All decrypted record summaries in memory. Cleared on lock.
@@ -92,5 +93,3 @@ final filteredRecordsProvider = Provider<List<rust.RecordListItem>>((ref) {
 /// is what lets the redirect stay **synchronous** — an async redirect made
 /// every navigation await a disk probe.
 final vaultExistsProvider = StateProvider<bool?>((ref) => null);
-
-

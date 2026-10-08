@@ -1,17 +1,19 @@
 import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+
 import '../../core/rust/api/core.dart' as rust;
 import '../../core/rust/frb_generated.dart';
 import '../../services/vault_service.dart';
 import '../vault/providers/vault_provider.dart' show favoriteTag;
 import 'autofill_platform_service.dart';
 
-
 /// Method channel used by the Kotlin [AutofillService] to query the vault
 /// through a Dart isolate that owns the flutter_rust_bridge binding.
-const MethodChannel kAutofillBridgeChannel =
-    MethodChannel('com.nexxserve.nexxpass/autofill');
+const MethodChannel kAutofillBridgeChannel = MethodChannel(
+  'com.nexxserve.nexxpass/autofill',
+);
 
 /// Body of the background engine's entrypoint.
 ///
@@ -133,10 +135,7 @@ Future<Map<String, Object?>> _recordsForPackage(Object? arguments) async {
 
   final unlocked = await VaultService.instance.isUnlockedAsync();
   if (!unlocked) {
-    return const {
-      'unlocked': false,
-      'records': <Map<String, Object?>>[],
-    };
+    return const {'unlocked': false, 'records': <Map<String, Object?>>[]};
   }
 
   // Pass both domain and package to Rust in a single call.
@@ -255,10 +254,7 @@ Future<Map<String, Object?>> _fillIdentity(Object? arguments) async {
 Future<Map<String, Object?>> _listRecords() async {
   final unlocked = await VaultService.instance.isUnlockedAsync();
   if (!unlocked) {
-    return const {
-      'unlocked': false,
-      'records': <Map<String, Object?>>[],
-    };
+    return const {'unlocked': false, 'records': <Map<String, Object?>>[]};
   }
   final items = await VaultService.instance.listRecords();
   // Starred first (stable): the search screen behind "Search NexxPass" shows
@@ -405,17 +401,15 @@ Future<rust.RecordListItem?> _findExistingMatch({
 /// again rarely asks for the email, and requiring both would stack up a
 /// duplicate for every checkout the user completes. A weak-only match is
 /// refused, because two people share a postal code far more often than a name.
-bool _identityMatches(
-  rust.IdentityData? stored,
-  rust.IdentityData? captured,
-) {
+bool _identityMatches(rust.IdentityData? stored, rust.IdentityData? captured) {
   if (stored == null || captured == null) return false;
   bool same(String a, String b) =>
       a.trim().toLowerCase() == b.trim().toLowerCase();
   if (captured.email.isNotEmpty && same(stored.email, captured.email)) {
     return true;
   }
-  if (captured.fullName.isNotEmpty && same(stored.fullName, captured.fullName)) {
+  if (captured.fullName.isNotEmpty &&
+      same(stored.fullName, captured.fullName)) {
     return true;
   }
   if (captured.ssn.isNotEmpty && same(stored.ssn, captured.ssn)) {
@@ -477,12 +471,12 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
   final recordTitle = title.isNotEmpty
       ? title
       : (url.isNotEmpty
-          ? url
-          : (package.isNotEmpty
-              ? package
-              : (isCard
-                  ? 'Saved card'
-                  : (isIdentity ? 'Saved identity' : 'Saved Login'))));
+            ? url
+            : (package.isNotEmpty
+                  ? package
+                  : (isCard
+                        ? 'Saved card'
+                        : (isIdentity ? 'Saved identity' : 'Saved Login'))));
 
   // A native capture is identified by its package as a first-class URI, not by
   // a "Captured from <pkg>" note: a note is not matchable, and the Rust
@@ -573,30 +567,44 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
                 ? identity.emails
                 : existing.identity!.emails,
             prefix: _preferNew(identity.prefix, existing.identity!.prefix),
-            fullName: _preferNew(identity.fullName, existing.identity!.fullName),
-            givenName:
-                _preferNew(identity.givenName, existing.identity!.givenName),
-            middleName:
-                _preferNew(identity.middleName, existing.identity!.middleName),
-            familyName:
-                _preferNew(identity.familyName, existing.identity!.familyName),
+            fullName: _preferNew(
+              identity.fullName,
+              existing.identity!.fullName,
+            ),
+            givenName: _preferNew(
+              identity.givenName,
+              existing.identity!.givenName,
+            ),
+            middleName: _preferNew(
+              identity.middleName,
+              existing.identity!.middleName,
+            ),
+            familyName: _preferNew(
+              identity.familyName,
+              existing.identity!.familyName,
+            ),
             streetAddress: _preferNew(
-                identity.streetAddress,
-                existing.identity!.streetAddress,
-              ),
+              identity.streetAddress,
+              existing.identity!.streetAddress,
+            ),
             extendedAddress: _preferNew(
-                identity.extendedAddress,
-                existing.identity!.extendedAddress,
-              ),
+              identity.extendedAddress,
+              existing.identity!.extendedAddress,
+            ),
             fullAddress: _preferNew(
-                identity.fullAddress,
-                existing.identity!.fullAddress,
-              ),
-            locality: _preferNew(identity.locality, existing.identity!.locality),
+              identity.fullAddress,
+              existing.identity!.fullAddress,
+            ),
+            locality: _preferNew(
+              identity.locality,
+              existing.identity!.locality,
+            ),
             region: _preferNew(identity.region, existing.identity!.region),
             country: _preferNew(identity.country, existing.identity!.country),
-            postalCode:
-                _preferNew(identity.postalCode, existing.identity!.postalCode),
+            postalCode: _preferNew(
+              identity.postalCode,
+              existing.identity!.postalCode,
+            ),
             phone: _preferNew(identity.phone, existing.identity!.phone),
             phones: identity.phones.isNotEmpty
                 ? identity.phones
@@ -604,14 +612,15 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
             company: _preferNew(identity.company, existing.identity!.company),
             ssn: _preferNew(identity.ssn, existing.identity!.ssn),
             passportNumber: _preferNew(
-                identity.passportNumber,
-                existing.identity!.passportNumber,
-              ),
+              identity.passportNumber,
+              existing.identity!.passportNumber,
+            ),
             licenseNumber: _preferNew(
               identity.licenseNumber,
               existing.identity!.licenseNumber,
             ),
-            linkedCardUuid: identity.linkedCardUuid ?? existing.identity!.linkedCardUuid,
+            linkedCardUuid:
+                identity.linkedCardUuid ?? existing.identity!.linkedCardUuid,
           )
         : identity;
     final updated = rust.Record(
@@ -627,9 +636,7 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
       updatedAt: existing.updatedAt,
       recordType: isCard
           ? rust.RecordType.card
-          : (identity != null
-                ? rust.RecordType.identity
-                : existing.recordType),
+          : (identity != null ? rust.RecordType.identity : existing.recordType),
       card: isCard ? cardData : existing.card,
       identity: mergedIdentity,
       uris: mergedUris,
@@ -702,11 +709,23 @@ rust.IdentityData? _identityFromArguments(Object? arguments) {
     linkedCardUuid: null,
   );
   final populated = [
-    data.email, data.fullName, data.givenName, data.middleName,
-    data.familyName, data.streetAddress, data.extendedAddress,
-    data.fullAddress, data.locality, data.region, data.country,
-    data.postalCode, data.phone, data.company, data.ssn,
-    data.passportNumber, data.licenseNumber,
+    data.email,
+    data.fullName,
+    data.givenName,
+    data.middleName,
+    data.familyName,
+    data.streetAddress,
+    data.extendedAddress,
+    data.fullAddress,
+    data.locality,
+    data.region,
+    data.country,
+    data.postalCode,
+    data.phone,
+    data.company,
+    data.ssn,
+    data.passportNumber,
+    data.licenseNumber,
   ].where((value) => value.isNotEmpty).length;
   // Two fields is the floor below which a "name" and a "phone" are as likely
   // to be a newsletter signup as a person.
@@ -720,11 +739,22 @@ rust.IdentityData? _identityFromArguments(Object? arguments) {
 /// fail the identity check and be saved as a login with no password.
 Map<String, dynamic> _identityCaptureArgs(Object? arguments) {
   const keys = [
-    'identityFullName', 'identityEmail', 'identityGivenName',
-    'identityMiddleName', 'identityFamilyName', 'identityStreetAddress',
-    'identityExtendedAddress', 'identityFullAddress', 'identityLocality',
-    'identityRegion', 'identityCountry', 'identityPostalCode', 'identityPhone',
-    'identityCompany', 'identitySsn', 'identityPassportNumber',
+    'identityFullName',
+    'identityEmail',
+    'identityGivenName',
+    'identityMiddleName',
+    'identityFamilyName',
+    'identityStreetAddress',
+    'identityExtendedAddress',
+    'identityFullAddress',
+    'identityLocality',
+    'identityRegion',
+    'identityCountry',
+    'identityPostalCode',
+    'identityPhone',
+    'identityCompany',
+    'identitySsn',
+    'identityPassportNumber',
     'identityLicenseNumber',
   ];
   return {
@@ -767,10 +797,7 @@ Future<Map<String, Object?>> resolveAutofillSave(
 /// A capture drained from the pending queue whose site already has a login:
 /// nothing was written, and the user still has to decide.
 class AutofillSaveConflict {
-  const AutofillSaveConflict({
-    required this.capture,
-    required this.existing,
-  });
+  const AutofillSaveConflict({required this.capture, required this.existing});
 
   /// Capture fields (`title`, `username`, `password`, `url`, `package`).
   final Map<String, dynamic> capture;
@@ -814,11 +841,12 @@ Future<AutofillPendingSavesResult> processPendingAutofillSaves() async {
       if (result['success'] == true) {
         saved++;
       } else if (result['needsConfirmation'] == true) {
-        conflicts.add(AutofillSaveConflict(
-          capture:
-              Map<String, dynamic>.from(result['capture']! as Map),
-          existing: Map<String, Object?>.from(result['existing']! as Map),
-        ));
+        conflicts.add(
+          AutofillSaveConflict(
+            capture: Map<String, dynamic>.from(result['capture']! as Map),
+            existing: Map<String, Object?>.from(result['existing']! as Map),
+          ),
+        );
       }
       // Other failures are dropped, exactly as before: a capture that can
       // never be written (e.g. empty password) must not ping-pong in the

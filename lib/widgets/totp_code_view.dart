@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/clipboard_service.dart';
+import '../app/tokens.dart';
 import '../services/totp_service.dart';
 import 'totp_ticker.dart';
 
@@ -126,10 +127,7 @@ class _TotpCodeViewState extends State<TotpCodeView> {
   }
 
   Future<void> _fetch() async {
-    final res = await TotpService.instance.generate(
-      widget.stored,
-      _nowSeconds,
-    );
+    final res = await TotpService.instance.generate(widget.stored, _nowSeconds);
     if (!mounted) return;
     setState(() {
       if (res.valid) {
@@ -181,9 +179,7 @@ class _TotpCodeViewState extends State<TotpCodeView> {
     if (_error != null) {
       return Text(
         'Authenticator setup is invalid: $_error',
-        style: Theme.of(context)
-            .textTheme
-            .bodySmall
+        style: Theme.of(context).textTheme.bodySmall
             ?.copyWith(color: scheme.error),
       );
     }
@@ -194,7 +190,7 @@ class _TotpCodeViewState extends State<TotpCodeView> {
 
     final progress = _remaining / _period;
     return InkWell(
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: AppRadius.radiusSm,
       onTap: _copy,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
@@ -233,10 +229,10 @@ class _TotpCodeViewState extends State<TotpCodeView> {
                 '${_remaining}s',
                 textAlign: TextAlign.end,
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: _remaining <= 5
-                          ? scheme.error
-                          : scheme.onSurfaceVariant,
-                    ),
+                  color: _remaining <= 5
+                      ? scheme.error
+                      : scheme.onSurfaceVariant,
+                ),
               ),
             ),
             const SizedBox(width: 4),

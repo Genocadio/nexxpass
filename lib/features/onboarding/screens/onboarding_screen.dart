@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+
 import '../../../services/vault_service.dart';
 
 /// Onboarding screen — shown on first launch or when no vault exists.
@@ -21,9 +22,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   Future<void> _checkVault() async {
     try {
-      final exists = await VaultService.instance
-          .vaultExists()
-          .timeout(const Duration(seconds: 2));
+      final exists = await VaultService.instance.vaultExists().timeout(
+        const Duration(seconds: 2),
+      );
       if (!mounted) return;
       if (exists) {
         context.go('/unlock');

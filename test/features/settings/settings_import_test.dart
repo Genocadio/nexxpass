@@ -59,7 +59,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Choose an export file'), findsOneWidget);
+    // Pick state: single call-to-action, no import action until a file exists.
+    expect(find.text('Choose Export File'), findsOneWidget);
+    expect(find.text('Import Vault'), findsNothing);
     expect(find.text('Paste Content'), findsNothing);
     expect(find.text('File Upload'), findsNothing);
   });

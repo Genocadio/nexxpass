@@ -1,6 +1,8 @@
 import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../features/settings/providers/settings_provider.dart';
 import 'vault_lock.dart';
 import '../services/clipboard_service.dart';
@@ -112,12 +114,14 @@ class AppLifecycleObserver with WidgetsBindingObserver {
     }
     // No-op (and no re-arm) when already locked: the next unlock happens
     // through a tap, which arms a fresh window.
-    unawaited(_lock().then((suppressed) {
-      // An autofill unlock session is holding the vault open: retry shortly
-      // instead of dropping the attempt, which used to disable auto-lock
-      // until the next background episode.
-      if (suppressed && !_disposed) _armInactivityRetry();
-    }));
+    unawaited(
+      _lock().then((suppressed) {
+        // An autofill unlock session is holding the vault open: retry shortly
+        // instead of dropping the attempt, which used to disable auto-lock
+        // until the next background episode.
+        if (suppressed && !_disposed) _armInactivityRetry();
+      }),
+    );
   }
 
   /// Re-arms the inactivity window shortly, respecting a disabled timeout.
@@ -160,7 +164,8 @@ class AppLifecycleObserver with WidgetsBindingObserver {
       _bgTimer = null;
       final timeoutSec = ref.read(autoLockTimeoutProvider);
       if (bg != null && timeoutSec >= 0) {
-        final overdue = !bg.isActive ||
+        final overdue =
+            !bg.isActive ||
             (paused != null &&
                 DateTime.now().difference(paused) >=
                     Duration(seconds: timeoutSec));
@@ -207,9 +212,12 @@ class AppLifecycleObserver with WidgetsBindingObserver {
 
     // Check if we are in an autofill unlock session before locking
     try {
-      final isAutofill = await AutofillPlatformService.instance.isAutofillUnlock();
+      final isAutofill = await AutofillPlatformService.instance
+          .isAutofillUnlock();
       if (isAutofill) {
-        debugPrint('AppLifecycleObserver: Suppressing lock due to active autofill unlock session');
+        debugPrint(
+          'AppLifecycleObserver: Suppressing lock due to active autofill unlock session',
+        );
         return true;
       }
     } catch (_) {}

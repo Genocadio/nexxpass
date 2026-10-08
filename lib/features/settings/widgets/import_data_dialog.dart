@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/rust/api/core.dart' as rust;
+import '../../../../app/tokens.dart';
 import '../../../core/errors/vault_errors.dart';
 import '../../../services/vault_service.dart';
 import '../../vault/providers/vault_provider.dart';
@@ -30,9 +31,6 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _pickFile();
-    });
   }
 
   @override
@@ -162,7 +160,15 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          _errorMessage = e.toString().replaceFirst('Exception: ', '');
+          if (e is StorageError) {
+            _errorMessage = e.detail;
+          } else if (e is InvalidRecordError) {
+            _errorMessage = e.detail;
+          } else if (e is CryptoError) {
+            _errorMessage = e.detail;
+          } else {
+            _errorMessage = e.toString().replaceFirst('Exception: ', '');
+          }
           _loading = false;
         });
       }
@@ -175,7 +181,6 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
     final colorScheme = theme.colorScheme;
 
     return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 540, maxHeight: 680),
@@ -192,7 +197,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
                       color: colorScheme.primaryContainer,
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: AppRadius.radiusSm,
                     ),
                     child: Icon(
                       Icons.file_download_outlined,
@@ -231,7 +236,9 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
               Expanded(
                 child: _importResult != null
                     ? _buildResultSummary(theme, colorScheme)
-                    : _buildFileTab(theme, colorScheme),
+                    : _selectedFileName == null
+                    ? _buildPickPrompt(theme, colorScheme)
+                    : _buildFileDetails(theme, colorScheme),
               ),
 
               if (_errorMessage != null) ...[
@@ -240,7 +247,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
                     color: colorScheme.errorContainer.withValues(alpha: 0.7),
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: AppRadius.radiusSm,
                   ),
                   child: Row(
                     children: [
@@ -277,32 +284,22 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                     child: Text(_importResult != null ? 'Done' : 'Cancel'),
                   ),
                   const SizedBox(width: 8),
-                  if (_importResult == null)
+                  if (_importResult == null && _selectedFileName != null)
                     FilledButton.icon(
                       onPressed: _loading || _pickerOpening
                           ? null
-                          : _selectedFileName == null
-                          ? _pickFile
                           : _onImportFromFile,
                       icon: _loading
-                          ? const SizedBox(
+                          ? SizedBox(
                               width: 16,
                               height: 16,
                               child: CircularProgressIndicator(
                                 strokeWidth: 2,
-                                color: Colors.white,
+                                color: colorScheme.onPrimary,
                               ),
                             )
                           : const Icon(Icons.file_download, size: 18),
-                      label: Text(
-                        _loading
-                            ? 'Importing…'
-                            : _pickerOpening
-                            ? 'Opening picker…'
-                            : _selectedFileName == null
-                            ? 'Choose file'
-                            : 'Import Vault',
-                      ),
+                      label: Text(_loading ? 'Importing…' : 'Import Vault'),
                     ),
                 ],
               ),
@@ -313,38 +310,69 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
     );
   }
 
-  Widget _buildFileTab(ThemeData theme, ColorScheme colorScheme) {
+  Widget _buildPickPrompt(ThemeData theme, ColorScheme colorScheme) {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          FilledButton.icon(
+            onPressed: _loading || _pickerOpening ? null : _pickFile,
+            icon: _pickerOpening
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.file_open_outlined, size: 20),
+            label: Text(
+              _pickerOpening ? 'Opening picker…' : 'Choose Export File',
+            ),
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'Bitwarden, 1Password, Chrome, CSV, JSON, or 1PUX',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFileDetails(ThemeData theme, ColorScheme colorScheme) {
     return SingleChildScrollView(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           InkWell(
             onTap: _loading || _pickerOpening ? null : _pickFile,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: AppRadius.radiusMd,
             child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
+              padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
               decoration: BoxDecoration(
                 border: Border.all(
-                  color: colorScheme.outlineVariant,
+                  color: colorScheme.primary,
                   style: BorderStyle.solid,
                   width: 1.5,
                 ),
-                borderRadius: BorderRadius.circular(12),
-                color: colorScheme.surfaceContainerLow,
+                borderRadius: AppRadius.radiusMd,
+                color: colorScheme.primaryContainer.withValues(alpha: 0.3),
               ),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(
-                    _selectedFileName != null
-                        ? Icons.insert_drive_file_outlined
-                        : Icons.cloud_upload_outlined,
+                    Icons.insert_drive_file_outlined,
                     size: 40,
                     color: colorScheme.primary,
                   ),
                   const SizedBox(height: 10),
                   Text(
-                    _selectedFileName ?? 'Choose an export file',
+                    _selectedFileName ?? '',
                     textAlign: TextAlign.center,
                     style: theme.textTheme.bodyMedium?.copyWith(
                       fontWeight: FontWeight.w600,
@@ -352,9 +380,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    _selectedFilePath != null
-                        ? 'Ready to import • format will be detected automatically'
-                        : 'Bitwarden, 1Password, Chrome, CSV, JSON, or 1PUX',
+                    'Tap to choose a different file',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: colorScheme.onSurfaceVariant,
                     ),
@@ -390,18 +416,18 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               color: isSuccess
-                  ? Colors.green.withValues(alpha: 0.1)
+                  ? AppColors.success.withValues(alpha: 0.1)
                   : colorScheme.errorContainer.withValues(alpha: 0.4),
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: AppRadius.radiusMd,
               border: Border.all(
-                color: isSuccess ? Colors.green : colorScheme.error,
+                color: isSuccess ? AppColors.success : colorScheme.error,
               ),
             ),
             child: Column(
               children: [
                 Icon(
                   isSuccess ? Icons.check_circle : Icons.warning_amber_rounded,
-                  color: isSuccess ? Colors.green : colorScheme.error,
+                  color: isSuccess ? AppColors.success : colorScheme.error,
                   size: 40,
                 ),
                 const SizedBox(height: 8),
@@ -446,7 +472,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
                 color: colorScheme.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: AppRadius.radiusSm,
                 border: Border.all(color: colorScheme.outlineVariant),
               ),
               child: ListView.builder(

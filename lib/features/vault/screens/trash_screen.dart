@@ -66,7 +66,9 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
       await VaultService.instance.restoreRecord(item.uuid);
       await _refreshVaultList();
       if (!mounted) return;
-      setState(() => _items = _items.where((i) => i.uuid != item.uuid).toList());
+      setState(
+        () => _items = _items.where((i) => i.uuid != item.uuid).toList(),
+      );
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text('Restored "${item.title}".')));
@@ -104,7 +106,9 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
     try {
       await VaultService.instance.purgeRecord(item.uuid);
       if (!mounted) return;
-      setState(() => _items = _items.where((i) => i.uuid != item.uuid).toList());
+      setState(
+        () => _items = _items.where((i) => i.uuid != item.uuid).toList(),
+      );
     } on VaultError catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -183,7 +187,9 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
                           Card(
                             margin: const EdgeInsets.symmetric(vertical: 4),
                             child: ListTile(
-                              leading: const Icon(Icons.restore_from_trash_outlined),
+                              leading: const Icon(
+                                Icons.restore_from_trash_outlined,
+                              ),
                               title: Text(
                                 item.title,
                                 maxLines: 1,
@@ -204,7 +210,9 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
                                   ),
                                   IconButton(
                                     tooltip: 'Delete forever',
-                                    icon: const Icon(Icons.delete_forever_outlined),
+                                    icon: const Icon(
+                                      Icons.delete_forever_outlined,
+                                    ),
                                     onPressed: () => _purge(item),
                                   ),
                                 ],

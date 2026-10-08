@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../../../app/tokens.dart';
+
 /// Full-screen themed camera scanner for authenticator QR codes.
 ///
 /// Features app-native theming, an animated scanning viewfinder reticle,
@@ -151,14 +153,17 @@ class _QrScanScreenState extends State<QrScanScreen>
                       ),
                       decoration: BoxDecoration(
                         color: Colors.black.withValues(alpha: 0.6),
-                        borderRadius: BorderRadius.circular(20),
+                        borderRadius: AppRadius.pillAll,
                         border: Border.all(color: Colors.white24),
                       ),
                       child: const Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.center_focus_strong,
-                              size: 16, color: Colors.white70),
+                          Icon(
+                            Icons.center_focus_strong,
+                            size: 16,
+                            color: Colors.white70,
+                          ),
                           SizedBox(width: 8),
                           Text(
                             'Point camera at the 2FA QR code',
@@ -183,9 +188,6 @@ class _QrScanScreenState extends State<QrScanScreen>
                         padding: const EdgeInsets.symmetric(
                           horizontal: 24,
                           vertical: 14,
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(28),
                         ),
                       ),
                     ),
@@ -224,7 +226,10 @@ class _ScannerOverlayPainter extends CustomPainter {
       width: boxSize,
       height: boxSize,
     );
-    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(cornerRadius));
+    final rrect = RRect.fromRectAndRadius(
+      rect,
+      const Radius.circular(cornerRadius),
+    );
 
     // 1. Draw darkened overlay with hole
     final overlayPaint = Paint()..color = overlayColor;
@@ -258,8 +263,10 @@ class _ScannerOverlayPainter extends CustomPainter {
       Path()
         ..moveTo(left, top + cornerLength)
         ..lineTo(left, top + cornerRadius)
-        ..arcToPoint(Offset(left + cornerRadius, top),
-            radius: const Radius.circular(cornerRadius))
+        ..arcToPoint(
+          Offset(left + cornerRadius, top),
+          radius: const Radius.circular(cornerRadius),
+        )
         ..lineTo(left + cornerLength, top),
       cornerPaint,
     );
@@ -269,8 +276,10 @@ class _ScannerOverlayPainter extends CustomPainter {
       Path()
         ..moveTo(right - cornerLength, top)
         ..lineTo(right - cornerRadius, top)
-        ..arcToPoint(Offset(right, top + cornerRadius),
-            radius: const Radius.circular(cornerRadius))
+        ..arcToPoint(
+          Offset(right, top + cornerRadius),
+          radius: const Radius.circular(cornerRadius),
+        )
         ..lineTo(right, top + cornerLength),
       cornerPaint,
     );
@@ -280,8 +289,10 @@ class _ScannerOverlayPainter extends CustomPainter {
       Path()
         ..moveTo(left, bottom - cornerLength)
         ..lineTo(left, bottom - cornerRadius)
-        ..arcToPoint(Offset(left + cornerRadius, bottom),
-            radius: const Radius.circular(cornerRadius))
+        ..arcToPoint(
+          Offset(left + cornerRadius, bottom),
+          radius: const Radius.circular(cornerRadius),
+        )
         ..lineTo(left + cornerLength, bottom),
       cornerPaint,
     );
@@ -291,8 +302,10 @@ class _ScannerOverlayPainter extends CustomPainter {
       Path()
         ..moveTo(right - cornerLength, bottom)
         ..lineTo(right - cornerRadius, bottom)
-        ..arcToPoint(Offset(right, bottom - cornerRadius),
-            radius: const Radius.circular(cornerRadius))
+        ..arcToPoint(
+          Offset(right, bottom - cornerRadius),
+          radius: const Radius.circular(cornerRadius),
+        )
         ..lineTo(right, bottom - cornerLength),
       cornerPaint,
     );
@@ -325,10 +338,7 @@ class _ScanError extends StatelessWidget {
   final MobileScannerException error;
   final VoidCallback onManual;
 
-  const _ScanError({
-    required this.error,
-    required this.onManual,
-  });
+  const _ScanError({required this.error, required this.onManual});
 
   @override
   Widget build(BuildContext context) {
@@ -342,7 +352,8 @@ class _ScanError extends StatelessWidget {
       MobileScannerErrorCode.unsupported =>
         'Camera scanning is not supported on this device. You can enter the '
             'authenticator key manually.',
-      _ => 'Unable to access the camera (${error.errorCode.message}). '
+      _ =>
+        'Unable to access the camera (${error.errorCode.message}). '
             'You can enter the key manually.',
     };
 
@@ -351,7 +362,7 @@ class _ScanError extends StatelessWidget {
         padding: const EdgeInsets.all(24),
         child: Card(
           elevation: 4,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          shape: AppShapes.large,
           child: Padding(
             padding: const EdgeInsets.all(24),
             child: Column(

@@ -218,20 +218,37 @@ mod tests {
         let version = 1u32;
 
         let plaintext = RecordPlaintext {
+            schema_version: crate::vault::records::RECORD_SCHEMA_VERSION,
             uuid: "record-uuid-a".to_string(),
             title: "Original".to_string(),
-            username: "user".to_string(),
-            password: "hunter123".to_string(),
-            url: None,
             notes: None,
-            totp_secret: None,
+            url: None,
             tags: vec![],
+            favorite: false,
+            archived: false,
             created_at: 42,
             updated_at: 42,
             record_type: RecordType::Login,
+            login: Some(crate::vault::records::LoginData {
+                username: "user".to_string(),
+                password: "hunter123".to_string(),
+                totp: None,
+                uris: vec![],
+                second_password: None,
+                password_changed_at: None,
+            }),
+            uris: vec![],
+            secure_note: None,
             card: None,
             identity: None,
-            uris: vec![],
+            ssh_key: None,
+            wifi: None,
+            database: None,
+            api_credential: None,
+            custom_fields: vec![],
+            security_questions: vec![],
+            password_history: vec![],
+            linked_records: vec![],
             folder_uuid: None,
             attachments: vec![],
             trashed_at: None,
@@ -250,7 +267,10 @@ mod tests {
             &ciphertext,
         )
         .expect("own uuid decrypts");
-        assert_eq!(decrypted.password, "hunter123");
+        assert_eq!(
+            decrypted.login.as_ref().map(|l| l.password.as_str()),
+            Some("hunter123")
+        );
 
         // "Copy" the ciphertext onto a different record uuid — must fail
         // authentication because the AAD no longer matches.

@@ -42,6 +42,7 @@ use crate::vault::records::{
     decrypt_record, decrypt_record_v2, encrypt_record, encrypt_record_v2, RecordPlaintext,
 };
 use crate::vault::state::{self, SessionOrigin, VaultSession};
+use crate::vault::importers::ImportedRecord;
 
 // ── Shared data types exposed to Dart ────────────────────────────────────────
 
@@ -493,26 +494,36 @@ fn effective_login_from_record(record: &Record) -> Option<LoginData> {
     ) {
         return None;
     }
-    if let Some(login) = &record.login {
-        return Some(login.clone());
-    }
-    let mut login = record.login.clone();
-    if !record.username.is_empty()
+    // Start from the typed payload, then let the flat projections win as a
+    // set — callers may have edited `record.password` (or cleared
+    // `record.totp_secret`) without touching `record.login` (the flat fields
+    // are deprecated but still writable). Round-trip callers mirror the flat
+    // fields from `get_record`, so applying them wholesale cannot clobber a
+    // value the caller did not touch.
+    let mut value = record.login.clone().unwrap_or_default();
+    let has_flat = !record.username.is_empty()
         || !record.password.is_empty()
         || record.url.is_some()
         || record.totp_secret.is_some()
-        || !record.uris.is_empty()
-    {
-        let mut value = login.unwrap_or_default();
+        || !record.uris.is_empty();
+
+    if has_flat {
         value.username = record.username.clone();
         value.password = record.password.clone();
-        if !record.uris.is_empty() {
-            value.uris = if !record.uris.is_empty() {
-                record.uris.clone()
-            } else {
-                value.uris
-            };
-        } else if let Some(package) = record
+        value.totp = record.totp_secret.clone();
+    }
+    if !record.uris.is_empty() {
+        value.uris = record.uris.clone();
+    } else if record.url.is_some() && value.uris.is_empty() {
+        if let Some(u) = &record.url {
+            value.uris = vec![RecordUri {
+                uri: u.clone(),
+                match_mode: "domain".to_string(),
+                pattern: String::new(),
+            }];
+        }
+    } else if value.uris.is_empty() {
+        if let Some(package) = record
             .notes
             .as_deref()
             .and_then(|notes| notes.split_once("Captured from "))
@@ -525,10 +536,13 @@ fn effective_login_from_record(record: &Record) -> Option<LoginData> {
                 pattern: String::new(),
             }];
         }
-        value.totp = record.totp_secret.clone();
-        login = Some(value);
     }
-    login
+
+    if has_flat || record.login.is_some() {
+        Some(value)
+    } else {
+        None
+    }
 }
 
 /// Summary used for the list view (no sensitive fields).
@@ -914,27 +928,45 @@ fn stored_record_type(record_type: RecordType) -> stored::RecordType {
     }
 }
 
-fn validate_record_payload(record: &RecordPlaintext) -> Result<(), NexxError> {
+pub(crate) fn validate_record_payload(record: &RecordPlaintext) -> Result<(), NexxError> {
     if record.schema_version != stored::RECORD_SCHEMA_VERSION {
-        return Err(NexxError::InvalidRecord(format!(
+        let msg = format!(
             "Unsupported record schema version {} (supported: {})",
             record.schema_version,
             stored::RECORD_SCHEMA_VERSION
-        )));
+        );
+        eprintln!("[import] schema mismatch: {msg} title={:?}", record.title);
+        return Err(NexxError::InvalidRecord(msg));
     }
-    let payload_count = [
-        record.login.is_some(),
-        record.secure_note.is_some(),
-        record.card.is_some(),
-        record.identity.is_some(),
-        record.ssh_key.is_some(),
-        record.wifi.is_some(),
-        record.database.is_some(),
-        record.api_credential.is_some(),
-    ]
-    .into_iter()
-    .filter(|present| *present)
-    .count();
+    let present = {
+        let mut v = Vec::new();
+        if record.login.is_some() {
+            v.push("login");
+        }
+        if record.secure_note.is_some() {
+            v.push("secure_note");
+        }
+        if record.card.is_some() {
+            v.push("card");
+        }
+        if record.identity.is_some() {
+            v.push("identity");
+        }
+        if record.ssh_key.is_some() {
+            v.push("ssh_key");
+        }
+        if record.wifi.is_some() {
+            v.push("wifi");
+        }
+        if record.database.is_some() {
+            v.push("database");
+        }
+        if record.api_credential.is_some() {
+            v.push("api_credential");
+        }
+        v
+    };
+    let payload_count = present.len();
     let expected = match record.record_type {
         stored::RecordType::Login | stored::RecordType::Authenticator => {
             record.login.is_some() && payload_count == 1
@@ -950,9 +982,16 @@ fn validate_record_payload(record: &RecordPlaintext) -> Result<(), NexxError> {
     if expected {
         Ok(())
     } else {
-        Err(NexxError::InvalidRecord(
-            "record type must have exactly its matching typed payload".to_string(),
-        ))
+        let msg = format!(
+            "record type must have exactly its matching typed payload \
+             (type={:?}, payload_count={}, present=[{}], title={:?})",
+            record.record_type,
+            payload_count,
+            present.join(","),
+            record.title,
+        );
+        eprintln!("[import] validation failed: {msg}");
+        Err(NexxError::InvalidRecord(msg))
     }
 }
 
@@ -1201,7 +1240,17 @@ fn record_from_plaintext(pt: &RecordPlaintext) -> Record {
             .unwrap_or_default(),
         url: pt.url.clone(),
         totp_secret: pt.login.as_ref().and_then(|l| l.totp.clone()),
-        uris: from_stored_uris(&pt.uris),
+        // Legacy "Captured from …" notes derive an androidapp:// URI into
+        // `login.uris` only; surface those when the shared list is empty so
+        // the editor and list views can still show them.
+        uris: if pt.uris.is_empty() {
+            pt.login
+                .as_ref()
+                .map(|l| from_stored_uris(&l.uris))
+                .unwrap_or_default()
+        } else {
+            from_stored_uris(&pt.uris)
+        },
         notes: pt.notes.clone(),
         tags: pt.tags.clone(),
         favorite: pt.favorite,
@@ -4407,6 +4456,47 @@ where
     Ok(())
 }
 
+/// Builds the `LoginData` payload for an imported record. Parsers set
+/// `username`/`password`/`totp_secret` on the top level of `ImportedRecord`
+/// and leave `login` as `None`; this assembles them into the typed payload
+/// that `validate_record_payload` requires for `Login`/`Authenticator` types.
+pub(crate) fn build_import_login(rec: &ImportedRecord) -> Option<stored::LoginData> {
+    if let Some(existing) = &rec.login {
+        eprintln!(
+            "[import] build_login: reusing existing login for {:?}",
+            rec.title
+        );
+        return Some(existing.clone());
+    }
+    if matches!(
+        rec.record_type,
+        stored::RecordType::Login | stored::RecordType::Authenticator
+    ) {
+        eprintln!(
+            "[import] build_login: synthesizing LoginData for {:?} (user_len={}, pass_len={}, totp={}, uris={})",
+            rec.title,
+            rec.username.len(),
+            rec.password.len(),
+            rec.totp_secret.is_some(),
+            rec.uris.len(),
+        );
+        Some(stored::LoginData {
+            username: rec.username.clone(),
+            password: rec.password.clone(),
+            totp: rec.totp_secret.clone().filter(|t| !t.trim().is_empty()),
+            uris: rec.uris.clone(),
+            second_password: None,
+            password_changed_at: rec.updated_at,
+        })
+    } else {
+        eprintln!(
+            "[import] build_login: not a login type ({:?}) for {:?}",
+            rec.record_type, rec.title
+        );
+        None
+    }
+}
+
 /// Ingests and batch-imports records from raw payload bytes (JSON, CSV, or .1pux zip) into the active unlocked vault.
 pub fn import_vault_records(
     payload: Vec<u8>,
@@ -4426,6 +4516,31 @@ pub fn import_vault_records(
         .map_err(NexxError::StorageError)?;
 
     let total_found = imported_records.len() as u32;
+    eprintln!(
+        "[import] parsed {total_found} records, format={:?}, payload_bytes={}",
+        format,
+        payload.len()
+    );
+    for (i, rec) in imported_records.iter().enumerate().take(5) {
+        eprintln!(
+            "[import] rec[{i}] type={:?} title={:?} login={} secure_note={} card={} identity={} \
+             ssh={} wifi={} db={} api={} custom_fields={}",
+            rec.record_type,
+            rec.title,
+            rec.login.is_some(),
+            rec.secure_note.is_some(),
+            rec.card.is_some(),
+            rec.identity.is_some(),
+            rec.ssh_key.is_some(),
+            rec.wifi.is_some(),
+            rec.database.is_some(),
+            rec.api_credential.is_some(),
+            rec.custom_fields.len(),
+        );
+    }
+    if imported_records.len() > 5 {
+        eprintln!("[import] … {} more records", imported_records.len() - 5);
+    }
     if imported_records.is_empty() {
         return Ok(ImportResult {
             total_found: 0,
@@ -4467,6 +4582,9 @@ pub fn import_vault_records(
                 }
             }
         }
+
+        let mut errors: Vec<String> = Vec::new();
+        let mut imported_count: u32 = 0;
 
         if header_is_v2(&header) {
             let tx = conn.transaction()?;
@@ -4515,7 +4633,7 @@ pub fn import_vault_records(
                     created_at: rec.created_at.unwrap_or(now),
                     updated_at: rec.updated_at.unwrap_or(now),
                     record_type: rec.record_type,
-                    login: rec.login.clone(),
+                    login: build_import_login(rec),
                     uris: rec.uris.clone(),
                     secure_note: rec.secure_note.clone(),
                     card: rec.card.clone(),
@@ -4532,7 +4650,25 @@ pub fn import_vault_records(
                     attachments: Vec::new(),
                     trashed_at: None,
                 };
-                validate_record_payload(&pt)?;
+                eprintln!(
+                    "[import] validate(v2): type={:?} login={} secure_note={} card={} identity={} ssh={} wifi={} db={} api={} schema={}",
+                    pt.record_type,
+                    pt.login.is_some(),
+                    pt.secure_note.is_some(),
+                    pt.card.is_some(),
+                    pt.identity.is_some(),
+                    pt.ssh_key.is_some(),
+                    pt.wifi.is_some(),
+                    pt.database.is_some(),
+                    pt.api_credential.is_some(),
+                    pt.schema_version,
+                );
+                if let Err(e) = validate_record_payload(&pt) {
+                    eprintln!("[import] skipping v2 record {:?}: {e}", pt.title);
+                    errors.push(format!("{} — {e}", pt.title));
+                    continue;
+                }
+                imported_count += 1;
 
                 let rid = database::insert_envelope(&tx, &[])?;
                 let envelope = encrypt_record_v2(&session.dek, &header_bytes, rid as u64, &pt)?;
@@ -4570,7 +4706,7 @@ pub fn import_vault_records(
                     created_at: rec.created_at.unwrap_or(now),
                     updated_at: rec.updated_at.unwrap_or(now),
                     record_type: rec.record_type,
-                    login: rec.login.clone(),
+                    login: build_import_login(rec),
                     uris: rec.uris.clone(),
                     secure_note: rec.secure_note.clone(),
                     card: rec.card.clone(),
@@ -4588,7 +4724,25 @@ pub fn import_vault_records(
                     attachments: Vec::new(),
                     trashed_at: None,
                 };
-                validate_record_payload(&pt)?;
+                eprintln!(
+                    "[import] validate(v1): type={:?} login={} secure_note={} card={} identity={} ssh={} wifi={} db={} api={} schema={}",
+                    pt.record_type,
+                    pt.login.is_some(),
+                    pt.secure_note.is_some(),
+                    pt.card.is_some(),
+                    pt.identity.is_some(),
+                    pt.ssh_key.is_some(),
+                    pt.wifi.is_some(),
+                    pt.database.is_some(),
+                    pt.api_credential.is_some(),
+                    pt.schema_version,
+                );
+                if let Err(e) = validate_record_payload(&pt) {
+                    eprintln!("[import] skipping v1 record {:?}: {e}", pt.title);
+                    errors.push(format!("{} — {e}", pt.title));
+                    continue;
+                }
+                imported_count += 1;
                 let record_version: u32 = 1;
                 let (nonce, ciphertext, ct_hash) =
                     encrypt_record(&session.dek, &header_bytes, &pt, record_version)?;
@@ -4613,11 +4767,16 @@ pub fn import_vault_records(
             })?;
         }
 
+        let skipped_count = total_found - imported_count;
+        eprintln!(
+            "[import] done: imported={imported_count} skipped={skipped_count} errors={}",
+            errors.len()
+        );
         Ok(ImportResult {
             total_found,
-            imported_count: total_found,
-            skipped_count: 0,
-            errors: Vec::new(),
+            imported_count,
+            skipped_count,
+            errors,
         })
     })
 }
@@ -4631,6 +4790,142 @@ mod tests {
     #[test]
     fn test_core_version() {
         assert_eq!(core_version(), "NexxPass Rust Core 0.1.0");
+    }
+
+    #[test]
+    fn test_import_records_validate_after_login_build() {
+        use crate::vault::importers;
+
+        // Realistic 1PUX export.data JSON covering every category the parser handles.
+        let json = r#"{
+            "accounts": [{
+                "vaults": [{
+                    "items": [
+                        {
+                            "categoryUuid": "001",
+                            "overview": {"title": "GitHub", "url": "https://github.com"},
+                            "details": {
+                                "loginFields": [
+                                    {"designation": "username", "value": {"string": "octocat"}},
+                                    {"designation": "password", "value": {"concealed": "hunter2"}}
+                                ]
+                            }
+                        },
+                        {
+                            "categoryUuid": "003",
+                            "overview": {"title": "WiFi Note"},
+                            "details": {"notesPlain": "home network note"}
+                        },
+                        {
+                            "categoryUuid": "002",
+                            "overview": {"title": "Corporate Visa"},
+                            "details": {"sections": [{"fields": [
+                                {"id": "ccnum", "value": {"string": "4111111111111111"}},
+                                {"id": "cardholder", "value": {"string": "Octo Cat"}}
+                            ]}]}
+                        },
+                        {
+                            "categoryUuid": "004",
+                            "overview": {"title": "My Identity"},
+                            "details": {"sections": [{"fields": [
+                                {"id": "firstname", "value": {"string": "Octo"}},
+                                {"id": "lastname", "value": {"string": "Cat"}}
+                            ]}]}
+                        },
+                        {
+                            "categoryUuid": "102",
+                            "overview": {"title": "Prod DB"},
+                            "details": {"sections": [{"fields": [
+                                {"id": "host", "value": {"string": "db.example.com"}},
+                                {"id": "password", "value": {"concealed": "pw"}}
+                            ]}]}
+                        },
+                        {
+                            "categoryUuid": "109",
+                            "overview": {"title": "Home WiFi"},
+                            "details": {"sections": [{"fields": [
+                                {"id": "ssid", "value": {"string": "MyNetwork"}},
+                                {"id": "password", "value": {"concealed": "wifipw"}}
+                            ]}]}
+                        }
+                    ]
+                }]
+            }]
+        }"#;
+
+        let (records, _) =
+            importers::parse_import_payload(json.as_bytes(), importers::ImportFormat::AutoDetect)
+                .expect("parse failed");
+        assert!(!records.is_empty(), "parser produced no records");
+
+        for rec in &records {
+            let pt = RecordPlaintext {
+                schema_version: stored::RECORD_SCHEMA_VERSION,
+                uuid: uuid::Uuid::new_v4().to_string(),
+                title: rec.title.clone(),
+                notes: rec.notes.clone(),
+                url: rec.url.clone(),
+                tags: rec.tags.clone(),
+                favorite: rec.favorite,
+                archived: rec.archived,
+                created_at: rec.created_at.unwrap_or(0),
+                updated_at: rec.updated_at.unwrap_or(0),
+                record_type: rec.record_type,
+                login: build_import_login(rec),
+                uris: rec.uris.clone(),
+                secure_note: rec.secure_note.clone(),
+                card: rec.card.clone(),
+                identity: rec.identity.clone(),
+                ssh_key: rec.ssh_key.clone(),
+                wifi: rec.wifi.clone(),
+                database: rec.database.clone(),
+                api_credential: rec.api_credential.clone(),
+                custom_fields: rec.custom_fields.clone(),
+                security_questions: rec.security_questions.clone(),
+                password_history: rec.password_history.clone(),
+                linked_records: rec.linked_records.clone(),
+                folder_uuid: None,
+                attachments: Vec::new(),
+                trashed_at: None,
+            };
+            validate_record_payload(&pt)
+                .unwrap_or_else(|e| panic!("record {:?} ({:?}) failed validation: {e}", pt.title, pt.record_type));
+        }
+    }
+
+    #[test]
+    fn test_build_import_login_populates_from_top_level_fields() {
+        use crate::vault::importers::ImportedRecord;
+
+        // Simulates what every parser produces: top-level username/password,
+        // login field left as None via ..Default::default().
+        let rec = ImportedRecord {
+            title: "Example".into(),
+            username: "user".into(),
+            password: "pass".into(),
+            totp_secret: Some("JBSWY3DPEHPK3PXP".into()),
+            record_type: stored::RecordType::Login,
+            uris: vec![stored::RecordUri {
+                uri: "https://example.com".into(),
+                match_mode: stored::UriMatchMode::Domain,
+                pattern: String::new(),
+            }],
+            ..Default::default()
+        };
+        assert!(rec.login.is_none(), "parser should leave login as None");
+
+        let login = build_import_login(&rec).expect("Login type must produce LoginData");
+        assert_eq!(login.username, "user");
+        assert_eq!(login.password, "pass");
+        assert_eq!(login.totp.as_deref(), Some("JBSWY3DPEHPK3PXP"));
+        assert_eq!(login.uris.len(), 1);
+
+        // Non-login types must not get a login payload.
+        let note = ImportedRecord {
+            record_type: stored::RecordType::SecureNote,
+            ..Default::default()
+        };
+        assert!(build_import_login(&note).is_none());
     }
 
     #[test]

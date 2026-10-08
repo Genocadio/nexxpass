@@ -15,8 +15,9 @@ mod tests {
     };
     use crate::vault::manifest::{padded_manifest_len, MANIFEST_PAD_MIN, MANIFEST_PAD_STEP};
     use crate::vault::records::{
-        decrypt_record_v2, encrypt_record_v2, padded_record_len, RecordPlaintext, RecordType,
-        RECORD_NONCE_SIZE, RECORD_PAD_MIN, RECORD_PAD_STEP, RECORD_TAG_SIZE,
+        decrypt_record_v2, encrypt_record_v2, padded_record_len, LoginData, RecordPlaintext,
+        RecordType, RECORD_NONCE_SIZE, RECORD_PAD_MIN, RECORD_PAD_STEP, RECORD_SCHEMA_VERSION,
+        RECORD_TAG_SIZE,
     };
     use rand::rngs::OsRng;
     use rand::RngCore;
@@ -43,20 +44,37 @@ mod tests {
 
     fn sample_plaintext(uuid: &str) -> RecordPlaintext {
         RecordPlaintext {
+            schema_version: RECORD_SCHEMA_VERSION,
             uuid: uuid.to_string(),
             title: "Title".to_string(),
-            username: "user".to_string(),
-            password: "hunter2".to_string(),
-            url: Some("https://example.com".to_string()),
             notes: None,
-            totp_secret: None,
+            url: Some("https://example.com".to_string()),
             tags: vec!["a".to_string()],
+            favorite: false,
+            archived: false,
             created_at: 1,
             updated_at: 2,
             record_type: RecordType::Login,
+            login: Some(LoginData {
+                username: "user".to_string(),
+                password: "hunter2".to_string(),
+                totp: None,
+                uris: vec![],
+                second_password: None,
+                password_changed_at: None,
+            }),
+            uris: vec![],
+            secure_note: None,
             card: None,
             identity: None,
-            uris: vec![],
+            ssh_key: None,
+            wifi: None,
+            database: None,
+            api_credential: None,
+            custom_fields: vec![],
+            security_questions: vec![],
+            password_history: vec![],
+            linked_records: vec![],
             folder_uuid: None,
             attachments: vec![],
             trashed_at: None,
@@ -149,15 +167,23 @@ mod tests {
         let pt = sample_plaintext("uuid-a");
 
         let envelope = encrypt_record_v2(&dek, &header_bytes, 1, &pt).expect("encrypt");
-        // 24-byte nonce + padded plaintext + 16-byte tag; small records hit the floor.
+        // 24-byte nonce + padded plaintext + 16-byte tag; the padded payload
+        // must be RECORD_PAD_MIN or the next RECORD_PAD_STEP multiple.
+        let padded = envelope.len() - RECORD_NONCE_SIZE - RECORD_TAG_SIZE;
+        assert!(padded >= RECORD_PAD_MIN, "padded {padded} < floor");
         assert_eq!(
-            envelope.len(),
-            RECORD_NONCE_SIZE + RECORD_PAD_MIN + RECORD_TAG_SIZE
+            padded % RECORD_PAD_STEP,
+            0,
+            "padded {padded} not step-aligned"
         );
+        assert_eq!(padded, padded_record_len(serde_json::to_vec(&pt).unwrap().len()));
 
         let decrypted = decrypt_record_v2(&dek, &header_bytes, 1, &envelope).expect("decrypt");
         assert_eq!(decrypted.uuid, "uuid-a");
-        assert_eq!(decrypted.password, "hunter2");
+        assert_eq!(
+            decrypted.login.as_ref().map(|l| l.password.as_str()),
+            Some("hunter2")
+        );
     }
 
     #[test]

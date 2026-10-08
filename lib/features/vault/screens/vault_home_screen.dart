@@ -12,6 +12,7 @@ import '../../../services/favicon_cache.dart';
 import '../../../services/totp_service.dart';
 import '../../../services/vault_service.dart';
 import '../../../widgets/totp_ticker.dart';
+import '../../../app/tokens.dart';
 import '../../../widgets/vault_favicon.dart';
 import '../../autofill/autofill_bridge.dart';
 import '../../autofill/autofill_platform_service.dart';
@@ -327,9 +328,6 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
       builder: (ctx) => SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -374,37 +372,37 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                   _AddOptionCard(
                     icon: Icons.pin_outlined,
                     title: 'Authenticator (2FA)',
-                    tone: Colors.amber.shade700,
+                    tone: AppColors.authenticator,
                     onTap: () => _openNewRecord(ctx, 'authenticator'),
                   ),
                   _AddOptionCard(
                     icon: Icons.wifi_outlined,
                     title: 'Wi-Fi',
-                    tone: Colors.teal,
+                    tone: AppColors.wifi,
                     onTap: () => _openNewRecord(ctx, 'wifi'),
                   ),
                   _AddOptionCard(
                     icon: Icons.terminal_outlined,
                     title: 'SSH Key',
-                    tone: Colors.blueGrey,
+                    tone: AppColors.sshKey,
                     onTap: () => _openNewRecord(ctx, 'sshKey'),
                   ),
                   _AddOptionCard(
                     icon: Icons.api_outlined,
                     title: 'API',
-                    tone: Colors.deepPurple,
+                    tone: AppColors.api,
                     onTap: () => _openNewRecord(ctx, 'apiCredential'),
                   ),
                   _AddOptionCard(
                     icon: Icons.sticky_note_2_outlined,
                     title: 'Secure Note',
-                    tone: Colors.orange,
+                    tone: AppColors.secureNote,
                     onTap: () => _openNewRecord(ctx, 'secureNote'),
                   ),
                   _AddOptionCard(
                     icon: Icons.storage_outlined,
                     title: 'Database',
-                    tone: Colors.indigo,
+                    tone: AppColors.database,
                     onTap: () => _openNewRecord(ctx, 'database'),
                   ),
                 ],
@@ -559,7 +557,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                               const Icon(
                                 Icons.star,
                                 size: 18,
-                                color: Colors.amber,
+                                color: AppColors.favorite,
                               ),
                               const SizedBox(width: 4),
                             ],
@@ -631,13 +629,16 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   }
 
   Widget _buildSearchField() {
+    final scheme = Theme.of(context).colorScheme;
     return TextField(
       controller: _searchController,
       onChanged: (q) => ref.read(searchQueryProvider.notifier).state = q,
       decoration: InputDecoration(
         hintText: 'Search your vault…',
         prefixIcon: const Icon(Icons.search),
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(30)),
+        border: AppShapes.search,
+        enabledBorder: AppShapes.search,
+        focusedBorder: AppShapes.searchFocused(scheme),
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 16,
           vertical: 12,
@@ -664,7 +665,6 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
             ? null
             : val;
       },
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       itemBuilder: (context) => const [
         PopupMenuItem(
           value: 'all',
@@ -680,7 +680,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           value: 'favorite',
           child: Row(
             children: [
-              Icon(Icons.star_outline, size: 18, color: Colors.amber),
+              Icon(Icons.star_outline, size: 18, color: AppColors.favorite),
               SizedBox(width: 10),
               Text('Favorites'),
             ],
@@ -777,16 +777,16 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         Icons.badge_outlined,
         Theme.of(context).colorScheme.tertiary,
       ),
-      'authenticator': ('2FA', Icons.pin_outlined, Colors.amber.shade700),
+      'authenticator': ('2FA', Icons.pin_outlined, AppColors.authenticator),
       'secure_note': (
         'Secure notes',
         Icons.sticky_note_2_outlined,
-        Colors.orange,
+        AppColors.secureNote,
       ),
-      'ssh_key': ('SSH keys', Icons.terminal_outlined, Colors.blueGrey),
-      'wifi': ('Wi-Fi', Icons.wifi_outlined, Colors.teal),
-      'database': ('Databases', Icons.storage_outlined, Colors.indigo),
-      'api_credential': ('API', Icons.api_outlined, Colors.deepPurple),
+      'ssh_key': ('SSH keys', Icons.terminal_outlined, AppColors.sshKey),
+      'wifi': ('Wi-Fi', Icons.wifi_outlined, AppColors.wifi),
+      'database': ('Databases', Icons.storage_outlined, AppColors.database),
+      'api_credential': ('API', Icons.api_outlined, AppColors.api),
     };
 
     return ListView(
@@ -859,10 +859,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         content: TextField(
           controller: controller,
           autofocus: true,
-          decoration: const InputDecoration(
-            labelText: 'Folder name',
-            border: OutlineInputBorder(),
-          ),
+          decoration: const InputDecoration(labelText: 'Folder name'),
           onSubmitted: (value) => Navigator.of(ctx).pop(value),
         ),
         actions: [
@@ -940,7 +937,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                             ? Icons.star
                             : Icons.star_outline,
                         color: _favoriteFolderUuids.contains(folder.uuid)
-                            ? Colors.amber
+                            ? AppColors.favorite
                             : null,
                       ),
                       onPressed: () => _toggleFolderFavorite(folder),
@@ -990,11 +987,11 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         : 'Vulnerable Vault';
 
     final scoreColor = score >= 85
-        ? Colors.green
+        ? AppColors.success
         : score >= 65
-        ? Colors.teal
+        ? AppColors.good
         : score >= 45
-        ? Colors.amber.shade800
+        ? AppColors.warningStrong
         : scheme.error;
 
     return Column(
@@ -1032,7 +1029,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                       Card(
                         elevation: 2,
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(20),
+                          borderRadius: AppRadius.radiusLg,
                         ),
                         child: Padding(
                           padding: const EdgeInsets.all(20),
@@ -1155,7 +1152,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                               'Reused Passwords (${health.reusedCount} entries)',
                           subtitle: 'Accounts sharing the exact same password',
                           icon: Icons.copy_all_outlined,
-                          tone: Colors.deepOrange,
+                          tone: AppColors.attention,
                         ),
                         for (final group in health.reused)
                           Card(
@@ -1168,7 +1165,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                                   Text(
                                     'Shared by ${group.items.length} accounts:',
                                     style: theme.textTheme.labelMedium
-                                        ?.copyWith(color: Colors.deepOrange),
+                                        ?.copyWith(color: AppColors.attention),
                                   ),
                                   const Divider(height: 12),
                                   for (final item in group.items)
@@ -1200,7 +1197,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                           title: 'Long Time No Change (${_staleLogins.length})',
                           subtitle: 'Passwords unchanged for over 90 days',
                           icon: Icons.history_outlined,
-                          tone: Colors.indigo,
+                          tone: AppColors.database,
                         ),
                         for (final item in _staleLogins)
                           Card(
@@ -1231,7 +1228,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                           title: 'Expiring Soon (${_expiring.length})',
                           subtitle: 'Cards and documents needing renewal',
                           icon: Icons.event_busy_outlined,
-                          tone: Colors.amber.shade900,
+                          tone: AppColors.warningStrong,
                         ),
                         for (final item in _expiring)
                           Card(
@@ -1241,7 +1238,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                                 'card' => Icons.credit_card,
                                 'passport' => Icons.flight_outlined,
                                 _ => Icons.directions_car_outlined,
-                              }, color: Colors.amber),
+                              }, color: AppColors.favorite),
                               title: Text(item.title),
                               subtitle: Text(
                                 '${_expiryKindLabel(item.kind)} · '
@@ -1249,7 +1246,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                                 '${item.expiresOn}'
                                 '${item.daysLeft < 0 ? '' : ' (${item.daysLeft} days)'}',
                                 style: TextStyle(
-                                  color: Colors.amber.shade900,
+                                  color: AppColors.warningStrong,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
@@ -1409,7 +1406,7 @@ class _SingleDock extends StatelessWidget {
       height: 64,
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(32),
+        borderRadius: AppRadius.pillAll,
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.15),
@@ -1507,7 +1504,7 @@ class _DockItem extends StatelessWidget {
       message: label,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: AppRadius.radiusLg,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
           child: Column(
@@ -1554,9 +1551,9 @@ class _ExpiryBanner extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       child: Material(
         color: theme.colorScheme.errorContainer,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: AppRadius.radiusMd,
         child: InkWell(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: AppRadius.radiusMd,
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -1620,19 +1617,19 @@ class _MonitorGrid extends StatelessWidget {
         'Reused Passwords',
         '$reusedCount',
         Icons.copy_all_outlined,
-        reusedCount > 0 ? Colors.deepOrange : scheme.primary,
+        reusedCount > 0 ? AppColors.attention : scheme.primary,
       ),
       (
         'Stale (>90 days)',
         '$staleCount',
         Icons.history_outlined,
-        staleCount > 0 ? Colors.indigo : scheme.primary,
+        staleCount > 0 ? AppColors.database : scheme.primary,
       ),
       (
         'Expiring Cards',
         '$expiringCardsCount',
         Icons.credit_card_off_outlined,
-        expiringCardsCount > 0 ? Colors.amber.shade900 : scheme.primary,
+        expiringCardsCount > 0 ? AppColors.warningStrong : scheme.primary,
       ),
       (
         'Without 2FA',
@@ -1755,7 +1752,7 @@ class _AddOptionCard extends StatelessWidget {
       margin: EdgeInsets.zero,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: AppRadius.radiusMd,
         child: Padding(
           padding: const EdgeInsets.all(8),
           child: Column(
@@ -1804,7 +1801,7 @@ class _TypeCountCard extends StatelessWidget {
       margin: EdgeInsets.zero,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: AppRadius.radiusMd,
         child: Padding(
           padding: const EdgeInsets.all(8),
           child: Column(
@@ -1911,7 +1908,7 @@ class _TotpClockButtonState extends State<_TotpClockButton> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final ringColor = _progress < 0.2 ? Colors.red : scheme.primary;
+    final ringColor = _progress < 0.2 ? scheme.error : scheme.primary;
 
     return IconButton(
       icon: SizedBox(
@@ -1929,7 +1926,7 @@ class _TotpClockButtonState extends State<_TotpClockButton> {
             Icon(
               _copied ? Icons.check : Icons.schedule,
               size: 14,
-              color: _copied ? Colors.green : scheme.onSurfaceVariant,
+              color: _copied ? AppColors.success : scheme.onSurfaceVariant,
             ),
           ],
         ),
@@ -1952,11 +1949,18 @@ class _EmptyState extends StatelessWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const Icon(Icons.lock_open_outlined, size: 72, color: Colors.grey),
+          Icon(
+            Icons.lock_open_outlined,
+            size: 72,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
           const SizedBox(height: 16),
           Text(
             isFiltered ? 'No results found.' : 'No items yet.',
-            style: const TextStyle(fontSize: 18, color: Colors.grey),
+            style: TextStyle(
+              fontSize: 18,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
           ),
           if (!isFiltered) ...[
             const SizedBox(height: 16),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../providers/autofill_providers.dart';
 
 /// Settings screen for the Android Autofill integration (Task 4).
@@ -17,7 +18,8 @@ class AutofillSettingsScreen extends ConsumerStatefulWidget {
       _AutofillSettingsScreenState();
 }
 
-class _AutofillSettingsScreenState extends ConsumerState<AutofillSettingsScreen> {
+class _AutofillSettingsScreenState
+    extends ConsumerState<AutofillSettingsScreen> {
   @override
   void initState() {
     super.initState();
@@ -52,7 +54,9 @@ class _AutofillSettingsScreenState extends ConsumerState<AutofillSettingsScreen>
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open Android autofill settings.')),
+          const SnackBar(
+            content: Text('Could not open Android autofill settings.'),
+          ),
         );
       }
     }
@@ -96,10 +100,10 @@ class _AutofillSettingsScreenState extends ConsumerState<AutofillSettingsScreen>
             ),
             trailing: switch (activeSnapshot) {
               AsyncLoading() => const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
               _ => null,
             },
           ),
@@ -107,9 +111,11 @@ class _AutofillSettingsScreenState extends ConsumerState<AutofillSettingsScreen>
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: FilledButton.tonalIcon(
               icon: const Icon(Icons.settings_outlined),
-              label: Text(active
-                  ? 'Open Android autofill settings'
-                  : 'Enable in Android Settings'),
+              label: Text(
+                active
+                    ? 'Open Android autofill settings'
+                    : 'Enable in Android Settings',
+              ),
               onPressed: _openSettings,
             ),
           ),
@@ -118,8 +124,9 @@ class _AutofillSettingsScreenState extends ConsumerState<AutofillSettingsScreen>
             secondary: const Icon(Icons.autorenew),
             title: const Text('Suggest credentials in other apps'),
             subtitle: const Text(
-                'When off, NexxPass shows no autofill suggestions. The OS '
-                'provider setting is unchanged.'),
+              'When off, NexxPass shows no autofill suggestions. The OS '
+              'provider setting is unchanged.',
+            ),
             value: fillEnabled,
             onChanged: _setFillEnabled,
           ),
@@ -130,7 +137,7 @@ class _AutofillSettingsScreenState extends ConsumerState<AutofillSettingsScreen>
             subtitle: Text(
               inlineSuggestions
                   ? 'Keyboard toolbar — chips in the suggestion strip above '
-                      'the keyboard.'
+                        'the keyboard.'
                   : 'Below the field — a dropdown list under the form field.',
             ),
           ),
@@ -159,9 +166,10 @@ class _AutofillSettingsScreenState extends ConsumerState<AutofillSettingsScreen>
             leading: const Icon(Icons.shield_outlined),
             title: const Text('How matching works'),
             subtitle: const Text(
-                'Records match the site domain of the page being filled. '
-                'Native apps without a URL fall back to all vault records. '
-                'Cross-domain (phishing) matches are rejected.'),
+              'Records match the site domain of the page being filled. '
+              'Native apps without a URL fall back to all vault records. '
+              'Cross-domain (phishing) matches are rejected.',
+            ),
             isThreeLine: true,
           ),
         ],

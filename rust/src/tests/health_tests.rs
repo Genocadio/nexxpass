@@ -60,8 +60,11 @@ mod tests {
         // passwords, so neither may appear in the audit.
         add_record(NewRecord {
             title: "Card".to_string(),
-            password: "4111111111111111".to_string(),
             record_type: RecordType::Card,
+            card: Some(crate::api::core::CardData {
+                number: "4111111111111111".to_string(),
+                ..Default::default()
+            }),
             ..Default::default()
         })
         .expect("add card");

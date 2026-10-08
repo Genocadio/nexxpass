@@ -101,7 +101,10 @@ final class InvalidRecordError extends VaultError {
 final class UnsupportedFormatVersionError extends VaultError {
   final int found;
   final int supported;
-  const UnsupportedFormatVersionError({required this.found, required this.supported});
+  const UnsupportedFormatVersionError({
+    required this.found,
+    required this.supported,
+  });
   @override
   String get userMessage =>
       'This vault was created by a newer version of NexxPass (format $found, supported: $supported). '

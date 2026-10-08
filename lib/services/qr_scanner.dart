@@ -31,7 +31,6 @@ class CameraQrScanner extends QrScanner {
   const CameraQrScanner();
 
   @override
-  Future<String?> scan(BuildContext context) => Navigator.of(context).push<String>(
-        MaterialPageRoute(builder: (_) => const QrScanScreen()),
-      );
+  Future<String?> scan(BuildContext context) => Navigator.of(context)
+      .push<String>(MaterialPageRoute(builder: (_) => const QrScanScreen()));
 }

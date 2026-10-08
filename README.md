@@ -34,29 +34,29 @@ A cross-platform password manager built with Flutter/Dart UI and a Rust security
 See [`docs/status.md`](docs/status.md) for a detailed matrix of what works,
 what's supported, and what's not yet implemented.
 
-| Feature | Status |
-|---|---|
-| Vault creation with master password | ✅ Working |
-| Vault unlock with master password | ✅ Working |
-| Record CRUD (add/edit/delete) | ✅ Working |
-| Card & identity records (PIN, valid-from, type, billing address; DOB, passport, licence, tax ID, emergency contact) | ✅ Working |
-| Encrypted attachments (photos, keys, PDFs ≤ 10 MiB) | ✅ Working (v2 vaults) |
-| Folders / categories (hierarchical) | ✅ Working |
-| Trash / recently deleted (30-day retention) | ✅ Working |
-| Expiry reminders (card / passport / licence, 30 days) | ✅ Working |
-| Password generator | ✅ Working |
-| Password strength estimation | ✅ Working |
-| Auto-lock on background/inactivity | ✅ Working |
-| Clipboard auto-clear | ✅ Working |
-| FLAG_SECURE (screenshot blocking) | ✅ Working |
-| Biometric unlock (Keystore) | ✅ Working |
-| Master password re-verification | ✅ Working |
-| Change master password | ✅ Working |
-| Android Autofill Service | ✅ Fills real credentials (native apps + Chrome); no-match responses offer "Search NexxPass" + "Generate password"; autosave verified on emulator |
-| Vault sync | ❌ Not implemented |
-| Recovery codes | ❌ Not implemented |
-| iOS / Desktop | ❌ Not implemented |
-| Autofill browser integration | ⚠️ Via the Android framework (domain matching, compat url-bars); Chrome needs its *use another service* opt-in |
+| Feature                                                                                                             | Status                                                                                                                                            |
+|---------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------|
+| Vault creation with master password                                                                                 | ✅ Working                                                                                                                                        |
+| Vault unlock with master password                                                                                   | ✅ Working                                                                                                                                        |
+| Record CRUD (add/edit/delete)                                                                                       | ✅ Working                                                                                                                                        |
+| Card & identity records (PIN, valid-from, type, billing address; DOB, passport, licence, tax ID, emergency contact) | ✅ Working                                                                                                                                        |
+| Encrypted attachments (photos, keys, PDFs ≤ 10 MiB)                                                                 | ✅ Working (v2 vaults)                                                                                                                            |
+| Folders / categories (hierarchical)                                                                                 | ✅ Working                                                                                                                                        |
+| Trash / recently deleted (30-day retention)                                                                         | ✅ Working                                                                                                                                        |
+| Expiry reminders (card / passport / licence, 30 days)                                                               | ✅ Working                                                                                                                                        |
+| Password generator                                                                                                  | ✅ Working                                                                                                                                        |
+| Password strength estimation                                                                                        | ✅ Working                                                                                                                                        |
+| Auto-lock on background/inactivity                                                                                  | ✅ Working                                                                                                                                        |
+| Clipboard auto-clear                                                                                                | ✅ Working                                                                                                                                        |
+| FLAG_SECURE (screenshot blocking)                                                                                   | ✅ Working                                                                                                                                        |
+| Biometric unlock (Keystore)                                                                                         | ✅ Working                                                                                                                                        |
+| Master password re-verification                                                                                     | ✅ Working                                                                                                                                        |
+| Change master password                                                                                              | ✅ Working                                                                                                                                        |
+| Android Autofill Service                                                                                            | ✅ Fills real credentials (native apps + Chrome); no-match responses offer "Search NexxPass" + "Generate password"; autosave verified on emulator |
+| Vault sync                                                                                                          | ❌ Not implemented                                                                                                                                |
+| Recovery codes                                                                                                      | ❌ Not implemented                                                                                                                                |
+| iOS / Desktop                                                                                                       | ❌ Not implemented                                                                                                                                |
+| Autofill browser integration                                                                                        | ⚠️ Via the Android framework (domain matching, compat url-bars); Chrome needs its *use another service* opt-in                                    |
 
 ## Getting Started
 
@@ -151,12 +151,12 @@ See [`docs/security.md`](docs/security.md) for full security principles.
 
 ## Testing
 
-| Layer | Count | Command |
-|---|---|---|
-| Rust unit + integration | 150 | `cd rust && cargo test` |
-| Flutter widget | 154 | `flutter test` |
-| Android unit | 70 | `cd android && ./gradlew :app:testDebugUnitTest` |
-| Integration (device) | 3 | `flutter test integration_test -d <device>` |
+| Layer                   | Count | Command                                          |
+|-------------------------|-------|--------------------------------------------------|
+| Rust unit + integration | 150   | `cd rust && cargo test`                          |
+| Flutter widget          | 154   | `flutter test`                                   |
+| Android unit            | 70    | `cd android && ./gradlew :app:testDebugUnitTest` |
+| Integration (device)    | 3     | `flutter test integration_test -d <device>`      |
 
 Run all:
 ```bash
@@ -165,18 +165,18 @@ flutter test && cd rust && cargo test
 
 ## Documentation
 
-| Document | Description |
-|---|---|
-| [`docs/architecture.md`](docs/architecture.md) | System architecture and layer separation |
-| [`docs/security.md`](docs/security.md) | Security principles and implementation |
-| [`docs/vault-format.md`](docs/vault-format.md) | Vault binary format specification |
-| [`docs/threat-model.md`](docs/threat-model.md) | Threat model and mitigations |
-| [`docs/vault-architecture-design.md`](docs/vault-architecture-design.md) | Future v2 format design |
-| [`docs/status.md`](docs/status.md) | Current feature status matrix |
-| `AGENTS.md` | Task 1: Architecture setup |
-| `AGENTS2.md` | Task 2: Vault format + cryptographic core |
-| `AGENTS-task3-biometric.md` | Task 3: Biometric unlock |
-| `AGENTS-task4-autofill.md` | Task 4: Android Autofill Service |
+| Document                                                                 | Description                               |
+|--------------------------------------------------------------------------|-------------------------------------------|
+| [`docs/architecture.md`](docs/architecture.md)                           | System architecture and layer separation  |
+| [`docs/security.md`](docs/security.md)                                   | Security principles and implementation    |
+| [`docs/vault-format.md`](docs/vault-format.md)                           | Vault binary format specification         |
+| [`docs/threat-model.md`](docs/threat-model.md)                           | Threat model and mitigations              |
+| [`docs/vault-architecture-design.md`](docs/vault-architecture-design.md) | Future v2 format design                   |
+| [`docs/status.md`](docs/status.md)                                       | Current feature status matrix             |
+| `AGENTS.md`                                                              | Task 1: Architecture setup                |
+| `AGENTS2.md`                                                             | Task 2: Vault format + cryptographic core |
+| `AGENTS-task3-biometric.md`                                              | Task 3: Biometric unlock                  |
+| `AGENTS-task4-autofill.md`                                               | Task 4: Android Autofill Service          |
 
 ## License
 

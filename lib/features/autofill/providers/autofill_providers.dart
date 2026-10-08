@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../autofill_platform_service.dart';
 
 /// The platform autofill surface. Overridden in tests.

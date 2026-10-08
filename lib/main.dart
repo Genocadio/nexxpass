@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import 'app/bootstrap.dart';
 import 'features/autofill/autofill_bridge.dart';
 
@@ -33,9 +34,5 @@ void main() {
   // [NexxPassBootstrap] so the launch can never hang on a blank screen: the
   // first frame renders a spinner, and a timeout turns into a retry instead of
   // a force-kill. See `lib/app/bootstrap.dart`.
-  runApp(
-    const ProviderScope(
-      child: NexxPassBootstrap(),
-    ),
-  );
+  runApp(const ProviderScope(child: NexxPassBootstrap()));
 }

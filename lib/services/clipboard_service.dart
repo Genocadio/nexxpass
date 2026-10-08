@@ -1,5 +1,7 @@
 import 'dart:async';
+
 import 'package:flutter/services.dart';
+
 import '../core/constants/settings_store.dart';
 import 'platform_service.dart';
 
@@ -42,10 +44,7 @@ class ClipboardService {
   /// caller deliberately overrides the duration. Clamped to a 10 s minimum.
   ///
   /// Returns the actual timeout duration used.
-  Duration copyWithAutoClear(
-    String value, {
-    Duration? clearAfter,
-  }) {
+  Duration copyWithAutoClear(String value, {Duration? clearAfter}) {
     final requested =
         clearAfter ?? Duration(seconds: SettingsStore.clipboardTimeout);
     final clampedTimeout = requested < const Duration(seconds: 10)

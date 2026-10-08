@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
 import '../../../core/errors/vault_errors.dart';
+import '../../../app/tokens.dart';
 import '../../../core/rust/api/core.dart' as rust;
 import '../../../services/vault_service.dart';
 import '../../../services/clipboard_service.dart';
@@ -45,12 +47,17 @@ class _AttachmentsCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(Icons.attach_file, size: 18, color: theme.colorScheme.outline),
+                Icon(
+                  Icons.attach_file,
+                  size: 18,
+                  color: theme.colorScheme.outline,
+                ),
                 const SizedBox(width: 8),
                 Text(
                   'Attachments (${attachments.length})',
-                  style: theme.textTheme.titleSmall
-                      ?.copyWith(fontWeight: FontWeight.bold),
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ],
             ),
@@ -99,8 +106,7 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
   /// In-flight star write, so a double-tap cannot race the vault.
   bool _favoriteSaving = false;
 
-  bool get _isFavorite =>
-      _record?.tags.contains(favoriteTag) ?? false;
+  bool get _isFavorite => _record?.tags.contains(favoriteTag) ?? false;
 
   /// Why the load failed, when it did — "Record not found" for a locked
   /// vault sends the user hunting for a record that is right there.
@@ -119,8 +125,9 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
       if (rec.identity?.linkedCardUuid != null &&
           rec.identity!.linkedCardUuid!.isNotEmpty) {
         try {
-          linkedCard =
-              await VaultService.instance.getRecord(rec.identity!.linkedCardUuid!);
+          linkedCard = await VaultService.instance.getRecord(
+            rec.identity!.linkedCardUuid!,
+          );
         } catch (_) {}
       }
       if (mounted) {
@@ -209,7 +216,7 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
           color: scheme.errorContainer,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: AppRadius.radiusMd,
         ),
         child: Row(
           children: [
@@ -290,9 +297,13 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
 
   void _copyToClipboard(String label, String value) {
     final timeout = ClipboardService.instance.copyWithAutoClear(value);
-    setState(() => _copyConfirmation = '$label copied. Clears in ${timeout.inSeconds}s.');
-    Future.delayed(const Duration(seconds: 4),
-        () { if (mounted) setState(() => _copyConfirmation = null); });
+    setState(
+      () =>
+          _copyConfirmation = '$label copied. Clears in ${timeout.inSeconds}s.',
+    );
+    Future.delayed(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _copyConfirmation = null);
+    });
   }
 
   /// Stars or unstars the record: adds/removes the reserved `fav` tag and
@@ -349,11 +360,15 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
         setState(() => _record = rec);
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(
-            content: Text(
-              e is VaultError ? e.userMessage : 'Could not update this record.',
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                e is VaultError
+                    ? e.userMessage
+                    : 'Could not update this record.',
+              ),
             ),
-          ));
+          );
       }
     } finally {
       if (mounted) setState(() => _favoriteSaving = false);
@@ -372,10 +387,16 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
           'there for 30 days, then is removed for good.',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
             child: const Text('Move to trash'),
           ),
         ],
@@ -395,11 +416,15 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
         if (mounted) {
           ScaffoldMessenger.of(context)
             ..hideCurrentSnackBar()
-            ..showSnackBar(SnackBar(
-              content: Text(
-                e is VaultError ? e.userMessage : 'Could not delete this record.',
+            ..showSnackBar(
+              SnackBar(
+                content: Text(
+                  e is VaultError
+                      ? e.userMessage
+                      : 'Could not delete this record.',
+                ),
               ),
-            ));
+            );
         }
       }
     }
@@ -427,7 +452,7 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
           IconButton(
             icon: Icon(
               _isFavorite ? Icons.star : Icons.star_border,
-              color: _isFavorite ? Colors.amber : null,
+              color: _isFavorite ? AppColors.favorite : null,
             ),
             tooltip: _isFavorite ? 'Remove from favorites' : 'Add to favorites',
             onPressed: _toggleFavorite,
@@ -435,7 +460,8 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
           IconButton(
             icon: const Icon(Icons.edit_outlined),
             tooltip: 'Edit',
-            onPressed: () => context.push('/vault/record/${widget.uuid}/edit')
+            onPressed: () => context
+                .push('/vault/record/${widget.uuid}/edit')
                 .then((_) => _loadRecord()),
           ),
           IconButton(
@@ -457,14 +483,13 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
                     url: rec.url,
                     title: rec.title,
                     size: 64,
-                    borderRadius: 16,
+                    borderRadius: AppRadius.lg,
                   ),
                   const SizedBox(height: 12),
                   Text(
                     rec.title,
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
+                    style: Theme.of(context).textTheme.headlineSmall
+                        ?.copyWith(fontWeight: FontWeight.bold),
                     textAlign: TextAlign.center,
                   ),
                   if (rec.url != null && rec.url!.isNotEmpty)
@@ -473,8 +498,8 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
                       child: Text(
                         rec.url!,
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(context).colorScheme.outline,
-                            ),
+                          color: Theme.of(context).colorScheme.outline,
+                        ),
                         textAlign: TextAlign.center,
                       ),
                     ),
@@ -498,9 +523,8 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
                 const SizedBox(width: 6),
                 Text(
                   _folderLabel()!,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.outline,
-                      ),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: Theme.of(context).colorScheme.outline),
                 ),
               ],
             ),
@@ -519,7 +543,7 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: Theme.of(context).colorScheme.secondaryContainer,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: AppRadius.radiusSm,
               ),
               child: Text(_copyConfirmation!),
             ),
@@ -528,13 +552,17 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
               _FieldTile(
                 label: 'Full name',
                 value: rec.identity!.fullName,
-                onCopy: () => _copyToClipboard('Full name', rec.identity!.fullName),
+                onCopy: () =>
+                    _copyToClipboard('Full name', rec.identity!.fullName),
               ),
             // Emails with Profile Default indicator
             if (rec.identity != null) ...[
-              for (final email in rec.identity!.emails.isNotEmpty
-                  ? rec.identity!.emails
-                  : (rec.identity!.email.isNotEmpty ? [rec.identity!.email] : <String>[]))
+              for (final email
+                  in rec.identity!.emails.isNotEmpty
+                      ? rec.identity!.emails
+                      : (rec.identity!.email.isNotEmpty
+                            ? [rec.identity!.email]
+                            : <String>[]))
                 _FieldTile(
                   label: email == rec.identity!.email
                       ? 'Email (Profile Default)'
@@ -545,9 +573,12 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
             ],
             // Phones with Profile Default indicator
             if (rec.identity != null) ...[
-              for (final phone in rec.identity!.phones.isNotEmpty
-                  ? rec.identity!.phones
-                  : (rec.identity!.phone.isNotEmpty ? [rec.identity!.phone] : <String>[]))
+              for (final phone
+                  in rec.identity!.phones.isNotEmpty
+                      ? rec.identity!.phones
+                      : (rec.identity!.phone.isNotEmpty
+                            ? [rec.identity!.phone]
+                            : <String>[]))
                 _FieldTile(
                   label: phone == rec.identity!.phone
                       ? 'Phone (Profile Default)'
@@ -566,7 +597,8 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
             else if (_linkedCardRecord?.card != null)
               _CardDetailTile(
                 card: _linkedCardRecord!.card!,
-                title: 'Payment Card (Profile Default — Linked: ${_linkedCardRecord!.title})',
+                title:
+                    'Payment Card (Profile Default — Linked: ${_linkedCardRecord!.title})',
                 onCopy: _copyToClipboard,
               ),
             // Address & other identity fields
@@ -669,15 +701,9 @@ class _TotpTile extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Authenticator code',
-                style:
-                    const TextStyle(fontSize: 12, color: Colors.grey)),
+            Text('Authenticator code', style: AppText.caption(context)),
             const SizedBox(height: 4),
-            TotpCodeView(
-              stored: stored,
-              large: large,
-              onCopied: onCopied,
-            ),
+            TotpCodeView(stored: stored, large: large, onCopied: onCopied),
           ],
         ),
       ),
@@ -784,14 +810,14 @@ class _CardDetailTileState extends State<_CardDetailTile> {
                 ),
                 if (brand != null && brand.isNotEmpty)
                   Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
                     decoration: BoxDecoration(
-                      color: Theme.of(context)
-                          .colorScheme
-                          .primaryContainer
+                      color: Theme.of(context).colorScheme.primaryContainer
                           .withValues(alpha: 0.5),
-                      borderRadius: BorderRadius.circular(6),
+                      borderRadius: AppRadius.radiusXs,
                     ),
                     child: Text(
                       brand,
@@ -836,9 +862,9 @@ class _CardDetailTileState extends State<_CardDetailTile> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
+                        Text(
                           'Security code',
-                          style: TextStyle(fontSize: 11, color: Colors.grey),
+                          style: AppText.caption(context, size: 11),
                         ),
                         Row(
                           children: [
@@ -856,8 +882,8 @@ class _CardDetailTileState extends State<_CardDetailTile> {
                                     : Icons.visibility,
                                 size: 18,
                               ),
-                              onPressed: () => setState(
-                                  () => _codeVisible = !_codeVisible),
+                              onPressed: () =>
+                                  setState(() => _codeVisible = !_codeVisible),
                               visualDensity: VisualDensity.compact,
                             ),
                             IconButton(
@@ -883,7 +909,7 @@ class _CardDetailTileState extends State<_CardDetailTile> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(fontSize: 11, color: Colors.grey)),
+        Text(label, style: AppText.caption(context, size: 11)),
         Row(
           children: [
             Expanded(
@@ -907,9 +933,10 @@ class _CardDetailTileState extends State<_CardDetailTile> {
   }
 
   String _formatCardNumber(String num) {
-    return num
-        .replaceAllMapped(RegExp(r'.{1,4}'), (match) => '${match.group(0)} ')
-        .trim();
+    return num.replaceAllMapped(
+      RegExp(r'.{1,4}'),
+      (match) => '${match.group(0)} ',
+    ).trim();
   }
 }
 
@@ -924,10 +951,13 @@ class _FieldTile extends StatelessWidget {
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 6),
       child: ListTile(
-        title: Text(label, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+        title: Text(label, style: AppText.caption(context)),
         subtitle: Text(value),
         trailing: onCopy != null
-            ? IconButton(icon: const Icon(Icons.copy_outlined), onPressed: onCopy)
+            ? IconButton(
+                icon: const Icon(Icons.copy_outlined),
+                onPressed: onCopy,
+              )
             : null,
       ),
     );
@@ -951,7 +981,7 @@ class _PasswordTile extends StatelessWidget {
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 6),
       child: ListTile(
-        title: const Text('Password', style: TextStyle(fontSize: 12, color: Colors.grey)),
+        title: Text('Password', style: AppText.caption(context)),
         subtitle: Text(visible ? password : '••••••••••••'),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
@@ -960,7 +990,10 @@ class _PasswordTile extends StatelessWidget {
               icon: Icon(visible ? Icons.visibility_off : Icons.visibility),
               onPressed: onToggleVisibility,
             ),
-            IconButton(icon: const Icon(Icons.copy_outlined), onPressed: onCopy),
+            IconButton(
+              icon: const Icon(Icons.copy_outlined),
+              onPressed: onCopy,
+            ),
           ],
         ),
       ),

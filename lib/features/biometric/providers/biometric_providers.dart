@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../../services/vault_service.dart';
 import '../biometric_unlock_service.dart';
 

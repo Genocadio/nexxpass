@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../app/tokens.dart';
 import '../../../core/rust/api/core.dart' as rust;
 import '../../../core/rust/api/totp.dart' as rust_totp;
 import '../../../services/platform_service.dart';
@@ -1692,143 +1693,114 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         _titleCtrl.text.trim().isNotEmpty ||
         _linkTarget != null;
 
-    final roundedTheme = Theme.of(context).copyWith(
-      inputDecorationTheme: Theme.of(context).inputDecorationTheme.copyWith(
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(
-            color: Theme.of(context).colorScheme.primary,
-            width: 2,
-          ),
-        ),
-        errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-        ),
-        focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-        ),
-      ),
-    );
-
-    return Theme(
-      data: roundedTheme,
-      child: Scaffold(
-        appBar: AppBar(
-          title: Text(screenTitle),
-          actions: [
-            if (_saving)
-              const Padding(
-                padding: EdgeInsets.all(16),
-                child: SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(screenTitle),
+        actions: [
+          if (_saving)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
               ),
-          ],
-        ),
-        bottomNavigationBar: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (_isAuthenticator && !hasTotpData)
-                  FilledButton.tonalIcon(
-                    onPressed: _scanQrCode,
-                    icon: const Icon(Icons.qr_code_scanner),
-                    label: const Text('Scan QR code'),
-                  )
-                else
-                  FilledButton.icon(
-                    onPressed: _loadFailed || _saving ? null : _save,
-                    icon: const Icon(Icons.check),
-                    label: const Text('Save'),
-                  ),
-              ],
             ),
-          ),
-        ),
-        body: SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        ],
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              if (_linkTarget == null)
-                TextField(
-                  controller: _titleCtrl,
-                  decoration: InputDecoration(
-                    labelText: _isAuthenticator
-                        ? 'Title (optional)'
-                        : 'Title *',
-                    border: const OutlineInputBorder(),
-                  ),
-                  onChanged: (_) => setState(() {}),
-                ),
-              if (_linkTarget == null) const SizedBox(height: 12),
-              if (_isCard)
-                _buildCardFields()
-              else if (_isIdentity)
-                _buildIdentityFields()
-              else if (_isAuthenticator)
-                _buildAuthenticatorFields()
-              else if (_kind == _RecordKind.secureNote)
-                _buildSecureNoteFields()
-              else if (_kind == _RecordKind.sshKey)
-                _buildSshKeyFields()
-              else if (_kind == _RecordKind.wifi)
-                _buildWifiFields()
-              else if (_kind == _RecordKind.database)
-                _buildDatabaseFields()
-              else if (_kind == _RecordKind.apiCredential)
-                _buildApiCredentialFields()
+              if (_isAuthenticator && !hasTotpData)
+                FilledButton.tonalIcon(
+                  onPressed: _scanQrCode,
+                  icon: const Icon(Icons.qr_code_scanner),
+                  label: const Text('Scan QR code'),
+                )
               else
-                _buildLoginFields(),
-              if (!_isAuthenticator && !_isTypedNonLogin) ...[
-                const SizedBox(height: 20),
-                _buildUriSection(),
-              ],
-              const SizedBox(height: 12),
-              TextField(
-                controller: _notesCtrl,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  labelText: 'Notes (optional)',
-                  border: OutlineInputBorder(),
-                  alignLabelWithHint: true,
+                FilledButton.icon(
+                  onPressed: _loadFailed || _saving ? null : _save,
+                  icon: const Icon(Icons.check),
+                  label: const Text('Save'),
                 ),
-              ),
-              if (_isAuthenticator) ...[
-                const SizedBox(height: 16),
-                Center(
-                  child: _linkTarget != null
-                      ? _buildLinkChip()
-                      : OutlinedButton.icon(
-                          onPressed: _pickLinkTarget,
-                          icon: const Icon(Icons.link),
-                          label: const Text('Link to an existing entry'),
-                        ),
-                ),
-              ],
-              const SizedBox(height: 20),
-              // Folders apply to every kind: a card or an identity is just as
-              // likely to be filed under Work or Personal.
-              _buildFolderField(),
-              const SizedBox(height: 20),
-              _buildAttachmentSection(),
-              if (_errorMessage != null) ...[
-                const SizedBox(height: 12),
-                Text(
-                  _errorMessage!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ],
             ],
           ),
+        ),
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (_linkTarget == null)
+              TextField(
+                controller: _titleCtrl,
+                decoration: InputDecoration(
+                  labelText: _isAuthenticator ? 'Title (optional)' : 'Title *',
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+            if (_linkTarget == null) const SizedBox(height: 12),
+            if (_isCard)
+              _buildCardFields()
+            else if (_isIdentity)
+              _buildIdentityFields()
+            else if (_isAuthenticator)
+              _buildAuthenticatorFields()
+            else if (_kind == _RecordKind.secureNote)
+              _buildSecureNoteFields()
+            else if (_kind == _RecordKind.sshKey)
+              _buildSshKeyFields()
+            else if (_kind == _RecordKind.wifi)
+              _buildWifiFields()
+            else if (_kind == _RecordKind.database)
+              _buildDatabaseFields()
+            else if (_kind == _RecordKind.apiCredential)
+              _buildApiCredentialFields()
+            else
+              _buildLoginFields(),
+            if (!_isAuthenticator && !_isTypedNonLogin) ...[
+              const SizedBox(height: 20),
+              _buildUriSection(),
+            ],
+            const SizedBox(height: 12),
+            TextField(
+              controller: _notesCtrl,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                labelText: 'Notes (optional)',
+                alignLabelWithHint: true,
+              ),
+            ),
+            if (_isAuthenticator) ...[
+              const SizedBox(height: 16),
+              Center(
+                child: _linkTarget != null
+                    ? _buildLinkChip()
+                    : OutlinedButton.icon(
+                        onPressed: _pickLinkTarget,
+                        icon: const Icon(Icons.link),
+                        label: const Text('Link to an existing entry'),
+                      ),
+              ),
+            ],
+            const SizedBox(height: 20),
+            // Folders apply to every kind: a card or an identity is just as
+            // likely to be filed under Work or Personal.
+            _buildFolderField(),
+            const SizedBox(height: 20),
+            _buildAttachmentSection(),
+            if (_errorMessage != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                _errorMessage!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+          ],
         ),
       ),
     );
@@ -1842,7 +1814,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           controller: _fullNameCtrl,
           decoration: const InputDecoration(
             labelText: 'Full name',
-            border: OutlineInputBorder(),
             prefixIcon: Icon(Icons.person_outline),
           ),
         ),
@@ -1878,7 +1849,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                       labelText: i == _defaultEmailIndex
                           ? 'Email (Default)'
                           : 'Email ${i + 1}',
-                      border: const OutlineInputBorder(),
                       prefixIcon: const Icon(Icons.email_outlined),
                     ),
                   ),
@@ -1886,7 +1856,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 IconButton(
                   icon: Icon(
                     i == _defaultEmailIndex ? Icons.star : Icons.star_border,
-                    color: i == _defaultEmailIndex ? Colors.amber : null,
+                    color: i == _defaultEmailIndex ? AppColors.favorite : null,
                   ),
                   tooltip: i == _defaultEmailIndex
                       ? 'Profile default email'
@@ -1943,7 +1913,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                       labelText: i == _defaultPhoneIndex
                           ? 'Phone (Default)'
                           : 'Phone ${i + 1}',
-                      border: const OutlineInputBorder(),
                       prefixIcon: const Icon(Icons.phone_outlined),
                     ),
                   ),
@@ -1951,7 +1920,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 IconButton(
                   icon: Icon(
                     i == _defaultPhoneIndex ? Icons.star : Icons.star_border,
-                    color: i == _defaultPhoneIndex ? Colors.amber : null,
+                    color: i == _defaultPhoneIndex ? AppColors.favorite : null,
                   ),
                   tooltip: i == _defaultPhoneIndex
                       ? 'Profile default phone'
@@ -1986,7 +1955,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
             side: BorderSide(
               color: Theme.of(context).colorScheme.outlineVariant,
             ),
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: AppRadius.radiusMd,
           ),
           child: Padding(
             padding: const EdgeInsets.all(12),
@@ -2015,7 +1984,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                       decoration: BoxDecoration(
                         color: Theme.of(context).colorScheme.primaryContainer
                             .withValues(alpha: 0.5),
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: AppRadius.radiusSm,
                       ),
                       child: Text(
                         'Profile default',
@@ -2059,17 +2028,13 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                     controller: _identityCardholderCtrl,
                     decoration: const InputDecoration(
                       labelText: 'Cardholder name',
-                      border: OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 8),
                   TextField(
                     controller: _identityCardNumberCtrl,
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Card number',
-                      border: OutlineInputBorder(),
-                    ),
+                    decoration: const InputDecoration(labelText: 'Card number'),
                   ),
                   const SizedBox(height: 8),
                   Row(
@@ -2080,7 +2045,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                           keyboardType: TextInputType.number,
                           decoration: const InputDecoration(
                             labelText: 'Exp month (MM)',
-                            border: OutlineInputBorder(),
                           ),
                         ),
                       ),
@@ -2091,7 +2055,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                           keyboardType: TextInputType.number,
                           decoration: const InputDecoration(
                             labelText: 'Exp year (YYYY)',
-                            border: OutlineInputBorder(),
                           ),
                         ),
                       ),
@@ -2103,7 +2066,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                           obscureText: _identityObscureCode,
                           decoration: InputDecoration(
                             labelText: 'CVV / CVC',
-                            border: const OutlineInputBorder(),
                             suffixIcon: IconButton(
                               icon: Icon(
                                 _identityObscureCode
@@ -2125,7 +2087,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                     controller: _identityCardBrandCtrl,
                     decoration: const InputDecoration(
                       labelText: 'Brand (Visa, Mastercard, etc.)',
-                      border: OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 4),
@@ -2185,7 +2146,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           controller: _streetCtrl,
           decoration: const InputDecoration(
             labelText: 'Street address',
-            border: OutlineInputBorder(),
             prefixIcon: Icon(Icons.home_outlined),
           ),
         ),
@@ -2195,20 +2155,14 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
             Expanded(
               child: TextField(
                 controller: _cityCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'City / Locality',
-                  border: OutlineInputBorder(),
-                ),
+                decoration: const InputDecoration(labelText: 'City / Locality'),
               ),
             ),
             const SizedBox(width: 12),
             Expanded(
               child: TextField(
                 controller: _regionCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'State / Region',
-                  border: OutlineInputBorder(),
-                ),
+                decoration: const InputDecoration(labelText: 'State / Region'),
               ),
             ),
           ],
@@ -2219,20 +2173,14 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
             Expanded(
               child: TextField(
                 controller: _postalCodeCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Postal code',
-                  border: OutlineInputBorder(),
-                ),
+                decoration: const InputDecoration(labelText: 'Postal code'),
               ),
             ),
             const SizedBox(width: 12),
             Expanded(
               child: TextField(
                 controller: _countryCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Country',
-                  border: OutlineInputBorder(),
-                ),
+                decoration: const InputDecoration(labelText: 'Country'),
               ),
             ),
           ],
@@ -2242,7 +2190,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           controller: _companyCtrl,
           decoration: const InputDecoration(
             labelText: 'Company / Organization',
-            border: OutlineInputBorder(),
             prefixIcon: Icon(Icons.business_outlined),
           ),
         ),
@@ -2259,7 +2206,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           controller: _ssnCtrl,
           decoration: const InputDecoration(
             labelText: 'Social Security Number (SSN)',
-            border: OutlineInputBorder(),
             prefixIcon: Icon(Icons.badge_outlined),
           ),
         ),
@@ -2271,7 +2217,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 controller: _passportCtrl,
                 decoration: const InputDecoration(
                   labelText: 'Passport number',
-                  border: OutlineInputBorder(),
                   prefixIcon: Icon(Icons.flight_outlined),
                 ),
               ),
@@ -2282,7 +2227,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 controller: _licenseCtrl,
                 decoration: const InputDecoration(
                   labelText: 'Driver license',
-                  border: OutlineInputBorder(),
                   prefixIcon: Icon(Icons.directions_car_outlined),
                 ),
               ),
@@ -2300,20 +2244,14 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
             Expanded(
               child: TextField(
                 controller: _genderCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Gender',
-                  border: OutlineInputBorder(),
-                ),
+                decoration: const InputDecoration(labelText: 'Gender'),
               ),
             ),
             const SizedBox(width: 12),
             Expanded(
               child: TextField(
                 controller: _pronounsCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Pronouns',
-                  border: OutlineInputBorder(),
-                ),
+                decoration: const InputDecoration(labelText: 'Pronouns'),
               ),
             ),
           ],
@@ -2327,20 +2265,14 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
             Expanded(
               child: TextField(
                 controller: _passportCountryCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Issuing country',
-                  border: OutlineInputBorder(),
-                ),
+                decoration: const InputDecoration(labelText: 'Issuing country'),
               ),
             ),
             const SizedBox(width: 12),
             Expanded(
               child: TextField(
                 controller: _passportAuthorityCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Authority',
-                  border: OutlineInputBorder(),
-                ),
+                decoration: const InputDecoration(labelText: 'Authority'),
               ),
             ),
           ],
@@ -2361,7 +2293,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           controller: _licenceRegionCtrl,
           decoration: const InputDecoration(
             labelText: 'Issuing state / province',
-            border: OutlineInputBorder(),
           ),
         ),
         const SizedBox(height: 12),
@@ -2380,7 +2311,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           controller: _taxIdCtrl,
           decoration: const InputDecoration(
             labelText: 'Tax ID / NI / NIE / CPF / VAT',
-            border: OutlineInputBorder(),
             prefixIcon: Icon(Icons.receipt_long_outlined),
           ),
         ),
@@ -2390,10 +2320,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         _sectionTitle('Emergency contact'),
         TextField(
           controller: _emergencyNameCtrl,
-          decoration: const InputDecoration(
-            labelText: 'Name',
-            border: OutlineInputBorder(),
-          ),
+          decoration: const InputDecoration(labelText: 'Name'),
         ),
         const SizedBox(height: 12),
         Row(
@@ -2401,10 +2328,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
             Expanded(
               child: TextField(
                 controller: _emergencyRelationCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Relationship',
-                  border: OutlineInputBorder(),
-                ),
+                decoration: const InputDecoration(labelText: 'Relationship'),
               ),
             ),
             const SizedBox(width: 12),
@@ -2412,10 +2336,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
               child: TextField(
                 controller: _emergencyPhoneCtrl,
                 keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(
-                  labelText: 'Phone',
-                  border: OutlineInputBorder(),
-                ),
+                decoration: const InputDecoration(labelText: 'Phone'),
               ),
             ),
           ],
@@ -2442,7 +2363,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       decoration: InputDecoration(
         labelText: label,
         hintText: 'YYYY-MM-DD',
-        border: const OutlineInputBorder(),
         suffixIcon: IconButton(
           icon: const Icon(Icons.calendar_today_outlined, size: 18),
           tooltip: 'Pick a date',
@@ -2471,10 +2391,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       children: [
         TextField(
           controller: _usernameCtrl,
-          decoration: const InputDecoration(
-            labelText: 'Username / Email',
-            border: OutlineInputBorder(),
-          ),
+          decoration: const InputDecoration(labelText: 'Username / Email'),
         ),
         const SizedBox(height: 12),
         TextField(
@@ -2482,7 +2399,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           obscureText: _obscurePassword,
           decoration: InputDecoration(
             labelText: 'Password',
-            border: const OutlineInputBorder(),
             suffixIcon: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -2531,10 +2447,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         controller: controller,
         obscureText: obscure,
         maxLines: obscure ? 1 : maxLines,
-        decoration: InputDecoration(
-          labelText: label,
-          border: const OutlineInputBorder(),
-        ),
+        decoration: InputDecoration(labelText: label),
       ),
     );
   }
@@ -2679,7 +2592,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 ? 'Authenticator key *'
                 : 'Authenticator (2FA)',
             prefixIcon: const Icon(Icons.keyboard_outlined),
-            border: const OutlineInputBorder(),
             helperText: _isAuthenticator
                 ? 'Scan a QR code, paste an otpauth://… link, or type the '
                       'base32 key'
@@ -2735,7 +2647,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
             isExpanded: true,
             decoration: const InputDecoration(
               labelText: 'Folder',
-              border: OutlineInputBorder(),
               prefixIcon: Icon(Icons.folder_outlined),
             ),
             items: [
@@ -2794,10 +2705,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         content: TextField(
           controller: controller,
           autofocus: true,
-          decoration: const InputDecoration(
-            labelText: 'Folder name',
-            border: OutlineInputBorder(),
-          ),
+          decoration: const InputDecoration(labelText: 'Folder name'),
           onSubmitted: (value) => Navigator.of(ctx).pop(value),
         ),
         actions: [
@@ -2915,10 +2823,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       children: [
         TextField(
           controller: _cardholderCtrl,
-          decoration: const InputDecoration(
-            labelText: 'Name on card',
-            border: OutlineInputBorder(),
-          ),
+          decoration: const InputDecoration(labelText: 'Name on card'),
         ),
         const SizedBox(height: 12),
         TextField(
@@ -2926,7 +2831,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           keyboardType: TextInputType.number,
           decoration: const InputDecoration(
             labelText: 'Card number *',
-            border: OutlineInputBorder(),
             helperText: 'Spaces are removed when saved',
           ),
         ),
@@ -2940,7 +2844,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 obscureText: _obscureCode,
                 decoration: InputDecoration(
                   labelText: 'Security code',
-                  border: const OutlineInputBorder(),
                   suffixIcon: IconButton(
                     icon: Icon(
                       _obscureCode ? Icons.visibility_off : Icons.visibility,
@@ -2957,7 +2860,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 controller: _brandCtrl,
                 decoration: const InputDecoration(
                   labelText: 'Brand (optional)',
-                  border: OutlineInputBorder(),
                 ),
               ),
             ),
@@ -2970,10 +2872,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
               child: TextField(
                 controller: _expMonthCtrl,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Expiry month',
-                  border: OutlineInputBorder(),
-                ),
+                decoration: const InputDecoration(labelText: 'Expiry month'),
               ),
             ),
             const SizedBox(width: 12),
@@ -2981,10 +2880,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
               child: TextField(
                 controller: _expYearCtrl,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Expiry year',
-                  border: OutlineInputBorder(),
-                ),
+                decoration: const InputDecoration(labelText: 'Expiry year'),
               ),
             ),
           ],
@@ -2998,7 +2894,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(
                   labelText: 'Valid from month',
-                  border: OutlineInputBorder(),
                 ),
               ),
             ),
@@ -3007,10 +2902,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
               child: TextField(
                 controller: _validFromYearCtrl,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Valid from year',
-                  border: OutlineInputBorder(),
-                ),
+                decoration: const InputDecoration(labelText: 'Valid from year'),
               ),
             ),
           ],
@@ -3026,7 +2918,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 decoration: InputDecoration(
                   labelText: 'Card PIN',
                   helperText: 'Separate from the security code',
-                  border: const OutlineInputBorder(),
                   suffixIcon: IconButton(
                     icon: Icon(
                       _obscurePin ? Icons.visibility_off : Icons.visibility,
@@ -3040,10 +2931,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
             Expanded(
               child: DropdownButtonFormField<String>(
                 initialValue: _cardType,
-                decoration: const InputDecoration(
-                  labelText: 'Card type',
-                  border: OutlineInputBorder(),
-                ),
+                decoration: const InputDecoration(labelText: 'Card type'),
                 items: const [
                   DropdownMenuItem(value: '', child: Text('Not set')),
                   DropdownMenuItem(value: 'physical', child: Text('Physical')),
@@ -3099,18 +2987,12 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         else ...[
           TextField(
             controller: _billingLine1Ctrl,
-            decoration: const InputDecoration(
-              labelText: 'Address line 1',
-              border: OutlineInputBorder(),
-            ),
+            decoration: const InputDecoration(labelText: 'Address line 1'),
           ),
           const SizedBox(height: 12),
           TextField(
             controller: _billingLine2Ctrl,
-            decoration: const InputDecoration(
-              labelText: 'Address line 2',
-              border: OutlineInputBorder(),
-            ),
+            decoration: const InputDecoration(labelText: 'Address line 2'),
           ),
           const SizedBox(height: 12),
           Row(
@@ -3118,10 +3000,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
               Expanded(
                 child: TextField(
                   controller: _billingCityCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'City',
-                    border: OutlineInputBorder(),
-                  ),
+                  decoration: const InputDecoration(labelText: 'City'),
                 ),
               ),
               const SizedBox(width: 12),
@@ -3130,7 +3009,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                   controller: _billingRegionCtrl,
                   decoration: const InputDecoration(
                     labelText: 'State / Province',
-                    border: OutlineInputBorder(),
                   ),
                 ),
               ),
@@ -3142,20 +3020,14 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
               Expanded(
                 child: TextField(
                   controller: _billingPostalCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Postal code',
-                    border: OutlineInputBorder(),
-                  ),
+                  decoration: const InputDecoration(labelText: 'Postal code'),
                 ),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: TextField(
                   controller: _billingCountryCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Country',
-                    border: OutlineInputBorder(),
-                  ),
+                  decoration: const InputDecoration(labelText: 'Country'),
                 ),
               ),
             ],
@@ -3215,7 +3087,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                   initialValue: row.uri,
                   decoration: const InputDecoration(
                     labelText: 'URL or app',
-                    border: OutlineInputBorder(),
                     isDense: true,
                   ),
                   keyboardType: TextInputType.url,
@@ -3242,10 +3113,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                   key: ValueKey(row),
                   initialValue: row.matchMode,
                   isDense: true,
-                  decoration: const InputDecoration(
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
+                  decoration: const InputDecoration(isDense: true),
                   items: [
                     for (final mode in _kMatchModes)
                       DropdownMenuItem(
@@ -3266,7 +3134,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                     initialValue: row.pattern,
                     decoration: const InputDecoration(
                       labelText: 'Pattern',
-                      border: OutlineInputBorder(),
                       isDense: true,
                     ),
                     onChanged: (v) {
@@ -3335,7 +3202,6 @@ class _LinkTargetPickerState extends State<_LinkTargetPicker> {
               decoration: InputDecoration(
                 hintText: widget.hintText,
                 prefixIcon: const Icon(Icons.search),
-                border: const OutlineInputBorder(),
                 isDense: true,
               ),
               onChanged: (_) => setState(() {}),
@@ -3464,7 +3330,7 @@ class _InlinePasswordGeneratorState extends State<_InlinePasswordGenerator> {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppRadius.radiusSm,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

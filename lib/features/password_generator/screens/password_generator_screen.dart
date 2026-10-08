@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+
 import '../../../core/rust/api/core.dart' as rust;
 import '../../../services/vault_service.dart';
 import '../../../services/clipboard_service.dart';
+import '../../../app/tokens.dart';
 
 class PasswordGeneratorScreen extends StatefulWidget {
   final bool showAppBar;
@@ -14,7 +16,8 @@ class PasswordGeneratorScreen extends StatefulWidget {
   });
 
   @override
-  State<PasswordGeneratorScreen> createState() => _PasswordGeneratorScreenState();
+  State<PasswordGeneratorScreen> createState() =>
+      _PasswordGeneratorScreenState();
 }
 
 class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
@@ -75,10 +78,13 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
   void _copyPassword() {
     if (_generated.isEmpty || _error != null) return;
     final timeout = ClipboardService.instance.copyWithAutoClear(_generated);
-    setState(() => _copyConfirmation =
-        'Copied. Clipboard clears in ${timeout.inSeconds}s.');
-    Future.delayed(const Duration(seconds: 4),
-        () { if (mounted) setState(() => _copyConfirmation = null); });
+    setState(
+      () => _copyConfirmation =
+          'Copied. Clipboard clears in ${timeout.inSeconds}s.',
+    );
+    Future.delayed(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _copyConfirmation = null);
+    });
   }
 
   @override
@@ -94,7 +100,7 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               color: theme.colorScheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: AppRadius.radiusLg,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -105,20 +111,21 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
                       child: _loading
                           ? const Center(child: CircularProgressIndicator())
                           : _error != null
-                              ? Text(
-                                  _error!,
-                                  style: TextStyle(
-                                    color: theme.colorScheme.error,
-                                    fontSize: 14,
-                                  ),
-                                )
-                              : Text(
-                                  _generated,
-                                  style: const TextStyle(
-                                      fontFamily: 'monospace',
-                                      fontSize: 18,
-                                      letterSpacing: 1.2),
-                                ),
+                          ? Text(
+                              _error!,
+                              style: TextStyle(
+                                color: theme.colorScheme.error,
+                                fontSize: 14,
+                              ),
+                            )
+                          : Text(
+                              _generated,
+                              style: const TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 18,
+                                letterSpacing: 1.2,
+                              ),
+                            ),
                     ),
                   ],
                 ),
@@ -128,8 +135,8 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
                     FilledButton.icon(
                       onPressed:
                           _loading || _error != null || _generated.isEmpty
-                              ? null
-                              : _copyPassword,
+                          ? null
+                          : _copyPassword,
                       icon: const Icon(Icons.copy),
                       label: const Text('Copy'),
                     ),
@@ -143,10 +150,13 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
                 ),
                 if (_copyConfirmation != null) ...[
                   const SizedBox(height: 8),
-                  Text(_copyConfirmation!,
-                      style: TextStyle(
-                          fontSize: 12,
-                          color: theme.colorScheme.secondary)),
+                  Text(
+                    _copyConfirmation!,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: theme.colorScheme.secondary,
+                    ),
+                  ),
                 ],
               ],
             ),
@@ -161,7 +171,10 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
             children: [
               const Text('Length:'),
               const SizedBox(width: 8),
-              Text('$_length', style: const TextStyle(fontWeight: FontWeight.bold)),
+              Text(
+                '$_length',
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
             ],
           ),
           Slider(
@@ -184,22 +197,34 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
               FilterChip(
                 label: const Text('Uppercase (A-Z)'),
                 selected: _upper,
-                onSelected: (v) { setState(() => _upper = v); _generate(); },
+                onSelected: (v) {
+                  setState(() => _upper = v);
+                  _generate();
+                },
               ),
               FilterChip(
                 label: const Text('Lowercase (a-z)'),
                 selected: _lower,
-                onSelected: (v) { setState(() => _lower = v); _generate(); },
+                onSelected: (v) {
+                  setState(() => _lower = v);
+                  _generate();
+                },
               ),
               FilterChip(
                 label: const Text('Digits (0-9)'),
                 selected: _digits,
-                onSelected: (v) { setState(() => _digits = v); _generate(); },
+                onSelected: (v) {
+                  setState(() => _digits = v);
+                  _generate();
+                },
               ),
               FilterChip(
                 label: const Text('Symbols (!@#…)'),
                 selected: _symbols,
-                onSelected: (v) { setState(() => _symbols = v); _generate(); },
+                onSelected: (v) {
+                  setState(() => _symbols = v);
+                  _generate();
+                },
               ),
               FilterChip(
                 label: const Text('Exclude ambiguous (0Oo1Il|)'),

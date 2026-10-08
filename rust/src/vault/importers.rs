@@ -204,6 +204,11 @@ pub fn parse_import_payload(
         ImportFormat::AutoDetect => detect_format(payload)?,
         other => other,
     };
+    eprintln!(
+        "[import] detected format {:?} ({} bytes)",
+        detected_format,
+        payload.len()
+    );
 
     let records = match detected_format {
         ImportFormat::BitwardenJson => parse_bitwarden_json(payload)?,
@@ -212,6 +217,7 @@ pub fn parse_import_payload(
         ImportFormat::OnePasswordJson => parse_1password_json(payload)?,
         ImportFormat::AutoDetect => unreachable!(),
     };
+    eprintln!("[import] parser produced {} records", records.len());
 
     Ok((records, detected_format))
 }
@@ -963,6 +969,15 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
             .unwrap_or("Untitled")
             .trim()
             .to_string();
+
+        let raw_cat = item
+            .get("category")
+            .or_else(|| item.get("categoryUuid"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("<missing>");
+        eprintln!(
+            "[1pux] item raw_category={raw_cat} -> normalized={category} title={title:?}"
+        );
 
         let mut uris = Vec::new();
         if let Some(u) = overview

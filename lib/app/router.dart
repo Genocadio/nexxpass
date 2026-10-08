@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
 import '../features/authentication/screens/create_vault_screen.dart';
 import '../features/authentication/screens/unlock_screen.dart';
 import '../features/autofill/screens/autofill_settings_screen.dart';
@@ -44,10 +45,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       return null;
     },
     routes: [
-      GoRoute(
-        path: '/',
-        redirect: (context, state) => '/onboarding',
-      ),
+      GoRoute(path: '/', redirect: (context, state) => '/onboarding'),
       GoRoute(
         path: '/onboarding',
         builder: (context, state) => const OnboardingScreen(),
@@ -93,10 +91,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           ),
         ],
       ),
-      GoRoute(
-        path: '/trash',
-        builder: (context, state) => const TrashScreen(),
-      ),
+      GoRoute(path: '/trash', builder: (context, state) => const TrashScreen()),
       GoRoute(
         path: '/password-generator',
         builder: (context, state) => const PasswordGeneratorScreen(),

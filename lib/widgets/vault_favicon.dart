@@ -2,8 +2,10 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../features/settings/providers/settings_provider.dart';
 import '../services/favicon_cache.dart';
+import '../app/tokens.dart';
 
 const Map<String, String> _knownServices = {
   'spotify': 'spotify.com',
@@ -104,7 +106,7 @@ class VaultFavicon extends ConsumerWidget {
     required this.url,
     required this.title,
     this.size = 40,
-    this.borderRadius = 10,
+    this.borderRadius = AppRadius.md,
   });
 
   @override
@@ -171,8 +173,9 @@ class _MonogramAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final initial =
-        title.trim().isNotEmpty ? title.trim()[0].toUpperCase() : '?';
+    final initial = title.trim().isNotEmpty
+        ? title.trim()[0].toUpperCase()
+        : '?';
 
     return Container(
       width: size,

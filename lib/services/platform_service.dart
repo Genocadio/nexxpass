@@ -7,16 +7,15 @@ import 'package:flutter/services.dart';
 class PlatformService {
   PlatformService._();
 
-  static const MethodChannel _channel =
-      MethodChannel('com.nexxserve.nexxpass/platform');
+  static const MethodChannel _channel = MethodChannel(
+    'com.nexxserve.nexxpass/platform',
+  );
 
   /// Enables or disables FLAG_SECURE on the window (blocks screenshots and
   /// app-switcher previews on Android).
   static Future<void> setSecureFlag(bool enabled) async {
     try {
-      await _channel.invokeMethod<void>('setSecureFlag', {
-        'enabled': enabled,
-      });
+      await _channel.invokeMethod<void>('setSecureFlag', {'enabled': enabled});
     } on PlatformException {
       // Unsupported platform — ignore.
     } on MissingPluginException {
@@ -31,9 +30,7 @@ class PlatformService {
   /// unavailable so the copy always succeeds.
   static Future<void> writeSensitiveClipboard(String text) async {
     try {
-      await _channel.invokeMethod<void>('setSensitiveClip', {
-        'text': text,
-      });
+      await _channel.invokeMethod<void>('setSensitiveClip', {'text': text});
       return;
     } on PlatformException {
       // Fall through to the standard clipboard.

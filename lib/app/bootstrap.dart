@@ -66,10 +66,11 @@ class _NexxPassBootstrapState extends State<NexxPassBootstrap> {
       if (mounted) {
         try {
           final container = ProviderScope.containerOf(context, listen: false);
-          container.read(vaultExistsProvider.notifier).state =
-              await VaultService.instance
-                  .vaultExists()
-                  .timeout(const Duration(seconds: 2));
+          container
+              .read(vaultExistsProvider.notifier)
+              .state = await VaultService.instance.vaultExists().timeout(
+            const Duration(seconds: 2),
+          );
         } catch (_) {
           // Unknown → the redirect lets the route through and the screen
           // reports any real failure, exactly as the old probe did.

@@ -1,8 +1,11 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
 import '../../../services/vault_service.dart';
+import '../../../app/tokens.dart';
 import '../../../core/errors/vault_errors.dart';
 import '../../vault/providers/vault_provider.dart';
 import '../providers/auth_provider.dart';
@@ -177,15 +180,17 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: theme.colorScheme.errorContainer,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: AppRadius.radiusMd,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      Icon(Icons.warning_amber_rounded,
-                          color: theme.colorScheme.error),
+                      Icon(
+                        Icons.warning_amber_rounded,
+                        color: theme.colorScheme.error,
+                      ),
                       const SizedBox(width: 8),
                       Text(
                         'Important',
@@ -236,11 +241,10 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
               onChanged: _onPasswordChanged,
               decoration: InputDecoration(
                 labelText: 'Master password',
-                border: const OutlineInputBorder(),
                 suffixIcon: IconButton(
-                  icon: Icon(_obscurePassword
-                      ? Icons.visibility_off
-                      : Icons.visibility),
+                  icon: Icon(
+                    _obscurePassword ? Icons.visibility_off : Icons.visibility,
+                  ),
                   onPressed: () =>
                       setState(() => _obscurePassword = !_obscurePassword),
                 ),
@@ -259,10 +263,7 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
               ],
               if (_strengthFeedback != null) ...[
                 const SizedBox(height: 4),
-                Text(
-                  _strengthFeedback!,
-                  style: theme.textTheme.bodySmall,
-                ),
+                Text(_strengthFeedback!, style: theme.textTheme.bodySmall),
               ],
             ],
 
@@ -274,11 +275,10 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
               obscureText: _obscureConfirm,
               decoration: InputDecoration(
                 labelText: 'Confirm master password',
-                border: const OutlineInputBorder(),
                 suffixIcon: IconButton(
-                  icon: Icon(_obscureConfirm
-                      ? Icons.visibility_off
-                      : Icons.visibility),
+                  icon: Icon(
+                    _obscureConfirm ? Icons.visibility_off : Icons.visibility,
+                  ),
                   onPressed: () =>
                       setState(() => _obscureConfirm = !_obscureConfirm),
                 ),
@@ -322,13 +322,7 @@ class _StrengthIndicator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final labels = ['Very weak', 'Weak', 'Fair', 'Strong', 'Very strong'];
-    final colors = [
-      Colors.red,
-      Colors.orange,
-      Colors.yellow.shade700,
-      Colors.lightGreen,
-      Colors.green,
-    ];
+    final colors = AppColors.strength;
     final idx = score.clamp(0, 4);
     return Row(
       children: [
@@ -336,14 +330,11 @@ class _StrengthIndicator extends StatelessWidget {
           child: LinearProgressIndicator(
             value: (idx + 1) / 5,
             color: colors[idx],
-            backgroundColor: Colors.grey.shade200,
+            backgroundColor: AppColors.track,
           ),
         ),
         const SizedBox(width: 8),
-        Text(
-          labels[idx],
-          style: TextStyle(fontSize: 12, color: colors[idx]),
-        ),
+        Text(labels[idx], style: TextStyle(fontSize: 12, color: colors[idx])),
       ],
     );
   }

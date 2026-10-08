@@ -8,9 +8,9 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `as_bytes`, `attachment_info`, `attachment_manifest_entries`, `authenticator_subtitle`, `boot_time_ms`, `civil_from_days`, `clean_folder_name`, `contains_word`, `days_from_civil`, `days_until`, `db_path`, `delete_record_attachments`, `domain_match_score`, `expiry_month_end_days`, `extract_domain_label`, `extract_package_label`, `folder_from_plaintext`, `from_stored_attachments`, `from_stored_card`, `from_stored_identity`, `from_stored_uris`, `generate`, `header_is_v2`, `is_android_uri`, `is_generic_package_label`, `iso_date`, `join_address`, `load_all_decrypted`, `load_folders_decrypted`, `looks_like_package`, `non_empty`, `normalise_domain`, `notes_match_score`, `now_unix`, `package_match_score`, `parse_iso_date`, `parse_uri_match_mode`, `record_expiries`, `record_from_plaintext`, `record_type_name`, `registrable_domain`, `require_v2`, `rewrite_record_v2`, `sanitize_filename`, `set_record_trashed`, `slot_aad`, `strip_scheme`, `title_match_score`, `to_stored_attachments`, `to_stored_card`, `to_stored_identity`, `to_stored_uris`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `uri_entry_score`, `uri_match_mode_name`, `vault_db_path`, `verify_schema_consistency`, `verify_vault_integrity`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BiometricSecret`, `CardFieldValue`, `StoredRecord`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `as_bytes`, `attachment_info`, `attachment_manifest_entries`, `authenticator_subtitle`, `boot_time_ms`, `civil_from_days`, `clean_folder_name`, `contains_word`, `days_from_civil`, `days_until`, `db_path`, `delete_record_attachments`, `domain_match_score`, `effective_login_from_record`, `effective_login`, `expiry_month_end_days`, `extract_domain_label`, `extract_package_label`, `folder_from_plaintext`, `from_stored_api_credential`, `from_stored_attachments`, `from_stored_card`, `from_stored_custom_fields`, `from_stored_database`, `from_stored_identity`, `from_stored_linked_records`, `from_stored_login`, `from_stored_password_history`, `from_stored_secure_note`, `from_stored_security_questions`, `from_stored_ssh_key`, `from_stored_uris`, `from_stored_wifi`, `generate`, `header_is_v2`, `is_android_uri`, `is_generic_package_label`, `iso_date`, `join_address`, `load_all_decrypted`, `load_folders_decrypted`, `looks_like_package`, `non_empty`, `normalise_domain`, `notes_match_score`, `now_unix`, `package_match_score`, `parse_iso_date`, `parse_uri_match_mode`, `primary_uri`, `record_expiries`, `record_from_plaintext`, `record_type_name`, `registrable_domain`, `require_v2`, `rewrite_record_v2`, `sanitize_filename`, `set_record_trashed`, `slot_aad`, `stored_record_type`, `strip_scheme`, `title_match_score`, `to_stored_api_credential`, `to_stored_attachments`, `to_stored_card`, `to_stored_custom_fields`, `to_stored_database`, `to_stored_identity`, `to_stored_linked_records`, `to_stored_login`, `to_stored_password_history`, `to_stored_secure_note`, `to_stored_security_questions`, `to_stored_ssh_key`, `to_stored_uris`, `to_stored_wifi`, `update_folder_inner`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `uri_entry_score`, `uri_match_mode_name`, `validate_record_payload`, `vault_db_path`, `verify_schema_consistency`, `verify_vault_integrity`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BiometricSecret`, `StoredRecord`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Register (or update) the vault database path.
 Future<void> setDbPath({required String path}) =>
@@ -83,6 +83,10 @@ Future<void> lockVault() => RustLib.instance.api.crateApiCoreLockVault();
 /// Returns true if the vault is currently unlocked.
 Future<bool> isUnlocked() => RustLib.instance.api.crateApiCoreIsUnlocked();
 
+/// Backward-compatible tag projection for older generated bridge code.
+Future<bool> isFavorite({required List<String> tags}) =>
+    RustLib.instance.api.crateApiCoreIsFavorite(tags: tags);
+
 /// The decrypted list of every record, for a view that does not need secrets.
 ///
 /// Two record types project a different value into `RecordListItem::username`
@@ -136,6 +140,16 @@ Future<void> updateFolder({
   uuid: uuid,
   name: name,
   parentUuid: parentUuid,
+);
+
+/// Set whether a folder is shown as a favorite without changing its name or
+/// position in the folder tree.
+Future<void> setFolderFavorite({
+  required String uuid,
+  required bool favorite,
+}) => RustLib.instance.api.crateApiCoreSetFolderFavorite(
+  uuid: uuid,
+  favorite: favorite,
 );
 
 /// Delete a folder. Its child folders and every record inside it are moved up
@@ -381,10 +395,6 @@ Future<PasswordStrengthReport> estimateStrength({required String password}) =>
 Future<PasswordHealth> passwordHealth() =>
     RustLib.instance.api.crateApiCorePasswordHealth();
 
-/// Whether a record's tags mark it as a favourite.
-Future<bool> isFavorite({required List<String> tags}) =>
-    RustLib.instance.api.crateApiCoreIsFavorite(tags: tags);
-
 /// Return records matching a domain and/or Android package name, best match
 /// first.
 ///
@@ -480,6 +490,88 @@ Future<ImportResult> importVaultRecords({
   payload: payload,
   format: format,
 );
+
+class ApiCredentialData {
+  final String authType;
+  final String? baseUrl;
+  final String? headerName;
+  final String? scheme;
+  final String? keyName;
+  final String? keyValue;
+  final String? username;
+  final String? password;
+  final String? token;
+  final String? clientId;
+  final String? clientSecret;
+  final String? refreshToken;
+  final List<String> scopes;
+  final String? audience;
+  final String? tokenUrl;
+  final PlatformInt64? expiresAt;
+
+  const ApiCredentialData({
+    required this.authType,
+    this.baseUrl,
+    this.headerName,
+    this.scheme,
+    this.keyName,
+    this.keyValue,
+    this.username,
+    this.password,
+    this.token,
+    this.clientId,
+    this.clientSecret,
+    this.refreshToken,
+    required this.scopes,
+    this.audience,
+    this.tokenUrl,
+    this.expiresAt,
+  });
+
+  static Future<ApiCredentialData> default_() =>
+      RustLib.instance.api.crateApiCoreApiCredentialDataDefault();
+
+  @override
+  int get hashCode =>
+      authType.hashCode ^
+      baseUrl.hashCode ^
+      headerName.hashCode ^
+      scheme.hashCode ^
+      keyName.hashCode ^
+      keyValue.hashCode ^
+      username.hashCode ^
+      password.hashCode ^
+      token.hashCode ^
+      clientId.hashCode ^
+      clientSecret.hashCode ^
+      refreshToken.hashCode ^
+      scopes.hashCode ^
+      audience.hashCode ^
+      tokenUrl.hashCode ^
+      expiresAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ApiCredentialData &&
+          runtimeType == other.runtimeType &&
+          authType == other.authType &&
+          baseUrl == other.baseUrl &&
+          headerName == other.headerName &&
+          scheme == other.scheme &&
+          keyName == other.keyName &&
+          keyValue == other.keyValue &&
+          username == other.username &&
+          password == other.password &&
+          token == other.token &&
+          clientId == other.clientId &&
+          clientSecret == other.clientSecret &&
+          refreshToken == other.refreshToken &&
+          scopes == other.scopes &&
+          audience == other.audience &&
+          tokenUrl == other.tokenUrl &&
+          expiresAt == other.expiresAt;
+}
 
 /// One attachment's metadata (never its bytes).
 class AttachmentInfo {
@@ -762,6 +854,115 @@ class CardSecrets {
           expiryYear == other.expiryYear;
 }
 
+/// Visibility class for a custom field value: `"text"`, `"hidden"` or
+/// `"boolean"`.
+class CustomField {
+  final String name;
+  final String value;
+
+  /// `"text"`, `"secret"`, `"boolean"`, `"url"`, `"email"`, `"date"`,
+  /// `"phone"` or `"number"`.
+  final String fieldType;
+  final String? section;
+  final PlatformInt64 sortOrder;
+  final String? sourceType;
+  final String? rawValueJson;
+
+  const CustomField({
+    required this.name,
+    required this.value,
+    required this.fieldType,
+    this.section,
+    required this.sortOrder,
+    this.sourceType,
+    this.rawValueJson,
+  });
+
+  static Future<CustomField> default_() =>
+      RustLib.instance.api.crateApiCoreCustomFieldDefault();
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      value.hashCode ^
+      fieldType.hashCode ^
+      section.hashCode ^
+      sortOrder.hashCode ^
+      sourceType.hashCode ^
+      rawValueJson.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CustomField &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          value == other.value &&
+          fieldType == other.fieldType &&
+          section == other.section &&
+          sortOrder == other.sortOrder &&
+          sourceType == other.sourceType &&
+          rawValueJson == other.rawValueJson;
+}
+
+class DatabaseData {
+  final String engine;
+  final String? host;
+  final PlatformInt64? port;
+  final String? database;
+  final String? username;
+  final String? password;
+  final String? socketPath;
+  final String? sslMode;
+  final String? connectionString;
+  final List<CustomField> options;
+
+  const DatabaseData({
+    required this.engine,
+    this.host,
+    this.port,
+    this.database,
+    this.username,
+    this.password,
+    this.socketPath,
+    this.sslMode,
+    this.connectionString,
+    required this.options,
+  });
+
+  static Future<DatabaseData> default_() =>
+      RustLib.instance.api.crateApiCoreDatabaseDataDefault();
+
+  @override
+  int get hashCode =>
+      engine.hashCode ^
+      host.hashCode ^
+      port.hashCode ^
+      database.hashCode ^
+      username.hashCode ^
+      password.hashCode ^
+      socketPath.hashCode ^
+      sslMode.hashCode ^
+      connectionString.hashCode ^
+      options.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DatabaseData &&
+          runtimeType == other.runtimeType &&
+          engine == other.engine &&
+          host == other.host &&
+          port == other.port &&
+          database == other.database &&
+          username == other.username &&
+          password == other.password &&
+          socketPath == other.socketPath &&
+          sslMode == other.sslMode &&
+          connectionString == other.connectionString &&
+          options == other.options;
+}
+
 /// Something approaching its expiry date (a card, passport or licence).
 class ExpiringItem {
   final String uuid;
@@ -814,6 +1015,7 @@ class ExpiringItem {
 class Folder {
   final String uuid;
   final String name;
+  final bool favorite;
 
   /// `None` for a top-level folder.
   final String? parentUuid;
@@ -823,6 +1025,7 @@ class Folder {
   const Folder({
     required this.uuid,
     required this.name,
+    this.favorite = false,
     this.parentUuid,
     required this.createdAt,
     required this.updatedAt,
@@ -843,6 +1046,7 @@ class Folder {
           runtimeType == other.runtimeType &&
           uuid == other.uuid &&
           name == other.name &&
+          favorite == other.favorite &&
           parentUuid == other.parentUuid &&
           createdAt == other.createdAt &&
           updatedAt == other.updatedAt;
@@ -862,6 +1066,9 @@ class IdentityData {
   final String familyName;
   final String streetAddress;
   final String extendedAddress;
+
+  /// Street line 3 (Bitwarden `address3`).
+  final String addressLine3;
   final String fullAddress;
   final String locality;
   final String region;
@@ -899,6 +1106,7 @@ class IdentityData {
     required this.familyName,
     required this.streetAddress,
     required this.extendedAddress,
+    this.addressLine3 = '',
     required this.fullAddress,
     required this.locality,
     required this.region,
@@ -941,6 +1149,7 @@ class IdentityData {
       familyName.hashCode ^
       streetAddress.hashCode ^
       extendedAddress.hashCode ^
+      addressLine3.hashCode ^
       fullAddress.hashCode ^
       locality.hashCode ^
       region.hashCode ^
@@ -982,6 +1191,7 @@ class IdentityData {
           familyName == other.familyName &&
           streetAddress == other.streetAddress &&
           extendedAddress == other.extendedAddress &&
+          addressLine3 == other.addressLine3 &&
           fullAddress == other.fullAddress &&
           locality == other.locality &&
           region == other.region &&
@@ -1054,24 +1264,126 @@ class ImportResult {
           errors == other.errors;
 }
 
+class LinkedRecordRef {
+  final String? recordUuid;
+  final String relation;
+  final String? externalRef;
+
+  const LinkedRecordRef({
+    this.recordUuid,
+    required this.relation,
+    this.externalRef,
+  });
+
+  static Future<LinkedRecordRef> default_() =>
+      RustLib.instance.api.crateApiCoreLinkedRecordRefDefault();
+
+  @override
+  int get hashCode =>
+      recordUuid.hashCode ^ relation.hashCode ^ externalRef.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LinkedRecordRef &&
+          runtimeType == other.runtimeType &&
+          recordUuid == other.recordUuid &&
+          relation == other.relation &&
+          externalRef == other.externalRef;
+}
+
+/// Credential material for a login-shaped record.
+class LoginData {
+  final String username;
+  final String password;
+
+  /// Bare base32 key or full `otpauth://` URI; `None` means no 2FA.
+  final String? totp;
+  final List<RecordUri> uris;
+
+  /// A second secret for services that need two passwords on one login.
+  final String? secondPassword;
+
+  /// Unix seconds of the last password change as reported by an import
+  /// source; `None` when unknown.
+  final PlatformInt64? passwordChangedAt;
+
+  const LoginData({
+    required this.username,
+    required this.password,
+    this.totp,
+    required this.uris,
+    this.secondPassword,
+    this.passwordChangedAt,
+  });
+
+  static Future<LoginData> default_() =>
+      RustLib.instance.api.crateApiCoreLoginDataDefault();
+
+  @override
+  int get hashCode =>
+      username.hashCode ^
+      password.hashCode ^
+      totp.hashCode ^
+      uris.hashCode ^
+      secondPassword.hashCode ^
+      passwordChangedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LoginData &&
+          runtimeType == other.runtimeType &&
+          username == other.username &&
+          password == other.password &&
+          totp == other.totp &&
+          uris == other.uris &&
+          secondPassword == other.secondPassword &&
+          passwordChangedAt == other.passwordChangedAt;
+}
+
 /// Data required to create a new record.
 ///
 /// [`Default`] is an empty login record, so callers only spell out the fields
 /// they care about via `..Default::default()`.
 class NewRecord {
   final String title;
+
+  /// Deprecated flat login fields retained for source compatibility. New
+  /// callers should populate `login`.
   final String username;
   final String password;
   final String? url;
-  final String? notes;
-
-  /// Bare base32 key or full `otpauth://` URI; `None` means no 2FA.
   final String? totpSecret;
+  final List<RecordUri> uris;
+  final String? notes;
   final List<String> tags;
+
+  /// First-class favourite flag (replaces the old `fav` tag convention).
+  final bool favorite;
+  final bool archived;
   final RecordType recordType;
+
+  /// Credential material for `Login` / `Authenticator` records; `None` for
+  /// bare notes-as-logins, cards and identities.
+  final LoginData? login;
+  final SecureNoteData? secureNote;
   final CardData? card;
   final IdentityData? identity;
-  final List<RecordUri> uris;
+  final SshKeyData? sshKey;
+  final WifiData? wifi;
+  final DatabaseData? database;
+  final ApiCredentialData? apiCredential;
+
+  /// User-defined fields, available on every record type.
+  final List<CustomField> customFields;
+
+  /// Security question/answer pairs, available on every record type.
+  final List<SecurityQuestion> securityQuestions;
+
+  /// Previous passwords, available on every record type.
+  final List<PasswordHistoryEntry> passwordHistory;
+  final List<LinkedRecordRef> linkedRecords;
 
   /// Folder this record lives in; `None` means the vault root.
   final String? folderUuid;
@@ -1081,13 +1393,25 @@ class NewRecord {
     required this.username,
     required this.password,
     this.url,
-    this.notes,
     this.totpSecret,
+    required this.uris,
+    this.notes,
     required this.tags,
+    this.favorite = false,
+    this.archived = false,
     required this.recordType,
+    this.login,
+    this.secureNote,
     this.card,
     this.identity,
-    required this.uris,
+    this.sshKey,
+    this.wifi,
+    this.database,
+    this.apiCredential,
+    this.customFields = const [],
+    this.securityQuestions = const [],
+    this.passwordHistory = const [],
+    this.linkedRecords = const [],
     this.folderUuid,
   });
 
@@ -1100,13 +1424,25 @@ class NewRecord {
       username.hashCode ^
       password.hashCode ^
       url.hashCode ^
-      notes.hashCode ^
       totpSecret.hashCode ^
+      uris.hashCode ^
+      notes.hashCode ^
       tags.hashCode ^
+      favorite.hashCode ^
+      archived.hashCode ^
       recordType.hashCode ^
+      login.hashCode ^
+      secureNote.hashCode ^
       card.hashCode ^
       identity.hashCode ^
-      uris.hashCode ^
+      sshKey.hashCode ^
+      wifi.hashCode ^
+      database.hashCode ^
+      apiCredential.hashCode ^
+      customFields.hashCode ^
+      securityQuestions.hashCode ^
+      passwordHistory.hashCode ^
+      linkedRecords.hashCode ^
       folderUuid.hashCode;
 
   @override
@@ -1118,13 +1454,25 @@ class NewRecord {
           username == other.username &&
           password == other.password &&
           url == other.url &&
-          notes == other.notes &&
           totpSecret == other.totpSecret &&
+          uris == other.uris &&
+          notes == other.notes &&
           tags == other.tags &&
+          favorite == other.favorite &&
+          archived == other.archived &&
           recordType == other.recordType &&
+          login == other.login &&
+          secureNote == other.secureNote &&
           card == other.card &&
           identity == other.identity &&
-          uris == other.uris &&
+          sshKey == other.sshKey &&
+          wifi == other.wifi &&
+          database == other.database &&
+          apiCredential == other.apiCredential &&
+          customFields == other.customFields &&
+          securityQuestions == other.securityQuestions &&
+          passwordHistory == other.passwordHistory &&
+          linkedRecords == other.linkedRecords &&
           folderUuid == other.folderUuid;
 }
 
@@ -1307,6 +1655,30 @@ class PasswordHealthItem {
           hasTwoFactor == other.hasTwoFactor;
 }
 
+/// One previous password retained for history display.
+class PasswordHistoryEntry {
+  final String password;
+
+  /// Unix seconds the old password stopped being current.
+  final PlatformInt64 changedAt;
+
+  const PasswordHistoryEntry({required this.password, required this.changedAt});
+
+  static Future<PasswordHistoryEntry> default_() =>
+      RustLib.instance.api.crateApiCorePasswordHistoryEntryDefault();
+
+  @override
+  int get hashCode => password.hashCode ^ changedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PasswordHistoryEntry &&
+          runtimeType == other.runtimeType &&
+          password == other.password &&
+          changedAt == other.changedAt;
+}
+
 /// Entries that all share one password (two or more), biggest group first.
 class PasswordReuseGroup {
   final List<PasswordHealthItem> items;
@@ -1354,18 +1726,43 @@ class PasswordStrengthReport {
 class Record {
   final String uuid;
   final String title;
+
+  /// Deprecated flat login projections retained for older clients.
   final String username;
   final String password;
   final String? url;
-  final String? notes;
   final String? totpSecret;
+  final List<RecordUri> uris;
+  final String? notes;
   final List<String> tags;
+
+  /// First-class favourite flag (replaces the old `fav` tag convention).
+  final bool favorite;
+  final bool archived;
   final PlatformInt64 createdAt;
   final PlatformInt64 updatedAt;
   final RecordType recordType;
+
+  /// Credential material for `Login` / `Authenticator` records; `None` for
+  /// bare notes-as-logins, cards and identities.
+  final LoginData? login;
+  final SecureNoteData? secureNote;
   final CardData? card;
   final IdentityData? identity;
-  final List<RecordUri> uris;
+  final SshKeyData? sshKey;
+  final WifiData? wifi;
+  final DatabaseData? database;
+  final ApiCredentialData? apiCredential;
+
+  /// User-defined fields, available on every record type.
+  final List<CustomField> customFields;
+
+  /// Security question/answer pairs, available on every record type.
+  final List<SecurityQuestion> securityQuestions;
+
+  /// Previous passwords, available on every record type.
+  final List<PasswordHistoryEntry> passwordHistory;
+  final List<LinkedRecordRef> linkedRecords;
 
   /// Folder this record lives in; `None` means the vault root.
   final String? folderUuid;
@@ -1383,15 +1780,27 @@ class Record {
     required this.username,
     required this.password,
     this.url,
-    this.notes,
     this.totpSecret,
+    required this.uris,
+    this.notes,
     required this.tags,
+    this.favorite = false,
+    this.archived = false,
     required this.createdAt,
     required this.updatedAt,
     required this.recordType,
+    this.login,
+    this.secureNote,
     this.card,
     this.identity,
-    required this.uris,
+    this.sshKey,
+    this.wifi,
+    this.database,
+    this.apiCredential,
+    this.customFields = const [],
+    this.securityQuestions = const [],
+    this.passwordHistory = const [],
+    this.linkedRecords = const [],
     this.folderUuid,
     required this.attachments,
     this.trashedAt,
@@ -1404,15 +1813,27 @@ class Record {
       username.hashCode ^
       password.hashCode ^
       url.hashCode ^
-      notes.hashCode ^
       totpSecret.hashCode ^
+      uris.hashCode ^
+      notes.hashCode ^
       tags.hashCode ^
+      favorite.hashCode ^
+      archived.hashCode ^
       createdAt.hashCode ^
       updatedAt.hashCode ^
       recordType.hashCode ^
+      login.hashCode ^
+      secureNote.hashCode ^
       card.hashCode ^
       identity.hashCode ^
-      uris.hashCode ^
+      sshKey.hashCode ^
+      wifi.hashCode ^
+      database.hashCode ^
+      apiCredential.hashCode ^
+      customFields.hashCode ^
+      securityQuestions.hashCode ^
+      passwordHistory.hashCode ^
+      linkedRecords.hashCode ^
       folderUuid.hashCode ^
       attachments.hashCode ^
       trashedAt.hashCode;
@@ -1427,15 +1848,27 @@ class Record {
           username == other.username &&
           password == other.password &&
           url == other.url &&
-          notes == other.notes &&
           totpSecret == other.totpSecret &&
+          uris == other.uris &&
+          notes == other.notes &&
           tags == other.tags &&
+          favorite == other.favorite &&
+          archived == other.archived &&
           createdAt == other.createdAt &&
           updatedAt == other.updatedAt &&
           recordType == other.recordType &&
+          login == other.login &&
+          secureNote == other.secureNote &&
           card == other.card &&
           identity == other.identity &&
-          uris == other.uris &&
+          sshKey == other.sshKey &&
+          wifi == other.wifi &&
+          database == other.database &&
+          apiCredential == other.apiCredential &&
+          customFields == other.customFields &&
+          securityQuestions == other.securityQuestions &&
+          passwordHistory == other.passwordHistory &&
+          linkedRecords == other.linkedRecords &&
           folderUuid == other.folderUuid &&
           attachments == other.attachments &&
           trashedAt == other.trashedAt;
@@ -1459,13 +1892,18 @@ class RecordListItem {
   /// does not already imply for an authenticator record.
   final bool hasTotp;
 
+  /// First-class favourite flag, projected so the list can sort/filter on
+  /// it without a per-row read.
+  final bool favorite;
+  final bool archived;
+
   /// The record's primary site, projected from the already-decrypted
-  /// plaintext so the list can match a search on it and pick the right
-  /// favicon without a second per-row read. Falls back to the first web
-  /// URI when the record only carries URIs (an autofill capture from a
-  /// native app stores its site there); `androidapp://` URIs are never
-  /// useful as a display URL, so they are skipped.
-  final String? url;
+  /// plaintext (first URI of `login.uris`) so the list can match a search on
+  /// it and pick the right favicon without a second per-row read.
+  /// `androidapp://` URIs are never useful as a display URL, so they are
+  /// skipped.
+  final String? primaryUri;
+  String? get url => primaryUri;
 
   /// Free-text notes and tags, projected so the list screen can search
   /// them like title and username. They are already decrypted while the
@@ -1491,14 +1929,17 @@ class RecordListItem {
     required this.updatedAt,
     required this.recordType,
     this.cardBrand,
-    required this.hasTotp,
-    this.url,
-    required this.tags,
+    this.hasTotp = false,
+    this.favorite = false,
+    this.archived = false,
+    String? primaryUri,
+    String? url,
+    this.tags = const [],
     this.notes,
     this.folderUuid,
     required this.attachmentCount,
     this.trashedAt,
-  });
+  }) : primaryUri = primaryUri ?? url;
 
   @override
   int get hashCode =>
@@ -1509,7 +1950,9 @@ class RecordListItem {
       recordType.hashCode ^
       cardBrand.hashCode ^
       hasTotp.hashCode ^
-      url.hashCode ^
+      favorite.hashCode ^
+      archived.hashCode ^
+      primaryUri.hashCode ^
       tags.hashCode ^
       notes.hashCode ^
       folderUuid.hashCode ^
@@ -1528,7 +1971,9 @@ class RecordListItem {
           recordType == other.recordType &&
           cardBrand == other.cardBrand &&
           hasTotp == other.hasTotp &&
-          url == other.url &&
+          favorite == other.favorite &&
+          archived == other.archived &&
+          primaryUri == other.primaryUri &&
           tags == other.tags &&
           notes == other.notes &&
           folderUuid == other.folderUuid &&
@@ -1544,7 +1989,12 @@ enum RecordType {
 
   /// A standalone 2FA entry — an authenticator key with no username or
   /// password. Appended last so existing variant indices stay stable.
-  authenticator;
+  authenticator,
+  secureNote,
+  sshKey,
+  wifi,
+  database,
+  apiCredential;
 
   static Future<RecordType> default_() =>
       RustLib.instance.api.crateApiCoreRecordTypeDefault();
@@ -1575,4 +2025,154 @@ class RecordUri {
           uri == other.uri &&
           matchMode == other.matchMode &&
           pattern == other.pattern;
+}
+
+class SecureNoteData {
+  final String body;
+
+  /// `"plaintext"` or `"markdown"`.
+  final String format;
+
+  const SecureNoteData({required this.body, required this.format});
+
+  static Future<SecureNoteData> default_() =>
+      RustLib.instance.api.crateApiCoreSecureNoteDataDefault();
+
+  @override
+  int get hashCode => body.hashCode ^ format.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SecureNoteData &&
+          runtimeType == other.runtimeType &&
+          body == other.body &&
+          format == other.format;
+}
+
+/// A security question/answer pair stored on the record.
+class SecurityQuestion {
+  final String question;
+  final String answer;
+
+  const SecurityQuestion({required this.question, required this.answer});
+
+  static Future<SecurityQuestion> default_() =>
+      RustLib.instance.api.crateApiCoreSecurityQuestionDefault();
+
+  @override
+  int get hashCode => question.hashCode ^ answer.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SecurityQuestion &&
+          runtimeType == other.runtimeType &&
+          question == other.question &&
+          answer == other.answer;
+}
+
+class SshKeyData {
+  final String privateKey;
+  final String? publicKey;
+  final String? fingerprint;
+  final String? keyType;
+  final String? comment;
+  final String? passphrase;
+
+  const SshKeyData({
+    required this.privateKey,
+    this.publicKey,
+    this.fingerprint,
+    this.keyType,
+    this.comment,
+    this.passphrase,
+  });
+
+  static Future<SshKeyData> default_() =>
+      RustLib.instance.api.crateApiCoreSshKeyDataDefault();
+
+  @override
+  int get hashCode =>
+      privateKey.hashCode ^
+      publicKey.hashCode ^
+      fingerprint.hashCode ^
+      keyType.hashCode ^
+      comment.hashCode ^
+      passphrase.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SshKeyData &&
+          runtimeType == other.runtimeType &&
+          privateKey == other.privateKey &&
+          publicKey == other.publicKey &&
+          fingerprint == other.fingerprint &&
+          keyType == other.keyType &&
+          comment == other.comment &&
+          passphrase == other.passphrase;
+}
+
+class WifiData {
+  final String ssid;
+  final String security;
+  final String? password;
+  final bool hidden;
+  final String? eapMethod;
+  final String? phase2Method;
+  final String? identity;
+  final String? anonymousIdentity;
+  final String? caCertificateAttachmentUuid;
+  final String? clientCertificateAttachmentUuid;
+  final String? privateKeyAttachmentUuid;
+
+  const WifiData({
+    required this.ssid,
+    required this.security,
+    this.password,
+    required this.hidden,
+    this.eapMethod,
+    this.phase2Method,
+    this.identity,
+    this.anonymousIdentity,
+    this.caCertificateAttachmentUuid,
+    this.clientCertificateAttachmentUuid,
+    this.privateKeyAttachmentUuid,
+  });
+
+  static Future<WifiData> default_() =>
+      RustLib.instance.api.crateApiCoreWifiDataDefault();
+
+  @override
+  int get hashCode =>
+      ssid.hashCode ^
+      security.hashCode ^
+      password.hashCode ^
+      hidden.hashCode ^
+      eapMethod.hashCode ^
+      phase2Method.hashCode ^
+      identity.hashCode ^
+      anonymousIdentity.hashCode ^
+      caCertificateAttachmentUuid.hashCode ^
+      clientCertificateAttachmentUuid.hashCode ^
+      privateKeyAttachmentUuid.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WifiData &&
+          runtimeType == other.runtimeType &&
+          ssid == other.ssid &&
+          security == other.security &&
+          password == other.password &&
+          hidden == other.hidden &&
+          eapMethod == other.eapMethod &&
+          phase2Method == other.phase2Method &&
+          identity == other.identity &&
+          anonymousIdentity == other.anonymousIdentity &&
+          caCertificateAttachmentUuid == other.caCertificateAttachmentUuid &&
+          clientCertificateAttachmentUuid ==
+              other.clientCertificateAttachmentUuid &&
+          privateKeyAttachmentUuid == other.privateKeyAttachmentUuid;
 }

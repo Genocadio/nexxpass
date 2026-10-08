@@ -212,6 +212,15 @@ successfully on Android.
 - **Locked-vault gating** — when the vault is locked (or the bridge is
   unreachable) the service returns an "Unlock NexxPass and fill" authentication
   response with no credentials
+- **App-styled autofill prompts** — every dialog the autofill flow can raise
+  (master-password unlock for fills and for saves of new or existing entries,
+  save-conflict Update/Save-as-new/Discard, locked-search notice) is themed
+  with `Theme.NexxPass.AutofillDialog` (DayNight + indigo accent), replacing
+  the legacy black-and-white framework dialog that used to appear because the
+  autofill activities run under `Theme.Translucent`; the password field is an
+  AppCompat `EditText` created in the dialog's themed context. Biometric stays
+  the system `BiometricPrompt` (with "Use Master Password" fallback), matching
+  the main app's unlock treatment
 - **In-app toggle** — Autofill Settings toggle persists `fill_enabled` natively;
   the service refuses suggestions when off
 - **Suggestion style** — Autofill → Settings has a Keyboard / Below field

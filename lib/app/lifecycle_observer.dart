@@ -141,9 +141,11 @@ class AppLifecycleObserver with WidgetsBindingObserver {
       _pausedAt = DateTime.now();
       _activePointers = 0;
       _inactivityTimer?.cancel();
-      // Clear the clipboard immediately when backgrounding so a copied
-      // password is not readable by other apps during the lock delay.
-      _clearClipboardIfOurs();
+      // The clipboard's own clear timer keeps running: Android 10+ makes a
+      // background app unable to read or write the clipboard, so wiping here
+      // would either no-op (and then never happen, because the timer was
+      // cancelled) or delete the value the user is about to paste into another
+      // app. The overdue clear is finished on resume via clearIfExpired().
       final timeoutSec = ref.read(autoLockTimeoutProvider);
       if (timeoutSec == 0) {
         _onBackgroundTimeout();
@@ -175,13 +177,11 @@ class AppLifecycleObserver with WidgetsBindingObserver {
       // the app never shortens the time the user gets to interact.
       _activePointers = 0;
       resetInactivityTimer();
+      // The clipboard timer may not have run while the process was frozen, and
+      // a background app cannot clear the clipboard; now that we are foreground
+      // again, finish an overdue clear.
+      unawaited(ClipboardService.instance.clearIfExpired());
     }
-  }
-
-  /// Best-effort clipboard clear: only wipes if the clipboard still holds
-  /// the value NexxPass last wrote.  Other apps' copies are left untouched.
-  void _clearClipboardIfOurs() {
-    unawaited(ClipboardService.instance.clearNow());
   }
 
   /// The background window ran out: lock now, or — if an autofill unlock

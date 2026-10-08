@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../../core/rust/api/core.dart' as rust;
 import '../../../core/rust/api/totp.dart' as rust_totp;
 import '../../../services/platform_service.dart';
@@ -23,7 +24,17 @@ import '../providers/vault_provider.dart';
 /// An identity is not a kind here: its dedicated field set has not been built
 /// yet, so the add menu never offers it — the entry point only appears once
 /// the form behind it exists.
-enum _RecordKind { login, card, identity, authenticator }
+enum _RecordKind {
+  login,
+  card,
+  identity,
+  authenticator,
+  secureNote,
+  sshKey,
+  wifi,
+  database,
+  apiCredential,
+}
 
 /// The match modes a URI entry can use, in the order they are offered.
 ///
@@ -39,14 +50,14 @@ const _kMatchModes = <String>[
 ];
 
 String _matchModeLabel(String mode) => switch (mode) {
-      'domain' => 'Domain — subdomains included',
-      'host' => 'Host — exact hostname',
-      'exact' => 'Exact — whole URL',
-      'startsWith' => 'Starts with',
-      'never' => 'Never match',
-      'regex' => 'Regular expression',
-      _ => mode,
-    };
+  'domain' => 'Domain — subdomains included',
+  'host' => 'Host — exact hostname',
+  'exact' => 'Exact — whole URL',
+  'startsWith' => 'Starts with',
+  'never' => 'Never match',
+  'regex' => 'Regular expression',
+  _ => mode,
+};
 
 class RecordEditScreen extends ConsumerStatefulWidget {
   /// UUID of the record to edit, or null for a new record.
@@ -60,11 +71,15 @@ class RecordEditScreen extends ConsumerStatefulWidget {
   /// `'card'`, `'identity'` or `'authenticator'`. Null keeps the default (login).
   final String? initialKind;
 
+  /// Initial folder UUID to pre-select for new records.
+  final String? initialFolderUuid;
+
   const RecordEditScreen({
     super.key,
     required this.uuid,
     this.focusTotp = false,
     this.initialKind,
+    this.initialFolderUuid,
   });
 
   @override
@@ -76,6 +91,31 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   final _usernameCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
   final _notesCtrl = TextEditingController();
+  final _secureNoteBodyCtrl = TextEditingController();
+  final _sshPrivateKeyCtrl = TextEditingController();
+  final _sshPublicKeyCtrl = TextEditingController();
+  final _sshPassphraseCtrl = TextEditingController();
+  final _sshCommentCtrl = TextEditingController();
+  final _wifiSsidCtrl = TextEditingController();
+  final _wifiPasswordCtrl = TextEditingController();
+  final _wifiSecurityCtrl = TextEditingController(text: 'WPA');
+  final _wifiIdentityCtrl = TextEditingController();
+  final _wifiEapCtrl = TextEditingController();
+  final _databaseEngineCtrl = TextEditingController(text: 'PostgreSQL');
+  final _databaseHostCtrl = TextEditingController();
+  final _databasePortCtrl = TextEditingController();
+  final _databaseNameCtrl = TextEditingController();
+  final _databaseUserCtrl = TextEditingController();
+  final _databasePasswordCtrl = TextEditingController();
+  final _databaseConnectionCtrl = TextEditingController();
+  final _apiAuthTypeCtrl = TextEditingController(text: 'bearer');
+  final _apiBaseUrlCtrl = TextEditingController();
+  final _apiKeyNameCtrl = TextEditingController();
+  final _apiKeyValueCtrl = TextEditingController();
+  final _apiTokenCtrl = TextEditingController();
+  final _apiUsernameCtrl = TextEditingController();
+  final _apiPasswordCtrl = TextEditingController();
+  bool _wifiHidden = false;
 
   // Authenticator key: an otpauth:// link or a bare base32 secret. Shared by
   // a login (optional 2FA) and an authenticator-only record (required).
@@ -184,79 +224,102 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   String _initialSignature = '';
   bool _wasDirty = false;
 
-
-
   /// Every controller the dirty check compares.
   Iterable<TextEditingController> get _allControllers => [
-        _titleCtrl,
-        _usernameCtrl,
-        _passwordCtrl,
-        _notesCtrl,
-        _totpCtrl,
-        _cardholderCtrl,
-        _cardNumberCtrl,
-        _cardCodeCtrl,
-        _brandCtrl,
-        _expMonthCtrl,
-        _expYearCtrl,
-        _fullNameCtrl,
-        ..._emailControllers,
-        ..._phoneControllers,
-        _streetCtrl,
-        _cityCtrl,
-        _regionCtrl,
-        _postalCodeCtrl,
-        _countryCtrl,
-        _companyCtrl,
-        _ssnCtrl,
-        _passportCtrl,
-        _licenseCtrl,
-        _identityCardholderCtrl,
-        _identityCardNumberCtrl,
-        _identityCardCodeCtrl,
-        _identityCardBrandCtrl,
-        _identityExpMonthCtrl,
-        _identityExpYearCtrl,
-        _cardPinCtrl,
-        _validFromMonthCtrl,
-        _validFromYearCtrl,
-        _billingLine1Ctrl,
-        _billingLine2Ctrl,
-        _billingCityCtrl,
-        _billingRegionCtrl,
-        _billingPostalCtrl,
-        _billingCountryCtrl,
-        _dobCtrl,
-        _genderCtrl,
-        _pronounsCtrl,
-        _passportCountryCtrl,
-        _passportAuthorityCtrl,
-        _passportIssueCtrl,
-        _passportExpiryCtrl,
-        _licenceRegionCtrl,
-        _licenceIssueCtrl,
-        _licenceExpiryCtrl,
-        _taxIdCtrl,
-        _emergencyNameCtrl,
-        _emergencyRelationCtrl,
-        _emergencyPhoneCtrl,
-      ];
+    _titleCtrl,
+    _usernameCtrl,
+    _passwordCtrl,
+    _notesCtrl,
+    _secureNoteBodyCtrl,
+    _sshPrivateKeyCtrl,
+    _sshPublicKeyCtrl,
+    _sshPassphraseCtrl,
+    _sshCommentCtrl,
+    _wifiSsidCtrl,
+    _wifiPasswordCtrl,
+    _wifiSecurityCtrl,
+    _wifiIdentityCtrl,
+    _wifiEapCtrl,
+    _databaseEngineCtrl,
+    _databaseHostCtrl,
+    _databasePortCtrl,
+    _databaseNameCtrl,
+    _databaseUserCtrl,
+    _databasePasswordCtrl,
+    _databaseConnectionCtrl,
+    _apiAuthTypeCtrl,
+    _apiBaseUrlCtrl,
+    _apiKeyNameCtrl,
+    _apiKeyValueCtrl,
+    _apiTokenCtrl,
+    _apiUsernameCtrl,
+    _apiPasswordCtrl,
+    _totpCtrl,
+    _cardholderCtrl,
+    _cardNumberCtrl,
+    _cardCodeCtrl,
+    _brandCtrl,
+    _expMonthCtrl,
+    _expYearCtrl,
+    _fullNameCtrl,
+    ..._emailControllers,
+    ..._phoneControllers,
+    _streetCtrl,
+    _cityCtrl,
+    _regionCtrl,
+    _postalCodeCtrl,
+    _countryCtrl,
+    _companyCtrl,
+    _ssnCtrl,
+    _passportCtrl,
+    _licenseCtrl,
+    _identityCardholderCtrl,
+    _identityCardNumberCtrl,
+    _identityCardCodeCtrl,
+    _identityCardBrandCtrl,
+    _identityExpMonthCtrl,
+    _identityExpYearCtrl,
+    _cardPinCtrl,
+    _validFromMonthCtrl,
+    _validFromYearCtrl,
+    _billingLine1Ctrl,
+    _billingLine2Ctrl,
+    _billingCityCtrl,
+    _billingRegionCtrl,
+    _billingPostalCtrl,
+    _billingCountryCtrl,
+    _dobCtrl,
+    _genderCtrl,
+    _pronounsCtrl,
+    _passportCountryCtrl,
+    _passportAuthorityCtrl,
+    _passportIssueCtrl,
+    _passportExpiryCtrl,
+    _licenceRegionCtrl,
+    _licenceIssueCtrl,
+    _licenceExpiryCtrl,
+    _taxIdCtrl,
+    _emergencyNameCtrl,
+    _emergencyRelationCtrl,
+    _emergencyPhoneCtrl,
+  ];
 
   /// A content-only fingerprint of the form — view state (obscure toggles,
   /// the generator panel) is deliberately left out.
   String _formSignature() => [
-        _kind.name,
-        _linkTarget?.uuid ?? '',
-        _identityLinkedCard?.uuid ?? '',
-        _billingIdentity?.uuid ?? '',
-        _cardType,
-        _folderUuid ?? '',
-        _defaultEmailIndex,
-        _defaultPhoneIndex,
-        _hasInlineIdentityCard ? '1' : '0',
-        for (final c in _allControllers) c.text,
-        for (final row in _uris) '${row.uri}\u0001${row.matchMode}\u0001${row.pattern}',
-      ].join('\u0000');
+    _kind.name,
+    _linkTarget?.uuid ?? '',
+    _identityLinkedCard?.uuid ?? '',
+    _billingIdentity?.uuid ?? '',
+    _cardType,
+    _folderUuid ?? '',
+    _defaultEmailIndex,
+    _defaultPhoneIndex,
+    _hasInlineIdentityCard ? '1' : '0',
+    for (final c in _allControllers) c.text,
+    for (final row in _uris)
+      '${row.uri}\u0001${row.matchMode}\u0001${row.pattern}',
+  ].join('\u0000');
 
   bool get _isDirty => _formSignature() != _initialSignature;
 
@@ -380,12 +443,26 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) _scanQrCode();
           });
+        case 'secureNote':
+          _kind = _RecordKind.secureNote;
+        case 'sshKey':
+          _kind = _RecordKind.sshKey;
+        case 'wifi':
+          _kind = _RecordKind.wifi;
+        case 'database':
+          _kind = _RecordKind.database;
+        case 'apiCredential':
+          _kind = _RecordKind.apiCredential;
         case 'login':
         case null:
         default:
           _kind = _RecordKind.login;
           break;
       }
+      // Pre-select folder for new records
+      _folderUuid = widget.initialFolderUuid;
+    } else {
+      _folderUuid = widget.initialFolderUuid;
     }
     if (widget.uuid != null) {
       _loadRecord();
@@ -411,6 +488,34 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     _usernameCtrl.dispose();
     _passwordCtrl.dispose();
     _notesCtrl.dispose();
+    for (final c in [
+      _secureNoteBodyCtrl,
+      _sshPrivateKeyCtrl,
+      _sshPublicKeyCtrl,
+      _sshPassphraseCtrl,
+      _sshCommentCtrl,
+      _wifiSsidCtrl,
+      _wifiPasswordCtrl,
+      _wifiSecurityCtrl,
+      _wifiIdentityCtrl,
+      _wifiEapCtrl,
+      _databaseEngineCtrl,
+      _databaseHostCtrl,
+      _databasePortCtrl,
+      _databaseNameCtrl,
+      _databaseUserCtrl,
+      _databasePasswordCtrl,
+      _databaseConnectionCtrl,
+      _apiAuthTypeCtrl,
+      _apiBaseUrlCtrl,
+      _apiKeyNameCtrl,
+      _apiKeyValueCtrl,
+      _apiTokenCtrl,
+      _apiUsernameCtrl,
+      _apiPasswordCtrl,
+    ]) {
+      c.dispose();
+    }
     _cardholderCtrl.dispose();
     _cardNumberCtrl.dispose();
     _cardCodeCtrl.dispose();
@@ -447,6 +552,12 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   bool get _isCard => _kind == _RecordKind.card;
   bool get _isIdentity => _kind == _RecordKind.identity;
   bool get _isAuthenticator => _kind == _RecordKind.authenticator;
+  bool get _isTypedNonLogin =>
+      _kind == _RecordKind.secureNote ||
+      _kind == _RecordKind.sshKey ||
+      _kind == _RecordKind.wifi ||
+      _kind == _RecordKind.database ||
+      _kind == _RecordKind.apiCredential;
 
   Future<void> _loadRecord() async {
     try {
@@ -462,32 +573,76 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           rust.RecordType.card => _RecordKind.card,
           rust.RecordType.identity => _RecordKind.identity,
           rust.RecordType.authenticator => _RecordKind.authenticator,
+          rust.RecordType.secureNote => _RecordKind.secureNote,
+          rust.RecordType.sshKey => _RecordKind.sshKey,
+          rust.RecordType.wifi => _RecordKind.wifi,
+          rust.RecordType.database => _RecordKind.database,
+          rust.RecordType.apiCredential => _RecordKind.apiCredential,
           _ => _RecordKind.login,
         };
         _totpCtrl.text = rec.totpSecret ?? '';
+        final note = rec.secureNote;
+        if (note != null) _secureNoteBodyCtrl.text = note.body;
+        final ssh = rec.sshKey;
+        if (ssh != null) {
+          _sshPrivateKeyCtrl.text = ssh.privateKey;
+          _sshPublicKeyCtrl.text = ssh.publicKey ?? '';
+          _sshPassphraseCtrl.text = ssh.passphrase ?? '';
+          _sshCommentCtrl.text = ssh.comment ?? '';
+        }
+        final wifi = rec.wifi;
+        if (wifi != null) {
+          _wifiSsidCtrl.text = wifi.ssid;
+          _wifiSecurityCtrl.text = wifi.security;
+          _wifiPasswordCtrl.text = wifi.password ?? '';
+          _wifiIdentityCtrl.text = wifi.identity ?? '';
+          _wifiEapCtrl.text = wifi.eapMethod ?? '';
+          _wifiHidden = wifi.hidden;
+        }
+        final database = rec.database;
+        if (database != null) {
+          _databaseEngineCtrl.text = database.engine;
+          _databaseHostCtrl.text = database.host ?? '';
+          _databasePortCtrl.text = database.port?.toString() ?? '';
+          _databaseNameCtrl.text = database.database ?? '';
+          _databaseUserCtrl.text = database.username ?? '';
+          _databasePasswordCtrl.text = database.password ?? '';
+          _databaseConnectionCtrl.text = database.connectionString ?? '';
+        }
+        final api = rec.apiCredential;
+        if (api != null) {
+          _apiAuthTypeCtrl.text = api.authType;
+          _apiBaseUrlCtrl.text = api.baseUrl ?? '';
+          _apiKeyNameCtrl.text = api.keyName ?? '';
+          _apiKeyValueCtrl.text = api.keyValue ?? '';
+          _apiTokenCtrl.text = api.token ?? '';
+          _apiUsernameCtrl.text = api.username ?? '';
+          _apiPasswordCtrl.text = api.password ?? '';
+        }
         final card = rec.card;
         if (card != null) {
           if (_kind == _RecordKind.card) {
             _cardholderCtrl.text = card.cardholderName;
             _cardNumberCtrl.text = card.number;
             _cardCodeCtrl.text = card.code;
-            _brandCtrl.text = card.brand ?? '';              _expMonthCtrl.text = card.expMonth?.toString() ?? '';
-              _expYearCtrl.text = card.expYear?.toString() ?? '';
-              _cardPinCtrl.text = card.pin ?? '';
-              _validFromMonthCtrl.text = card.validFromMonth?.toString() ?? '';
-              _validFromYearCtrl.text = card.validFromYear?.toString() ?? '';
-              _cardType = card.cardType ?? '';
-              _billingLine1Ctrl.text = card.billingAddressLine1 ?? '';
-              _billingLine2Ctrl.text = card.billingAddressLine2 ?? '';
-              _billingCityCtrl.text = card.billingCity ?? '';
-              _billingRegionCtrl.text = card.billingRegion ?? '';
-              _billingPostalCtrl.text = card.billingPostalCode ?? '';
-              _billingCountryCtrl.text = card.billingCountry ?? '';
-              final billingUuid = card.billingIdentityUuid;
-              if (billingUuid != null && billingUuid.isNotEmpty) {
-                _resolveBillingIdentity(billingUuid);
-              }
-            } else if (_kind == _RecordKind.identity) {
+            _brandCtrl.text = card.brand ?? '';
+            _expMonthCtrl.text = card.expMonth?.toString() ?? '';
+            _expYearCtrl.text = card.expYear?.toString() ?? '';
+            _cardPinCtrl.text = card.pin ?? '';
+            _validFromMonthCtrl.text = card.validFromMonth?.toString() ?? '';
+            _validFromYearCtrl.text = card.validFromYear?.toString() ?? '';
+            _cardType = card.cardType ?? '';
+            _billingLine1Ctrl.text = card.billingAddressLine1 ?? '';
+            _billingLine2Ctrl.text = card.billingAddressLine2 ?? '';
+            _billingCityCtrl.text = card.billingCity ?? '';
+            _billingRegionCtrl.text = card.billingRegion ?? '';
+            _billingPostalCtrl.text = card.billingPostalCode ?? '';
+            _billingCountryCtrl.text = card.billingCountry ?? '';
+            final billingUuid = card.billingIdentityUuid;
+            if (billingUuid != null && billingUuid.isNotEmpty) {
+              _resolveBillingIdentity(billingUuid);
+            }
+          } else if (_kind == _RecordKind.identity) {
             _hasInlineIdentityCard = true;
             _identityCardholderCtrl.text = card.cardholderName;
             _identityCardNumberCtrl.text = card.number;
@@ -521,7 +676,8 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           _licenceExpiryCtrl.text = identity.licenseExpiryDate ?? '';
           _taxIdCtrl.text = identity.taxId ?? '';
           _emergencyNameCtrl.text = identity.emergencyContactName ?? '';
-          _emergencyRelationCtrl.text = identity.emergencyContactRelationship ?? '';
+          _emergencyRelationCtrl.text =
+              identity.emergencyContactRelationship ?? '';
           _emergencyPhoneCtrl.text = identity.emergencyContactPhone ?? '';
 
           for (final c in _emailControllers) {
@@ -533,7 +689,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
               ? identity.emails
               : (identity.email.isNotEmpty ? [identity.email] : ['']);
           for (final e in rawEmails) {
-            _emailControllers.add(TextEditingController(text: e)..addListener(_touch));
+            _emailControllers.add(
+              TextEditingController(text: e)..addListener(_touch),
+            );
           }
           final defEmailIdx = rawEmails.indexOf(identity.email);
           _defaultEmailIndex = defEmailIdx >= 0 ? defEmailIdx : 0;
@@ -547,15 +705,20 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
               ? identity.phones
               : (identity.phone.isNotEmpty ? [identity.phone] : ['']);
           for (final p in rawPhones) {
-            _phoneControllers.add(TextEditingController(text: p)..addListener(_touch));
+            _phoneControllers.add(
+              TextEditingController(text: p)..addListener(_touch),
+            );
           }
           final defPhoneIdx = rawPhones.indexOf(identity.phone);
           _defaultPhoneIndex = defPhoneIdx >= 0 ? defPhoneIdx : 0;
 
-          if (identity.linkedCardUuid != null && identity.linkedCardUuid!.isNotEmpty) {
+          if (identity.linkedCardUuid != null &&
+              identity.linkedCardUuid!.isNotEmpty) {
             VaultService.instance.listRecords().then((records) {
               if (mounted) {
-                final found = records.where((r) => r.uuid == identity.linkedCardUuid).toList();
+                final found = records
+                    .where((r) => r.uuid == identity.linkedCardUuid)
+                    .toList();
                 if (found.isNotEmpty) {
                   setState(() {
                     _identityLinkedCard = found.first;
@@ -662,8 +825,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   Future<void> _pickLinkTarget() async {
     final records = await VaultService.instance.listRecords();
     if (!mounted) return;
-    final linkable =
-        records.where((r) => r.recordType == 'login').toList();
+    final linkable = records.where((r) => r.recordType == 'login').toList();
     final picked = await showDialog<rust.RecordListItem>(
       context: context,
       builder: (ctx) => _LinkTargetPicker(records: linkable),
@@ -691,12 +853,14 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       return null;
     }
     final month = int.tryParse(_expMonthCtrl.text.trim());
-    if (_expMonthCtrl.text.trim().isNotEmpty && (month == null || month < 1 || month > 12)) {
+    if (_expMonthCtrl.text.trim().isNotEmpty &&
+        (month == null || month < 1 || month > 12)) {
       setState(() => _errorMessage = 'Expiry month must be 1-12.');
       return null;
     }
     final year = int.tryParse(_expYearCtrl.text.trim());
-    if (_expYearCtrl.text.trim().isNotEmpty && (year == null || year < 1000 || year > 9999)) {
+    if (_expYearCtrl.text.trim().isNotEmpty &&
+        (year == null || year < 1000 || year > 9999)) {
       setState(() => _errorMessage = 'Expiry year must be a four-digit year.');
       return null;
     }
@@ -713,8 +877,12 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     }
     final validFromYear = int.tryParse(_validFromYearCtrl.text.trim());
     if (_validFromYearCtrl.text.trim().isNotEmpty &&
-        (validFromYear == null || validFromYear < 1000 || validFromYear > 9999)) {
-      setState(() => _errorMessage = 'Valid-from year must be a four-digit year.');
+        (validFromYear == null ||
+            validFromYear < 1000 ||
+            validFromYear > 9999)) {
+      setState(
+        () => _errorMessage = 'Valid-from year must be a four-digit year.',
+      );
       return null;
     }
     if (_cardPinCtrl.text.isNotEmpty &&
@@ -752,7 +920,10 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
 
   rust.CardData? _buildInlineIdentityCard() {
     if (!_hasInlineIdentityCard) return null;
-    final number = _identityCardNumberCtrl.text.replaceAll(RegExp(r'[\s-]'), '');
+    final number = _identityCardNumberCtrl.text.replaceAll(
+      RegExp(r'[\s-]'),
+      '',
+    );
     if (number.isEmpty &&
         _identityCardholderCtrl.text.isEmpty &&
         _identityCardCodeCtrl.text.isEmpty) {
@@ -763,7 +934,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       return null;
     }
     if (!RegExp(r'^\d{12,19}$').hasMatch(number)) {
-      setState(() => _errorMessage = 'Profile card number must be 12-19 digits.');
+      setState(
+        () => _errorMessage = 'Profile card number must be 12-19 digits.',
+      );
       return null;
     }
     final month = int.tryParse(_identityExpMonthCtrl.text.trim());
@@ -775,12 +948,17 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     final year = int.tryParse(_identityExpYearCtrl.text.trim());
     if (_identityExpYearCtrl.text.trim().isNotEmpty &&
         (year == null || year < 1000 || year > 9999)) {
-      setState(() => _errorMessage = 'Profile card expiry year must be a four-digit year.');
+      setState(
+        () => _errorMessage =
+            'Profile card expiry year must be a four-digit year.',
+      );
       return null;
     }
     if (_identityCardCodeCtrl.text.isNotEmpty &&
         !RegExp(r'^\d{3,4}$').hasMatch(_identityCardCodeCtrl.text.trim())) {
-      setState(() => _errorMessage = 'Profile card security code must be 3-4 digits.');
+      setState(
+        () => _errorMessage = 'Profile card security code must be 3-4 digits.',
+      );
       return null;
     }
     return rust.CardData(
@@ -804,7 +982,8 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         .toList();
     String defaultEmail = '';
     if (emailList.isNotEmpty) {
-      if (_defaultEmailIndex >= 0 && _defaultEmailIndex < _emailControllers.length) {
+      if (_defaultEmailIndex >= 0 &&
+          _defaultEmailIndex < _emailControllers.length) {
         final chosen = _emailControllers[_defaultEmailIndex].text.trim();
         defaultEmail = chosen.isNotEmpty ? chosen : emailList.first;
       } else {
@@ -818,7 +997,8 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         .toList();
     String defaultPhone = '';
     if (phoneList.isNotEmpty) {
-      if (_defaultPhoneIndex >= 0 && _defaultPhoneIndex < _phoneControllers.length) {
+      if (_defaultPhoneIndex >= 0 &&
+          _defaultPhoneIndex < _phoneControllers.length) {
         final chosen = _phoneControllers[_defaultPhoneIndex].text.trim();
         defaultPhone = chosen.isNotEmpty ? chosen : phoneList.first;
       } else {
@@ -932,8 +1112,10 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   /// cap; this only keeps obviously wrong picks out of the way.
   Future<void> _addAttachment() async {
     if (widget.uuid == null) {
-      setState(() => _errorMessage =
-          'Save this record first, then add attachments to it.');
+      setState(
+        () => _errorMessage =
+            'Save this record first, then add attachments to it.',
+      );
       return;
     }
     if (_attachmentBusy) return;
@@ -994,8 +1176,11 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         aid: info.aid,
       );
       if (!mounted) return;
-      setState(() =>
-          _attachments = _attachments.where((a) => a.aid != info.aid).toList());
+      setState(
+        () => _attachments = _attachments
+            .where((a) => a.aid != info.aid)
+            .toList(),
+      );
     } on VaultError catch (e) {
       if (mounted) setState(() => _errorMessage = e.userMessage);
     }
@@ -1059,7 +1244,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     if (lower.endsWith('.heic')) return 'image/heic';
     if (lower.endsWith('.pdf')) return 'application/pdf';
     if (lower.endsWith('.txt')) return 'text/plain';
-    if (lower.endsWith('.key') || lower.endsWith('.pem')) return 'application/x-pem-file';
+    if (lower.endsWith('.key') || lower.endsWith('.pem')) {
+      return 'application/x-pem-file';
+    }
     if (lower.endsWith('.json')) return 'application/json';
     return 'application/octet-stream';
   }
@@ -1072,14 +1259,18 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       final uri = row.uri.trim();
       if (uri.isEmpty) continue;
       if (row.matchMode == 'regex' && row.pattern.trim().isEmpty) {
-        setState(() => _errorMessage = 'A regular-expression URI needs a pattern.');
+        setState(
+          () => _errorMessage = 'A regular-expression URI needs a pattern.',
+        );
         return null;
       }
-      out.add(rust.RecordUri(
-        uri: uri,
-        matchMode: row.matchMode,
-        pattern: row.matchMode == 'regex' ? row.pattern.trim() : '',
-      ));
+      out.add(
+        rust.RecordUri(
+          uri: uri,
+          matchMode: row.matchMode,
+          pattern: row.matchMode == 'regex' ? row.pattern.trim() : '',
+        ),
+      );
     }
     return out;
   }
@@ -1089,9 +1280,11 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     if (widget.uuid != null && _existingRecord == null) {
       // Never reach `_existingRecord!` with no record: the load failed (or
       // has not finished), so tell the user instead of throwing.
-      setState(() => _errorMessage = _loadFailed
-          ? 'This record could not be loaded, so it cannot be saved.'
-          : 'This record is still loading — try again in a moment.');
+      setState(
+        () => _errorMessage = _loadFailed
+            ? 'This record could not be loaded, so it cannot be saved.'
+            : 'This record is still loading — try again in a moment.',
+      );
       return;
     }
     // Linking writes the key into an existing entry: its title (and every
@@ -1133,63 +1326,196 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       }
     }
     // An authenticator has no sites to match — it is read, never offered.
-    final uris = _isAuthenticator ? <rust.RecordUri>[] : _buildUris();
+    final uris = (_isAuthenticator || _isTypedNonLogin)
+        ? <rust.RecordUri>[]
+        : _buildUris();
     if (uris == null) return;
     final card = _isCard
         ? _buildCard()
-        : (_isIdentity && _hasInlineIdentityCard ? _buildInlineIdentityCard() : null);
+        : (_isIdentity && _hasInlineIdentityCard
+              ? _buildInlineIdentityCard()
+              : null);
     if (_isCard && card == null) return;
-    if (_isIdentity && _hasInlineIdentityCard && card == null && _errorMessage != null) return;
+    if (_isIdentity &&
+        _hasInlineIdentityCard &&
+        card == null &&
+        _errorMessage != null) {
+      return;
+    }
     final identity = _isIdentity ? _buildIdentity() : null;
+    if (_kind == _RecordKind.sshKey && _sshPrivateKeyCtrl.text.trim().isEmpty) {
+      setState(() => _errorMessage = 'A private key is required.');
+      return;
+    }
+    if (_kind == _RecordKind.wifi && _wifiSsidCtrl.text.trim().isEmpty) {
+      setState(() => _errorMessage = 'A network name is required.');
+      return;
+    }
 
-    setState(() { _saving = true; _errorMessage = null; });
+    setState(() {
+      _saving = true;
+      _errorMessage = null;
+    });
 
     final recordType = switch (_kind) {
       _RecordKind.login => rust.RecordType.login,
       _RecordKind.card => rust.RecordType.card,
       _RecordKind.identity => rust.RecordType.identity,
       _RecordKind.authenticator => rust.RecordType.authenticator,
+      _RecordKind.secureNote => rust.RecordType.secureNote,
+      _RecordKind.sshKey => rust.RecordType.sshKey,
+      _RecordKind.wifi => rust.RecordType.wifi,
+      _RecordKind.database => rust.RecordType.database,
+      _RecordKind.apiCredential => rust.RecordType.apiCredential,
     };
+    final secureNote = _kind == _RecordKind.secureNote
+        ? rust.SecureNoteData(
+            body: _secureNoteBodyCtrl.text,
+            format: 'plaintext',
+          )
+        : null;
+    final sshKey = _kind == _RecordKind.sshKey
+        ? rust.SshKeyData(
+            privateKey: _sshPrivateKeyCtrl.text,
+            publicKey: _sshPublicKeyCtrl.text.trim().isEmpty
+                ? null
+                : _sshPublicKeyCtrl.text,
+            comment: _sshCommentCtrl.text.trim().isEmpty
+                ? null
+                : _sshCommentCtrl.text,
+            passphrase: _sshPassphraseCtrl.text.isEmpty
+                ? null
+                : _sshPassphraseCtrl.text,
+          )
+        : null;
+    final wifi = _kind == _RecordKind.wifi
+        ? rust.WifiData(
+            ssid: _wifiSsidCtrl.text.trim(),
+            security: _wifiSecurityCtrl.text.trim(),
+            password: _wifiPasswordCtrl.text.isEmpty
+                ? null
+                : _wifiPasswordCtrl.text,
+            hidden: _wifiHidden,
+            identity: _wifiIdentityCtrl.text.trim().isEmpty
+                ? null
+                : _wifiIdentityCtrl.text,
+            eapMethod: _wifiEapCtrl.text.trim().isEmpty
+                ? null
+                : _wifiEapCtrl.text,
+          )
+        : null;
+    final database = _kind == _RecordKind.database
+        ? rust.DatabaseData(
+            engine: _databaseEngineCtrl.text.trim(),
+            host: _databaseHostCtrl.text.trim().isEmpty
+                ? null
+                : _databaseHostCtrl.text.trim(),
+            port: int.tryParse(_databasePortCtrl.text.trim()),
+            database: _databaseNameCtrl.text.trim().isEmpty
+                ? null
+                : _databaseNameCtrl.text.trim(),
+            username: _databaseUserCtrl.text.trim().isEmpty
+                ? null
+                : _databaseUserCtrl.text.trim(),
+            password: _databasePasswordCtrl.text.isEmpty
+                ? null
+                : _databasePasswordCtrl.text,
+            connectionString: _databaseConnectionCtrl.text.isEmpty
+                ? null
+                : _databaseConnectionCtrl.text,
+            options: const [],
+          )
+        : null;
+    final apiCredential = _kind == _RecordKind.apiCredential
+        ? rust.ApiCredentialData(
+            authType: _apiAuthTypeCtrl.text.trim(),
+            baseUrl: _apiBaseUrlCtrl.text.trim().isEmpty
+                ? null
+                : _apiBaseUrlCtrl.text.trim(),
+            keyName: _apiKeyNameCtrl.text.trim().isEmpty
+                ? null
+                : _apiKeyNameCtrl.text.trim(),
+            keyValue: _apiKeyValueCtrl.text.isEmpty
+                ? null
+                : _apiKeyValueCtrl.text,
+            token: _apiTokenCtrl.text.isEmpty ? null : _apiTokenCtrl.text,
+            username: _apiUsernameCtrl.text.trim().isEmpty
+                ? null
+                : _apiUsernameCtrl.text.trim(),
+            password: _apiPasswordCtrl.text.isEmpty
+                ? null
+                : _apiPasswordCtrl.text,
+            scopes: const [],
+          )
+        : null;
 
     try {
       if (widget.uuid == null) {
-        await VaultService.instance.addRecord(rust.NewRecord(
-          title: _titleCtrl.text.trim(),
-          username: _isCard || _isAuthenticator || _isIdentity ? '' : _usernameCtrl.text.trim(),
-          password: _isCard || _isAuthenticator || _isIdentity ? '' : _passwordCtrl.text,
-          // A card or identity's `url` is a display convenience; matching runs off `uris`.
-          url: uris.isNotEmpty ? uris.first.uri : null,
-          notes: _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
-          totpSecret: totpValue,
-          tags: const [],
-          recordType: recordType,
-          card: card,
-          identity: identity,
-          uris: uris,
-          folderUuid: _folderUuid,
-        ));
+        await VaultService.instance.addRecord(
+          rust.NewRecord(
+            title: _titleCtrl.text.trim(),
+            username: _isCard || _isAuthenticator || _isIdentity
+                ? ''
+                : _usernameCtrl.text.trim(),
+            password: _isCard || _isAuthenticator || _isIdentity
+                ? ''
+                : _passwordCtrl.text,
+            // A card or identity's `url` is a display convenience; matching runs off `uris`.
+            url: uris.isNotEmpty ? uris.first.uri : null,
+            notes: _notesCtrl.text.trim().isEmpty
+                ? null
+                : _notesCtrl.text.trim(),
+            totpSecret: totpValue,
+            tags: const [],
+            recordType: recordType,
+            card: card,
+            identity: identity,
+            secureNote: secureNote,
+            sshKey: sshKey,
+            wifi: wifi,
+            database: database,
+            apiCredential: apiCredential,
+            uris: uris,
+            folderUuid: _folderUuid,
+          ),
+        );
       } else {
         final existing = _existingRecord!;
-        await VaultService.instance.updateRecord(rust.Record(
-          uuid: existing.uuid,
-          title: _titleCtrl.text.trim(),
-          username: _isCard || _isAuthenticator || _isIdentity ? '' : _usernameCtrl.text.trim(),
-          password: _isCard || _isAuthenticator || _isIdentity ? '' : _passwordCtrl.text,
-          url: uris.isNotEmpty ? uris.first.uri : null,
-          notes: _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
-          totpSecret: _isCard || _isIdentity ? existing.totpSecret : totpValue,
-          tags: existing.tags,
-          createdAt: existing.createdAt,
-          updatedAt: existing.updatedAt,
-          recordType: recordType,
-          identity: identity,
-          card: card,
-          uris: uris,
-          // Attachment refs ride through the edit unchanged; the bytes are
-          // owned by the attachment APIs.
-          attachments: _attachments,
-          folderUuid: _folderUuid,
-        ));
+        await VaultService.instance.updateRecord(
+          rust.Record(
+            uuid: existing.uuid,
+            title: _titleCtrl.text.trim(),
+            username: _isCard || _isAuthenticator || _isIdentity
+                ? ''
+                : _usernameCtrl.text.trim(),
+            password: _isCard || _isAuthenticator || _isIdentity
+                ? ''
+                : _passwordCtrl.text,
+            url: uris.isNotEmpty ? uris.first.uri : null,
+            notes: _notesCtrl.text.trim().isEmpty
+                ? null
+                : _notesCtrl.text.trim(),
+            totpSecret: _isCard || _isIdentity
+                ? existing.totpSecret
+                : totpValue,
+            tags: existing.tags,
+            createdAt: existing.createdAt,
+            updatedAt: existing.updatedAt,
+            recordType: recordType,
+            identity: identity,
+            secureNote: secureNote,
+            sshKey: sshKey,
+            wifi: wifi,
+            database: database,
+            apiCredential: apiCredential,
+            card: card,
+            uris: uris,
+            // Attachment refs ride through the edit unchanged; the bytes are
+            // owned by the attachment APIs.
+            attachments: _attachments,
+            folderUuid: _folderUuid,
+          ),
+        );
       }
       final records = await VaultService.instance.listRecords();
       if (!mounted) {
@@ -1240,14 +1566,17 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         builder: (ctx) => AlertDialog(
           title: const Text('Replace existing 2FA?'),
           content: Text(
-              '"${target.title}" already has an authenticator key. Replace it?'),
+            '"${target.title}" already has an authenticator key. Replace it?',
+          ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Cancel')),
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
             FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Replace')),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Replace'),
+            ),
           ],
         ),
       );
@@ -1255,28 +1584,33 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     }
     if (!mounted) return;
 
-    setState(() { _saving = true; _errorMessage = null; });
+    setState(() {
+      _saving = true;
+      _errorMessage = null;
+    });
     try {
-      await VaultService.instance.updateRecord(rust.Record(
-        uuid: existing.uuid,
-        title: existing.title,
-        username: existing.username,
-        password: existing.password,
-        url: existing.url,
-        notes: existing.notes,
-        totpSecret: setup.stored,
-        tags: existing.tags,
-        createdAt: existing.createdAt,
-        updatedAt: existing.updatedAt,
-        // Linking 2FA must not disturb where the record lives or what is
-        // attached to it.
-        attachments: existing.attachments,
-        folderUuid: existing.folderUuid,
-        recordType: existing.recordType,
-        card: existing.card,
-        identity: existing.identity,
-        uris: existing.uris,
-      ));
+      await VaultService.instance.updateRecord(
+        rust.Record(
+          uuid: existing.uuid,
+          title: existing.title,
+          username: existing.username,
+          password: existing.password,
+          url: existing.url,
+          notes: existing.notes,
+          totpSecret: setup.stored,
+          tags: existing.tags,
+          createdAt: existing.createdAt,
+          updatedAt: existing.updatedAt,
+          // Linking 2FA must not disturb where the record lives or what is
+          // attached to it.
+          attachments: existing.attachments,
+          folderUuid: existing.folderUuid,
+          recordType: existing.recordType,
+          card: existing.card,
+          identity: existing.identity,
+          uris: existing.uris,
+        ),
+      );
       final records = await VaultService.instance.listRecords();
       if (!mounted) return;
       ref.read(recordsProvider.notifier).state = records;
@@ -1346,107 +1680,155 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       _RecordKind.identity => 'identity',
       _RecordKind.authenticator => 'authenticator',
       _RecordKind.login => 'login',
+      _RecordKind.secureNote => 'secure note',
+      _RecordKind.sshKey => 'SSH key',
+      _RecordKind.wifi => 'Wi-Fi',
+      _RecordKind.database => 'database credential',
+      _RecordKind.apiCredential => 'API credential',
     };
     final screenTitle = isNew ? 'Add $kindLabel' : 'Edit $kindLabel';
-    final hasTotpData = _totpCtrl.text.trim().isNotEmpty ||
+    final hasTotpData =
+        _totpCtrl.text.trim().isNotEmpty ||
         _titleCtrl.text.trim().isNotEmpty ||
         _linkTarget != null;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(screenTitle),
-        actions: [
-          if (_saving)
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: SizedBox(
-                  width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
-            ),
-        ],
-      ),
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (_isAuthenticator && !hasTotpData)
-                FilledButton.tonalIcon(
-                  onPressed: _scanQrCode,
-                  icon: const Icon(Icons.qr_code_scanner),
-                  label: const Text('Scan QR code'),
-                )
-              else
-                FilledButton.icon(
-                  onPressed: _loadFailed || _saving ? null : _save,
-                  icon: const Icon(Icons.check),
-                  label: const Text('Save'),
-                ),
-            ],
+    final roundedTheme = Theme.of(context).copyWith(
+      inputDecorationTheme: Theme.of(context).inputDecorationTheme.copyWith(
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(
+            color: Theme.of(context).colorScheme.primary,
+            width: 2,
           ),
         ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+        ),
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (_linkTarget == null)
-              TextField(
-                controller: _titleCtrl,
-                decoration: InputDecoration(
+    );
+
+    return Theme(
+      data: roundedTheme,
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(screenTitle),
+          actions: [
+            if (_saving)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              ),
+          ],
+        ),
+        bottomNavigationBar: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (_isAuthenticator && !hasTotpData)
+                  FilledButton.tonalIcon(
+                    onPressed: _scanQrCode,
+                    icon: const Icon(Icons.qr_code_scanner),
+                    label: const Text('Scan QR code'),
+                  )
+                else
+                  FilledButton.icon(
+                    onPressed: _loadFailed || _saving ? null : _save,
+                    icon: const Icon(Icons.check),
+                    label: const Text('Save'),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (_linkTarget == null)
+                TextField(
+                  controller: _titleCtrl,
+                  decoration: InputDecoration(
                     labelText: _isAuthenticator
                         ? 'Title (optional)'
                         : 'Title *',
-                    border: const OutlineInputBorder()),
-                onChanged: (_) => setState(() {}),
-              ),
-            if (_linkTarget == null) const SizedBox(height: 12),
-            // Folders apply to every kind: a card or an identity is just as
-            // likely to be filed under Work or Personal.
-            _buildFolderField(),
-            const SizedBox(height: 12),
-            if (_isCard)
-              _buildCardFields()
-            else if (_isIdentity)
-              _buildIdentityFields()
-            else if (_isAuthenticator)
-              _buildAuthenticatorFields()
-            else
-              _buildLoginFields(),
-            if (!_isAuthenticator) ...[
-              const SizedBox(height: 20),
-              _buildUriSection(),
-            ],
-            const SizedBox(height: 12),
-            TextField(
-              controller: _notesCtrl,
-              maxLines: 3,
-              decoration: const InputDecoration(
+                    border: const OutlineInputBorder(),
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+              if (_linkTarget == null) const SizedBox(height: 12),
+              if (_isCard)
+                _buildCardFields()
+              else if (_isIdentity)
+                _buildIdentityFields()
+              else if (_isAuthenticator)
+                _buildAuthenticatorFields()
+              else if (_kind == _RecordKind.secureNote)
+                _buildSecureNoteFields()
+              else if (_kind == _RecordKind.sshKey)
+                _buildSshKeyFields()
+              else if (_kind == _RecordKind.wifi)
+                _buildWifiFields()
+              else if (_kind == _RecordKind.database)
+                _buildDatabaseFields()
+              else if (_kind == _RecordKind.apiCredential)
+                _buildApiCredentialFields()
+              else
+                _buildLoginFields(),
+              if (!_isAuthenticator && !_isTypedNonLogin) ...[
+                const SizedBox(height: 20),
+                _buildUriSection(),
+              ],
+              const SizedBox(height: 12),
+              TextField(
+                controller: _notesCtrl,
+                maxLines: 3,
+                decoration: const InputDecoration(
                   labelText: 'Notes (optional)',
                   border: OutlineInputBorder(),
-                  alignLabelWithHint: true),
-            ),
-            if (_isAuthenticator) ...[
-              const SizedBox(height: 16),
-              Center(
-                child: _linkTarget != null
-                    ? _buildLinkChip()
-                    : OutlinedButton.icon(
-                        onPressed: _pickLinkTarget,
-                        icon: const Icon(Icons.link),
-                        label: const Text('Link to an existing entry'),
-                      ),
+                  alignLabelWithHint: true,
+                ),
               ),
+              if (_isAuthenticator) ...[
+                const SizedBox(height: 16),
+                Center(
+                  child: _linkTarget != null
+                      ? _buildLinkChip()
+                      : OutlinedButton.icon(
+                          onPressed: _pickLinkTarget,
+                          icon: const Icon(Icons.link),
+                          label: const Text('Link to an existing entry'),
+                        ),
+                ),
+              ],
+              const SizedBox(height: 20),
+              // Folders apply to every kind: a card or an identity is just as
+              // likely to be filed under Work or Personal.
+              _buildFolderField(),
+              const SizedBox(height: 20),
+              _buildAttachmentSection(),
+              if (_errorMessage != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _errorMessage!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ],
             ],
-            const SizedBox(height: 20),
-            _buildAttachmentSection(),
-            if (_errorMessage != null) ...[
-              const SizedBox(height: 12),
-              Text(_errorMessage!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error)),
-            ],
-          ],
+          ),
         ),
       ),
     );
@@ -1472,15 +1854,13 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           children: [
             Text(
               'Email Addresses',
-              style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
+              style: Theme.of(context).textTheme.titleSmall
+                  ?.copyWith(fontWeight: FontWeight.bold),
             ),
             Text(
               '★ = Default profile email',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.outline,
-                  ),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: Theme.of(context).colorScheme.outline),
             ),
           ],
         ),
@@ -1539,15 +1919,13 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           children: [
             Text(
               'Phone Numbers',
-              style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
+              style: Theme.of(context).textTheme.titleSmall
+                  ?.copyWith(fontWeight: FontWeight.bold),
             ),
             Text(
               '★ = Default profile phone',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.outline,
-                  ),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: Theme.of(context).colorScheme.outline),
             ),
           ],
         ),
@@ -1625,18 +2003,17 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                     const SizedBox(width: 8),
                     Text(
                       'Payment Card',
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.bold,
-                          ),
+                      style: Theme.of(context).textTheme.titleSmall
+                          ?.copyWith(fontWeight: FontWeight.bold),
                     ),
                     const Spacer(),
                     Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 2),
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
                       decoration: BoxDecoration(
-                        color: Theme.of(context)
-                            .colorScheme
-                            .primaryContainer
+                        color: Theme.of(context).colorScheme.primaryContainer
                             .withValues(alpha: 0.5),
                         borderRadius: BorderRadius.circular(8),
                       ),
@@ -1654,9 +2031,8 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 const SizedBox(height: 4),
                 Text(
                   'Default payment card used when autofilling this profile.',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.outline,
-                      ),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: Theme.of(context).colorScheme.outline),
                 ),
                 const SizedBox(height: 12),
                 if (_identityLinkedCard != null) ...[
@@ -1729,11 +2105,15 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                             labelText: 'CVV / CVC',
                             border: const OutlineInputBorder(),
                             suffixIcon: IconButton(
-                              icon: Icon(_identityObscureCode
-                                  ? Icons.visibility_off
-                                  : Icons.visibility),
-                              onPressed: () => setState(() =>
-                                  _identityObscureCode = !_identityObscureCode),
+                              icon: Icon(
+                                _identityObscureCode
+                                    ? Icons.visibility_off
+                                    : Icons.visibility,
+                              ),
+                              onPressed: () => setState(
+                                () => _identityObscureCode =
+                                    !_identityObscureCode,
+                              ),
                             ),
                           ),
                         ),
@@ -1797,9 +2177,8 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         // Address & Organization Section
         Text(
           'Address & Organization',
-          style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
+          style: Theme.of(context).textTheme.titleSmall
+              ?.copyWith(fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 8),
         TextField(
@@ -1872,9 +2251,8 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         // IDs & Documents Section
         Text(
           'Identification',
-          style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
+          style: Theme.of(context).textTheme.titleSmall
+              ?.copyWith(fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 8),
         TextField(
@@ -1923,7 +2301,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
               child: TextField(
                 controller: _genderCtrl,
                 decoration: const InputDecoration(
-                    labelText: 'Gender', border: OutlineInputBorder()),
+                  labelText: 'Gender',
+                  border: OutlineInputBorder(),
+                ),
               ),
             ),
             const SizedBox(width: 12),
@@ -1931,7 +2311,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
               child: TextField(
                 controller: _pronounsCtrl,
                 decoration: const InputDecoration(
-                    labelText: 'Pronouns', border: OutlineInputBorder()),
+                  labelText: 'Pronouns',
+                  border: OutlineInputBorder(),
+                ),
               ),
             ),
           ],
@@ -1946,8 +2328,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
               child: TextField(
                 controller: _passportCountryCtrl,
                 decoration: const InputDecoration(
-                    labelText: 'Issuing country',
-                    border: OutlineInputBorder()),
+                  labelText: 'Issuing country',
+                  border: OutlineInputBorder(),
+                ),
               ),
             ),
             const SizedBox(width: 12),
@@ -1955,7 +2338,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
               child: TextField(
                 controller: _passportAuthorityCtrl,
                 decoration: const InputDecoration(
-                    labelText: 'Authority', border: OutlineInputBorder()),
+                  labelText: 'Authority',
+                  border: OutlineInputBorder(),
+                ),
               ),
             ),
           ],
@@ -1975,8 +2360,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         TextField(
           controller: _licenceRegionCtrl,
           decoration: const InputDecoration(
-              labelText: 'Issuing state / province',
-              border: OutlineInputBorder()),
+            labelText: 'Issuing state / province',
+            border: OutlineInputBorder(),
+          ),
         ),
         const SizedBox(height: 12),
         Row(
@@ -2005,7 +2391,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         TextField(
           controller: _emergencyNameCtrl,
           decoration: const InputDecoration(
-              labelText: 'Name', border: OutlineInputBorder()),
+            labelText: 'Name',
+            border: OutlineInputBorder(),
+          ),
         ),
         const SizedBox(height: 12),
         Row(
@@ -2014,7 +2402,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
               child: TextField(
                 controller: _emergencyRelationCtrl,
                 decoration: const InputDecoration(
-                    labelText: 'Relationship', border: OutlineInputBorder()),
+                  labelText: 'Relationship',
+                  border: OutlineInputBorder(),
+                ),
               ),
             ),
             const SizedBox(width: 12),
@@ -2023,7 +2413,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 controller: _emergencyPhoneCtrl,
                 keyboardType: TextInputType.phone,
                 decoration: const InputDecoration(
-                    labelText: 'Phone', border: OutlineInputBorder()),
+                  labelText: 'Phone',
+                  border: OutlineInputBorder(),
+                ),
               ),
             ),
           ],
@@ -2033,15 +2425,13 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   }
 
   Widget _sectionTitle(String text) => Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Text(
-          text,
-          style: Theme.of(context)
-              .textTheme
-              .titleSmall
-              ?.copyWith(fontWeight: FontWeight.bold),
-        ),
-      );
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Text(
+      text,
+      style: Theme.of(context).textTheme.titleSmall
+          ?.copyWith(fontWeight: FontWeight.bold),
+    ),
+  );
 
   /// An ISO-8601 date field: the value stays a `YYYY-MM-DD` string the core
   /// can parse for expiry reminders, and the picker writes it in that shape.
@@ -2082,7 +2472,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         TextField(
           controller: _usernameCtrl,
           decoration: const InputDecoration(
-              labelText: 'Username / Email', border: OutlineInputBorder()),
+            labelText: 'Username / Email',
+            border: OutlineInputBorder(),
+          ),
         ),
         const SizedBox(height: 12),
         TextField(
@@ -2095,9 +2487,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 IconButton(
-                  icon: Icon(_obscurePassword
-                      ? Icons.visibility_off
-                      : Icons.visibility),
+                  icon: Icon(
+                    _obscurePassword ? Icons.visibility_off : Icons.visibility,
+                  ),
                   onPressed: () =>
                       setState(() => _obscurePassword = !_obscurePassword),
                 ),
@@ -2125,6 +2517,117 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   /// the link section below notes.
   Widget _buildAuthenticatorFields() {
     return _buildTotpSection();
+  }
+
+  Widget _recordField(
+    String label,
+    TextEditingController controller, {
+    bool obscure = false,
+    int maxLines = 1,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: TextField(
+        controller: controller,
+        obscureText: obscure,
+        maxLines: obscure ? 1 : maxLines,
+        decoration: InputDecoration(
+          labelText: label,
+          border: const OutlineInputBorder(),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSecureNoteFields() =>
+      _recordField('Secure note', _secureNoteBodyCtrl, maxLines: 12);
+
+  Widget _buildSshKeyFields() => Column(
+    children: [
+      _recordField('Private key *', _sshPrivateKeyCtrl, maxLines: 10),
+      _recordField('Public key', _sshPublicKeyCtrl, maxLines: 4),
+      _recordField('Passphrase', _sshPassphraseCtrl, obscure: true),
+      _recordField('Comment', _sshCommentCtrl),
+    ],
+  );
+
+  Widget _buildWifiFields() => Column(
+    children: [
+      Row(
+        children: [
+          Expanded(child: _recordField('Network name (SSID) *', _wifiSsidCtrl)),
+          IconButton(
+            tooltip: 'Scan Wi-Fi QR code',
+            icon: const Icon(Icons.qr_code_scanner),
+            onPressed: _scanWifiQrCode,
+          ),
+        ],
+      ),
+      _recordField('Security (WPA, WEP, nopass)', _wifiSecurityCtrl),
+      _recordField('Password', _wifiPasswordCtrl, obscure: true),
+      _recordField('EAP identity', _wifiIdentityCtrl),
+      _recordField('EAP method', _wifiEapCtrl),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Hidden network'),
+        value: _wifiHidden,
+        onChanged: (value) => setState(() => _wifiHidden = value),
+      ),
+    ],
+  );
+
+  Widget _buildDatabaseFields() => Column(
+    children: [
+      _recordField('Engine', _databaseEngineCtrl),
+      _recordField('Host', _databaseHostCtrl),
+      _recordField('Port', _databasePortCtrl),
+      _recordField('Database name', _databaseNameCtrl),
+      _recordField('Username', _databaseUserCtrl),
+      _recordField('Password', _databasePasswordCtrl, obscure: true),
+      _recordField('Connection string', _databaseConnectionCtrl, maxLines: 3),
+    ],
+  );
+
+  Widget _buildApiCredentialFields() => Column(
+    children: [
+      _recordField('Authentication type', _apiAuthTypeCtrl),
+      _recordField('Base URL', _apiBaseUrlCtrl),
+      _recordField('Key/header name', _apiKeyNameCtrl),
+      _recordField('Key value', _apiKeyValueCtrl, obscure: true),
+      _recordField('Bearer/token value', _apiTokenCtrl, obscure: true),
+      _recordField('Username', _apiUsernameCtrl),
+      _recordField('Password', _apiPasswordCtrl, obscure: true),
+    ],
+  );
+
+  Future<void> _scanWifiQrCode() async {
+    final scanned = await QrScanner.instance.scan(context);
+    if (scanned == null || !mounted) return;
+    final input = scanned.trim();
+    if (!input.toUpperCase().startsWith('WIFI:')) {
+      setState(() => _errorMessage = 'This is not a Wi-Fi QR code.');
+      return;
+    }
+    final fields = <String, String>{};
+    for (final part in input.substring(5).split(';')) {
+      final separator = part.indexOf(':');
+      if (separator <= 0) continue;
+      fields[part.substring(0, separator).toUpperCase()] = part
+          .substring(separator + 1)
+          .replaceAll(r'\;', ';')
+          .replaceAll(r'\:', ':')
+          .replaceAll(r'\\', r'\');
+    }
+    setState(() {
+      _wifiSsidCtrl.text = fields['S'] ?? '';
+      _wifiPasswordCtrl.text = fields['P'] ?? '';
+      _wifiSecurityCtrl.text = (fields['T'] ?? 'nopass').toUpperCase();
+      _wifiHidden = (fields['H'] ?? '').toLowerCase() == 'true';
+      _errorMessage = null;
+      if (_titleCtrl.text.trim().isEmpty && _wifiSsidCtrl.text.isNotEmpty) {
+        _titleCtrl.text = _wifiSsidCtrl.text;
+      }
+    });
   }
 
   /// The entry a new authenticator is being attached to, with an unchain
@@ -2179,16 +2682,16 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
             border: const OutlineInputBorder(),
             helperText: _isAuthenticator
                 ? 'Scan a QR code, paste an otpauth://… link, or type the '
-                    'base32 key'
+                      'base32 key'
                 : 'Paste an otpauth://… link or a base32 key, or scan a QR code',
             suffixIcon: _isAuthenticator
                 ? (_totpCtrl.text.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear),
-                        tooltip: 'Remove authenticator',
-                        onPressed: () => setState(() => _totpCtrl.clear()),
-                      )
-                    : null)
+                      ? IconButton(
+                          icon: const Icon(Icons.clear),
+                          tooltip: 'Remove authenticator',
+                          onPressed: () => setState(() => _totpCtrl.clear()),
+                        )
+                      : null)
                 : Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -2220,12 +2723,15 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   /// currently selected one, so "Work / AWS" is two taps).
   Widget _buildFolderField() {
     final options = _folderOptions();
+    // Ensure we always have a folder selected; default to first if none
+    final currentFolderUuid =
+        _folderUuid ?? (options.isNotEmpty ? options.first.$1 : null);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
-          child: DropdownButtonFormField<String?>(
-            initialValue: _folderUuid,
+          child: DropdownButtonFormField<String>(
+            initialValue: currentFolderUuid,
             isExpanded: true,
             decoration: const InputDecoration(
               labelText: 'Folder',
@@ -2233,12 +2739,8 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
               prefixIcon: Icon(Icons.folder_outlined),
             ),
             items: [
-              const DropdownMenuItem<String?>(
-                value: null,
-                child: Text('No folder'),
-              ),
               for (final (uuid, path) in options)
-                DropdownMenuItem<String?>(value: uuid, child: Text(path)),
+                DropdownMenuItem<String>(value: uuid, child: Text(path)),
             ],
             onChanged: (value) => setState(() => _folderUuid = value),
           ),
@@ -2352,9 +2854,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
             Expanded(
               child: Text(
                 'Attachments',
-                style: Theme.of(context)
-                    .textTheme
-                    .titleSmall
+                style: Theme.of(context).textTheme.titleSmall
                     ?.copyWith(fontWeight: FontWeight.bold),
               ),
             ),
@@ -2374,9 +2874,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         Text(
           'Photos, PDFs or recovery keys — encrypted with the vault key, up to '
           '10 MB each.',
-          style: Theme.of(context)
-              .textTheme
-              .bodySmall
+          style: Theme.of(context).textTheme.bodySmall
               ?.copyWith(color: Theme.of(context).colorScheme.outline),
         ),
         const SizedBox(height: 4),
@@ -2418,7 +2916,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         TextField(
           controller: _cardholderCtrl,
           decoration: const InputDecoration(
-              labelText: 'Name on card', border: OutlineInputBorder()),
+            labelText: 'Name on card',
+            border: OutlineInputBorder(),
+          ),
         ),
         const SizedBox(height: 12),
         TextField(
@@ -2442,9 +2942,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                   labelText: 'Security code',
                   border: const OutlineInputBorder(),
                   suffixIcon: IconButton(
-                    icon: Icon(_obscureCode
-                        ? Icons.visibility_off
-                        : Icons.visibility),
+                    icon: Icon(
+                      _obscureCode ? Icons.visibility_off : Icons.visibility,
+                    ),
                     onPressed: () =>
                         setState(() => _obscureCode = !_obscureCode),
                   ),
@@ -2456,8 +2956,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
               child: TextField(
                 controller: _brandCtrl,
                 decoration: const InputDecoration(
-                    labelText: 'Brand (optional)',
-                    border: OutlineInputBorder()),
+                  labelText: 'Brand (optional)',
+                  border: OutlineInputBorder(),
+                ),
               ),
             ),
           ],
@@ -2470,7 +2971,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 controller: _expMonthCtrl,
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(
-                    labelText: 'Expiry month', border: OutlineInputBorder()),
+                  labelText: 'Expiry month',
+                  border: OutlineInputBorder(),
+                ),
               ),
             ),
             const SizedBox(width: 12),
@@ -2479,7 +2982,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 controller: _expYearCtrl,
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(
-                    labelText: 'Expiry year', border: OutlineInputBorder()),
+                  labelText: 'Expiry year',
+                  border: OutlineInputBorder(),
+                ),
               ),
             ),
           ],
@@ -2492,8 +2997,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 controller: _validFromMonthCtrl,
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(
-                    labelText: 'Valid from month',
-                    border: OutlineInputBorder()),
+                  labelText: 'Valid from month',
+                  border: OutlineInputBorder(),
+                ),
               ),
             ),
             const SizedBox(width: 12),
@@ -2502,8 +3008,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 controller: _validFromYearCtrl,
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(
-                    labelText: 'Valid from year',
-                    border: OutlineInputBorder()),
+                  labelText: 'Valid from year',
+                  border: OutlineInputBorder(),
+                ),
               ),
             ),
           ],
@@ -2521,9 +3028,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                   helperText: 'Separate from the security code',
                   border: const OutlineInputBorder(),
                   suffixIcon: IconButton(
-                    icon: Icon(_obscurePin
-                        ? Icons.visibility_off
-                        : Icons.visibility),
+                    icon: Icon(
+                      _obscurePin ? Icons.visibility_off : Icons.visibility,
+                    ),
                     onPressed: () => setState(() => _obscurePin = !_obscurePin),
                   ),
                 ),
@@ -2557,9 +3064,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
             Expanded(
               child: Text(
                 'Billing address',
-                style: Theme.of(context)
-                    .textTheme
-                    .titleSmall
+                style: Theme.of(context).textTheme.titleSmall
                     ?.copyWith(fontWeight: FontWeight.bold),
               ),
             ),
@@ -2595,13 +3100,17 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           TextField(
             controller: _billingLine1Ctrl,
             decoration: const InputDecoration(
-                labelText: 'Address line 1', border: OutlineInputBorder()),
+              labelText: 'Address line 1',
+              border: OutlineInputBorder(),
+            ),
           ),
           const SizedBox(height: 12),
           TextField(
             controller: _billingLine2Ctrl,
             decoration: const InputDecoration(
-                labelText: 'Address line 2', border: OutlineInputBorder()),
+              labelText: 'Address line 2',
+              border: OutlineInputBorder(),
+            ),
           ),
           const SizedBox(height: 12),
           Row(
@@ -2610,7 +3119,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 child: TextField(
                   controller: _billingCityCtrl,
                   decoration: const InputDecoration(
-                      labelText: 'City', border: OutlineInputBorder()),
+                    labelText: 'City',
+                    border: OutlineInputBorder(),
+                  ),
                 ),
               ),
               const SizedBox(width: 12),
@@ -2618,8 +3129,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 child: TextField(
                   controller: _billingRegionCtrl,
                   decoration: const InputDecoration(
-                      labelText: 'State / Province',
-                      border: OutlineInputBorder()),
+                    labelText: 'State / Province',
+                    border: OutlineInputBorder(),
+                  ),
                 ),
               ),
             ],
@@ -2631,7 +3143,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 child: TextField(
                   controller: _billingPostalCtrl,
                   decoration: const InputDecoration(
-                      labelText: 'Postal code', border: OutlineInputBorder()),
+                    labelText: 'Postal code',
+                    border: OutlineInputBorder(),
+                  ),
                 ),
               ),
               const SizedBox(width: 12),
@@ -2639,7 +3153,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 child: TextField(
                   controller: _billingCountryCtrl,
                   decoration: const InputDecoration(
-                      labelText: 'Country', border: OutlineInputBorder()),
+                    labelText: 'Country',
+                    border: OutlineInputBorder(),
+                  ),
                 ),
               ),
             ],
@@ -2656,8 +3172,10 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         Row(
           children: [
             const Expanded(
-              child: Text('Where this record applies',
-                  style: TextStyle(fontWeight: FontWeight.bold)),
+              child: Text(
+                'Where this record applies',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
             ),
             TextButton.icon(
               onPressed: _addUri,
@@ -2670,7 +3188,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           _uris.isEmpty
               ? 'No sites or apps listed: this record is only matched by title.'
               : 'Each entry is matched under its own rule. A native app is '
-                  'identified by androidapp://com.example.app.',
+                    'identified by androidapp://com.example.app.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: 8),
@@ -2718,11 +3236,12 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           ),
           const SizedBox(height: 6),
           Row(
-            children: [                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    key: ValueKey(row),
-                    initialValue: row.matchMode,
-                    isDense: true,
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  key: ValueKey(row),
+                  initialValue: row.matchMode,
+                  isDense: true,
                   decoration: const InputDecoration(
                     border: OutlineInputBorder(),
                     isDense: true,
@@ -2730,7 +3249,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                   items: [
                     for (final mode in _kMatchModes)
                       DropdownMenuItem(
-                          value: mode, child: Text(_matchModeLabel(mode))),
+                        value: mode,
+                        child: Text(_matchModeLabel(mode)),
+                      ),
                   ],
                   onChanged: (v) => setState(() {
                     row.matchMode = v ?? 'domain';
@@ -2738,7 +3259,8 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 ),
               ),
               if (row.matchMode == 'regex') ...[
-                const SizedBox(width: 8),                Expanded(
+                const SizedBox(width: 8),
+                Expanded(
                   child: TextFormField(
                     key: ValueKey(row),
                     initialValue: row.pattern,
@@ -2747,11 +3269,11 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                       border: OutlineInputBorder(),
                       isDense: true,
                     ),
-                  onChanged: (v) {
-                    row.pattern = v;
-                    _touch();
-                  },
-                ),
+                    onChanged: (v) {
+                      row.pattern = v;
+                      _touch();
+                    },
+                  ),
                 ),
               ],
             ],
@@ -2864,10 +3386,10 @@ class _UriRow {
   _UriRow({required this.uri, required this.matchMode, required this.pattern});
 
   factory _UriRow.fromRecord(rust.RecordUri record) => _UriRow(
-        uri: record.uri,
-        matchMode: record.matchMode,
-        pattern: record.pattern,
-      );
+    uri: record.uri,
+    matchMode: record.matchMode,
+    pattern: record.pattern,
+  );
 
   String uri;
   String matchMode;
@@ -2958,9 +3480,13 @@ class _InlinePasswordGeneratorState extends State<_InlinePasswordGenerator> {
                           fontSize: 13,
                         ),
                       )
-                    : Text(_loading ? '…generating…' : _generated,
+                    : Text(
+                        _loading ? '…generating…' : _generated,
                         style: const TextStyle(
-                            fontFamily: 'monospace', fontSize: 14)),
+                          fontFamily: 'monospace',
+                          fontSize: 14,
+                        ),
+                      ),
               ),
               IconButton(icon: const Icon(Icons.refresh), onPressed: _generate),
             ],
@@ -2979,14 +3505,38 @@ class _InlinePasswordGeneratorState extends State<_InlinePasswordGenerator> {
           Wrap(
             spacing: 8,
             children: [
-              FilterChip(label: const Text('A-Z'), selected: _upper,
-                  onSelected: (v) { setState(() => _upper = v); _generate(); }),
-              FilterChip(label: const Text('a-z'), selected: _lower,
-                  onSelected: (v) { setState(() => _lower = v); _generate(); }),
-              FilterChip(label: const Text('0-9'), selected: _digits,
-                  onSelected: (v) { setState(() => _digits = v); _generate(); }),
-              FilterChip(label: const Text('#@!'), selected: _symbols,
-                  onSelected: (v) { setState(() => _symbols = v); _generate(); }),
+              FilterChip(
+                label: const Text('A-Z'),
+                selected: _upper,
+                onSelected: (v) {
+                  setState(() => _upper = v);
+                  _generate();
+                },
+              ),
+              FilterChip(
+                label: const Text('a-z'),
+                selected: _lower,
+                onSelected: (v) {
+                  setState(() => _lower = v);
+                  _generate();
+                },
+              ),
+              FilterChip(
+                label: const Text('0-9'),
+                selected: _digits,
+                onSelected: (v) {
+                  setState(() => _digits = v);
+                  _generate();
+                },
+              ),
+              FilterChip(
+                label: const Text('#@!'),
+                selected: _symbols,
+                onSelected: (v) {
+                  setState(() => _symbols = v);
+                  _generate();
+                },
+              ),
             ],
           ),
           const SizedBox(height: 8),

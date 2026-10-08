@@ -26,6 +26,8 @@ pub enum NexxError {
     FolderNotFound,
     /// The requested attachment id was not found on the record.
     AttachmentNotFound,
+    /// A record's payload does not match its declared item type.
+    InvalidRecord(String),
     /// An attachment exceeded the maximum size this build accepts.
     AttachmentTooLarge { limit: u64 },
     /// A folder move would make a folder its own ancestor.
@@ -66,6 +68,7 @@ impl fmt::Display for NexxError {
             NexxError::RecordNotFound => write!(f, "Record not found"),
             NexxError::FolderNotFound => write!(f, "Folder not found"),
             NexxError::AttachmentNotFound => write!(f, "Attachment not found"),
+            NexxError::InvalidRecord(msg) => write!(f, "Invalid record: {}", msg),
             NexxError::AttachmentTooLarge { limit } => {
                 write!(f, "Attachment exceeds the {} byte limit", limit)
             }

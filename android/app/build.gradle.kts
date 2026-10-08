@@ -1,7 +1,21 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// Release signing. Real credentials live in android/key.properties (never
+// committed — see .gitignore and README). When it is absent the release build
+// falls back to the debug key so local `--release` builds still work; such an
+// APK is for development only and must never be distributed.
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("key.properties")
+val hasReleaseKeystore = keystorePropertiesFile.exists()
+if (hasReleaseKeystore) {
+    keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
 android {
@@ -29,11 +43,26 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        create("release") {
+            if (hasReleaseKeystore) {
+                keyAlias = keystoreProperties["keyAlias"] as String
+                keyPassword = keystoreProperties["keyPassword"] as String
+                storeFile = file(keystoreProperties["storeFile"] as String)
+                storePassword = keystoreProperties["storePassword"] as String
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // Prefer the real release keystore; fall back to the debug key only
+            // when key.properties is missing (local development).
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }
@@ -51,6 +80,11 @@ flutter {
 dependencies {
     // Biometric prompt + FragmentActivity support (Task 3).
     implementation("androidx.biometric:biometric:1.1.0")
+    // AppCompat AlertDialog + themed contexts for the autofill prompt dialogs
+    // (the autofill activities run under the legacy Theme.Translucent; without
+    // this their dialogs and text fields render in the old black-and-white
+    // Holo style).
+    implementation("androidx.appcompat:appcompat:1.7.0")
     // Android Autofill Inline Suggestions (Keyboard strip).
     implementation("androidx.autofill:autofill:1.1.0")
     // EncryptedSharedPreferences for securing pending autofill saves at rest.

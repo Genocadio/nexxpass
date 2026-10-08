@@ -74,6 +74,11 @@ pub enum RecordType {
     /// A standalone 2FA entry — an authenticator key with no username or
     /// password. Appended last so existing variant indices stay stable.
     Authenticator,
+    SecureNote,
+    SshKey,
+    Wifi,
+    Database,
+    ApiCredential,
 }
 
 /// One website/app a record is associated with, plus how to match it.
@@ -122,6 +127,124 @@ pub struct AttachmentInfo {
     pub created_at: i64,
 }
 
+/// Credential material for a login-shaped record.
+#[derive(Debug, Clone, Default)]
+pub struct LoginData {
+    pub username: String,
+    pub password: String,
+    /// Bare base32 key or full `otpauth://` URI; `None` means no 2FA.
+    pub totp: Option<String>,
+    pub uris: Vec<RecordUri>,
+    /// A second secret for services that need two passwords on one login.
+    pub second_password: Option<String>,
+    /// Unix seconds of the last password change as reported by an import
+    /// source; `None` when unknown.
+    pub password_changed_at: Option<i64>,
+}
+
+/// Visibility class for a custom field value: `"text"`, `"hidden"` or
+/// `"boolean"`.
+#[derive(Debug, Clone, Default)]
+pub struct CustomField {
+    pub name: String,
+    pub value: String,
+    /// `"text"`, `"secret"`, `"boolean"`, `"url"`, `"email"`, `"date"`,
+    /// `"phone"` or `"number"`.
+    pub field_type: String,
+    pub section: Option<String>,
+    pub sort_order: i64,
+    pub source_type: Option<String>,
+    pub raw_value_json: Option<String>,
+}
+
+/// A security question/answer pair stored on the record.
+#[derive(Debug, Clone, Default)]
+pub struct SecurityQuestion {
+    pub question: String,
+    pub answer: String,
+}
+
+/// One previous password retained for history display.
+#[derive(Debug, Clone, Default)]
+pub struct PasswordHistoryEntry {
+    pub password: String,
+    /// Unix seconds the old password stopped being current.
+    pub changed_at: i64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SecureNoteData {
+    pub body: String,
+    /// `"plaintext"` or `"markdown"`.
+    pub format: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SshKeyData {
+    pub private_key: String,
+    pub public_key: Option<String>,
+    pub fingerprint: Option<String>,
+    pub key_type: Option<String>,
+    pub comment: Option<String>,
+    pub passphrase: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct WifiData {
+    pub ssid: String,
+    pub security: String,
+    pub password: Option<String>,
+    pub hidden: bool,
+    pub eap_method: Option<String>,
+    pub phase2_method: Option<String>,
+    pub identity: Option<String>,
+    pub anonymous_identity: Option<String>,
+    pub ca_certificate_attachment_uuid: Option<String>,
+    pub client_certificate_attachment_uuid: Option<String>,
+    pub private_key_attachment_uuid: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DatabaseData {
+    pub engine: String,
+    pub host: Option<String>,
+    pub port: Option<i64>,
+    pub database: Option<String>,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub socket_path: Option<String>,
+    pub ssl_mode: Option<String>,
+    pub connection_string: Option<String>,
+    pub options: Vec<CustomField>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ApiCredentialData {
+    pub auth_type: String,
+    pub base_url: Option<String>,
+    pub header_name: Option<String>,
+    pub scheme: Option<String>,
+    pub key_name: Option<String>,
+    pub key_value: Option<String>,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub token: Option<String>,
+    pub client_id: Option<String>,
+    pub client_secret: Option<String>,
+    pub refresh_token: Option<String>,
+    pub scopes: Vec<String>,
+    pub audience: Option<String>,
+    pub token_url: Option<String>,
+    pub expires_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct LinkedRecordRef {
+    pub record_uuid: Option<String>,
+    pub relation: String,
+    pub external_ref: Option<String>,
+}
+
 /// Personal details for a checkout or account form.
 ///
 /// Every field is a `String` rather than an `Option` so the Flutter layer can
@@ -137,6 +260,8 @@ pub struct IdentityData {
     pub family_name: String,
     pub street_address: String,
     pub extended_address: String,
+    /// Street line 3 (Bitwarden `address3`).
+    pub address_line3: String,
     pub full_address: String,
     pub locality: String,
     pub region: String,
@@ -202,18 +327,37 @@ pub struct ExpiringItem {
 pub struct Record {
     pub uuid: String,
     pub title: String,
+    /// Deprecated flat login projections retained for older clients.
     pub username: String,
     pub password: String,
     pub url: Option<String>,
-    pub notes: Option<String>,
     pub totp_secret: Option<String>,
+    pub uris: Vec<RecordUri>,
+    pub notes: Option<String>,
     pub tags: Vec<String>,
+    /// First-class favourite flag (replaces the old `fav` tag convention).
+    pub favorite: bool,
+    pub archived: bool,
     pub created_at: i64,
     pub updated_at: i64,
     pub record_type: RecordType,
+    /// Credential material for `Login` / `Authenticator` records; `None` for
+    /// bare notes-as-logins, cards and identities.
+    pub login: Option<LoginData>,
+    pub secure_note: Option<SecureNoteData>,
     pub card: Option<CardData>,
     pub identity: Option<IdentityData>,
-    pub uris: Vec<RecordUri>,
+    pub ssh_key: Option<SshKeyData>,
+    pub wifi: Option<WifiData>,
+    pub database: Option<DatabaseData>,
+    pub api_credential: Option<ApiCredentialData>,
+    /// User-defined fields, available on every record type.
+    pub custom_fields: Vec<CustomField>,
+    /// Security question/answer pairs, available on every record type.
+    pub security_questions: Vec<SecurityQuestion>,
+    /// Previous passwords, available on every record type.
+    pub password_history: Vec<PasswordHistoryEntry>,
+    pub linked_records: Vec<LinkedRecordRef>,
     /// Folder this record lives in; `None` means the vault root.
     pub folder_uuid: Option<String>,
     /// Attachment metadata. The bytes are fetched separately by `aid`, so a
@@ -227,22 +371,164 @@ pub struct Record {
 ///
 /// [`Default`] is an empty login record, so callers only spell out the fields
 /// they care about via `..Default::default()`.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct NewRecord {
     pub title: String,
+    /// Deprecated flat login fields retained for source compatibility. New
+    /// callers should populate `login`.
     pub username: String,
     pub password: String,
     pub url: Option<String>,
-    pub notes: Option<String>,
-    /// Bare base32 key or full `otpauth://` URI; `None` means no 2FA.
     pub totp_secret: Option<String>,
+    pub uris: Vec<RecordUri>,
+    pub notes: Option<String>,
     pub tags: Vec<String>,
+    /// First-class favourite flag (replaces the old `fav` tag convention).
+    pub favorite: bool,
+    pub archived: bool,
     pub record_type: RecordType,
+    /// Credential material for `Login` / `Authenticator` records; `None` for
+    /// bare notes-as-logins, cards and identities.
+    pub login: Option<LoginData>,
+    pub secure_note: Option<SecureNoteData>,
     pub card: Option<CardData>,
     pub identity: Option<IdentityData>,
-    pub uris: Vec<RecordUri>,
+    pub ssh_key: Option<SshKeyData>,
+    pub wifi: Option<WifiData>,
+    pub database: Option<DatabaseData>,
+    pub api_credential: Option<ApiCredentialData>,
+    /// User-defined fields, available on every record type.
+    pub custom_fields: Vec<CustomField>,
+    /// Security question/answer pairs, available on every record type.
+    pub security_questions: Vec<SecurityQuestion>,
+    /// Previous passwords, available on every record type.
+    pub password_history: Vec<PasswordHistoryEntry>,
+    pub linked_records: Vec<LinkedRecordRef>,
     /// Folder this record lives in; `None` means the vault root.
     pub folder_uuid: Option<String>,
+}
+
+impl Default for NewRecord {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            username: String::new(),
+            password: String::new(),
+            url: None,
+            totp_secret: None,
+            uris: Vec::new(),
+            notes: None,
+            tags: Vec::new(),
+            favorite: false,
+            archived: false,
+            record_type: RecordType::Login,
+            login: Some(LoginData::default()),
+            secure_note: None,
+            card: None,
+            identity: None,
+            ssh_key: None,
+            wifi: None,
+            database: None,
+            api_credential: None,
+            custom_fields: Vec::new(),
+            security_questions: Vec::new(),
+            password_history: Vec::new(),
+            linked_records: Vec::new(),
+            folder_uuid: None,
+        }
+    }
+}
+
+pub const FAVORITE_TAG: &str = "fav";
+
+fn effective_login(record: &NewRecord) -> Option<LoginData> {
+    if !matches!(
+        record.record_type,
+        RecordType::Login | RecordType::Authenticator
+    ) {
+        return None;
+    }
+    let mut login = record.login.clone();
+    if !record.username.is_empty()
+        || !record.password.is_empty()
+        || record.url.is_some()
+        || record.totp_secret.is_some()
+        || !record.uris.is_empty()
+    {
+        let mut value = login.unwrap_or_default();
+        if !record.username.is_empty() {
+            value.username = record.username.clone();
+        }
+
+        if !record.password.is_empty() {
+            value.password = record.password.clone();
+        }
+        if !record.uris.is_empty() {
+            value.uris = record.uris.clone();
+        } else if let Some(package) = record
+            .notes
+            .as_deref()
+            .and_then(|notes| notes.split_once("Captured from "))
+            .map(|(_, package)| package.trim())
+            .filter(|package| !package.is_empty())
+        {
+            value.uris = vec![RecordUri {
+                uri: format!("androidapp://{package}"),
+                match_mode: "exact".to_string(),
+                pattern: String::new(),
+            }];
+        }
+        if record.totp_secret.is_some() {
+            value.totp = record.totp_secret.clone();
+        }
+        login = Some(value);
+    }
+    login
+}
+
+fn effective_login_from_record(record: &Record) -> Option<LoginData> {
+    if !matches!(
+        record.record_type,
+        RecordType::Login | RecordType::Authenticator
+    ) {
+        return None;
+    }
+    if let Some(login) = &record.login {
+        return Some(login.clone());
+    }
+    let mut login = record.login.clone();
+    if !record.username.is_empty()
+        || !record.password.is_empty()
+        || record.url.is_some()
+        || record.totp_secret.is_some()
+        || !record.uris.is_empty()
+    {
+        let mut value = login.unwrap_or_default();
+        value.username = record.username.clone();
+        value.password = record.password.clone();
+        if !record.uris.is_empty() {
+            value.uris = if !record.uris.is_empty() {
+                record.uris.clone()
+            } else {
+                value.uris
+            };
+        } else if let Some(package) = record
+            .notes
+            .as_deref()
+            .and_then(|notes| notes.split_once("Captured from "))
+            .map(|(_, package)| package.trim())
+            .filter(|package| !package.is_empty())
+        {
+            value.uris = vec![RecordUri {
+                uri: format!("androidapp://{package}"),
+                match_mode: "exact".to_string(),
+                pattern: String::new(),
+            }];
+        }
+        value.totp = record.totp_secret.clone();
+        login = Some(value);
+    }
+    login
 }
 
 /// Summary used for the list view (no sensitive fields).
@@ -262,13 +548,16 @@ pub struct RecordListItem {
     /// decrypting the secret itself — a boolean leaks nothing the list view
     /// does not already imply for an authenticator record.
     pub has_totp: bool,
+    /// First-class favourite flag, projected so the list can sort/filter on
+    /// it without a per-row read.
+    pub favorite: bool,
+    pub archived: bool,
     /// The record's primary site, projected from the already-decrypted
-    /// plaintext so the list can match a search on it and pick the right
-    /// favicon without a second per-row read. Falls back to the first web
-    /// URI when the record only carries URIs (an autofill capture from a
-    /// native app stores its site there); `androidapp://` URIs are never
-    /// useful as a display URL, so they are skipped.
-    pub url: Option<String>,
+    /// plaintext (first URI of `login.uris`) so the list can match a search on
+    /// it and pick the right favicon without a second per-row read.
+    /// `androidapp://` URIs are never useful as a display URL, so they are
+    /// skipped.
+    pub primary_uri: Option<String>,
     /// Free-text notes and tags, projected so the list screen can search
     /// them like title and username. They are already decrypted while the
     /// list is built, so this widens nothing but Dart-side memory — and it
@@ -364,6 +653,363 @@ fn from_stored_uris(uris: &[stored::RecordUri]) -> Vec<RecordUri> {
         .collect()
 }
 
+fn to_stored_login(login: &Option<LoginData>) -> Option<stored::LoginData> {
+    login.as_ref().map(|l| stored::LoginData {
+        username: l.username.clone(),
+        password: l.password.clone(),
+        totp: l.totp.clone().filter(|t| !t.trim().is_empty()),
+        uris: to_stored_uris(&l.uris),
+        second_password: l.second_password.clone().filter(|p| !p.is_empty()),
+        password_changed_at: l.password_changed_at,
+    })
+}
+
+fn from_stored_login(login: &Option<stored::LoginData>) -> Option<LoginData> {
+    login.as_ref().map(|l| LoginData {
+        username: l.username.clone(),
+        password: l.password.clone(),
+        totp: l.totp.clone(),
+        uris: from_stored_uris(&l.uris),
+        second_password: l.second_password.clone(),
+        password_changed_at: l.password_changed_at,
+    })
+}
+
+fn to_stored_custom_fields(fields: &[CustomField]) -> Vec<stored::CustomField> {
+    fields
+        .iter()
+        .filter(|f| !f.name.trim().is_empty() || !f.value.trim().is_empty())
+        .map(|f| stored::CustomField {
+            name: f.name.clone(),
+            value: match f.field_type.trim().to_ascii_lowercase().as_str() {
+                "secret" | "hidden" => stored::CustomFieldValue::Secret(f.value.clone()),
+                "boolean" => {
+                    stored::CustomFieldValue::Boolean(f.value.trim().eq_ignore_ascii_case("true"))
+                }
+                "url" => stored::CustomFieldValue::Url(f.value.clone()),
+                "email" => stored::CustomFieldValue::Email(f.value.clone()),
+                "date" => stored::CustomFieldValue::Date(f.value.clone()),
+                "phone" => stored::CustomFieldValue::Phone(f.value.clone()),
+                "number" => stored::CustomFieldValue::Number(f.value.clone()),
+                _ => stored::CustomFieldValue::Text(f.value.clone()),
+            },
+            section: f.section.clone(),
+            sort_order: f.sort_order.max(0) as u32,
+            source_type: f.source_type.clone(),
+            raw_value_json: f.raw_value_json.clone(),
+        })
+        .collect()
+}
+
+fn from_stored_custom_fields(fields: &[stored::CustomField]) -> Vec<CustomField> {
+    fields
+        .iter()
+        .map(|f| {
+            let (value, field_type) = match &f.value {
+                stored::CustomFieldValue::Text(v) => (v.clone(), "text"),
+                stored::CustomFieldValue::Secret(v) => (v.clone(), "secret"),
+                stored::CustomFieldValue::Boolean(v) => (v.to_string(), "boolean"),
+                stored::CustomFieldValue::Url(v) => (v.clone(), "url"),
+                stored::CustomFieldValue::Email(v) => (v.clone(), "email"),
+                stored::CustomFieldValue::Date(v) => (v.clone(), "date"),
+                stored::CustomFieldValue::Phone(v) => (v.clone(), "phone"),
+                stored::CustomFieldValue::Number(v) => (v.clone(), "number"),
+            };
+            CustomField {
+                name: f.name.clone(),
+                value,
+                field_type: field_type.to_string(),
+                section: f.section.clone(),
+                sort_order: f.sort_order as i64,
+                source_type: f.source_type.clone(),
+                raw_value_json: f.raw_value_json.clone(),
+            }
+        })
+        .collect()
+}
+
+fn to_stored_secure_note(data: &Option<SecureNoteData>) -> Option<stored::SecureNoteData> {
+    data.as_ref().map(|d| stored::SecureNoteData {
+        body: d.body.clone(),
+        format: if d.format.eq_ignore_ascii_case("markdown") {
+            stored::SecureNoteFormat::Markdown
+        } else {
+            stored::SecureNoteFormat::PlainText
+        },
+    })
+}
+
+fn from_stored_secure_note(data: &Option<stored::SecureNoteData>) -> Option<SecureNoteData> {
+    data.as_ref().map(|d| SecureNoteData {
+        body: d.body.clone(),
+        format: match d.format {
+            stored::SecureNoteFormat::PlainText => "plaintext",
+            stored::SecureNoteFormat::Markdown => "markdown",
+        }
+        .to_string(),
+    })
+}
+
+fn to_stored_ssh_key(data: &Option<SshKeyData>) -> Option<stored::SshKeyData> {
+    data.as_ref().map(|d| stored::SshKeyData {
+        private_key: d.private_key.clone(),
+        public_key: d.public_key.clone(),
+        fingerprint: d.fingerprint.clone(),
+        key_type: d.key_type.clone(),
+        comment: d.comment.clone(),
+        passphrase: d.passphrase.clone(),
+    })
+}
+
+fn from_stored_ssh_key(data: &Option<stored::SshKeyData>) -> Option<SshKeyData> {
+    data.as_ref().map(|d| SshKeyData {
+        private_key: d.private_key.clone(),
+        public_key: d.public_key.clone(),
+        fingerprint: d.fingerprint.clone(),
+        key_type: d.key_type.clone(),
+        comment: d.comment.clone(),
+        passphrase: d.passphrase.clone(),
+    })
+}
+
+fn to_stored_wifi(data: &Option<WifiData>) -> Option<stored::WifiData> {
+    data.as_ref().map(|d| stored::WifiData {
+        ssid: d.ssid.clone(),
+        security: d.security.clone(),
+        password: d.password.clone(),
+        hidden: d.hidden,
+        eap_method: d.eap_method.clone(),
+        phase2_method: d.phase2_method.clone(),
+        identity: d.identity.clone(),
+        anonymous_identity: d.anonymous_identity.clone(),
+        ca_certificate_attachment_uuid: d.ca_certificate_attachment_uuid.clone(),
+        client_certificate_attachment_uuid: d.client_certificate_attachment_uuid.clone(),
+        private_key_attachment_uuid: d.private_key_attachment_uuid.clone(),
+    })
+}
+
+fn from_stored_wifi(data: &Option<stored::WifiData>) -> Option<WifiData> {
+    data.as_ref().map(|d| WifiData {
+        ssid: d.ssid.clone(),
+        security: d.security.clone(),
+        password: d.password.clone(),
+        hidden: d.hidden,
+        eap_method: d.eap_method.clone(),
+        phase2_method: d.phase2_method.clone(),
+        identity: d.identity.clone(),
+        anonymous_identity: d.anonymous_identity.clone(),
+        ca_certificate_attachment_uuid: d.ca_certificate_attachment_uuid.clone(),
+        client_certificate_attachment_uuid: d.client_certificate_attachment_uuid.clone(),
+        private_key_attachment_uuid: d.private_key_attachment_uuid.clone(),
+    })
+}
+
+fn to_stored_database(data: &Option<DatabaseData>) -> Option<stored::DatabaseData> {
+    data.as_ref().map(|d| stored::DatabaseData {
+        engine: d.engine.clone(),
+        host: d.host.clone(),
+        port: d.port.and_then(|v| u16::try_from(v).ok()),
+        database: d.database.clone(),
+        username: d.username.clone(),
+        password: d.password.clone(),
+        socket_path: d.socket_path.clone(),
+        ssl_mode: d.ssl_mode.clone(),
+        connection_string: d.connection_string.clone(),
+        options: to_stored_custom_fields(&d.options),
+    })
+}
+
+fn from_stored_database(data: &Option<stored::DatabaseData>) -> Option<DatabaseData> {
+    data.as_ref().map(|d| DatabaseData {
+        engine: d.engine.clone(),
+        host: d.host.clone(),
+        port: d.port.map(i64::from),
+        database: d.database.clone(),
+        username: d.username.clone(),
+        password: d.password.clone(),
+        socket_path: d.socket_path.clone(),
+        ssl_mode: d.ssl_mode.clone(),
+        connection_string: d.connection_string.clone(),
+        options: from_stored_custom_fields(&d.options),
+    })
+}
+
+fn to_stored_api_credential(data: &Option<ApiCredentialData>) -> Option<stored::ApiCredentialData> {
+    data.as_ref().map(|d| stored::ApiCredentialData {
+        auth_type: d.auth_type.clone(),
+        base_url: d.base_url.clone(),
+        header_name: d.header_name.clone(),
+        scheme: d.scheme.clone(),
+        key_name: d.key_name.clone(),
+        key_value: d.key_value.clone(),
+        username: d.username.clone(),
+        password: d.password.clone(),
+        token: d.token.clone(),
+        client_id: d.client_id.clone(),
+        client_secret: d.client_secret.clone(),
+        refresh_token: d.refresh_token.clone(),
+        scopes: d.scopes.clone(),
+        audience: d.audience.clone(),
+        token_url: d.token_url.clone(),
+        expires_at: d.expires_at,
+    })
+}
+
+fn from_stored_api_credential(
+    data: &Option<stored::ApiCredentialData>,
+) -> Option<ApiCredentialData> {
+    data.as_ref().map(|d| ApiCredentialData {
+        auth_type: d.auth_type.clone(),
+        base_url: d.base_url.clone(),
+        header_name: d.header_name.clone(),
+        scheme: d.scheme.clone(),
+        key_name: d.key_name.clone(),
+        key_value: d.key_value.clone(),
+        username: d.username.clone(),
+        password: d.password.clone(),
+        token: d.token.clone(),
+        client_id: d.client_id.clone(),
+        client_secret: d.client_secret.clone(),
+        refresh_token: d.refresh_token.clone(),
+        scopes: d.scopes.clone(),
+        audience: d.audience.clone(),
+        token_url: d.token_url.clone(),
+        expires_at: d.expires_at,
+    })
+}
+
+fn to_stored_linked_records(items: &[LinkedRecordRef]) -> Vec<stored::LinkedRecordRef> {
+    items
+        .iter()
+        .map(|i| stored::LinkedRecordRef {
+            record_uuid: i.record_uuid.clone(),
+            relation: i.relation.clone(),
+            external_ref: i.external_ref.clone(),
+        })
+        .collect()
+}
+
+fn from_stored_linked_records(items: &[stored::LinkedRecordRef]) -> Vec<LinkedRecordRef> {
+    items
+        .iter()
+        .map(|i| LinkedRecordRef {
+            record_uuid: i.record_uuid.clone(),
+            relation: i.relation.clone(),
+            external_ref: i.external_ref.clone(),
+        })
+        .collect()
+}
+
+fn stored_record_type(record_type: RecordType) -> stored::RecordType {
+    match record_type {
+        RecordType::Login => stored::RecordType::Login,
+        RecordType::Card => stored::RecordType::Card,
+        RecordType::Identity => stored::RecordType::Identity,
+        RecordType::Authenticator => stored::RecordType::Authenticator,
+        RecordType::SecureNote => stored::RecordType::SecureNote,
+        RecordType::SshKey => stored::RecordType::SshKey,
+        RecordType::Wifi => stored::RecordType::Wifi,
+        RecordType::Database => stored::RecordType::Database,
+        RecordType::ApiCredential => stored::RecordType::ApiCredential,
+    }
+}
+
+fn validate_record_payload(record: &RecordPlaintext) -> Result<(), NexxError> {
+    if record.schema_version != stored::RECORD_SCHEMA_VERSION {
+        return Err(NexxError::InvalidRecord(format!(
+            "Unsupported record schema version {} (supported: {})",
+            record.schema_version,
+            stored::RECORD_SCHEMA_VERSION
+        )));
+    }
+    let payload_count = [
+        record.login.is_some(),
+        record.secure_note.is_some(),
+        record.card.is_some(),
+        record.identity.is_some(),
+        record.ssh_key.is_some(),
+        record.wifi.is_some(),
+        record.database.is_some(),
+        record.api_credential.is_some(),
+    ]
+    .into_iter()
+    .filter(|present| *present)
+    .count();
+    let expected = match record.record_type {
+        stored::RecordType::Login | stored::RecordType::Authenticator => {
+            record.login.is_some() && payload_count == 1
+        }
+        stored::RecordType::SecureNote => record.secure_note.is_some() && payload_count == 1,
+        stored::RecordType::Card => record.card.is_some() && payload_count == 1,
+        stored::RecordType::Identity => record.identity.is_some() && payload_count == 1,
+        stored::RecordType::SshKey => record.ssh_key.is_some() && payload_count == 1,
+        stored::RecordType::Wifi => record.wifi.is_some() && payload_count == 1,
+        stored::RecordType::Database => record.database.is_some() && payload_count == 1,
+        stored::RecordType::ApiCredential => record.api_credential.is_some() && payload_count == 1,
+    };
+    if expected {
+        Ok(())
+    } else {
+        Err(NexxError::InvalidRecord(
+            "record type must have exactly its matching typed payload".to_string(),
+        ))
+    }
+}
+
+fn to_stored_security_questions(qs: &[SecurityQuestion]) -> Vec<stored::SecurityQuestion> {
+    qs.iter()
+        .filter(|q| !q.question.trim().is_empty() || !q.answer.trim().is_empty())
+        .map(|q| stored::SecurityQuestion {
+            question: q.question.clone(),
+            answer: q.answer.clone(),
+        })
+        .collect()
+}
+
+fn from_stored_security_questions(qs: &[stored::SecurityQuestion]) -> Vec<SecurityQuestion> {
+    qs.iter()
+        .map(|q| SecurityQuestion {
+            question: q.question.clone(),
+            answer: q.answer.clone(),
+        })
+        .collect()
+}
+
+fn to_stored_password_history(
+    entries: &[PasswordHistoryEntry],
+) -> Vec<stored::PasswordHistoryEntry> {
+    entries
+        .iter()
+        .filter(|e| !e.password.is_empty())
+        .map(|e| stored::PasswordHistoryEntry {
+            password: e.password.clone(),
+            changed_at: e.changed_at,
+        })
+        .collect()
+}
+
+fn from_stored_password_history(
+    entries: &[stored::PasswordHistoryEntry],
+) -> Vec<PasswordHistoryEntry> {
+    entries
+        .iter()
+        .map(|e| PasswordHistoryEntry {
+            password: e.password.clone(),
+            changed_at: e.changed_at,
+        })
+        .collect()
+}
+
+/// The record's primary display URI: the first URI that is not an
+/// `androidapp://` package handler (those are never useful as a favicon or
+/// display URL).
+fn primary_uri(uris: &[stored::RecordUri]) -> Option<String> {
+    uris.iter()
+        .map(|u| u.uri.as_str())
+        .find(|u| !u.is_empty() && !u.starts_with("androidapp://"))
+        .map(str::to_string)
+}
+
 fn to_stored_card(card: &Option<CardData>) -> Option<stored::CardData> {
     card.as_ref().map(|c| stored::CardData {
         cardholder_name: c.cardholder_name.clone(),
@@ -455,6 +1101,7 @@ fn to_stored_identity(id: &Option<IdentityData>) -> Option<stored::IdentityData>
         family_name: i.family_name.clone(),
         street_address: i.street_address.clone(),
         extended_address: i.extended_address.clone(),
+        address_line3: i.address_line3.clone(),
         full_address: i.full_address.clone(),
         locality: i.locality.clone(),
         region: i.region.clone(),
@@ -498,6 +1145,7 @@ fn from_stored_identity(id: &Option<stored::IdentityData>) -> Option<IdentityDat
         family_name: i.family_name.clone(),
         street_address: i.street_address.clone(),
         extended_address: i.extended_address.clone(),
+        address_line3: i.address_line3.clone(),
         full_address: i.full_address.clone(),
         locality: i.locality.clone(),
         region: i.region.clone(),
@@ -537,20 +1185,27 @@ fn non_empty(value: &str) -> Option<String> {
 }
 
 /// Build the public `Record` view of a stored record.
-///
-/// `uris` reports [`RecordPlaintext::effective_uris`], so a legacy single-`url`
-/// record and one carrying a retired `Captured from <pkg>` note both surface
-/// every URI they actually answer to.
 fn record_from_plaintext(pt: &RecordPlaintext) -> Record {
     Record {
         uuid: pt.uuid.clone(),
         title: pt.title.clone(),
-        username: pt.username.clone(),
-        password: pt.password.clone(),
+        username: pt
+            .login
+            .as_ref()
+            .map(|l| l.username.clone())
+            .unwrap_or_default(),
+        password: pt
+            .login
+            .as_ref()
+            .map(|l| l.password.clone())
+            .unwrap_or_default(),
         url: pt.url.clone(),
+        totp_secret: pt.login.as_ref().and_then(|l| l.totp.clone()),
+        uris: from_stored_uris(&pt.uris),
         notes: pt.notes.clone(),
-        totp_secret: pt.totp_secret.clone(),
         tags: pt.tags.clone(),
+        favorite: pt.favorite,
+        archived: pt.archived,
         created_at: pt.created_at,
         updated_at: pt.updated_at,
         record_type: match pt.record_type {
@@ -558,10 +1213,24 @@ fn record_from_plaintext(pt: &RecordPlaintext) -> Record {
             stored::RecordType::Identity => RecordType::Identity,
             stored::RecordType::Login => RecordType::Login,
             stored::RecordType::Authenticator => RecordType::Authenticator,
+            stored::RecordType::SecureNote => RecordType::SecureNote,
+            stored::RecordType::SshKey => RecordType::SshKey,
+            stored::RecordType::Wifi => RecordType::Wifi,
+            stored::RecordType::Database => RecordType::Database,
+            stored::RecordType::ApiCredential => RecordType::ApiCredential,
         },
+        login: from_stored_login(&pt.login),
+        secure_note: from_stored_secure_note(&pt.secure_note),
         card: from_stored_card(&pt.card),
         identity: from_stored_identity(&pt.identity),
-        uris: from_stored_uris(&pt.effective_uris()),
+        ssh_key: from_stored_ssh_key(&pt.ssh_key),
+        wifi: from_stored_wifi(&pt.wifi),
+        database: from_stored_database(&pt.database),
+        api_credential: from_stored_api_credential(&pt.api_credential),
+        custom_fields: from_stored_custom_fields(&pt.custom_fields),
+        security_questions: from_stored_security_questions(&pt.security_questions),
+        password_history: from_stored_password_history(&pt.password_history),
+        linked_records: from_stored_linked_records(&pt.linked_records),
         folder_uuid: pt.folder_uuid.clone(),
         attachments: from_stored_attachments(&pt.attachments),
         trashed_at: pt.trashed_at,
@@ -943,7 +1612,17 @@ fn record_type_name(rt: stored::RecordType) -> &'static str {
         stored::RecordType::Identity => "identity",
         stored::RecordType::Login => "login",
         stored::RecordType::Authenticator => "authenticator",
+        stored::RecordType::SecureNote => "secure_note",
+        stored::RecordType::SshKey => "ssh_key",
+        stored::RecordType::Wifi => "wifi",
+        stored::RecordType::Database => "database",
+        stored::RecordType::ApiCredential => "api_credential",
     }
+}
+
+/// Backward-compatible tag projection for older generated bridge code.
+pub fn is_favorite(tags: &[String]) -> bool {
+    tags.iter().any(|tag| tag == "fav")
 }
 
 /// The decrypted list of every record, for a view that does not need secrets.
@@ -985,9 +1664,15 @@ pub fn list_records() -> Result<Vec<RecordListItem>, NexxError> {
                         })
                         .unwrap_or_default()
                 } else if is_authenticator {
-                    authenticator_subtitle(s.plaintext.totp_secret.as_deref())
+                    authenticator_subtitle(
+                        s.plaintext.login.as_ref().and_then(|l| l.totp.as_deref()),
+                    )
                 } else {
-                    s.plaintext.username.clone()
+                    s.plaintext
+                        .login
+                        .as_ref()
+                        .map(|l| l.username.clone())
+                        .unwrap_or_default()
                 };
                 RecordListItem {
                     uuid: s.plaintext.uuid.clone(),
@@ -998,17 +1683,17 @@ pub fn list_records() -> Result<Vec<RecordListItem>, NexxError> {
                     card_brand: s.plaintext.card.as_ref().and_then(|c| c.brand.clone()),
                     has_totp: s
                         .plaintext
-                        .totp_secret
-                        .as_deref()
+                        .login
+                        .as_ref()
+                        .and_then(|l| l.totp.as_deref())
                         .is_some_and(|k| !k.is_empty()),
-                    url: s.plaintext.url.clone().or_else(|| {
-                        s.plaintext
-                            .uris
-                            .iter()
-                            .map(|u| u.uri.as_str())
-                            .find(|u| !u.starts_with("androidapp://"))
-                            .map(str::to_string)
-                    }),
+                    favorite: s.plaintext.favorite,
+                    archived: s.plaintext.archived,
+                    primary_uri: s
+                        .plaintext
+                        .login
+                        .as_ref()
+                        .and_then(|l| primary_uri(&l.uris)),
                     tags: s.plaintext.tags.clone(),
                     notes: s.plaintext.notes.clone(),
                     folder_uuid: s.plaintext.folder_uuid.clone(),
@@ -1050,6 +1735,7 @@ pub fn get_record(uuid: String) -> Result<Record, NexxError> {
             .ok_or(NexxError::RecordNotFound)?
             .plaintext;
 
+        validate_record_payload(&pt)?;
         Ok(record_from_plaintext(&pt))
     })
 }
@@ -1066,29 +1752,35 @@ pub fn add_record(record: NewRecord) -> Result<String, NexxError> {
         let record_version: u32 = 1;
 
         let pt = RecordPlaintext {
+            schema_version: stored::RECORD_SCHEMA_VERSION,
             uuid: uuid.clone(),
             title: record.title.clone(),
-            username: record.username.clone(),
-            password: record.password.clone(),
-            url: record.url.clone(),
             notes: record.notes.clone(),
-            totp_secret: record.totp_secret.clone(),
+            url: record.url.clone(),
             tags: record.tags.clone(),
+            favorite: record.favorite || record.tags.iter().any(|tag| tag == FAVORITE_TAG),
+            archived: record.archived,
             created_at: now,
             updated_at: now,
-            record_type: match record.record_type {
-                RecordType::Card => stored::RecordType::Card,
-                RecordType::Identity => stored::RecordType::Identity,
-                RecordType::Login => stored::RecordType::Login,
-                RecordType::Authenticator => stored::RecordType::Authenticator,
-            },
+            record_type: stored_record_type(record.record_type),
+            login: to_stored_login(&effective_login(&record)),
+            uris: to_stored_uris(&record.uris),
+            secure_note: to_stored_secure_note(&record.secure_note),
             card: to_stored_card(&record.card),
             identity: to_stored_identity(&record.identity),
-            uris: to_stored_uris(&record.uris),
+            ssh_key: to_stored_ssh_key(&record.ssh_key),
+            wifi: to_stored_wifi(&record.wifi),
+            database: to_stored_database(&record.database),
+            api_credential: to_stored_api_credential(&record.api_credential),
+            custom_fields: to_stored_custom_fields(&record.custom_fields),
+            security_questions: to_stored_security_questions(&record.security_questions),
+            password_history: to_stored_password_history(&record.password_history),
+            linked_records: to_stored_linked_records(&record.linked_records),
             folder_uuid: record.folder_uuid.clone(),
             attachments: Vec::new(),
             trashed_at: None,
         };
+        validate_record_payload(&pt)?;
 
         if let Some(folder_uuid) = record.folder_uuid.as_deref() {
             let folders = load_folders_decrypted(&conn, &header_bytes, &session.dek)?;
@@ -1146,25 +1838,30 @@ pub fn update_record(record: Record) -> Result<(), NexxError> {
 
         let now = now_unix();
         let pt = RecordPlaintext {
+            schema_version: stored::RECORD_SCHEMA_VERSION,
             uuid: record.uuid.clone(),
             title: record.title.clone(),
-            username: record.username.clone(),
-            password: record.password.clone(),
-            url: record.url.clone(),
             notes: record.notes.clone(),
-            totp_secret: record.totp_secret.clone(),
+            url: record.url.clone(),
             tags: record.tags.clone(),
+            favorite: record.favorite || record.tags.iter().any(|tag| tag == FAVORITE_TAG),
+            archived: record.archived,
             created_at: record.created_at,
             updated_at: now,
-            record_type: match record.record_type {
-                RecordType::Card => stored::RecordType::Card,
-                RecordType::Identity => stored::RecordType::Identity,
-                RecordType::Login => stored::RecordType::Login,
-                RecordType::Authenticator => stored::RecordType::Authenticator,
-            },
+            record_type: stored_record_type(record.record_type),
+            login: to_stored_login(&effective_login_from_record(&record)),
+            uris: to_stored_uris(&record.uris),
+            secure_note: to_stored_secure_note(&record.secure_note),
             card: to_stored_card(&record.card),
             identity: to_stored_identity(&record.identity),
-            uris: to_stored_uris(&record.uris),
+            ssh_key: to_stored_ssh_key(&record.ssh_key),
+            wifi: to_stored_wifi(&record.wifi),
+            database: to_stored_database(&record.database),
+            api_credential: to_stored_api_credential(&record.api_credential),
+            custom_fields: to_stored_custom_fields(&record.custom_fields),
+            security_questions: to_stored_security_questions(&record.security_questions),
+            password_history: to_stored_password_history(&record.password_history),
+            linked_records: to_stored_linked_records(&record.linked_records),
             folder_uuid: record.folder_uuid.clone(),
             // Attachment refs ride with the record so an edit never orphans
             // or silently drops a file; bytes are managed by the attachment
@@ -1173,6 +1870,7 @@ pub fn update_record(record: Record) -> Result<(), NexxError> {
             // Trash state is owned by trash/restore, not by the editor.
             trashed_at: existing.plaintext.trashed_at,
         };
+        validate_record_payload(&pt)?;
 
         if let Some(folder_uuid) = record.folder_uuid.as_deref() {
             let folders = load_folders_decrypted(&conn, &header_bytes, &session.dek)?;
@@ -1318,6 +2016,7 @@ pub fn add_folder(name: String, parent_uuid: Option<String>) -> Result<String, N
         let folder = stored::FolderPlaintext {
             uuid: uuid.clone(),
             name: clean_folder_name(&name)?,
+            favorite: false,
             parent_uuid,
             created_at: now,
             updated_at: now,
@@ -1348,6 +2047,38 @@ pub fn update_folder(
     uuid: String,
     name: String,
     parent_uuid: Option<String>,
+) -> Result<(), NexxError> {
+    update_folder_inner(uuid, name, parent_uuid, None)
+}
+
+/// Set whether a folder is shown as a favorite without changing its name or
+/// position in the folder tree.
+pub fn set_folder_favorite(uuid: String, favorite: bool) -> Result<(), NexxError> {
+    state::with_session(|session| {
+        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        require_v2(&header)?;
+        let folders = load_folders_decrypted(&conn, &header_bytes, &session.dek)?;
+        let folder = folders
+            .iter()
+            .find(|(_, f)| f.uuid == uuid)
+            .map(|(_, f)| f.clone())
+            .ok_or(NexxError::FolderNotFound)?;
+        update_folder_inner(
+            uuid,
+            folder.name.clone(),
+            folder.parent_uuid.clone(),
+            Some(favorite),
+        )
+    })
+}
+
+fn update_folder_inner(
+    uuid: String,
+    name: String,
+    parent_uuid: Option<String>,
+    favorite: Option<bool>,
 ) -> Result<(), NexxError> {
     state::with_session(|session| {
         let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
@@ -1381,6 +2112,9 @@ pub fn update_folder(
         let mut folder = existing;
         folder.name = clean_folder_name(&name)?;
         folder.parent_uuid = parent_uuid;
+        if let Some(favorite) = favorite {
+            folder.favorite = favorite;
+        }
         folder.updated_at = now_unix();
 
         let tx = conn.transaction()?;
@@ -1679,16 +2413,28 @@ pub fn list_trashed_records() -> Result<Vec<RecordListItem>, NexxError> {
             .map(|s| RecordListItem {
                 uuid: s.plaintext.uuid.clone(),
                 title: s.plaintext.title.clone(),
-                username: s.plaintext.username.clone(),
+                username: s
+                    .plaintext
+                    .login
+                    .as_ref()
+                    .map(|l| l.username.clone())
+                    .unwrap_or_default(),
                 updated_at: s.plaintext.updated_at,
                 record_type: record_type_name(s.plaintext.record_type).to_string(),
                 card_brand: s.plaintext.card.as_ref().and_then(|c| c.brand.clone()),
                 has_totp: s
                     .plaintext
-                    .totp_secret
-                    .as_deref()
+                    .login
+                    .as_ref()
+                    .and_then(|l| l.totp.as_deref())
                     .is_some_and(|k| !k.is_empty()),
-                url: s.plaintext.url.clone(),
+                favorite: s.plaintext.favorite,
+                archived: s.plaintext.archived,
+                primary_uri: s
+                    .plaintext
+                    .login
+                    .as_ref()
+                    .and_then(|l| primary_uri(&l.uris)),
                 tags: s.plaintext.tags.clone(),
                 notes: s.plaintext.notes.clone(),
                 folder_uuid: s.plaintext.folder_uuid.clone(),
@@ -2291,23 +3037,27 @@ pub fn password_health() -> Result<PasswordHealth, NexxError> {
             if pt.record_type != stored::RecordType::Login {
                 continue;
             }
-            let has_two_factor = pt.totp_secret.as_deref().is_some_and(|k| !k.is_empty());
+            // A note-as-login (`login: None`) carries no credential to audit.
+            let Some(login) = pt.login.as_ref() else {
+                continue;
+            };
+            let has_two_factor = login.totp.as_deref().is_some_and(|k| !k.is_empty());
             if !has_two_factor {
                 no_two_factor += 1;
             }
-            if pt.password.is_empty() {
+            if login.password.is_empty() {
                 empty += 1;
                 continue;
             }
             total += 1;
-            let report = generator::estimate_strength(&pt.password);
+            let report = generator::estimate_strength(&login.password);
             let score = i32::from(report.score.min(4));
             score_counts[score as usize] += 1;
-            let key = *blake3::hash(pt.password.as_bytes()).as_bytes();
+            let key = *blake3::hash(login.password.as_bytes()).as_bytes();
             items.push(PasswordHealthItem {
                 uuid: pt.uuid.clone(),
                 title: pt.title.clone(),
-                username: pt.username.clone(),
+                username: login.username.clone(),
                 score,
                 crack_time: report.crack_time_display,
                 has_two_factor,
@@ -2351,19 +3101,6 @@ pub fn password_health() -> Result<PasswordHealth, NexxError> {
 /// Scheme prefix marking a stored URI as an Android app identity rather than a
 /// website. Mirrors the `androidapp://` convention 1Password and Bitwarden use.
 const ANDROID_APP_SCHEME: &str = "androidapp://";
-
-/// Reserved tag marking a starred entry.
-///
-/// Deliberately stored in the existing `tags` list rather than as a new vault
-/// field: purely additive, so every existing v1/v2 vault keeps working with no
-/// migration — the same choice the format made for `totp_secret`. It already
-/// rides the list projection, so the UI needs no extra round-trip.
-pub const FAVORITE_TAG: &str = "fav";
-
-/// Whether a record's tags mark it as a favourite.
-pub fn is_favorite(tags: &[String]) -> bool {
-    tags.iter().any(|t| t == FAVORITE_TAG)
-}
 
 /// A record summary suitable for autofill (no password — fetched separately).
 #[derive(Debug, Clone)]
@@ -2473,31 +3210,40 @@ pub fn fill_records_for_domain(
             let mut score = 0i32;
 
             // ── Per-URI matching (the primary path) ───────────────────────────
-            // Every URI the record declares is evaluated under its own match
+            // Every URI the login declares is evaluated under its own match
             // mode, and the best score wins. A record with no URI entries at
             // all is not excluded here — the title/notes fallbacks below still
-            // apply to it, which is what keeps pre-`uris` records matching.
-            let uris = pt.effective_uris();
-            for entry in &uris {
+            // apply to it, which is what keeps records matching on title alone.
+            let uris = &pt.uris;
+            for entry in uris {
                 score = score.max(uri_entry_score(entry, &normalised_domain, &pkg_lower));
             }
+            let has_uri_deny = uris
+                .iter()
+                .any(|entry| entry.match_mode == stored::UriMatchMode::Never);
+            let url_score = if has_uri_deny {
+                0
+            } else {
+                pt.url
+                    .as_deref()
+                    .map(|url| domain_match_score(url, &normalised_domain))
+                    .unwrap_or(0)
+            };
+            score = score.max(url_score);
 
             let any_uri_matches = score > 0;
-            // Whether this record *declared* an identity, as opposed to merely
-            // having one derived from its url field. `effective_uris`
-            // synthesises a URI from `url` for records that declare none.
+            // Whether this record *declared* an identity (a login URI entry).
             //
-            // The two are not interchangeable, because a url and a package
-            // answer different questions: a url says which **site** a record is
+            // The two are not interchangeable, because a URI and a package
+            // answer different questions: a URI says which **site** a record is
             // for, a package says which **app** it belongs to. A record whose
-            // url is example.com must never be offered on github.com, however
-            // its notes read — so on a website request the url vetoes. But that
-            // same url says nothing about which app may have the credential,
-            // and the url/label agreement fallback exists precisely to pair a
-            // record's site with its app. So on a package-only request the url
-            // does not veto; only a declared `uris` entry or a legacy
-            // `Captured from <package>` note does.
-            let declared_identity = !pt.uris.is_empty() || pt.captured_package().is_some();
+            // URI is example.com must never be offered on github.com, however
+            // its notes read — so on a website request the URI vetoes. But that
+            // same URI says nothing about which app may have the credential,
+            // and the title/label agreement fallback exists precisely to pair a
+            // record's site with its app. So on a package-only request the URI
+            // does not veto.
+            let declared_identity = !uris.is_empty();
             let identity_to_enforce = if normalised_domain.is_empty() {
                 declared_identity
             } else {
@@ -2505,10 +3251,11 @@ pub fn fill_records_for_domain(
             };
             // A hard no: the record's identity is explicit and none of it
             // matched, so a title or note must not offer it somewhere else. A
-            // record with no identity at all still falls back to title/notes,
-            // which is how legacy records keep working.
+            // record with no identity at all still falls back to title/notes.
             let request_has_identity = !normalised_domain.is_empty() || !pkg_lower.is_empty();
-            let uri_disagrees = identity_to_enforce && !any_uri_matches && request_has_identity;
+            let url_disagrees = !normalised_domain.is_empty() && pt.url.is_some() && url_score == 0;
+            let uri_disagrees =
+                (identity_to_enforce && !any_uri_matches && request_has_identity) || url_disagrees;
 
             // A card or identity that has declared no identity of its own is
             // still offered on a form of its kind — a saved card is normally
@@ -2555,12 +3302,20 @@ pub fn fill_records_for_domain(
                 matches.push(AutofillRecord {
                     uuid: pt.uuid.clone(),
                     title: pt.title.clone(),
-                    username: pt.username.clone(),
-                    url: pt.url.clone(),
+                    username: pt
+                        .login
+                        .as_ref()
+                        .map(|l| l.username.clone())
+                        .unwrap_or_default(),
+                    url: if let Some(url) = &pt.url {
+                        Some(url.clone())
+                    } else {
+                        primary_uri(uris)
+                    },
                     match_score: score,
                     record_type: record_type_name(pt.record_type).to_string(),
                     card_brand: pt.card.as_ref().and_then(|c| c.brand.clone()),
-                    favorite: is_favorite(&pt.tags),
+                    favorite: pt.favorite,
                 });
             }
         }
@@ -2575,16 +3330,6 @@ pub fn fill_records_for_domain(
         });
         Ok(matches)
     })
-}
-
-/// One card field's decrypted value, for the autofill service to place into a
-/// single `AutofillId`.
-///
-/// The service fetches these one at a time, like [`fill_record_password`], so a
-/// card is only decrypted after the user picks it.
-#[derive(Debug, Clone)]
-pub struct CardFieldValue {
-    pub value: Vec<u8>,
 }
 
 /// The secret parts of a card, decrypted together in one call so the service
@@ -2791,7 +3536,10 @@ pub fn fill_record_password(uuid: String) -> Result<Vec<u8>, NexxError> {
             return Err(NexxError::RecordNotFound);
         }
 
-        Ok(pt.password.as_bytes().to_vec())
+        let Some(login) = pt.login.as_ref() else {
+            return Err(NexxError::RecordNotFound);
+        };
+        Ok(login.password.as_bytes().to_vec())
     })
 }
 
@@ -2901,8 +3649,6 @@ const SCORE_TITLE_LABEL: i32 = 40;
 /// The queried host appears somewhere in free-text notes (weakest signal).
 const SCORE_NOTES: i32 = 20;
 
-/// Exact `Captured from <package>` note (a credential captured for this app).
-const SCORE_PACKAGE_CAPTURE_NOTE: i32 = 100;
 /// Raw package string in the notes.
 const SCORE_PACKAGE_NOTE: i32 = 90;
 /// Package string equals or appears in the title or URL.
@@ -3205,27 +3951,33 @@ fn contains_word(haystack: &str, needle: &str) -> bool {
 fn package_match_score(pt: &RecordPlaintext, pkg_lower: &str, pkg_label: &str) -> i32 {
     let mut score = 0i32;
 
-    // 1. Check notes for the autofill capture pattern.
+    // 1. Check notes for the package string (low-rank fallback).
     if let Some(ref notes) = pt.notes {
         let notes_lower = notes.to_lowercase();
-        let captured_pattern = format!("captured from {}", pkg_lower);
-        if notes_lower.contains(&captured_pattern) {
-            score = score.max(SCORE_PACKAGE_CAPTURE_NOTE);
-        }
         if notes_lower.contains(pkg_lower) {
             score = score.max(SCORE_PACKAGE_NOTE);
         }
     }
 
-    // 2. Package string in title or URL.
+    // 2. Package string in title or the record's primary URI.
     let title_lower = pt.title.to_lowercase();
     if title_lower == pkg_lower || title_lower.contains(pkg_lower) {
         score = score.max(SCORE_PACKAGE_TEXT);
     }
-    if let Some(ref url) = pt.url {
-        if url.to_lowercase().contains(pkg_lower) {
-            score = score.max(SCORE_PACKAGE_TEXT);
+    let primary = if pt.uris.is_empty() {
+        if let Some(url) = &pt.url {
+            url.clone()
+        } else {
+            pt.login
+                .as_ref()
+                .and_then(|l| primary_uri(&l.uris))
+                .unwrap_or_default()
         }
+    } else {
+        primary_uri(&pt.uris).unwrap_or_default()
+    };
+    if primary.to_lowercase().contains(pkg_lower) {
+        score = score.max(SCORE_PACKAGE_TEXT);
     }
 
     // 3. App label match — only when the label is substantial (≥4 chars) and
@@ -3237,27 +3989,24 @@ fn package_match_score(pt: &RecordPlaintext, pkg_lower: &str, pkg_label: &str) -
     //    domain, the label must AGREE with that domain; otherwise this is a
     //    different service that merely shares a word (a record titled "Slack"
     //    pointing at example.com must not be offered to the Slack app).
-    //    Only a URL-less record — the native-app-only credential — falls back
+    //    Only a URI-less record — the native-app-only credential — falls back
     //    to a title match, because there is no domain to disagree with. That
     //    fallback is a whole-word match so "spotify" does not match
     //    "spotifymusic".
     if pkg_label.len() >= 4 && !is_generic_package_label(pkg_label) {
-        match pt.url {
-            Some(ref url) => {
-                let url_label = extract_domain_label(&normalise_domain(url));
-                if !url_label.is_empty() && url_label == pkg_label {
-                    score = score.max(SCORE_PACKAGE_LABEL_URL);
-                }
+        if primary.is_empty() {
+            // A package-shaped title (e.g. "com.example.logintesta")
+            // names an app, not a brand word: the label fallback would
+            // leak one app's credential into a sibling app that shares
+            // the same vendor segment ("com.example.*"). Only an exact
+            // package mention may match such a title.
+            if !title_lower.contains('.') && contains_word(&title_lower, pkg_label) {
+                score = score.max(SCORE_PACKAGE_LABEL_TITLE);
             }
-            None => {
-                // A package-shaped title (e.g. "com.example.logintesta")
-                // names an app, not a brand word: the label fallback would
-                // leak one app's credential into a sibling app that shares
-                // the same vendor segment ("com.example.*"). Only an exact
-                // package mention may match such a title.
-                if !title_lower.contains('.') && contains_word(&title_lower, pkg_label) {
-                    score = score.max(SCORE_PACKAGE_LABEL_TITLE);
-                }
+        } else {
+            let url_label = extract_domain_label(&normalise_domain(&primary));
+            if !url_label.is_empty() && url_label == pkg_label {
+                score = score.max(SCORE_PACKAGE_LABEL_URL);
             }
         }
     }
@@ -3692,31 +4441,98 @@ pub fn import_vault_records(
         let header = VaultHeader::from_bytes(&header_bytes)?;
         let now = now_unix();
 
+        // Map imported folder names → vault folder uuids, creating missing
+        // folders. Importers are the only source of folder names (Bitwarden
+        // `folders[]`, 1Password vault names). v1 has no folder table, so
+        // names are simply dropped there.
+        let mut folder_map: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        let mut folders_to_create: Vec<String> = Vec::new();
+        if header_is_v2(&header) {
+            let existing = load_folders_decrypted(&conn, &header_bytes, &session.dek)?;
+            for (_, f) in &existing {
+                folder_map.insert(f.name.clone(), f.uuid.clone());
+            }
+            for rec in &imported_records {
+                if let Some(name) = rec.folder_name.as_deref() {
+                    if !name.is_empty() && !folder_map.contains_key(name) {
+                        // De-dupe requested names before creating anything.
+                        folder_map
+                            .entry(name.to_string())
+                            .or_insert_with(|| uuid::Uuid::new_v4().to_string());
+                        if !folders_to_create.iter().any(|n| n == name) {
+                            folders_to_create.push(name.to_string());
+                        }
+                    }
+                }
+            }
+        }
+
         if header_is_v2(&header) {
             let tx = conn.transaction()?;
             let mut new_manifest_entries = Vec::new();
+            let mut new_folder_manifest = Vec::new();
+
+            // Create the missing folders first so records can reference them.
+            for name in &folders_to_create {
+                let uuid = folder_map.get(name).cloned().unwrap_or_default();
+                let folder = stored::FolderPlaintext {
+                    uuid: uuid.clone(),
+                    name: clean_folder_name(name)?,
+                    favorite: false,
+                    parent_uuid: None,
+                    created_at: now,
+                    updated_at: now,
+                };
+                let fid = database::insert_folder(&tx, &[])?;
+                let envelope =
+                    blobs::encrypt_folder(&session.dek, &header_bytes, fid as u64, &folder)?;
+                database::update_folder(&tx, fid, &envelope)?;
+                let hash = blake3::hash(&envelope).to_hex().to_string();
+                new_folder_manifest.push(ManifestBlobEntry {
+                    id: fid as u64,
+                    envelope_hash: hash,
+                });
+            }
 
             for rec in &imported_records {
                 let uuid = uuid::Uuid::new_v4().to_string();
+                let folder_uuid = rec
+                    .folder_name
+                    .as_deref()
+                    .filter(|n| !n.is_empty())
+                    .and_then(|n| folder_map.get(n).cloned());
+
                 let pt = RecordPlaintext {
+                    schema_version: stored::RECORD_SCHEMA_VERSION,
                     uuid: uuid.clone(),
                     title: rec.title.clone(),
-                    username: rec.username.clone(),
-                    password: rec.password.clone(),
-                    url: rec.url.clone(),
                     notes: rec.notes.clone(),
-                    totp_secret: rec.totp_secret.clone(),
+                    url: rec.url.clone(),
                     tags: rec.tags.clone(),
-                    created_at: now,
-                    updated_at: now,
+                    favorite: rec.favorite,
+                    archived: rec.archived,
+                    created_at: rec.created_at.unwrap_or(now),
+                    updated_at: rec.updated_at.unwrap_or(now),
                     record_type: rec.record_type,
+                    login: rec.login.clone(),
+                    uris: rec.uris.clone(),
+                    secure_note: rec.secure_note.clone(),
                     card: rec.card.clone(),
                     identity: rec.identity.clone(),
-                    uris: rec.uris.clone(),
-                    folder_uuid: None,
+                    ssh_key: rec.ssh_key.clone(),
+                    wifi: rec.wifi.clone(),
+                    database: rec.database.clone(),
+                    api_credential: rec.api_credential.clone(),
+                    custom_fields: rec.custom_fields.clone(),
+                    security_questions: rec.security_questions.clone(),
+                    password_history: rec.password_history.clone(),
+                    linked_records: rec.linked_records.clone(),
+                    folder_uuid,
                     attachments: Vec::new(),
                     trashed_at: None,
                 };
+                validate_record_payload(&pt)?;
 
                 let rid = database::insert_envelope(&tx, &[])?;
                 let envelope = encrypt_record_v2(&session.dek, &header_bytes, rid as u64, &pt)?;
@@ -3731,6 +4547,10 @@ pub fn import_vault_records(
 
             update_manifest_v2_after_write(&tx, &session.dek, &header_bytes, |manifest| {
                 manifest.entries.extend(new_manifest_entries);
+                for fe in new_folder_manifest {
+                    manifest.folders.retain(|f| f.id != fe.id);
+                    manifest.folders.push(fe);
+                }
             })?;
 
             tx.commit()?;
@@ -3739,24 +4559,36 @@ pub fn import_vault_records(
             for rec in &imported_records {
                 let uuid = uuid::Uuid::new_v4().to_string();
                 let pt = RecordPlaintext {
+                    schema_version: stored::RECORD_SCHEMA_VERSION,
                     uuid: uuid.clone(),
                     title: rec.title.clone(),
-                    username: rec.username.clone(),
-                    password: rec.password.clone(),
-                    url: rec.url.clone(),
                     notes: rec.notes.clone(),
-                    totp_secret: rec.totp_secret.clone(),
+                    url: rec.url.clone(),
                     tags: rec.tags.clone(),
-                    created_at: now,
-                    updated_at: now,
+                    favorite: rec.favorite,
+                    archived: rec.archived,
+                    created_at: rec.created_at.unwrap_or(now),
+                    updated_at: rec.updated_at.unwrap_or(now),
                     record_type: rec.record_type,
+                    login: rec.login.clone(),
+                    uris: rec.uris.clone(),
+                    secure_note: rec.secure_note.clone(),
                     card: rec.card.clone(),
                     identity: rec.identity.clone(),
-                    uris: rec.uris.clone(),
+                    ssh_key: rec.ssh_key.clone(),
+                    wifi: rec.wifi.clone(),
+                    database: rec.database.clone(),
+                    api_credential: rec.api_credential.clone(),
+                    custom_fields: rec.custom_fields.clone(),
+                    security_questions: rec.security_questions.clone(),
+                    password_history: rec.password_history.clone(),
+                    linked_records: rec.linked_records.clone(),
+                    // v1 has no folders; the folder name (if any) is dropped.
                     folder_uuid: None,
                     attachments: Vec::new(),
                     trashed_at: None,
                 };
+                validate_record_payload(&pt)?;
                 let record_version: u32 = 1;
                 let (nonce, ciphertext, ct_hash) =
                     encrypt_record(&session.dek, &header_bytes, &pt, record_version)?;

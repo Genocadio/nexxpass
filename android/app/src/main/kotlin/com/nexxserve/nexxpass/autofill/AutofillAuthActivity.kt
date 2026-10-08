@@ -1,6 +1,6 @@
 package com.nexxserve.nexxpass.autofill
 
-import android.app.AlertDialog
+import androidx.appcompat.app.AlertDialog
 import android.app.Activity
 import android.app.assist.AssistStructure
 import android.content.DialogInterface
@@ -12,13 +12,15 @@ import android.service.autofill.FillResponse
 import android.text.InputType
 import android.util.Log
 import android.view.WindowManager
+import android.view.ContextThemeWrapper
 import android.view.autofill.AutofillManager
 import android.view.inputmethod.InlineSuggestionsRequest
-import android.widget.EditText
 import android.widget.FrameLayout
+import androidx.appcompat.widget.AppCompatEditText
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import com.nexxserve.nexxpass.R
 import io.flutter.embedding.engine.FlutterEngine
 import org.json.JSONArray
 import org.json.JSONObject
@@ -216,13 +218,23 @@ class AutofillAuthActivity : FragmentActivity() {
         if (isFinishing) return
         passwordDialog?.dismiss()
 
+        // Every view here is created with the *dialog's* AppCompat DayNight
+        // context: this activity runs under the legacy Theme.Translucent, so
+        // a framework EditText built from `this` would keep rendering Holo
+        // (the black-and-white prompt seen on device). With the themed
+        // wrapper the unlock prompt matches the rest of the app — dark or
+        // light per the system, indigo accent on buttons, cursor and
+        // underline, exactly like the biometric prompt's negative button that
+        // reaches it.
+        val dialogContext = ContextThemeWrapper(this, R.style.Theme_NexxPass_AutofillDialog)
+
         val pad = (24 * resources.displayMetrics.density).toInt()
-        val input = EditText(this).apply {
+        val input = AppCompatEditText(dialogContext).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
             hint = "Master password"
         }
-        val container = FrameLayout(this).apply {
+        val container = FrameLayout(dialogContext).apply {
             setPadding(pad, pad / 2, pad, 0)
             addView(input)
         }
@@ -234,7 +246,7 @@ class AutofillAuthActivity : FragmentActivity() {
                 "Enter your master password, then you will return to the login field."
             }
 
-        passwordDialog = AlertDialog.Builder(this)
+        passwordDialog = AlertDialog.Builder(dialogContext)
             .setTitle("Unlock NexxPass")
             .setMessage(message ?: defaultMessage)
             .setView(container)

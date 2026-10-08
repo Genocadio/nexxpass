@@ -56,6 +56,10 @@ sealed class NexxError with _$NexxError implements FrbException {
   /// The requested attachment id was not found on the record.
   const factory NexxError.attachmentNotFound() = NexxError_AttachmentNotFound;
 
+  /// A record's payload does not match its declared item type.
+  const factory NexxError.invalidRecord(String field0) =
+      NexxError_InvalidRecord;
+
   /// An attachment exceeded the maximum size this build accepts.
   const factory NexxError.attachmentTooLarge({required BigInt limit}) =
       NexxError_AttachmentTooLarge;

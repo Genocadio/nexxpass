@@ -90,6 +90,14 @@ final class CryptoError extends VaultError {
   String get userMessage => 'A cryptographic error occurred.';
 }
 
+final class InvalidRecordError extends VaultError {
+  final String detail;
+  const InvalidRecordError(this.detail);
+  @override
+  String get userMessage =>
+      'This record is invalid or was created by an incompatible version.';
+}
+
 final class UnsupportedFormatVersionError extends VaultError {
   final int found;
   final int supported;

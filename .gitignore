@@ -70,3 +70,8 @@ test_vaults/
 
 # Third-party reference clone (bitwarden/android)
 .tmp_refs/
+
+# Scratch / reference material (nested test apps + on-device proofs)
+.freebuff/
+.tmp_test_apps/
+dock_before.png

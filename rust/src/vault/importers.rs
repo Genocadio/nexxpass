@@ -4,9 +4,14 @@
 //! password manager export formats into NexxPass `NewRecord` structs.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::io::{Cursor, Read};
 
-use crate::vault::records::{CardData, IdentityData, RecordType, RecordUri, UriMatchMode};
+use crate::vault::records::{
+    ApiCredentialData, CardData, CustomField, CustomFieldValue, DatabaseData, IdentityData,
+    LinkedRecordRef, LoginData, PasswordHistoryEntry, RecordType, RecordUri, SecureNoteData,
+    SecureNoteFormat, SecurityQuestion, SshKeyData, UriMatchMode, WifiData,
+};
 
 /// Supported import format targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +37,21 @@ pub struct ImportedRecord {
     pub card: Option<CardData>,
     pub identity: Option<IdentityData>,
     pub uris: Vec<RecordUri>,
+    pub folder_name: Option<String>,
+    pub favorite: bool,
+    pub archived: bool,
+    pub created_at: Option<i64>,
+    pub updated_at: Option<i64>,
+    pub login: Option<LoginData>,
+    pub secure_note: Option<SecureNoteData>,
+    pub ssh_key: Option<SshKeyData>,
+    pub wifi: Option<WifiData>,
+    pub database: Option<DatabaseData>,
+    pub api_credential: Option<ApiCredentialData>,
+    pub custom_fields: Vec<CustomField>,
+    pub security_questions: Vec<SecurityQuestion>,
+    pub password_history: Vec<PasswordHistoryEntry>,
+    pub linked_records: Vec<LinkedRecordRef>,
 }
 
 /// Result summary of an import operation.
@@ -43,6 +63,130 @@ pub struct ImportSummary {
     pub errors: Vec<String>,
 }
 
+fn custom_field(name: impl Into<String>, value: CustomFieldValue, source: &str) -> CustomField {
+    CustomField {
+        name: name.into(),
+        value,
+        section: None,
+        sort_order: 0,
+        source_type: Some(source.to_string()),
+        raw_value_json: None,
+    }
+}
+
+fn json_custom_fields(value: &serde_json::Value, source: &str) -> Vec<CustomField> {
+    let Some(fields) = value.as_array() else {
+        return Vec::new();
+    };
+    fields
+        .iter()
+        .filter_map(|field| {
+            let name = field
+                .get("name")
+                .or_else(|| field.get("label"))
+                .or_else(|| field.get("id"))
+                .and_then(|v| v.as_str())
+                .filter(|name| !name.trim().is_empty())?;
+            let raw = field.get("value").or_else(|| field.get("v"))?;
+            let field_type_int = field.get("type").and_then(|v| v.as_u64());
+            let custom_value = if field_type_int == Some(2) {
+                CustomFieldValue::Boolean(
+                    raw.as_bool()
+                        .or_else(|| raw.as_str().and_then(|s| s.parse().ok()))
+                        .unwrap_or(false),
+                )
+            } else if raw.as_bool().is_some() {
+                CustomFieldValue::Boolean(raw.as_bool().unwrap_or(false))
+            } else if raw.as_i64().is_some() {
+                CustomFieldValue::Number(raw.to_string())
+            } else {
+                let text = raw
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| raw.to_string());
+                let field_type = field
+                    .get("type")
+                    .or_else(|| field.get("k"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if field_type_int == Some(1)
+                    || field_type.contains("password")
+                    || field_type.contains("secret")
+                    || field_type.contains("concealed")
+                {
+                    CustomFieldValue::Secret(text)
+                } else if text.starts_with("http://") || text.starts_with("https://") {
+                    CustomFieldValue::Url(text)
+                } else {
+                    CustomFieldValue::Text(text)
+                }
+            };
+            Some(custom_field(name, custom_value, source))
+        })
+        .collect()
+}
+
+fn typed_value_text(value: &serde_json::Value) -> Option<String> {
+    if let Some(text) = value.as_str() {
+        return Some(text.to_string());
+    }
+    for key in [
+        "string",
+        "concealed",
+        "totp",
+        "url",
+        "phone",
+        "creditCardNumber",
+        "creditCardType",
+        "email_address",
+    ] {
+        if let Some(text) = value.get(key).and_then(|v| v.as_str()) {
+            return Some(text.to_string());
+        }
+    }
+    value
+        .get("monthYear")
+        .and_then(|v| v.as_i64())
+        .map(|number| number.to_string())
+}
+
+fn one_password_fields(details: Option<&serde_json::Value>) -> serde_json::Value {
+    let mut fields = Vec::new();
+    if let Some(details) = details {
+        if let Some(sections) = details.get("sections").and_then(|v| v.as_array()) {
+            for section in sections {
+                if let Some(section_fields) = section.get("fields").and_then(|v| v.as_array()) {
+                    fields.extend(section_fields.iter().cloned());
+                }
+            }
+        }
+        if let Some(legacy) = details.get("fields").and_then(|v| v.as_array()) {
+            fields.extend(legacy.iter().cloned());
+        }
+    }
+    serde_json::Value::Array(fields)
+}
+
+fn field_text(fields: Option<&serde_json::Value>, names: &[&str]) -> Option<String> {
+    fields?.as_array()?.iter().find_map(|field| {
+        let id = field
+            .get("id")
+            .or_else(|| field.get("name"))
+            .or_else(|| field.get("designation"))
+            .and_then(|v| v.as_str())?
+            .to_ascii_lowercase();
+        if names.iter().any(|name| id == *name) {
+            field
+                .get("value")
+                .or_else(|| field.get("v"))
+                .and_then(typed_value_text)
+        } else {
+            None
+        }
+    })
+}
+
 /// Parses raw input bytes according to the specified or auto-detected format.
 pub fn parse_import_payload(
     payload: &[u8],
@@ -50,6 +194,10 @@ pub fn parse_import_payload(
 ) -> Result<(Vec<ImportedRecord>, ImportFormat), String> {
     if payload.is_empty() {
         return Err("Import payload is empty".to_string());
+    }
+    const MAX_IMPORT_BYTES: usize = 100 * 1024 * 1024;
+    if payload.len() > MAX_IMPORT_BYTES {
+        return Err("Import file is too large. The maximum supported size is 100 MB.".to_string());
     }
 
     let detected_format = match format {
@@ -70,9 +218,23 @@ pub fn parse_import_payload(
 
 /// Auto-detects the import format from magic bytes and payload content.
 fn detect_format(payload: &[u8]) -> Result<ImportFormat, String> {
-    // 1Password .1pux files are zip archives starting with 'PK\x03\x04'
+    // Inspect ZIP contents instead of classifying every ZIP as 1PUX.
     if payload.len() >= 4 && payload[0..4] == [0x50, 0x4B, 0x03, 0x04] {
-        return Ok(ImportFormat::OnePassword1Pux);
+        let mut archive = zip::ZipArchive::new(Cursor::new(payload))
+            .map_err(|e| format!("Invalid ZIP archive: {e}"))?;
+        let has_1pux_data = (0..archive.len()).any(|i| {
+            archive
+                .by_index(i)
+                .map(|file| file.name() == "export.data" || file.name() == "export.attributes")
+                .unwrap_or(false)
+        });
+        if has_1pux_data {
+            return Ok(ImportFormat::OnePassword1Pux);
+        }
+        return Err(
+            "This ZIP archive is not a supported 1Password export. Proton Pass and Bitwarden ZIP exports are not supported yet."
+                .to_string(),
+        );
     }
 
     if let Ok(text) = std::str::from_utf8(payload) {
@@ -80,7 +242,9 @@ fn detect_format(payload: &[u8]) -> Result<ImportFormat, String> {
         if trimmed.starts_with('{') || trimmed.starts_with('[') {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed) {
                 if v.get("accounts").is_some()
-                    || (v.get("vaults").is_some() && v.get("items").is_none())
+                    || v.get("vaults")
+                        .and_then(|vaults| vaults.as_array())
+                        .is_some()
                 {
                     return Ok(ImportFormat::OnePasswordJson);
                 }
@@ -118,6 +282,12 @@ fn parse_bitwarden_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
     let text = std::str::from_utf8(payload).map_err(|e| format!("Invalid UTF-8: {e}"))?;
     let root: serde_json::Value =
         serde_json::from_str(text).map_err(|e| format!("Invalid JSON: {e}"))?;
+    if root.get("encrypted").and_then(|v| v.as_bool()) == Some(true) {
+        return Err(
+            "Encrypted Bitwarden exports are not supported. Export unencrypted JSON and try again."
+                .to_string(),
+        );
+    }
 
     let items = if let Some(arr) = root.get("items").and_then(|v| v.as_array()) {
         arr
@@ -127,8 +297,25 @@ fn parse_bitwarden_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
         return Err("Bitwarden JSON must contain an 'items' array".to_string());
     };
 
+    let folder_names: HashMap<String, String> = root
+        .get("folders")
+        .and_then(|v| v.as_array())
+        .map(|folders| {
+            folders
+                .iter()
+                .filter_map(|folder| {
+                    Some((
+                        folder.get("id")?.as_str()?.to_string(),
+                        folder.get("name")?.as_str()?.to_string(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
     let mut out = Vec::new();
     for item in items {
+        let item_start = out.len();
         let title = item
             .get("name")
             .and_then(|v| v.as_str())
@@ -141,10 +328,24 @@ fn parse_bitwarden_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
             .map(|s| s.to_string());
         let item_type = item.get("type").and_then(|v| v.as_u64()).unwrap_or(1);
 
+        let favorite = item
+            .get("favorite")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let folder_name = item
+            .get("folderId")
+            .and_then(|v| v.as_str())
+            .and_then(|id| folder_names.get(id))
+            .cloned();
+
         match item_type {
             1 => {
                 // Login
                 let login = item.get("login");
+                let custom_fields = json_custom_fields(
+                    item.get("fields").unwrap_or(&serde_json::Value::Null),
+                    "bitwarden",
+                );
                 let username = login
                     .and_then(|l| l.get("username"))
                     .and_then(|v| v.as_str())
@@ -205,10 +406,13 @@ fn parse_bitwarden_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                     card: None,
                     identity: None,
                     uris,
+                    custom_fields,
+                    ..Default::default()
                 });
             }
             2 => {
                 // Secure Note
+                let body = notes.clone().unwrap_or_default();
                 out.push(ImportedRecord {
                     title,
                     username: String::new(),
@@ -217,10 +421,19 @@ fn parse_bitwarden_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                     notes,
                     totp_secret: None,
                     tags: Vec::new(),
-                    record_type: RecordType::Login,
+                    record_type: RecordType::SecureNote,
                     card: None,
                     identity: None,
                     uris: Vec::new(),
+                    secure_note: Some(SecureNoteData {
+                        body,
+                        format: SecureNoteFormat::PlainText,
+                    }),
+                    custom_fields: json_custom_fields(
+                        item.get("fields").unwrap_or(&serde_json::Value::Null),
+                        "bitwarden",
+                    ),
+                    ..Default::default()
                 });
             }
             3 => {
@@ -284,6 +497,11 @@ fn parse_bitwarden_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                     }),
                     identity: None,
                     uris: Vec::new(),
+                    custom_fields: json_custom_fields(
+                        item.get("fields").unwrap_or(&serde_json::Value::Null),
+                        "bitwarden",
+                    ),
+                    ..Default::default()
                 });
             }
             4 => {
@@ -403,6 +621,7 @@ fn parse_bitwarden_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                         family_name: last.to_string(),
                         street_address: street1,
                         extended_address: street2,
+                        address_line3: String::new(),
                         full_address: String::new(),
                         locality: city,
                         region,
@@ -431,9 +650,87 @@ fn parse_bitwarden_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                         emergency_contact_phone: String::new(),
                     }),
                     uris: Vec::new(),
+                    custom_fields: json_custom_fields(
+                        item.get("fields").unwrap_or(&serde_json::Value::Null),
+                        "bitwarden",
+                    ),
+                    ..Default::default()
                 });
             }
-            _ => {}
+            5 => {
+                let ssh = item.get("sshKey");
+                out.push(ImportedRecord {
+                    title,
+                    notes,
+                    record_type: RecordType::SshKey,
+                    ssh_key: Some(SshKeyData {
+                        private_key: ssh
+                            .and_then(|v| v.get("privateKey"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        public_key: ssh
+                            .and_then(|v| v.get("publicKey"))
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string),
+                        fingerprint: ssh
+                            .and_then(|v| v.get("fingerprint"))
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string),
+                        key_type: ssh
+                            .and_then(|v| v.get("keyType"))
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string),
+                        comment: ssh
+                            .and_then(|v| v.get("comment"))
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string),
+                        passphrase: ssh
+                            .and_then(|v| v.get("passphrase"))
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string),
+                    }),
+                    custom_fields: json_custom_fields(
+                        item.get("fields").unwrap_or(&serde_json::Value::Null),
+                        "bitwarden",
+                    ),
+                    ..Default::default()
+                });
+            }
+            6 | 7 | 8 => {
+                let body = serde_json::to_string_pretty(item).unwrap_or_default();
+                out.push(ImportedRecord {
+                    title,
+                    notes: Some(body.clone()),
+                    record_type: RecordType::SecureNote,
+                    secure_note: Some(SecureNoteData {
+                        body,
+                        format: SecureNoteFormat::PlainText,
+                    }),
+                    custom_fields: json_custom_fields(
+                        item.get("fields").unwrap_or(&serde_json::Value::Null),
+                        "bitwarden",
+                    ),
+                    ..Default::default()
+                });
+            }
+            _ => {
+                let body = serde_json::to_string_pretty(item).unwrap_or_default();
+                out.push(ImportedRecord {
+                    title,
+                    notes: Some(body.clone()),
+                    record_type: RecordType::SecureNote,
+                    secure_note: Some(SecureNoteData {
+                        body,
+                        format: SecureNoteFormat::PlainText,
+                    }),
+                    ..Default::default()
+                });
+            }
+        }
+        for record in &mut out[item_start..] {
+            record.favorite = favorite;
+            record.folder_name = folder_name.clone();
         }
     }
 
@@ -575,6 +872,7 @@ fn parse_universal_csv(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
             card: None,
             identity: None,
             uris,
+            ..Default::default()
         });
     }
 
@@ -592,15 +890,15 @@ fn parse_1password_1pux(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
         let mut file = archive
             .by_index(i)
             .map_err(|e| format!("Error extracting zip file: {e}"))?;
-        if file.name().ends_with("export.json") || file.name().ends_with(".json") {
+        if file.name() == "export.data" || file.name().ends_with("/export.data") {
             let mut contents = Vec::new();
             file.read_to_end(&mut contents)
-                .map_err(|e| format!("Error reading export.json: {e}"))?;
+                .map_err(|e| format!("Error reading export.data: {e}"))?;
             return parse_1password_json(&contents);
         }
     }
 
-    Err("1PUX archive does not contain an export.json file".to_string())
+    Err("1PUX archive does not contain export.data".to_string())
 }
 
 fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
@@ -635,12 +933,29 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
 
     let mut out = Vec::new();
     for item in raw_items {
+        let item_start = out.len();
         let overview = item.get("overview");
         let details = item.get("details");
-        let category = item
+        let category = match item
             .get("category")
+            .or_else(|| item.get("categoryUuid"))
             .and_then(|v| v.as_str())
-            .unwrap_or("LOGIN");
+            .unwrap_or("001")
+        {
+            "002" | "CREDIT_CARD" => "CREDIT_CARD",
+            "003" | "SECURE_NOTE" | "NOTE" => "SECURE_NOTE",
+            "004" | "IDENTITY" => "IDENTITY",
+            "102" | "DATABASE" | "DATABASE_CREDENTIAL" | "DATABASE_SERVER" => "DATABASE",
+            "109" | "WIFI" | "WI_FI" | "WIRELESS_ROUTER" => "WIFI",
+            "110" | "SERVER" => "DATABASE",
+            "112" | "API_CREDENTIAL" | "API_KEY" | "API_TOKEN" => "API_CREDENTIAL",
+            "114" | "SSH_KEY" | "SSH" => "SSH_KEY",
+            "005" | "001" | "LOGIN" | "PASSWORD" | "111" | "EMAIL_ACCOUNT" => "LOGIN",
+            "100" | "101" | "103" | "104" | "105" | "106" | "107" | "108" | "113" | "115" => {
+                "SECURE_NOTE"
+            }
+            _ => "SECURE_NOTE",
+        };
 
         let title = overview
             .and_then(|o| o.get("title"))
@@ -663,12 +978,13 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
             });
         }
         if let Some(urls) = overview
-            .and_then(|o| o.get("URLs"))
+            .and_then(|o| o.get("urls").or_else(|| o.get("URLs")))
             .and_then(|v| v.as_array())
         {
             for u_obj in urls {
                 if let Some(u_str) = u_obj
-                    .get("u")
+                    .get("url")
+                    .or_else(|| u_obj.get("u"))
                     .and_then(|v| v.as_str())
                     .map(|s| s.trim())
                     .filter(|s| !s.is_empty())
@@ -688,8 +1004,150 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
             .and_then(|d| d.get("notesPlain"))
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
+        let fields = one_password_fields(details);
+        let fields_ref = Some(&fields);
+
+        let favorite = item
+            .get("favIndex")
+            .and_then(|v| v.as_i64())
+            .map(|v| v > 0)
+            .unwrap_or(false);
+        let archived = item
+            .get("state")
+            .and_then(|v| v.as_str())
+            .map(|v| v.eq_ignore_ascii_case("archived"))
+            .unwrap_or(false);
+        let tags = overview
+            .and_then(|v| v.get("tags"))
+            .and_then(|v| v.as_array())
+            .map(|values| {
+                values
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
 
         match category {
+            "SECURE_NOTE" | "NOTE" => {
+                out.push(ImportedRecord {
+                    title,
+                    notes: notes.clone(),
+                    record_type: RecordType::SecureNote,
+                    secure_note: Some(SecureNoteData {
+                        body: notes.unwrap_or_default(),
+                        format: SecureNoteFormat::PlainText,
+                    }),
+                    custom_fields: json_custom_fields(&fields, "1password"),
+                    ..Default::default()
+                });
+            }
+            "API_CREDENTIAL" | "API_KEY" | "API_TOKEN" => {
+                let api = ApiCredentialData {
+                    auth_type: field_text(fields_ref, &["authtype", "auth_type", "type"])
+                        .unwrap_or_else(|| category.to_ascii_lowercase()),
+                    base_url: field_text(fields_ref, &["baseurl", "base_url", "url"]),
+                    header_name: field_text(fields_ref, &["header", "headername", "header_name"]),
+                    scheme: field_text(fields_ref, &["scheme"]),
+                    key_name: field_text(fields_ref, &["keyname", "key_name", "name"]),
+                    key_value: field_text(fields_ref, &["key", "keyvalue", "key_value"]),
+                    username: field_text(fields_ref, &["username", "user"]),
+                    password: field_text(fields_ref, &["password"]),
+                    token: field_text(fields_ref, &["token", "apikey", "api_key"]),
+                    client_id: field_text(fields_ref, &["clientid", "client_id"]),
+                    client_secret: field_text(fields_ref, &["clientsecret", "client_secret"]),
+                    refresh_token: field_text(fields_ref, &["refreshtoken", "refresh_token"]),
+                    scopes: field_text(fields_ref, &["scope", "scopes"])
+                        .map(|v| v.split(',').map(|s| s.trim().to_string()).collect())
+                        .unwrap_or_default(),
+                    audience: field_text(fields_ref, &["audience"]),
+                    token_url: field_text(fields_ref, &["tokenurl", "token_url"]),
+                    expires_at: None,
+                };
+                out.push(ImportedRecord {
+                    title,
+                    notes,
+                    record_type: RecordType::ApiCredential,
+                    api_credential: Some(api),
+                    custom_fields: json_custom_fields(&fields, "1password"),
+                    ..Default::default()
+                });
+            }
+            "SSH_KEY" | "SSH" => {
+                let private_key =
+                    field_text(fields_ref, &["privatekey", "private_key", "private key"])
+                        .or_else(|| notes.clone())
+                        .unwrap_or_default();
+                out.push(ImportedRecord {
+                    title,
+                    notes,
+                    record_type: RecordType::SshKey,
+                    ssh_key: Some(SshKeyData {
+                        private_key,
+                        public_key: field_text(
+                            fields_ref,
+                            &["publickey", "public_key", "public key"],
+                        ),
+                        fingerprint: field_text(fields_ref, &["fingerprint"]),
+                        key_type: field_text(fields_ref, &["keytype", "key_type", "type"]),
+                        comment: field_text(fields_ref, &["comment", "username"]),
+                        passphrase: field_text(fields_ref, &["passphrase", "password"]),
+                    }),
+                    custom_fields: json_custom_fields(&fields, "1password"),
+                    ..Default::default()
+                });
+            }
+            "DATABASE" | "DATABASE_CREDENTIAL" | "DATABASE_SERVER" => {
+                let database = DatabaseData {
+                    engine: field_text(fields_ref, &["engine", "type", "database_type"])
+                        .unwrap_or_else(|| "unknown".to_string()),
+                    host: field_text(fields_ref, &["host", "server"]),
+                    port: field_text(fields_ref, &["port"]).and_then(|v| v.parse().ok()),
+                    database: field_text(fields_ref, &["database", "dbname", "database_name"]),
+                    username: field_text(fields_ref, &["username", "user"]),
+                    password: field_text(fields_ref, &["password"]),
+                    socket_path: field_text(fields_ref, &["socket", "socket_path"]),
+                    ssl_mode: field_text(fields_ref, &["ssl", "sslmode", "ssl_mode"]),
+                    connection_string: field_text(
+                        fields_ref,
+                        &["connectionstring", "connection_string", "connection"],
+                    ),
+                    options: Vec::new(),
+                };
+                out.push(ImportedRecord {
+                    title,
+                    notes,
+                    record_type: RecordType::Database,
+                    database: Some(database),
+                    custom_fields: json_custom_fields(&fields, "1password"),
+                    ..Default::default()
+                });
+            }
+            "WIFI" | "WI_FI" | "WIRELESS_ROUTER" => {
+                let wifi = WifiData {
+                    ssid: field_text(fields_ref, &["ssid", "network", "network_name"])
+                        .unwrap_or_else(|| title.clone()),
+                    security: field_text(fields_ref, &["security", "encryption", "type"])
+                        .unwrap_or_else(|| "unknown".to_string()),
+                    password: field_text(fields_ref, &["password", "passphrase", "key"]),
+                    hidden: false,
+                    eap_method: field_text(fields_ref, &["eap", "eap_method"]),
+                    phase2_method: field_text(fields_ref, &["phase2", "phase2_method"]),
+                    identity: field_text(fields_ref, &["identity", "username"]),
+                    anonymous_identity: field_text(fields_ref, &["anonymous_identity"]),
+                    ca_certificate_attachment_uuid: None,
+                    client_certificate_attachment_uuid: None,
+                    private_key_attachment_uuid: None,
+                };
+                out.push(ImportedRecord {
+                    title,
+                    notes,
+                    record_type: RecordType::Wifi,
+                    wifi: Some(wifi),
+                    custom_fields: json_custom_fields(&fields, "1password"),
+                    ..Default::default()
+                });
+            }
             "LOGIN" | "PASSWORD" => {
                 let mut username = String::new();
                 let mut password = String::new();
@@ -702,7 +1160,10 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                     for f in login_fields {
                         let designation =
                             f.get("designation").and_then(|v| v.as_str()).unwrap_or("");
-                        let val = f.get("value").and_then(|v| v.as_str()).unwrap_or("");
+                        let val = f
+                            .get("value")
+                            .and_then(typed_value_text)
+                            .unwrap_or_default();
                         if designation == "username" && username.is_empty() {
                             username = val.to_string();
                         } else if designation == "password" && password.is_empty() {
@@ -711,11 +1172,8 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                     }
                 }
 
-                if let Some(fields) = details
-                    .and_then(|d| d.get("fields"))
-                    .and_then(|v| v.as_array())
-                {
-                    for f in fields {
+                if let Some(fields_arr) = fields.as_array() {
+                    for f in fields_arr {
                         let id = f
                             .get("id")
                             .or_else(|| f.get("name"))
@@ -724,17 +1182,17 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                         let designation =
                             f.get("designation").and_then(|v| v.as_str()).unwrap_or("");
                         if (designation == "username" || id == "username") && username.is_empty() {
-                            if let Some(v) = f.get("value").and_then(|v| v.as_str()) {
+                            if let Some(v) = f.get("value").and_then(typed_value_text) {
                                 username = v.to_string();
                             }
                         } else if (designation == "password" || id == "password")
                             && password.is_empty()
                         {
-                            if let Some(v) = f.get("value").and_then(|v| v.as_str()) {
+                            if let Some(v) = f.get("value").and_then(typed_value_text) {
                                 password = v.to_string();
                             }
                         } else if id == "totp" || id == "one-time password" || id == "OTP" {
-                            if let Some(v) = f.get("value").and_then(|v| v.as_str()) {
+                            if let Some(v) = f.get("value").and_then(typed_value_text) {
                                 totp_secret = Some(v.to_string());
                             } else if let Some(totp_obj) = f
                                 .get("value")
@@ -797,6 +1255,8 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                     card: None,
                     identity: None,
                     uris,
+                    custom_fields: json_custom_fields(&fields, "1password"),
+                    ..Default::default()
                 });
             }
             "CREDIT_CARD" => {
@@ -807,17 +1267,17 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                 let mut code = String::new();
                 let mut brand = None;
 
-                if let Some(fields) = details
-                    .and_then(|d| d.get("fields"))
-                    .and_then(|v| v.as_array())
-                {
-                    for f in fields {
+                if let Some(fields_arr) = fields.as_array() {
+                    for f in fields_arr {
                         let id = f
                             .get("id")
                             .or_else(|| f.get("name"))
                             .and_then(|v| v.as_str())
                             .unwrap_or("");
-                        let val = f.get("value").and_then(|v| v.as_str()).unwrap_or("");
+                        let val = f
+                            .get("value")
+                            .and_then(typed_value_text)
+                            .unwrap_or_default();
                         if id == "cardholder" || id == "cardholderName" {
                             cardholder_name = val.to_string();
                         } else if id == "ccnum" || id == "number" {
@@ -873,7 +1333,9 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                         billing_country: String::new(),
                     }),
                     identity: None,
-                    uris: Vec::new(),
+                    uris: uris.clone(),
+                    custom_fields: json_custom_fields(&fields, "1password"),
+                    ..Default::default()
                 });
             }
             "IDENTITY" => {
@@ -890,17 +1352,17 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                 let mut emails = Vec::new();
                 let mut phones = Vec::new();
 
-                if let Some(fields) = details
-                    .and_then(|d| d.get("fields"))
-                    .and_then(|v| v.as_array())
-                {
-                    for f in fields {
+                if let Some(fields_arr) = fields.as_array() {
+                    for f in fields_arr {
                         let id = f
                             .get("id")
                             .or_else(|| f.get("name"))
                             .and_then(|v| v.as_str())
                             .unwrap_or("");
-                        let val = f.get("value").and_then(|v| v.as_str()).unwrap_or("");
+                        let val = f
+                            .get("value")
+                            .and_then(typed_value_text)
+                            .unwrap_or_default();
                         if val.is_empty() {
                             continue;
                         }
@@ -951,6 +1413,7 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                         family_name: last,
                         street_address: street1,
                         extended_address: String::new(),
+                        address_line3: String::new(),
                         full_address: String::new(),
                         locality: city,
                         region: state,
@@ -978,7 +1441,8 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                         emergency_contact_relationship: String::new(),
                         emergency_contact_phone: String::new(),
                     }),
-                    uris: Vec::new(),
+                    uris: uris.clone(),
+                    ..Default::default()
                 });
             }
             _ => {
@@ -994,8 +1458,14 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                     card: None,
                     identity: None,
                     uris: Vec::new(),
+                    ..Default::default()
                 });
             }
+        }
+        for record in &mut out[item_start..] {
+            record.favorite = favorite;
+            record.archived = archived;
+            record.tags = tags.clone();
         }
     }
 
@@ -1110,6 +1580,14 @@ mod tests {
 
         // Record 4: Secure Note
         assert_eq!(records[3].title, "Server SSH Keys Note");
+        assert_eq!(records[3].record_type, RecordType::SecureNote);
+        assert_eq!(
+            records[3]
+                .secure_note
+                .as_ref()
+                .map(|note| note.body.as_str()),
+            Some("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGitHubTestKey")
+        );
         assert_eq!(
             records[3].notes.as_deref(),
             Some("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGitHubTestKey")
@@ -1213,6 +1691,80 @@ Netflix,https://netflix.com,netflix_fan,stream99,,
     }
 
     #[test]
+    fn test_parse_1password_typed_credentials() {
+        let json = br#"{
+            "items": [
+                {
+                    "category": "SECURE_NOTE",
+                    "overview": {"title": "Recovery codes"},
+                    "details": {"notesPlain": "one\ntwo"}
+                },
+                {
+                    "category": "API_KEY",
+                    "overview": {"title": "Deploy API"},
+                    "details": {"fields": [
+                        {"id": "base_url", "value": "https://api.example.test"},
+                        {"id": "key", "value": "secret-key", "type": "concealed"}
+                    ]}
+                },
+                {
+                    "category": "SSH_KEY",
+                    "overview": {"title": "Production SSH"},
+                    "details": {"fields": [
+                        {"id": "private_key", "value": "PRIVATE KEY"},
+                        {"id": "passphrase", "value": "pass"}
+                    ]}
+                },
+                {
+                    "category": "DATABASE",
+                    "overview": {"title": "Production DB"},
+                    "details": {"fields": [
+                        {"id": "engine", "value": "postgresql"},
+                        {"id": "host", "value": "db.example.test"},
+                        {"id": "port", "value": "5432"},
+                        {"id": "username", "value": "app"}
+                    ]}
+                },
+                {
+                    "category": "WIFI",
+                    "overview": {"title": "Office Wi-Fi"},
+                    "details": {"fields": [
+                        {"id": "ssid", "value": "Office"},
+                        {"id": "password", "value": "wifi-pass"},
+                        {"id": "security", "value": "WPA2"}
+                    ]}
+                }
+            ]
+        }"#;
+
+        let records = parse_1password_json(json).expect("typed 1Password JSON parse failed");
+        assert_eq!(records.len(), 5);
+        assert_eq!(records[0].record_type, RecordType::SecureNote);
+        assert_eq!(
+            records[0]
+                .secure_note
+                .as_ref()
+                .map(|note| note.body.as_str()),
+            Some("one\ntwo")
+        );
+        assert_eq!(records[1].record_type, RecordType::ApiCredential);
+        assert_eq!(
+            records[1]
+                .api_credential
+                .as_ref()
+                .and_then(|api| api.base_url.as_deref()),
+            Some("https://api.example.test")
+        );
+        assert_eq!(records[2].record_type, RecordType::SshKey);
+        assert_eq!(records[3].record_type, RecordType::Database);
+        assert_eq!(records[4].record_type, RecordType::Wifi);
+        assert_eq!(
+            records[4].wifi.as_ref().map(|wifi| wifi.ssid.as_str()),
+            Some("Office")
+        );
+    }
+
+    #[test]
     fn test_parse_1password_1pux_zip() {
         let op_json = r#"{
             "accounts": [{
@@ -1231,13 +1783,13 @@ Netflix,https://netflix.com,netflix_fan,stream99,,
             }]
         }"#;
 
-        // Create in-memory zip containing export.json
+        // Create a structurally accurate minimal 1PUX archive.
         let mut zip_buf = Vec::new();
         {
             let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut zip_buf));
             let options = zip::write::SimpleFileOptions::default()
                 .compression_method(zip::CompressionMethod::Deflated);
-            zip.start_file("export.json", options).unwrap();
+            zip.start_file("export.data", options).unwrap();
             zip.write_all(op_json.as_bytes()).unwrap();
             zip.finish().unwrap();
         }
@@ -1252,5 +1804,47 @@ Netflix,https://netflix.com,netflix_fan,stream99,,
         assert_eq!(records[0].username, "buyer@amazon.com");
         assert_eq!(records[0].password, "prime123");
         assert_eq!(records[0].url.as_deref(), Some("https://amazon.com"));
+    }
+
+    #[test]
+    fn test_parse_realistic_1password_category_and_typed_fields() {
+        let json = br#"{
+            "accounts": [{
+                "vaults": [{
+                    "items": [{
+                        "categoryUuid": "002",
+                        "favIndex": 1,
+                        "overview": {
+                            "title": "Corporate Visa",
+                            "urls": [{"url": "https://payments.example.test", "label": "Portal"}],
+                            "tags": ["work", "finance"]
+                        },
+                        "details": {
+                            "sections": [{
+                                "fields": [
+                                    {"id": "cardholder", "value": {"string": "Ada Lovelace"}},
+                                    {"id": "ccnum", "value": {"creditCardNumber": "4111111111111111"}},
+                                    {"id": "cvv", "value": {"concealed": "123"}},
+                                    {"id": "expiry", "value": {"monthYear": 202812}}
+                                ]
+                            }]
+                        }
+                    }]
+                }]
+            }]
+        }"#;
+
+        let records = parse_1password_json(json).expect("realistic 1Password parse failed");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].record_type, RecordType::Card);
+        assert!(records[0].favorite);
+        assert_eq!(records[0].tags, vec!["work", "finance"]);
+        assert_eq!(records[0].uris[0].uri, "https://payments.example.test");
+        let card = records[0].card.as_ref().unwrap();
+        assert_eq!(card.cardholder_name, "Ada Lovelace");
+        assert_eq!(card.number, "4111111111111111");
+        assert_eq!(card.code, "123");
+        assert_eq!(card.exp_month, Some(12));
+        assert_eq!(card.exp_year, Some(2028));
     }
 }

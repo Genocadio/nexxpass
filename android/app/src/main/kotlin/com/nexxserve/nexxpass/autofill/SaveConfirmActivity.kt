@@ -1,7 +1,7 @@
 package com.nexxserve.nexxpass.autofill
 
 import android.app.Activity
-import android.app.AlertDialog
+import androidx.appcompat.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -11,6 +11,7 @@ import android.util.Log
 import android.view.WindowManager
 import org.json.JSONArray
 import org.json.JSONObject
+import com.nexxserve.nexxpass.R
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -157,7 +158,7 @@ class SaveConfirmActivity : Activity() {
                     "Update it with the newly captured password?"
             }
 
-        dialog = AlertDialog.Builder(this)
+        dialog = AlertDialog.Builder(this, R.style.Theme_NexxPass_AutofillDialog)
             .setTitle("Update saved login?")
             .setMessage(message)
             .setCancelable(false)

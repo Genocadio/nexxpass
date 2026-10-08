@@ -88,6 +88,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               // The dock's add menu names the kind to create: `login`,
               // `card`, `identity` or `authenticator`.
               initialKind: state.uri.queryParameters['type'],
+              initialFolderUuid: state.uri.queryParameters['folder'],
             ),
           ),
         ],

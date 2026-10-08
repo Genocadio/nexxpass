@@ -1,61 +1,14 @@
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../../core/rust/api/core.dart' as rust;
+import '../../../core/errors/vault_errors.dart';
 import '../../../services/vault_service.dart';
 import '../../vault/providers/vault_provider.dart';
-
-/// Supported import format display metadata.
-class _FormatOption {
-  final rust.ImportFormat format;
-  final String label;
-  final String subtitle;
-  final IconData icon;
-
-  const _FormatOption({
-    required this.format,
-    required this.label,
-    required this.subtitle,
-    required this.icon,
-  });
-}
-
-const _kFormats = [
-  _FormatOption(
-    format: rust.ImportFormat.autoDetect,
-    label: 'Auto-Detect',
-    subtitle: 'Automatically identifies Bitwarden, Chrome CSV, or 1PUX',
-    icon: Icons.auto_awesome_outlined,
-  ),
-  _FormatOption(
-    format: rust.ImportFormat.bitwardenJson,
-    label: 'Bitwarden (.json)',
-    subtitle: 'Logins, cards, secure notes, identities, and TOTP',
-    icon: Icons.shield_outlined,
-  ),
-  _FormatOption(
-    format: rust.ImportFormat.chromeCsv,
-    label: 'Chrome / Universal CSV (.csv)',
-    subtitle: 'Passwords and URLs exported from Chrome or browsers',
-    icon: Icons.table_chart_outlined,
-  ),
-  _FormatOption(
-    format: rust.ImportFormat.onePassword1Pux,
-    label: '1Password (.1pux)',
-    subtitle: '1Password 8/7 export archive with custom fields and TOTP',
-    icon: Icons.lock_outlined,
-  ),
-  _FormatOption(
-    format: rust.ImportFormat.onePasswordJson,
-    label: '1Password JSON (.json)',
-    subtitle: 'Extracted export.json from 1Password',
-    icon: Icons.data_object_outlined,
-  ),
-];
 
 /// A comprehensive modal dialog for importing vault records.
 class ImportDataDialog extends ConsumerStatefulWidget {
@@ -65,69 +18,113 @@ class ImportDataDialog extends ConsumerStatefulWidget {
   ConsumerState<ImportDataDialog> createState() => _ImportDataDialogState();
 }
 
-class _ImportDataDialogState extends ConsumerState<ImportDataDialog>
-    with SingleTickerProviderStateMixin {
-  late final TabController _tabController;
-  final _rawTextController = TextEditingController();
-
-  rust.ImportFormat _selectedFormat = rust.ImportFormat.autoDetect;
+class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
   String? _selectedFileName;
+  String? _selectedFilePath;
   Uint8List? _selectedFileBytes;
   bool _loading = false;
+  bool _pickerOpening = false;
   String? _errorMessage;
   rust.ImportResult? _importResult;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _pickFile();
+    });
   }
 
   @override
   void dispose() {
-    _tabController.dispose();
-    _rawTextController.dispose();
     super.dispose();
   }
 
   Future<void> _pickFile() async {
+    if (_loading || _pickerOpening) return;
     setState(() {
       _errorMessage = null;
       _importResult = null;
+      _pickerOpening = true;
     });
 
     try {
       final result = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['json', 'csv', '1pux', 'zip', 'txt'],
-        withData: true,
+        type: FileType.any,
+        // Keep the export at its original location. `withData: true` asks
+        // some platform plugins to copy large files into temporary storage.
+        withData: false,
       );
 
-      if (result == null || result.files.isEmpty) return;
-
-      final file = result.files.first;
-      Uint8List? bytes = file.bytes;
-
-      // On desktop platforms where bytes may not be loaded directly by file_picker
-      if (bytes == null && file.path != null) {
-        final f = File(file.path!);
-        if (await f.exists()) {
-          bytes = await f.readAsBytes();
-        }
+      if (result == null || result.files.isEmpty) {
+        if (mounted) setState(() => _pickerOpening = false);
+        return;
       }
 
-      if (bytes == null || bytes.isEmpty) {
-        setState(() => _errorMessage = 'The selected file is empty.');
+      final file = result.files.first;
+      if (file.path == null || file.path!.isEmpty) {
+        setState(() {
+          _pickerOpening = false;
+          _errorMessage = 'The selected file could not be accessed.';
+        });
         return;
       }
 
       setState(() {
         _selectedFileName = file.name;
-        _selectedFileBytes = bytes;
+        _selectedFilePath = file.path;
+        _selectedFileBytes = null;
+        _pickerOpening = false;
       });
     } catch (e) {
-      setState(() => _errorMessage = 'Failed to pick file: $e');
+      if (mounted) {
+        setState(() {
+          _pickerOpening = false;
+          _errorMessage = 'Could not open the file picker: $e';
+        });
+      }
     }
+  }
+
+  Future<void> _onImportFromFile() async {
+    if (_loading) return;
+
+    Uint8List? bytes = _selectedFileBytes;
+    if (bytes == null && _selectedFilePath != null) {
+      try {
+        final file = File(_selectedFilePath!);
+        if (!await file.exists()) {
+          throw StateError('The selected file no longer exists.');
+        }
+        bytes = await file.readAsBytes();
+      } on VaultError catch (e) {
+        if (mounted) {
+          setState(() {
+            _errorMessage = e is StorageError
+                ? 'Import could not be completed: ${e.detail}'
+                : e.userMessage;
+            _loading = false;
+          });
+        }
+      } catch (e) {
+        if (mounted) {
+          setState(
+            () => _errorMessage = 'Could not read the selected file: $e',
+          );
+        }
+        return;
+      }
+    }
+
+    if (bytes == null || bytes.isEmpty) {
+      if (mounted) {
+        setState(
+          () => _errorMessage = 'Please choose a non-empty export file.',
+        );
+      }
+      return;
+    }
+    await _executeImport(payloadBytes: bytes);
   }
 
   Future<void> _executeImport({required Uint8List payloadBytes}) async {
@@ -145,7 +142,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog>
     try {
       final result = await VaultService.instance.importVaultRecords(
         payload: payloadBytes,
-        format: _selectedFormat,
+        format: rust.ImportFormat.autoDetect,
       );
 
       // Refresh records list in memory
@@ -170,24 +167,6 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog>
         });
       }
     }
-  }
-
-  void _onImportFromFile() {
-    if (_selectedFileBytes == null) {
-      setState(() => _errorMessage = 'Please select a file first.');
-      return;
-    }
-    _executeImport(payloadBytes: _selectedFileBytes!);
-  }
-
-  void _onImportFromText() {
-    final text = _rawTextController.text.trim();
-    if (text.isEmpty) {
-      setState(() => _errorMessage = 'Please paste CSV or JSON content.');
-      return;
-    }
-    final bytes = Uint8List.fromList(utf8.encode(text));
-    _executeImport(payloadBytes: bytes);
   }
 
   @override
@@ -233,7 +212,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog>
                           ),
                         ),
                         Text(
-                          'Bitwarden, Chrome/CSV, 1Password (1PUX)',
+                          'Choose an export file and NexxPass detects the format',
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: colorScheme.onSurfaceVariant,
                           ),
@@ -249,82 +228,10 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog>
               ),
               const SizedBox(height: 16),
 
-              // Format selector
-              DropdownButtonFormField<rust.ImportFormat>(
-                initialValue: _selectedFormat,
-                decoration: InputDecoration(
-                  labelText: 'Source Format',
-                  prefixIcon: const Icon(Icons.merge_type_outlined),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                ),
-                isExpanded: true,
-                items: _kFormats.map((f) {
-                  return DropdownMenuItem<rust.ImportFormat>(
-                    value: f.format,
-                    child: Row(
-                      children: [
-                        Icon(f.icon, size: 18, color: colorScheme.primary),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            f.label,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 14),
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                }).toList(),
-                onChanged: (format) {
-                  if (format != null) {
-                    setState(() => _selectedFormat = format);
-                  }
-                },
-              ),
-              const SizedBox(height: 16),
-
-              // Import mode tab selector
-              Container(
-                decoration: BoxDecoration(
-                  color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: TabBar(
-                  controller: _tabController,
-                  indicatorSize: TabBarIndicatorSize.tab,
-                  dividerColor: Colors.transparent,
-                  indicator: BoxDecoration(
-                    color: colorScheme.primary,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  labelColor: colorScheme.onPrimary,
-                  unselectedLabelColor: colorScheme.onSurfaceVariant,
-                  tabs: const [
-                    Tab(icon: Icon(Icons.upload_file, size: 18), text: 'File Upload'),
-                    Tab(icon: Icon(Icons.paste, size: 18), text: 'Paste Content'),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-
-              // Tab contents
               Expanded(
                 child: _importResult != null
                     ? _buildResultSummary(theme, colorScheme)
-                    : TabBarView(
-                        controller: _tabController,
-                        children: [
-                          _buildFileTab(theme, colorScheme),
-                          _buildTextTab(theme, colorScheme),
-                        ],
-                      ),
+                    : _buildFileTab(theme, colorScheme),
               ),
 
               if (_errorMessage != null) ...[
@@ -337,7 +244,11 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog>
                   ),
                   child: Row(
                     children: [
-                      Icon(Icons.error_outline, color: colorScheme.error, size: 20),
+                      Icon(
+                        Icons.error_outline,
+                        color: colorScheme.error,
+                        size: 20,
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
@@ -360,21 +271,19 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog>
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   TextButton(
-                    onPressed: _loading ? null : () => Navigator.of(context).pop(),
+                    onPressed: _loading || _pickerOpening
+                        ? null
+                        : () => Navigator.of(context).pop(),
                     child: Text(_importResult != null ? 'Done' : 'Cancel'),
                   ),
                   const SizedBox(width: 8),
                   if (_importResult == null)
                     FilledButton.icon(
-                      onPressed: _loading
+                      onPressed: _loading || _pickerOpening
                           ? null
-                          : () {
-                              if (_tabController.index == 0) {
-                                _onImportFromFile();
-                              } else {
-                                _onImportFromText();
-                              }
-                            },
+                          : _selectedFileName == null
+                          ? _pickFile
+                          : _onImportFromFile,
                       icon: _loading
                           ? const SizedBox(
                               width: 16,
@@ -385,7 +294,15 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog>
                               ),
                             )
                           : const Icon(Icons.file_download, size: 18),
-                      label: Text(_loading ? 'Importing…' : 'Import Vault'),
+                      label: Text(
+                        _loading
+                            ? 'Importing…'
+                            : _pickerOpening
+                            ? 'Opening picker…'
+                            : _selectedFileName == null
+                            ? 'Choose file'
+                            : 'Import Vault',
+                      ),
                     ),
                 ],
               ),
@@ -402,7 +319,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           InkWell(
-            onTap: _loading ? null : _pickFile,
+            onTap: _loading || _pickerOpening ? null : _pickFile,
             borderRadius: BorderRadius.circular(12),
             child: Container(
               padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
@@ -427,7 +344,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog>
                   ),
                   const SizedBox(height: 10),
                   Text(
-                    _selectedFileName ?? 'Click to select export file',
+                    _selectedFileName ?? 'Choose an export file',
                     textAlign: TextAlign.center,
                     style: theme.textTheme.bodyMedium?.copyWith(
                       fontWeight: FontWeight.w600,
@@ -435,9 +352,9 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog>
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    _selectedFileBytes != null
-                        ? '${(_selectedFileBytes!.length / 1024).toStringAsFixed(1)} KB'
-                        : 'Supports .json, .csv, .1pux, .zip',
+                    _selectedFilePath != null
+                        ? 'Ready to import • format will be detected automatically'
+                        : 'Bitwarden, 1Password, Chrome, CSV, JSON, or 1PUX',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: colorScheme.onSurfaceVariant,
                     ),
@@ -458,32 +375,6 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog>
           ),
         ],
       ),
-    );
-  }
-
-  Widget _buildTextTab(ThemeData theme, ColorScheme colorScheme) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          child: TextField(
-            controller: _rawTextController,
-            maxLines: null,
-            expands: true,
-            textAlignVertical: TextAlignVertical.top,
-            style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-            decoration: InputDecoration(
-              hintText: 'Paste CSV rows (e.g. name,url,username,password) or JSON payload here…',
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-              filled: true,
-              fillColor: colorScheme.surfaceContainerLow,
-              contentPadding: const EdgeInsets.all(12),
-            ),
-          ),
-        ),
-      ],
     );
   }
 
@@ -515,7 +406,9 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog>
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  isSuccess ? 'Import Complete' : 'Import Finished with Warnings',
+                  isSuccess
+                      ? 'Import Complete'
+                      : 'Import Finished with Warnings',
                   style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.bold,
                   ),

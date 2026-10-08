@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
 import '../../../core/errors/vault_errors.dart';
 import '../../../core/rust/api/core.dart' as rust;
 import '../../../services/clipboard_service.dart';
@@ -20,12 +21,7 @@ import '../../settings/screens/settings_screen.dart';
 import '../providers/vault_provider.dart';
 
 /// Navigation tabs on the home screen single dock.
-enum _HomeTab {
-  vault,
-  monitor,
-  generator,
-  settings,
-}
+enum _HomeTab { vault, monitor, generator, settings }
 
 class VaultHomeScreen extends ConsumerStatefulWidget {
   const VaultHomeScreen({super.key});
@@ -45,6 +41,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   rust.PasswordHealth? _passwordHealth;
   bool _loadingMonitor = false;
   List<rust.RecordListItem> _staleLogins = [];
+
   /// Cards, passports and licences expiring within 30 days (expired ones
   /// included) — computed in Rust from the encrypted payloads.
   List<rust.ExpiringItem> _expiring = [];
@@ -52,6 +49,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   /// The folder tree behind the vault tab's chips, and the folder currently
   /// being browsed (`null` = every live record).
   List<rust.Folder> _folders = [];
+  final Set<String> _favoriteFolderUuids = {};
   String? _currentFolder;
 
   @override
@@ -59,12 +57,77 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     super.initState();
     _loadRecords();
     _loadFolders();
+    // Ensure a default 'personal' folder exists and migrate existing entries.
+    _ensurePersonalFolder();
   }
 
   @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  /// Ensures a default 'personal' folder exists and migrate existing entries.
+  Future<void> _ensurePersonalFolder() async {
+    // First load folders to have up-to-date list
+    await _loadFolders();
+
+    // Check if a 'personal' folder already exists.
+    String? personalFolderUuid;
+    try {
+      final personalFolder = _folders.firstWhere(
+        (f) => f.name.toLowerCase() == 'personal',
+      );
+      personalFolderUuid = personalFolder.uuid;
+    } catch (_) {
+      // Not found, continue to create
+    }
+
+    if (personalFolderUuid == null) {
+      // Create the 'personal' folder at root level.
+      personalFolderUuid = await VaultService.instance.addFolder(
+        name: 'Personal',
+        parentUuid: null,
+      );
+      await _loadFolders();
+      if (mounted) setState(() => _currentFolder = personalFolderUuid);
+    }
+
+    // Migrate existing records without folder to personal folder
+    await _migrateRecordsToPersonalFolder(personalFolderUuid);
+    await _refreshList();
+  }
+
+  Future<void> _migrateRecordsToPersonalFolder(
+    String personalFolderUuid,
+  ) async {
+    final records = await VaultService.instance.listRecords();
+    for (final record in records) {
+      if (record.folderUuid == null) {
+        // Update record to assign to personal folder
+        final fullRecord = await VaultService.instance.getRecord(record.uuid);
+        final updatedRecord = rust.Record(
+          uuid: fullRecord.uuid,
+          title: fullRecord.title,
+          username: fullRecord.username,
+          password: fullRecord.password,
+          url: fullRecord.url,
+          notes: fullRecord.notes,
+          totpSecret: fullRecord.totpSecret,
+          tags: fullRecord.tags,
+          createdAt: fullRecord.createdAt,
+          updatedAt: fullRecord.updatedAt,
+          recordType: fullRecord.recordType,
+          card: fullRecord.card,
+          identity: fullRecord.identity,
+          uris: fullRecord.uris,
+          folderUuid: personalFolderUuid,
+          attachments: fullRecord.attachments,
+          trashedAt: fullRecord.trashedAt,
+        );
+        await VaultService.instance.updateRecord(updatedRecord);
+      }
+    }
   }
 
   Future<void> _loadRecords() async {
@@ -209,85 +272,6 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     return parts.join(' / ');
   }
 
-  Future<void> _renameFolder(rust.Folder folder) async {
-    final controller = TextEditingController(text: folder.name);
-    final name = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Rename folder'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(
-            labelText: 'Folder name',
-            border: OutlineInputBorder(),
-          ),
-          onSubmitted: (value) => Navigator.of(ctx).pop(value),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(controller.text),
-            child: const Text('Rename'),
-          ),
-        ],
-      ),
-    );
-    if (name == null || name.trim().isEmpty || !mounted) return;
-    try {
-      await VaultService.instance.updateFolder(
-        uuid: folder.uuid,
-        name: name,
-        parentUuid: folder.parentUuid,
-      );
-      await _loadFolders();
-    } on VaultError catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(e.userMessage)));
-      }
-    }
-  }
-
-  Future<void> _deleteFolder(rust.Folder folder) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Delete "${folder.name}"?'),
-        content: const Text(
-          'Its subfolders and every record inside move up to the parent '
-          'folder. Nothing is deleted.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Delete folder'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    try {
-      await VaultService.instance.deleteFolder(folder.uuid);
-      await _loadFolders();
-      await _refreshList();
-    } on VaultError catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(e.userMessage)));
-      }
-    }
-  }
-
   Future<void> _confirmConflict(AutofillSaveConflict conflict) async {
     final existingTitle = conflict.existing['title'] ?? '';
     final existingUsername = conflict.existing['username'] ?? '';
@@ -321,7 +305,10 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       ),
     );
     if (decision == null || decision == 'discard') return;
-    final result = await resolveAutofillSave(conflict.capture, action: decision);
+    final result = await resolveAutofillSave(
+      conflict.capture,
+      action: decision,
+    );
     if (result['success'] != true) {
       await _requeueConflict(conflict);
     }
@@ -329,12 +316,11 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
 
   Future<void> _requeueConflict(AutofillSaveConflict conflict) async {
     try {
-      await AutofillPlatformService.instance
-          .addPendingSave(jsonEncode(conflict.capture));
+      await AutofillPlatformService.instance.addPendingSave(
+        jsonEncode(conflict.capture),
+      );
     } catch (_) {}
   }
-
-
 
   void _showAddSheet() {
     showModalBottomSheet<void>(
@@ -355,56 +341,87 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                 padding: const EdgeInsets.only(left: 8, bottom: 12),
                 child: Text(
                   'Add to Vault',
-                  style: Theme.of(ctx).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
+                  style: Theme.of(ctx).textTheme.titleLarge
+                      ?.copyWith(fontWeight: FontWeight.bold),
                 ),
               ),
-              _AddOptionTile(
-                icon: Icons.key_outlined,
-                title: 'Login',
-                subtitle: 'Username, password and 2FA key',
-                tone: Theme.of(ctx).colorScheme.primary,
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  context.push('/vault/new?type=login');
-                },
-              ),
-              _AddOptionTile(
-                icon: Icons.credit_card_outlined,
-                title: 'Payment Card',
-                subtitle: 'Credit, debit and virtual cards',
-                tone: Theme.of(ctx).colorScheme.secondary,
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  context.push('/vault/new?type=card');
-                },
-              ),
-              _AddOptionTile(
-                icon: Icons.badge_outlined,
-                title: 'Identity',
-                subtitle: 'Name, address, phone and IDs',
-                tone: Theme.of(ctx).colorScheme.tertiary,
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  context.push('/vault/new?type=identity');
-                },
-              ),
-              _AddOptionTile(
-                icon: Icons.pin_outlined,
-                title: 'Authenticator (2FA)',
-                subtitle: 'Time-based one-time password code',
-                tone: Colors.amber.shade700,
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  context.push('/vault/new?type=authenticator');
-                },
+              GridView.count(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                crossAxisCount: 3,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: .78,
+                children: [
+                  _AddOptionCard(
+                    icon: Icons.key_outlined,
+                    title: 'Login',
+                    tone: Theme.of(ctx).colorScheme.primary,
+                    onTap: () => _openNewRecord(ctx, 'login'),
+                  ),
+                  _AddOptionCard(
+                    icon: Icons.credit_card_outlined,
+                    title: 'Payment Card',
+                    tone: Theme.of(ctx).colorScheme.secondary,
+                    onTap: () => _openNewRecord(ctx, 'card'),
+                  ),
+                  _AddOptionCard(
+                    icon: Icons.badge_outlined,
+                    title: 'Identity',
+                    tone: Theme.of(ctx).colorScheme.tertiary,
+                    onTap: () => _openNewRecord(ctx, 'identity'),
+                  ),
+                  _AddOptionCard(
+                    icon: Icons.pin_outlined,
+                    title: 'Authenticator (2FA)',
+                    tone: Colors.amber.shade700,
+                    onTap: () => _openNewRecord(ctx, 'authenticator'),
+                  ),
+                  _AddOptionCard(
+                    icon: Icons.wifi_outlined,
+                    title: 'Wi-Fi',
+                    tone: Colors.teal,
+                    onTap: () => _openNewRecord(ctx, 'wifi'),
+                  ),
+                  _AddOptionCard(
+                    icon: Icons.terminal_outlined,
+                    title: 'SSH Key',
+                    tone: Colors.blueGrey,
+                    onTap: () => _openNewRecord(ctx, 'sshKey'),
+                  ),
+                  _AddOptionCard(
+                    icon: Icons.api_outlined,
+                    title: 'API',
+                    tone: Colors.deepPurple,
+                    onTap: () => _openNewRecord(ctx, 'apiCredential'),
+                  ),
+                  _AddOptionCard(
+                    icon: Icons.sticky_note_2_outlined,
+                    title: 'Secure Note',
+                    tone: Colors.orange,
+                    onTap: () => _openNewRecord(ctx, 'secureNote'),
+                  ),
+                  _AddOptionCard(
+                    icon: Icons.storage_outlined,
+                    title: 'Database',
+                    tone: Colors.indigo,
+                    onTap: () => _openNewRecord(ctx, 'database'),
+                  ),
+                ],
               ),
             ],
           ),
         ),
       ),
     );
+  }
+
+  void _openNewRecord(BuildContext sheetContext, String type) {
+    Navigator.of(sheetContext).pop();
+    final folderParam = _currentFolder != null
+        ? '?folder=$_currentFolder&type=$type'
+        : '?type=$type';
+    context.push('/vault/new$folderParam');
   }
 
   @override
@@ -467,6 +484,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
             ),
           ),
         ),
+        _buildActiveFolderPill(scheme),
         if (urgent.isNotEmpty)
           _ExpiryBanner(
             items: urgent,
@@ -475,11 +493,12 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
               _loadMonitorData(ref.read(recordsProvider));
             },
           ),
-        if (_folders.isNotEmpty || _currentFolder != null) _buildFolderRow(scheme),
         Expanded(
           child: RefreshIndicator(
             onRefresh: _loadRecords,
-            child: records.isEmpty
+            child: _currentFolder == null
+                ? _buildRootContent(records, scheme)
+                : records.isEmpty
                 ? LayoutBuilder(
                     builder: (context, constraints) => SingleChildScrollView(
                       physics: const AlwaysScrollableScrollPhysics(),
@@ -490,8 +509,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                             : _EmptyState(
                                 isFiltered:
                                     _searchController.text.trim().isNotEmpty ||
-                                    activeType != null ||
-                                    _currentFolder != null,
+                                    activeType != null,
                                 onAdd: () => context.push('/vault/new'),
                               ),
                       ),
@@ -508,21 +526,29 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                         leading: isAuthenticator
                             ? CircleAvatar(
                                 backgroundColor: scheme.tertiaryContainer,
-                                child: Icon(Icons.pin_outlined, color: scheme.onTertiaryContainer),
+                                child: Icon(
+                                  Icons.pin_outlined,
+                                  color: scheme.onTertiaryContainer,
+                                ),
                               )
                             : isCard
-                                ? CircleAvatar(
-                                    backgroundColor: scheme.secondaryContainer,
-                                    child: Icon(Icons.credit_card, color: scheme.onSecondaryContainer),
-                                  )
-                                : VaultFavicon(
-                                    url: rec.url,
-                                    title: rec.title,
-                                    size: 40,
-                                  ),
+                            ? CircleAvatar(
+                                backgroundColor: scheme.secondaryContainer,
+                                child: Icon(
+                                  Icons.credit_card,
+                                  color: scheme.onSecondaryContainer,
+                                ),
+                              )
+                            : VaultFavicon(
+                                url: rec.url,
+                                title: rec.title,
+                                size: 40,
+                              ),
                         title: Text(rec.title),
                         subtitle: Text(
-                          isCard ? (rec.cardBrand ?? 'Payment card') : rec.username,
+                          isCard
+                              ? (rec.cardBrand ?? 'Payment card')
+                              : rec.username,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -530,7 +556,11 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             if (hasFavorite(rec)) ...[
-                              const Icon(Icons.star, size: 18, color: Colors.amber),
+                              const Icon(
+                                Icons.star,
+                                size: 18,
+                                color: Colors.amber,
+                              ),
                               const SizedBox(width: 4),
                             ],
                             if (hasTwoFactor(rec)) ...[
@@ -550,6 +580,56 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     );
   }
 
+  Widget _buildActiveFolderPill(ColorScheme scheme) {
+    final folder = _folderById(_currentFolder);
+    final label = folder == null ? 'All folders' : _folderPath(folder);
+    final count = ref
+        .watch(filteredRecordsProvider)
+        .where(
+          (record) =>
+              _currentFolder == null || record.folderUuid == _currentFolder,
+        )
+        .length;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Center(
+        child: ActionChip(
+          avatar: const Icon(Icons.folder_outlined, size: 18),
+          label: Text('$label  ·  $count'),
+          onPressed: _showFolderMenu,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRootContent(
+    List<rust.RecordListItem> records,
+    ColorScheme scheme,
+  ) {
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.only(bottom: 96),
+      children: [
+        _buildFolderGrid(),
+        if (records.isNotEmpty)
+          ...records.map(
+            (rec) => ListTile(
+              leading: VaultFavicon(url: rec.url, title: rec.title, size: 40),
+              title: Text(rec.title),
+              subtitle: Text(
+                rec.username,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => context.push('/vault/record/${rec.uuid}'),
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget _buildSearchField() {
     return TextField(
       controller: _searchController,
@@ -558,7 +638,10 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         hintText: 'Search your vault…',
         prefixIcon: const Icon(Icons.search),
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(30)),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 12,
+        ),
         suffixIcon: _searchController.text.isNotEmpty
             ? IconButton(
                 icon: const Icon(Icons.clear),
@@ -577,8 +660,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       tooltip: 'Filter records',
       initialValue: activeType ?? 'all',
       onSelected: (val) {
-        ref.read(recordTypeFilterProvider.notifier).state =
-            val == 'all' ? null : val;
+        ref.read(recordTypeFilterProvider.notifier).state = val == 'all'
+            ? null
+            : val;
       },
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       itemBuilder: (context) => const [
@@ -642,7 +726,10 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
               : scheme.surfaceContainerHighest,
           shape: BoxShape.circle,
           border: activeType != null
-              ? Border.all(color: scheme.primary.withValues(alpha: 0.5), width: 1.5)
+              ? Border.all(
+                  color: scheme.primary.withValues(alpha: 0.5),
+                  width: 1.5,
+                )
               : null,
         ),
         child: Center(
@@ -650,12 +737,12 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
             activeType == 'favorite'
                 ? Icons.star
                 : activeType == 'login'
-                    ? Icons.key
-                    : activeType == 'card'
-                        ? Icons.credit_card
-                        : activeType == 'identity'
-                            ? Icons.badge
-                            : Icons.filter_list,
+                ? Icons.key
+                : activeType == 'card'
+                ? Icons.credit_card
+                : activeType == 'identity'
+                ? Icons.badge
+                : Icons.filter_list,
             size: 20,
             color: activeType != null
                 ? scheme.onPrimaryContainer
@@ -666,78 +753,100 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     );
   }
 
-  /// Folder chips for the vault tab: All, Up (when nested), the current
-  /// folder with rename/delete, its subfolders, and a create shortcut.
-  Widget _buildFolderRow(ColorScheme scheme) {
-    final current = _folderById(_currentFolder);
-    final children = _folders
-        .where((f) => f.parentUuid == _currentFolder && f.uuid != _currentFolder)
-        .toList()
-      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-
-    return SizedBox(
-      height: 48,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(right: 6),
-            child: FilterChip(
-              avatar: const Icon(Icons.folder_copy_outlined, size: 18),
-              label: const Text('All'),
-              selected: _currentFolder == null,
-              onSelected: (_) => setState(() => _currentFolder = null),
-            ),
-          ),
-          if (current != null) ...[
-            Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: ActionChip(
-                avatar: const Icon(Icons.arrow_upward, size: 18),
-                label: const Text('Up'),
-                onPressed: () =>
-                    setState(() => _currentFolder = current.parentUuid),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.only(right: 2),
-              child: Chip(
-                avatar: const Icon(Icons.folder_open, size: 18),
-                label: Text(_folderPath(current)),
-                backgroundColor: scheme.secondaryContainer,
-              ),
-            ),
-            PopupMenuButton<String>(
-              tooltip: 'Folder actions',
-              icon: const Icon(Icons.more_vert, size: 18),
-              onSelected: (value) {
-                if (value == 'rename') _renameFolder(current);
-                if (value == 'delete') _deleteFolder(current);
-              },
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'rename', child: Text('Rename')),
-                PopupMenuItem(value: 'delete', child: Text('Delete folder')),
-              ],
-            ),
-          ],
-          for (final child in children)
-            Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: ActionChip(
-                avatar: const Icon(Icons.folder_outlined, size: 18),
-                label: Text(child.name),
-                onPressed: () => setState(() => _currentFolder = child.uuid),
-              ),
-            ),
-          ActionChip(
-            avatar: const Icon(Icons.create_new_folder_outlined, size: 18),
-            label: const Text('New'),
-            onPressed: _createFolderFromHome,
-          ),
-        ],
+  /// Folder grid view shown when All is selected.
+  Widget _buildFolderGrid() {
+    final allRecords = ref.watch(filteredRecordsProvider);
+    final typeCounts = <String, int>{};
+    for (final record in allRecords) {
+      final type = record.recordType.isEmpty ? 'login' : record.recordType;
+      typeCounts[type] = (typeCounts[type] ?? 0) + 1;
+    }
+    final typeMeta = <String, (String, IconData, Color)>{
+      'login': (
+        'Logins',
+        Icons.key_outlined,
+        Theme.of(context).colorScheme.primary,
       ),
+      'card': (
+        'Cards',
+        Icons.credit_card_outlined,
+        Theme.of(context).colorScheme.secondary,
+      ),
+      'identity': (
+        'Identities',
+        Icons.badge_outlined,
+        Theme.of(context).colorScheme.tertiary,
+      ),
+      'authenticator': ('2FA', Icons.pin_outlined, Colors.amber.shade700),
+      'secure_note': (
+        'Secure notes',
+        Icons.sticky_note_2_outlined,
+        Colors.orange,
+      ),
+      'ssh_key': ('SSH keys', Icons.terminal_outlined, Colors.blueGrey),
+      'wifi': ('Wi-Fi', Icons.wifi_outlined, Colors.teal),
+      'database': ('Databases', Icons.storage_outlined, Colors.indigo),
+      'api_credential': ('API', Icons.api_outlined, Colors.deepPurple),
+    };
+
+    return ListView(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+      children: [
+        Text(
+          'Your vault',
+          style: Theme.of(context).textTheme.titleMedium
+              ?.copyWith(fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 10),
+        GridView(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3,
+            childAspectRatio: .9,
+            crossAxisSpacing: 10,
+            mainAxisSpacing: 10,
+          ),
+          children: typeMeta.entries.map((entry) {
+            final meta = entry.value;
+            return _TypeCountCard(
+              label: meta.$1,
+              count: typeCounts[entry.key] ?? 0,
+              icon: meta.$2,
+              tone: meta.$3,
+              onTap: () =>
+                  ref.read(recordTypeFilterProvider.notifier).state = entry.key,
+            );
+          }).toList(),
+        ),
+      ],
     );
+  }
+
+  Future<void> _toggleFolderFavorite(rust.Folder folder) async {
+    final favorite = !_favoriteFolderUuids.contains(folder.uuid);
+    try {
+      await VaultService.instance.setFolderFavorite(
+        uuid: folder.uuid,
+        favorite: favorite,
+      );
+      if (!mounted) return;
+      setState(() {
+        if (favorite) {
+          _favoriteFolderUuids.add(folder.uuid);
+        } else {
+          _favoriteFolderUuids.remove(folder.uuid);
+        }
+      });
+    } on VaultError catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(e.userMessage)));
+      }
+    }
   }
 
   /// Creates a folder nested under the one currently being browsed.
@@ -785,6 +894,80 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     }
   }
 
+  Future<void> _showFolderMenu() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.folder_copy_outlined),
+              title: const Text('All folders'),
+              trailing: _currentFolder == null ? const Icon(Icons.check) : null,
+              onTap: () {
+                setState(() => _currentFolder = null);
+                Navigator.pop(sheetContext);
+              },
+            ),
+            if (_folders.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('No folders yet'),
+              ),
+            for (final folder
+                in (_folders.toList()..sort((a, b) {
+                  final aFavorite = _favoriteFolderUuids.contains(a.uuid);
+                  final bFavorite = _favoriteFolderUuids.contains(b.uuid);
+                  if (aFavorite != bFavorite) return aFavorite ? -1 : 1;
+                  return _folderPath(a)
+                      .toLowerCase()
+                      .compareTo(_folderPath(b).toLowerCase());
+                })))
+              ListTile(
+                leading: const Icon(Icons.folder_outlined),
+                title: Text(_folderPath(folder)),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: _favoriteFolderUuids.contains(folder.uuid)
+                          ? 'Remove folder favorite'
+                          : 'Favorite folder',
+                      icon: Icon(
+                        _favoriteFolderUuids.contains(folder.uuid)
+                            ? Icons.star
+                            : Icons.star_outline,
+                        color: _favoriteFolderUuids.contains(folder.uuid)
+                            ? Colors.amber
+                            : null,
+                      ),
+                      onPressed: () => _toggleFolderFavorite(folder),
+                    ),
+                    if (_currentFolder == folder.uuid) const Icon(Icons.check),
+                  ],
+                ),
+                onTap: () {
+                  setState(() => _currentFolder = folder.uuid);
+                  Navigator.pop(sheetContext);
+                },
+              ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.create_new_folder_outlined),
+              title: const Text('Create new folder'),
+              onTap: () async {
+                Navigator.pop(sheetContext);
+                await _createFolderFromHome();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   // ── 2. MONITOR TAB ───────────────────────────────────────────────────────
 
   Widget _buildMonitorTab() {
@@ -793,22 +976,26 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     final scheme = theme.colorScheme;
     final allRecords = ref.watch(recordsProvider);
 
-    final score = _computeHealthScore(health, _staleLogins.length, _expiring.length);
+    final score = _computeHealthScore(
+      health,
+      _staleLogins.length,
+      _expiring.length,
+    );
     final scoreLabel = score >= 85
         ? 'Excellent Security'
         : score >= 65
-            ? 'Good Protection'
-            : score >= 45
-                ? 'Needs Attention'
-                : 'Vulnerable Vault';
+        ? 'Good Protection'
+        : score >= 45
+        ? 'Needs Attention'
+        : 'Vulnerable Vault';
 
     final scoreColor = score >= 85
         ? Colors.green
         : score >= 65
-            ? Colors.teal
-            : score >= 45
-                ? Colors.amber.shade800
-                : scheme.error;
+        ? Colors.teal
+        : score >= 45
+        ? Colors.amber.shade800
+        : scheme.error;
 
     return Column(
       children: [
@@ -821,9 +1008,8 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
               children: [
                 Text(
                   'Security Monitor',
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
+                  style: Theme.of(context).textTheme.titleLarge
+                      ?.copyWith(fontWeight: FontWeight.bold),
                 ),
                 IconButton.filledTonal(
                   icon: const Icon(Icons.refresh),
@@ -841,229 +1027,264 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                   onRefresh: () => _loadMonitorData(allRecords),
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-                children: [
-                  // Overall Health Score Hero
-                  Card(
-                    elevation: 2,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Row(
-                        children: [
-                          Stack(
-                            alignment: Alignment.center,
+                    children: [
+                      // Overall Health Score Hero
+                      Card(
+                        elevation: 2,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(20),
+                          child: Row(
                             children: [
-                              SizedBox(
-                                width: 84,
-                                height: 84,
-                                child: CircularProgressIndicator(
-                                  value: (score / 100.0).clamp(0.0, 1.0),
-                                  strokeWidth: 8,
-                                  backgroundColor: scheme.surfaceContainerHighest,
-                                  valueColor: AlwaysStoppedAnimation<Color>(scoreColor),
-                                ),
-                              ),
-                              Column(
-                                mainAxisSize: MainAxisSize.min,
+                              Stack(
+                                alignment: Alignment.center,
                                 children: [
-                                  Text(
-                                    '$score',
-                                    style: theme.textTheme.headlineMedium?.copyWith(
-                                      fontWeight: FontWeight.bold,
-                                      color: scoreColor,
+                                  SizedBox(
+                                    width: 84,
+                                    height: 84,
+                                    child: CircularProgressIndicator(
+                                      value: (score / 100.0).clamp(0.0, 1.0),
+                                      strokeWidth: 8,
+                                      backgroundColor:
+                                          scheme.surfaceContainerHighest,
+                                      valueColor: AlwaysStoppedAnimation<Color>(
+                                        scoreColor,
+                                      ),
                                     ),
                                   ),
-                                  Text('/100', style: theme.textTheme.labelSmall),
+                                  Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        '$score',
+                                        style: theme.textTheme.headlineMedium
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.bold,
+                                              color: scoreColor,
+                                            ),
+                                      ),
+                                      Text(
+                                        '/100',
+                                        style: theme.textTheme.labelSmall,
+                                      ),
+                                    ],
+                                  ),
                                 ],
                               ),
-                            ],
-                          ),
-                          const SizedBox(width: 20),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  scoreLabel,
-                                  style: theme.textTheme.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.bold,
-                                    color: scoreColor,
-                                  ),
+                              const SizedBox(width: 20),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      scoreLabel,
+                                      style: theme.textTheme.titleMedium
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.bold,
+                                            color: scoreColor,
+                                          ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      health == null || health.total == 0
+                                          ? 'Add logins to your vault to monitor password health and weak credentials.'
+                                          : '${health.total} accounts monitored. '
+                                                '${health.weak.length + health.reusedCount + _staleLogins.length + _expiring.length == 0 ? "No active security vulnerabilities detected." : "Review flagged items below to strengthen your vault."}',
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  health == null || health.total == 0
-                                      ? 'Add logins to your vault to monitor password health and weak credentials.'
-                                      : '${health.total} accounts monitored. '
-                                          '${health.weak.length + health.reusedCount + _staleLogins.length + _expiring.length == 0 ? "No active security vulnerabilities detected." : "Review flagged items below to strengthen your vault."}',
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Quick Metric Grid
-                  _MonitorGrid(
-                    weakCount: health?.weak.length ?? 0,
-                    reusedCount: health?.reusedCount ?? 0,
-                    staleCount: _staleLogins.length,
-                    expiringCardsCount: _expiring.length,
-                    noTwoFactorCount: health?.noTwoFactor ?? 0,
-                  ),
-                  const SizedBox(height: 16),
-
-                  // 1. Weak Passwords Section
-                  if (health != null && health.weak.isNotEmpty) ...[
-                    _SectionTitle(
-                      title: 'Weak Passwords (${health.weak.length})',
-                      subtitle: 'Guessable or easily crackable in minutes',
-                      icon: Icons.warning_amber_rounded,
-                      tone: scheme.error,
-                    ),
-                    for (final item in health.weak)
-                      Card(
-                        margin: const EdgeInsets.symmetric(vertical: 4),
-                        child: ListTile(
-                          title: Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                          subtitle: Text(
-                            '${item.username.isNotEmpty ? "${item.username} · " : ""}${item.crackTime.isNotEmpty ? item.crackTime : "Crackable in seconds"}',
-                            style: TextStyle(color: scheme.error, fontSize: 12),
-                          ),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () => context.push('/vault/record/${item.uuid}'),
-                        ),
-                      ),
-                    const SizedBox(height: 12),
-                  ],
-
-                  // 2. Reused Passwords / Duplicates Section
-                  if (health != null && health.reused.isNotEmpty) ...[
-                    _SectionTitle(
-                      title: 'Reused Passwords (${health.reusedCount} entries)',
-                      subtitle: 'Accounts sharing the exact same password',
-                      icon: Icons.copy_all_outlined,
-                      tone: Colors.deepOrange,
-                    ),
-                    for (final group in health.reused)
-                      Card(
-                        margin: const EdgeInsets.symmetric(vertical: 4),
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Shared by ${group.items.length} accounts:',
-                                style: theme.textTheme.labelMedium?.copyWith(color: Colors.deepOrange),
                               ),
-                              const Divider(height: 12),
-                              for (final item in group.items)
-                                ListTile(
-                                  dense: true,
-                                  contentPadding: EdgeInsets.zero,
-                                  title: Text(item.title),
-                                  subtitle: item.username.isNotEmpty ? Text(item.username) : null,
-                                  trailing: const Icon(Icons.chevron_right, size: 18),
-                                  onTap: () => context.push('/vault/record/${item.uuid}'),
-                                ),
                             ],
                           ),
                         ),
                       ),
-                    const SizedBox(height: 12),
-                  ],
+                      const SizedBox(height: 16),
 
-                  // 3. Stale Passwords (Long Time No Change)
-                  if (_staleLogins.isNotEmpty) ...[
-                    _SectionTitle(
-                      title: 'Long Time No Change (${_staleLogins.length})',
-                      subtitle: 'Passwords unchanged for over 90 days',
-                      icon: Icons.history_outlined,
-                      tone: Colors.indigo,
-                    ),
-                    for (final item in _staleLogins)
-                      Card(
-                        margin: const EdgeInsets.symmetric(vertical: 4),
-                        child: ListTile(
-                          title: Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                          subtitle: Text(
-                            item.username.isNotEmpty ? item.username : 'Password not rotated recently',
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () => context.push('/vault/record/${item.uuid}'),
-                        ),
+                      // Quick Metric Grid
+                      _MonitorGrid(
+                        weakCount: health?.weak.length ?? 0,
+                        reusedCount: health?.reusedCount ?? 0,
+                        staleCount: _staleLogins.length,
+                        expiringCardsCount: _expiring.length,
+                        noTwoFactorCount: health?.noTwoFactor ?? 0,
                       ),
-                    const SizedBox(height: 12),
-                  ],
+                      const SizedBox(height: 16),
 
-                  // 4. Expiring cards, passports and licences
-                  if (_expiring.isNotEmpty) ...[
-                    _SectionTitle(
-                      title: 'Expiring Soon (${_expiring.length})',
-                      subtitle: 'Cards and documents needing renewal',
-                      icon: Icons.event_busy_outlined,
-                      tone: Colors.amber.shade900,
-                    ),
-                    for (final item in _expiring)
-                      Card(
-                        margin: const EdgeInsets.symmetric(vertical: 4),
-                        child: ListTile(
-                          leading: Icon(
-                            switch (item.kind) {
-                              'card' => Icons.credit_card,
-                              'passport' => Icons.flight_outlined,
-                              _ => Icons.directions_car_outlined,
-                            },
-                            color: Colors.amber,
-                          ),
-                          title: Text(item.title),
-                          subtitle: Text(
-                            '${_expiryKindLabel(item.kind)} · '
-                            '${item.daysLeft < 0 ? 'expired' : 'expires'} '
-                            '${item.expiresOn}'
-                            '${item.daysLeft < 0 ? '' : ' (${item.daysLeft} days)'}',
-                            style: TextStyle(
-                              color: Colors.amber.shade900,
-                              fontWeight: FontWeight.w600,
+                      // 1. Weak Passwords Section
+                      if (health != null && health.weak.isNotEmpty) ...[
+                        _SectionTitle(
+                          title: 'Weak Passwords (${health.weak.length})',
+                          subtitle: 'Guessable or easily crackable in minutes',
+                          icon: Icons.warning_amber_rounded,
+                          tone: scheme.error,
+                        ),
+                        for (final item in health.weak)
+                          Card(
+                            margin: const EdgeInsets.symmetric(vertical: 4),
+                            child: ListTile(
+                              title: Text(
+                                item.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              subtitle: Text(
+                                '${item.username.isNotEmpty ? "${item.username} · " : ""}${item.crackTime.isNotEmpty ? item.crackTime : "Crackable in seconds"}',
+                                style: TextStyle(
+                                  color: scheme.error,
+                                  fontSize: 12,
+                                ),
+                              ),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: () =>
+                                  context.push('/vault/record/${item.uuid}'),
                             ),
                           ),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () => context.push('/vault/record/${item.uuid}'),
-                        ),
-                      ),
-                    const SizedBox(height: 12),
-                  ],
+                        const SizedBox(height: 12),
+                      ],
 
-                  // 5. Without 2FA Alert
-                  if (health != null && health.noTwoFactor > 0) ...[
-                    _SectionTitle(
-                      title: 'Without 2FA (${health.noTwoFactor})',
-                      subtitle: 'Logins lacking time-based one-time password security',
-                      icon: Icons.shield_outlined,
-                      tone: scheme.outline,
-                    ),
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Text(
-                          '${health.noTwoFactor} accounts rely purely on single-factor passwords. '
-                          'Link an authenticator key to critical accounts to prevent account takeover.',
-                          style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                      // 2. Reused Passwords / Duplicates Section
+                      if (health != null && health.reused.isNotEmpty) ...[
+                        _SectionTitle(
+                          title:
+                              'Reused Passwords (${health.reusedCount} entries)',
+                          subtitle: 'Accounts sharing the exact same password',
+                          icon: Icons.copy_all_outlined,
+                          tone: Colors.deepOrange,
                         ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
+                        for (final group in health.reused)
+                          Card(
+                            margin: const EdgeInsets.symmetric(vertical: 4),
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Shared by ${group.items.length} accounts:',
+                                    style: theme.textTheme.labelMedium
+                                        ?.copyWith(color: Colors.deepOrange),
+                                  ),
+                                  const Divider(height: 12),
+                                  for (final item in group.items)
+                                    ListTile(
+                                      dense: true,
+                                      contentPadding: EdgeInsets.zero,
+                                      title: Text(item.title),
+                                      subtitle: item.username.isNotEmpty
+                                          ? Text(item.username)
+                                          : null,
+                                      trailing: const Icon(
+                                        Icons.chevron_right,
+                                        size: 18,
+                                      ),
+                                      onTap: () => context.push(
+                                        '/vault/record/${item.uuid}',
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        const SizedBox(height: 12),
+                      ],
+
+                      // 3. Stale Passwords (Long Time No Change)
+                      if (_staleLogins.isNotEmpty) ...[
+                        _SectionTitle(
+                          title: 'Long Time No Change (${_staleLogins.length})',
+                          subtitle: 'Passwords unchanged for over 90 days',
+                          icon: Icons.history_outlined,
+                          tone: Colors.indigo,
+                        ),
+                        for (final item in _staleLogins)
+                          Card(
+                            margin: const EdgeInsets.symmetric(vertical: 4),
+                            child: ListTile(
+                              title: Text(
+                                item.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              subtitle: Text(
+                                item.username.isNotEmpty
+                                    ? item.username
+                                    : 'Password not rotated recently',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: () =>
+                                  context.push('/vault/record/${item.uuid}'),
+                            ),
+                          ),
+                        const SizedBox(height: 12),
+                      ],
+
+                      // 4. Expiring cards, passports and licences
+                      if (_expiring.isNotEmpty) ...[
+                        _SectionTitle(
+                          title: 'Expiring Soon (${_expiring.length})',
+                          subtitle: 'Cards and documents needing renewal',
+                          icon: Icons.event_busy_outlined,
+                          tone: Colors.amber.shade900,
+                        ),
+                        for (final item in _expiring)
+                          Card(
+                            margin: const EdgeInsets.symmetric(vertical: 4),
+                            child: ListTile(
+                              leading: Icon(switch (item.kind) {
+                                'card' => Icons.credit_card,
+                                'passport' => Icons.flight_outlined,
+                                _ => Icons.directions_car_outlined,
+                              }, color: Colors.amber),
+                              title: Text(item.title),
+                              subtitle: Text(
+                                '${_expiryKindLabel(item.kind)} · '
+                                '${item.daysLeft < 0 ? 'expired' : 'expires'} '
+                                '${item.expiresOn}'
+                                '${item.daysLeft < 0 ? '' : ' (${item.daysLeft} days)'}',
+                                style: TextStyle(
+                                  color: Colors.amber.shade900,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: () =>
+                                  context.push('/vault/record/${item.uuid}'),
+                            ),
+                          ),
+                        const SizedBox(height: 12),
+                      ],
+
+                      // 5. Without 2FA Alert
+                      if (health != null && health.noTwoFactor > 0) ...[
+                        _SectionTitle(
+                          title: 'Without 2FA (${health.noTwoFactor})',
+                          subtitle: 'Logins lacking time-based one-time password security',
+                          icon: Icons.shield_outlined,
+                          tone: scheme.outline,
+                        ),
+                        Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Text(
+                              '${health.noTwoFactor} accounts rely purely on single-factor passwords. '
+                              'Link an authenticator key to critical accounts to prevent account takeover.',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
         ),
       ],
     );
@@ -1071,13 +1292,17 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
 
   /// The label a reminder row shows for an expiring item's kind.
   static String _expiryKindLabel(String kind) => switch (kind) {
-        'card' => 'Card',
-        'passport' => 'Passport',
-        'license' => 'Driver\'s licence',
-        _ => 'Document',
-      };
+    'card' => 'Card',
+    'passport' => 'Passport',
+    'license' => 'Driver\'s licence',
+    _ => 'Document',
+  };
 
-  int _computeHealthScore(rust.PasswordHealth? health, int staleCount, int expiringCardsCount) {
+  int _computeHealthScore(
+    rust.PasswordHealth? health,
+    int staleCount,
+    int expiringCardsCount,
+  ) {
     if (health == null || health.total == 0) return 100;
     double totalWeight = 0;
     for (int i = 0; i < health.scoreCounts.length; i++) {
@@ -1091,7 +1316,13 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     double cardPenalty = (expiringCardsCount * 5.0).clamp(0.0, 10.0);
     double noTwoFactorPenalty = (health.noTwoFactor * 1.5).clamp(0.0, 15.0);
 
-    double finalScore = avgStrengthScore - reusePenalty - weakPenalty - stalePenalty - cardPenalty - noTwoFactorPenalty;
+    double finalScore =
+        avgStrengthScore -
+        reusePenalty -
+        weakPenalty -
+        stalePenalty -
+        cardPenalty -
+        noTwoFactorPenalty;
     return finalScore.clamp(10, 100).round();
   }
 
@@ -1108,9 +1339,8 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
               children: [
                 Text(
                   'Generator',
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
+                  style: Theme.of(context).textTheme.titleLarge
+                      ?.copyWith(fontWeight: FontWeight.bold),
                 ),
               ],
             ),
@@ -1139,9 +1369,8 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
               children: [
                 Text(
                   'Settings',
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
+                  style: Theme.of(context).textTheme.titleLarge
+                      ?.copyWith(fontWeight: FontWeight.bold),
                 ),
               ],
             ),
@@ -1164,7 +1393,6 @@ class _SingleDock extends StatelessWidget {
   final _HomeTab currentTab;
   final ValueChanged<_HomeTab> onTabChanged;
   final VoidCallback onAdd;
-
   const _SingleDock({
     required this.currentTab,
     required this.onTabChanged,
@@ -1305,7 +1533,6 @@ class _DockItem extends StatelessWidget {
   }
 }
 
-
 /// The vault tab's expiry alert: one tap takes the user to the monitor,
 /// where the items themselves are listed.
 class _ExpiryBanner extends StatelessWidget {
@@ -1444,9 +1671,8 @@ class _MonitorGrid extends StatelessWidget {
                         ),
                         Text(
                           label,
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: scheme.onSurfaceVariant),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -1491,11 +1717,15 @@ class _SectionTitle extends StatelessWidget {
               children: [
                 Text(
                   title,
-                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
                 Text(
                   subtitle,
-                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ],
             ),
@@ -1506,31 +1736,101 @@ class _SectionTitle extends StatelessWidget {
   }
 }
 
-class _AddOptionTile extends StatelessWidget {
+class _AddOptionCard extends StatelessWidget {
   final IconData icon;
   final String title;
-  final String subtitle;
   final Color tone;
   final VoidCallback onTap;
 
-  const _AddOptionTile({
+  const _AddOptionCard({
     required this.icon,
     required this.title,
-    required this.subtitle,
     required this.tone,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return ListTile(
-      leading: CircleAvatar(
-        backgroundColor: tone.withValues(alpha: 0.15),
-        child: Icon(icon, color: tone),
+    return Card(
+      margin: EdgeInsets.zero,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              CircleAvatar(
+                radius: 18,
+                backgroundColor: tone.withValues(alpha: 0.15),
+                child: Icon(icon, color: tone),
+              ),
+              const SizedBox(height: 5),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 11,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
-      title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
-      subtitle: Text(subtitle, style: const TextStyle(fontSize: 12)),
-      onTap: onTap,
+    );
+  }
+}
+
+class _TypeCountCard extends StatelessWidget {
+  final String label;
+  final int count;
+  final IconData icon;
+  final Color tone;
+  final VoidCallback onTap;
+
+  const _TypeCountCard({
+    required this.label,
+    required this.count,
+    required this.icon,
+    required this.tone,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: EdgeInsets.zero,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, color: tone, size: 22),
+              const SizedBox(height: 4),
+              Text(
+                '$count',
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                  color: tone,
+                ),
+              ),
+              Text(
+                label,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

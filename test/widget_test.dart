@@ -476,7 +476,7 @@ void main() {
       expect(clipboardText, 'user-external-copy');
     });
 
-    testWidgets('backgrounding the app clears a copied password immediately',
+    testWidgets('backgrounding waits for the timeout instead of wiping early',
         (WidgetTester tester) async {
       installClipboardMock();
       VaultService.instance = FakeVaultService(hasVault: true);
@@ -489,36 +489,100 @@ void main() {
 
       await tester.pumpWidget(
         ProviderScope(
-          // Lock immediately on background so no auto-lock timer is left
-          // pending (the clipboard clear is what this test asserts).
+          // A long auto-lock window so no lock (which clears the clipboard
+          // immediately) fires while the test runs.
           overrides: [
             autoLockTimeoutProvider
-                .overrideWith((ref) => PersistedNotifier(0, (_) {})),
+                .overrideWith((ref) => PersistedNotifier(3600, (_) {})),
           ],
           child: const NexxPassApp(),
         ),
       );
       await tester.pumpAndSettle();
 
-      // Copy a password with a long timeout — it would normally linger well
-      // past a quick app switch.
       ClipboardService.instance.copyWithAutoClear(
         'secret-password',
-        clearAfter: const Duration(seconds: 120),
+        clearAfter: const Duration(seconds: 10),
       );
       await tester.pump(Duration.zero);
       expect(clipboardText, 'secret-password');
 
-      // Background the app.
+      // Switching away must NOT wipe the value: it stays pasteable into the
+      // other app for the configured window (a background app cannot write the
+      // clipboard on Android 10+, and cancelling the timer here would leave the
+      // password there forever).
       tester.binding
           .handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding
           .handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       tester.binding
           .handleAppLifecycleStateChanged(AppLifecycleState.paused);
-      await tester.pumpAndSettle();
+      await tester.pump(Duration.zero);
+      expect(clipboardText, 'secret-password');
 
-      // Cleared immediately on backgrounding, not after the 120s timer.
+      // Returning and letting the timer expire clears it.
+      tester.binding
+          .handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding
+          .handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding
+          .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump(const Duration(seconds: 11));
+      expect(clipboardText, '');
+
+      // Dispose the app so the auto-lock observer's timers do not outlive the
+      // test (the binding rejects pending timers).
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+    });
+
+    testWidgets('a clear that expired in the background lands on resume',
+        (WidgetTester tester) async {
+      // Model Android 10+: a backgrounded app cannot read the clipboard.
+      var backgrounded = false;
+      clipboardText = null;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboardText = (call.arguments as Map)['text'] as String?;
+          return null;
+        }
+        if (call.method == 'Clipboard.getData') {
+          if (backgrounded) return null; // unreadable while backgrounded
+          return clipboardText == null
+              ? null
+              : <String, dynamic>{'text': clipboardText};
+        }
+        return null;
+      });
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('com.nexxserve.nexxpass/platform'),
+        (call) async {
+          if (call.method == 'setSensitiveClip') {
+            clipboardText = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+
+      ClipboardService.instance.copyWithAutoClear(
+        'secret-password',
+        clearAfter: const Duration(seconds: 10),
+      );
+      await tester.pump(Duration.zero);
+      expect(clipboardText, 'secret-password');
+
+      // The timer fires while backgrounded, where the read fails — so the
+      // value must be kept, not silently forgotten while it is still present.
+      backgrounded = true;
+      await tester.pump(const Duration(seconds: 11));
+      expect(clipboardText, 'secret-password');
+
+      // Foreground again: the overdue clear completes.
+      backgrounded = false;
+      await ClipboardService.instance.clearIfExpired();
+      await tester.pump(Duration.zero);
       expect(clipboardText, '');
     });
 

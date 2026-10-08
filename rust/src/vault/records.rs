@@ -14,6 +14,13 @@
 //!
 //! The AAD binds each ciphertext to its identity and version, preventing
 //! cross-uuid replay and version rollback attacks.
+//!
+//! # Schema v3
+//!
+//! Record payload schema v3 (see `docs/record-schema-v3-plan.md`): login
+//! fields are grouped under a `login` sub-object, favourites are a first-class
+//! `favorite` bool, and every item type can carry `custom_fields`,
+//! `security_questions` and `password_history`. Wire enum names are lowercase.
 
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -27,9 +34,11 @@ use crate::vault::header::header_config_bytes;
 /// Fieldless, so there is nothing secret to zeroise; it only has to satisfy the
 /// `Zeroize` bound required by [`RecordPlaintext`]'s derive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
 pub enum RecordType {
     #[default]
     Login,
+    SecureNote,
     Card,
     /// A reusable personal-details record: name, address, phone, and the
     /// high-sensitivity government identifiers. Offered only on a form the
@@ -39,6 +48,10 @@ pub enum RecordType {
     /// password of its own. Never offered on any autofill form — it holds a
     /// code to read, not a credential to fill.
     Authenticator,
+    SshKey,
+    Wifi,
+    Database,
+    ApiCredential,
 }
 
 impl Zeroize for RecordType {
@@ -121,6 +134,9 @@ pub struct IdentityData {
     pub street_address: String,
     /// Street line 2 — apartment, suite, unit.
     pub extended_address: String,
+    /// Street line 3 (Bitwarden `address3`).
+    #[serde(default)]
+    pub address_line3: String,
     /// Pre-joined "line1, line2, city, region, postcode" for forms that ask
     /// for one multi-line box.
     pub full_address: String,
@@ -207,6 +223,7 @@ pub struct AttachmentRef {
 ///
 /// Fieldless, so there is nothing secret to zeroise; see [`RecordType`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
 pub enum UriMatchMode {
     /// Host, then parent/child host, then the registrable domain (eTLD+1).
     #[default]
@@ -256,31 +273,270 @@ impl RecordUri {
     }
 }
 
-/// All record fields. Serialised to JSON then encrypted.
+/// Credential material for a login-shaped record.
 ///
-/// Every field added after v1 carries `#[serde(default)]`, so a v1 ciphertext
-/// written before this struct existed deserialises unchanged — the format is
-/// additive and needs no migration.
+/// Groups what used to sit flat on [`RecordPlaintext`] so the record root
+/// matches the industry cipher shape (Bitwarden `cipher.login`, 1Password
+/// `loginFields`, Proton `data.content`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
-pub struct RecordPlaintext {
-    pub uuid: String,
-    pub title: String,
+pub struct LoginData {
     pub username: String,
     pub password: String,
-    pub url: Option<String>,
+    /// RFC 4648 base32 key or a full `otpauth://` URI.
+    #[serde(default)]
+    pub totp: Option<String>,
+    #[serde(default)]
+    pub uris: Vec<RecordUri>,
+    /// A second secret for services that need two passwords on one login
+    /// (1Password's "second password" designation).
+    #[serde(default)]
+    pub second_password: Option<String>,
+    /// Unix seconds of the last password change as reported by an import
+    /// source (Bitwarden `passwordRevisionDate`).
+    #[serde(default)]
+    pub password_changed_at: Option<i64>,
+}
+
+/// Body and rendering mode for an encrypted secure note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum SecureNoteFormat {
+    #[default]
+    PlainText,
+    Markdown,
+}
+
+impl Zeroize for SecureNoteFormat {
+    fn zeroize(&mut self) {}
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct SecureNoteData {
+    pub body: String,
+    #[serde(default)]
+    pub format: SecureNoteFormat,
+}
+
+/// SSH key material. Private key and passphrase are always treated as secrets.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct SshKeyData {
+    pub private_key: String,
+    #[serde(default)]
+    pub public_key: Option<String>,
+    #[serde(default)]
+    pub fingerprint: Option<String>,
+    #[serde(default)]
+    pub key_type: Option<String>,
+    #[serde(default)]
+    pub comment: Option<String>,
+    #[serde(default)]
+    pub passphrase: Option<String>,
+}
+
+/// Wi-Fi credentials. Identifiers stay open strings to preserve unknown
+/// security/EAP methods; certificate/key bytes are encrypted attachments.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct WifiData {
+    pub ssid: String,
+    pub security: String,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default)]
+    pub eap_method: Option<String>,
+    #[serde(default)]
+    pub phase2_method: Option<String>,
+    #[serde(default)]
+    pub identity: Option<String>,
+    #[serde(default)]
+    pub anonymous_identity: Option<String>,
+    #[serde(default)]
+    pub ca_certificate_attachment_uuid: Option<String>,
+    #[serde(default)]
+    pub client_certificate_attachment_uuid: Option<String>,
+    #[serde(default)]
+    pub private_key_attachment_uuid: Option<String>,
+}
+
+/// Database connection details, including a secret-compatible raw connection
+/// string for engines or options not represented by the common fields.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct DatabaseData {
+    pub engine: String,
+    #[serde(default)]
+    pub host: Option<String>,
+    #[serde(default)]
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub database: Option<String>,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub socket_path: Option<String>,
+    #[serde(default)]
+    pub ssl_mode: Option<String>,
+    #[serde(default)]
+    pub connection_string: Option<String>,
+    #[serde(default)]
+    pub options: Vec<CustomField>,
+}
+
+/// API key, bearer/basic token and OAuth client credential shapes.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct ApiCredentialData {
+    pub auth_type: String,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub header_name: Option<String>,
+    #[serde(default)]
+    pub scheme: Option<String>,
+    #[serde(default)]
+    pub key_name: Option<String>,
+    #[serde(default)]
+    pub key_value: Option<String>,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub token: Option<String>,
+    #[serde(default)]
+    pub client_id: Option<String>,
+    #[serde(default)]
+    pub client_secret: Option<String>,
+    #[serde(default)]
+    pub refresh_token: Option<String>,
+    #[serde(default)]
+    pub scopes: Vec<String>,
+    #[serde(default)]
+    pub audience: Option<String>,
+    #[serde(default)]
+    pub token_url: Option<String>,
+    #[serde(default)]
+    pub expires_at: Option<i64>,
+}
+
+/// Typed custom field value. The secret variant drives masked-by-default UI.
+#[derive(Debug, Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[serde(tag = "type", content = "value", rename_all = "lowercase")]
+pub enum CustomFieldValue {
+    Text(String),
+    Secret(String),
+    Boolean(bool),
+    Url(String),
+    Email(String),
+    Date(String),
+    Phone(String),
+    Number(String),
+}
+
+impl Default for CustomFieldValue {
+    fn default() -> Self {
+        Self::Text(String::new())
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct CustomField {
+    pub name: String,
+    pub value: CustomFieldValue,
+    #[serde(default)]
+    pub section: Option<String>,
+    #[serde(default)]
+    pub sort_order: u32,
+    #[serde(default)]
+    pub source_type: Option<String>,
+    #[serde(default)]
+    pub raw_value_json: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct SecurityQuestion {
+    pub question: String,
+    pub answer: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct PasswordHistoryEntry {
+    pub password: String,
+    pub changed_at: i64,
+}
+
+/// A relation to another record. `external_ref` preserves a source-side link
+/// that cannot be resolved to a local vault record.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct LinkedRecordRef {
+    #[serde(default)]
+    pub record_uuid: Option<String>,
+    pub relation: String,
+    #[serde(default)]
+    pub external_ref: Option<String>,
+}
+
+/// All record fields. Serialised to JSON then encrypted.
+///
+/// Every field added after the initial format carries `#[serde(default)]`, so
+/// an older ciphertext deserialises unchanged — the format is additive and
+/// needs no migration.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct RecordPlaintext {
+    #[serde(default = "record_schema_version")]
+    pub schema_version: u16,
+    pub uuid: String,
+    pub title: String,
+    #[serde(default)]
     pub notes: Option<String>,
-    pub totp_secret: Option<String>,
+    /// Legacy single URL retained separately from explicit URI associations.
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
     pub tags: Vec<String>,
+    /// First-class favourite flag (replaces the old `fav` tag convention).
+    #[serde(default)]
+    pub favorite: bool,
+    #[serde(default)]
+    pub archived: bool,
     pub created_at: i64,
     pub updated_at: i64,
     #[serde(default)]
     pub record_type: RecordType,
+    /// Credential material. Present for `Login` and `Authenticator` records
+    /// (an Authenticator uses it to hold `totp` alone); `None` for bare
+    /// notes-as-logins, cards and identities.
+    #[serde(default)]
+    pub login: Option<LoginData>,
+    /// URI associations shared by all record kinds for autofill scoping.
+    #[serde(default)]
+    pub uris: Vec<RecordUri>,
+    #[serde(default)]
+    pub secure_note: Option<SecureNoteData>,
     #[serde(default)]
     pub card: Option<CardData>,
     #[serde(default)]
     pub identity: Option<IdentityData>,
     #[serde(default)]
-    pub uris: Vec<RecordUri>,
+    pub ssh_key: Option<SshKeyData>,
+    #[serde(default)]
+    pub wifi: Option<WifiData>,
+    #[serde(default)]
+    pub database: Option<DatabaseData>,
+    #[serde(default)]
+    pub api_credential: Option<ApiCredentialData>,
+    /// User-defined fields, available on every record type.
+    #[serde(default)]
+    pub custom_fields: Vec<CustomField>,
+    /// Security question/answer pairs, available on every record type.
+    #[serde(default)]
+    pub security_questions: Vec<SecurityQuestion>,
+    /// Previous passwords, available on every record type.
+    #[serde(default)]
+    pub password_history: Vec<PasswordHistoryEntry>,
+    #[serde(default)]
+    pub linked_records: Vec<LinkedRecordRef>,
     /// UUID of the folder this record lives in, or `None` for the root.
     /// Inside the encrypted payload, so folder membership never leaks.
     #[serde(default)]
@@ -296,76 +552,10 @@ pub struct RecordPlaintext {
     pub trashed_at: Option<i64>,
 }
 
-/// Prefix used by the pre-`uris` autofill capture to stash the Android package
-/// a credential was captured from. Retired as a storage mechanism; still read so
-/// older records keep matching (see [`RecordPlaintext::effective_uris`]).
-pub const CAPTURED_FROM_PREFIX: &str = "Captured from ";
+pub const RECORD_SCHEMA_VERSION: u16 = 1;
 
-impl RecordPlaintext {
-    /// Every URI this record answers to, with legacy records upgraded in place.
-    ///
-    /// Two legacy shapes are folded in so nothing stops matching after this
-    /// change:
-    ///
-    ///  1. `url` — the original single-URI field, promoted to a `Domain` entry.
-    ///  2. A `Captured from <package>` note — the old package-identity hack,
-    ///     promoted to an `androidapp://<package>` entry.
-    pub fn effective_uris(&self) -> Vec<RecordUri> {
-        let mut out = self.uris.clone();
-        if out.is_empty() {
-            if let Some(url) = self.url.as_ref().filter(|u| !u.trim().is_empty()) {
-                out.push(RecordUri {
-                    uri: url.clone(),
-                    match_mode: UriMatchMode::Domain,
-                    pattern: String::new(),
-                });
-            }
-        }
-        let known: Vec<String> = out.iter().map(|u| u.uri.clone()).collect();
-        if let Some(pkg) = self.captured_package() {
-            let android_uri = format!("androidapp://{}", pkg);
-            if !known.iter().any(|k| k.eq_ignore_ascii_case(&android_uri)) {
-                out.push(RecordUri {
-                    uri: android_uri,
-                    match_mode: UriMatchMode::Domain,
-                    pattern: String::new(),
-                });
-            }
-        }
-        out
-    }
-
-    /// The Android package this record was captured from, if the legacy
-    /// `Captured from <package>` note is present.
-    pub fn captured_package(&self) -> Option<String> {
-        let notes = self.notes.as_ref()?;
-        let start = notes.find(CAPTURED_FROM_PREFIX)?;
-        let pkg = notes[start + CAPTURED_FROM_PREFIX.len()..]
-            .lines()
-            .next()
-            .unwrap_or("")
-            .trim();
-        if pkg.is_empty() || !pkg.contains('.') {
-            return None;
-        }
-        Some(pkg.to_string())
-    }
-
-    /// Strip the legacy capture note, keeping any other note text the user has.
-    pub fn without_capture_note(&self) -> Option<String> {
-        let notes = self.notes.as_ref()?;
-        let start = notes.find(CAPTURED_FROM_PREFIX)?;
-        let mut out = String::new();
-        let (before, rest) = notes.split_at(start);
-        out.push_str(before);
-        out.push_str(rest.split_once('\n').map(|(_, after)| after).unwrap_or(""));
-        let trimmed = out.trim().to_string();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed)
-        }
-    }
+fn record_schema_version() -> u16 {
+    RECORD_SCHEMA_VERSION
 }
 
 /// Folder metadata as stored inside a folder envelope.
@@ -378,18 +568,11 @@ impl RecordPlaintext {
 pub struct FolderPlaintext {
     pub uuid: String,
     pub name: String,
+    #[serde(default)]
+    pub favorite: bool,
     /// Parent folder UUID, or `None` for a top-level folder.
     pub parent_uuid: Option<String>,
     pub created_at: i64,
-    pub updated_at: i64,
-}
-
-/// A summary view of a record (UUID + display fields only), for the list view.
-#[derive(Debug, Clone)]
-pub struct RecordSummary {
-    pub uuid: String,
-    pub title: String,
-    pub username: String,
     pub updated_at: i64,
 }
 
@@ -406,6 +589,15 @@ pub fn build_record_aad(header_bytes: &[u8], uuid: &str, record_version: u32) ->
     aad.extend_from_slice(uuid_bytes);
     aad.extend_from_slice(&version_bytes);
     aad
+}
+
+/// Error text for a record payload that fails to deserialise. Schema v3 is a
+/// breaking payload change on top of an unchanged envelope format, so a
+/// pre-v3 record surfaces here rather than as a generic crypto failure.
+fn deserialise_error(context: &str, e: impl std::fmt::Display) -> NexxError {
+    NexxError::CryptoError(format!(
+        "Record deserialise ({context}; legacy pre-v3 schema? recreate the vault): {e}"
+    ))
 }
 
 /// Encrypt a record plaintext. Returns (nonce, ciphertext, blake3_hash_of_ciphertext).
@@ -433,8 +625,8 @@ pub fn decrypt_record(
 ) -> Result<RecordPlaintext, NexxError> {
     let aad = build_record_aad(header_bytes, uuid, record_version);
     let plaintext_bytes = decrypt_with_dek(dek, nonce, ciphertext, &aad)?;
-    let record: RecordPlaintext = serde_json::from_slice(&plaintext_bytes)
-        .map_err(|e| NexxError::CryptoError(format!("Record deserialise: {}", e)))?;
+    let record: RecordPlaintext =
+        serde_json::from_slice(&plaintext_bytes).map_err(|e| deserialise_error("v1", e))?;
     Ok(record)
 }
 
@@ -535,6 +727,6 @@ pub fn decrypt_record_v2(
         .ok_or_else(|| NexxError::CryptoError("Record length prefix out of range".into()))?;
 
     let record: RecordPlaintext = serde_json::from_slice(&padded[RECORD_LEN_PREFIX..end])
-        .map_err(|e| NexxError::CryptoError(format!("Record deserialise: {}", e)))?;
+        .map_err(|e| deserialise_error("v2", e))?;
     Ok(record)
 }

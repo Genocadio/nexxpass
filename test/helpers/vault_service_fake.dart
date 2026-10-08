@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+
 import 'package:nexxpass/core/errors/vault_errors.dart';
 import 'package:nexxpass/core/rust/api/core.dart' as rust;
 import 'package:nexxpass/services/vault_service.dart';
@@ -66,13 +67,12 @@ class FakeVaultService extends VaultService {
 
   /// The Recently Deleted projection: trashed records, newest first — the
   /// same order the Rust `list_trashed_records` returns.
-  List<rust.RecordListItem> get storedTrashedSummaries => _records
-      .where((r) => _trashedAtByRecord.containsKey(r.uuid))
-      .map(_toListItem)
-      .toList()
-    ..sort(
-      (a, b) => (b.trashedAt ?? 0).compareTo(a.trashedAt ?? 0),
-    );
+  List<rust.RecordListItem> get storedTrashedSummaries =>
+      _records
+          .where((r) => _trashedAtByRecord.containsKey(r.uuid))
+          .map(_toListItem)
+          .toList()
+        ..sort((a, b) => (b.trashedAt ?? 0).compareTo(a.trashedAt ?? 0));
 
   rust.RecordListItem _toListItem(rust.Record r) {
     final isIdentity = r.recordType == rust.RecordType.identity;
@@ -80,9 +80,7 @@ class FakeVaultService extends VaultService {
     final subtitle = isIdentity
         ? (identity == null
               ? ''
-              : (identity.email.isEmpty
-                    ? identity.fullName
-                    : identity.email))
+              : (identity.email.isEmpty ? identity.fullName : identity.email))
         : r.username;
     return rust.RecordListItem(
       uuid: r.uuid,
@@ -120,8 +118,18 @@ class FakeVaultService extends VaultService {
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
     recordType: r.recordType,
+    login: r.login,
+    secureNote: r.secureNote,
     card: r.card,
     identity: r.identity,
+    sshKey: r.sshKey,
+    wifi: r.wifi,
+    database: r.database,
+    apiCredential: r.apiCredential,
+    customFields: r.customFields,
+    securityQuestions: r.securityQuestions,
+    passwordHistory: r.passwordHistory,
+    linkedRecords: r.linkedRecords,
     uris: r.uris,
     folderUuid: _folderByRecord[r.uuid],
     attachments: List<rust.AttachmentInfo>.unmodifiable(
@@ -207,8 +215,18 @@ class FakeVaultService extends VaultService {
         // written" from "the collision was never recognised because the record
         // lost its type on the way in".
         recordType: record.recordType,
+        login: record.login,
+        secureNote: record.secureNote,
         card: record.card,
         identity: record.identity,
+        sshKey: record.sshKey,
+        wifi: record.wifi,
+        database: record.database,
+        apiCredential: record.apiCredential,
+        customFields: record.customFields,
+        securityQuestions: record.securityQuestions,
+        passwordHistory: record.passwordHistory,
+        linkedRecords: record.linkedRecords,
         uris: record.uris,
         folderUuid: record.folderUuid,
         attachments: const [],
@@ -289,14 +307,16 @@ class FakeVaultService extends VaultService {
       // Same threshold the fake's strength meter reports as weak.
       final score = r.password.length >= 12 ? 4 : 1;
       scoreCounts[score]++;
-      items.add(rust.PasswordHealthItem(
-        uuid: r.uuid,
-        title: r.title,
-        username: r.username,
-        score: score,
-        crackTime: score <= 1 ? 'minutes' : 'centuries',
-        hasTwoFactor: hasTwoFactor,
-      ));
+      items.add(
+        rust.PasswordHealthItem(
+          uuid: r.uuid,
+          title: r.title,
+          username: r.username,
+          score: score,
+          crackTime: score <= 1 ? 'minutes' : 'centuries',
+          hasTwoFactor: hasTwoFactor,
+        ),
+      );
       byPassword.putIfAbsent(r.password, () => []).add(items.length - 1);
     }
 
@@ -307,9 +327,11 @@ class FakeVaultService extends VaultService {
       });
     final reused = byPassword.values
         .where((idxs) => idxs.length > 1)
-        .map((idxs) => rust.PasswordReuseGroup(
-              items: idxs.map((i) => items[i]).toList(),
-            ))
+        .map(
+          (idxs) => rust.PasswordReuseGroup(
+            items: idxs.map((i) => items[i]).toList(),
+          ),
+        )
         .toList();
 
     return rust.PasswordHealth(
@@ -456,35 +478,36 @@ class FakeVaultService extends VaultService {
             if (titleLower == pkgLower || titleLower.contains(pkgLower)) {
               return true;
             }
-            if (r.notes != null &&
-                r.notes!.toLowerCase().contains(pkgLower)) {
+            if (r.notes != null && r.notes!.toLowerCase().contains(pkgLower)) {
               return true;
             }
           }
           return false;
         })
-        .map((r) => rust.AutofillRecord(
-              uuid: r.uuid,
-              title: r.title,
-              username: r.username,
-              url: r.url,
-              // Ranking is computed by the Rust matcher; this fake only models
-              // which records match, so a neutral score is enough.
-              matchScore: 0,
-              recordType: r.recordType == rust.RecordType.card ? 'card' : 'login',
-              cardBrand: r.card?.brand,
-              favorite: r.tags.contains('fav'),
-            ))
+        .map(
+          (r) => rust.AutofillRecord(
+            uuid: r.uuid,
+            title: r.title,
+            username: r.username,
+            url: r.url,
+            // Ranking is computed by the Rust matcher; this fake only models
+            // which records match, so a neutral score is enough.
+            matchScore: 0,
+            recordType: r.recordType == rust.RecordType.card ? 'card' : 'login',
+            cardBrand: r.card?.brand,
+            favorite: r.tags.contains('fav'),
+          ),
+        )
         // With every score neutral, the fake reproduces Rust's tie-break:
         // the starred entry is offered first.
         .toList()
-        ..sort((a, b) {
-          if (a.matchScore != b.matchScore) {
-            return b.matchScore.compareTo(a.matchScore);
-          }
-          final byFav = (b.favorite ? 1 : 0).compareTo(a.favorite ? 1 : 0);
-          return byFav != 0 ? byFav : a.title.compareTo(b.title);
-        });
+      ..sort((a, b) {
+        if (a.matchScore != b.matchScore) {
+          return b.matchScore.compareTo(a.matchScore);
+        }
+        final byFav = (b.favorite ? 1 : 0).compareTo(a.favorite ? 1 : 0);
+        return byFav != 0 ? byFav : a.title.compareTo(b.title);
+      });
   }
 
   @override
@@ -513,7 +536,8 @@ class FakeVaultService extends VaultService {
     final idx = _records.indexWhere((r) => r.uuid == uuid);
     if (idx < 0) throw const RecordNotFoundError();
     final identity = _records[idx].identity;
-    if (_records[idx].recordType != rust.RecordType.identity || identity == null) {
+    if (_records[idx].recordType != rust.RecordType.identity ||
+        identity == null) {
       throw const RecordNotFoundError();
     }
     // Same shape as the Rust core: only the fields the record has, keyed by the
@@ -563,8 +587,11 @@ class FakeVaultService extends VaultService {
   }
 
   /// Optional hook for tests to override the behavior of [importVaultRecords].
-  Future<rust.ImportResult> Function(List<int> payload, rust.ImportFormat format)?
-      onImportVaultRecords;
+  Future<rust.ImportResult> Function(
+    List<int> payload,
+    rust.ImportFormat format,
+  )?
+  onImportVaultRecords;
 
   @override
   Future<rust.ImportResult> importVaultRecords({
@@ -626,19 +653,20 @@ class FakeVaultService extends VaultService {
     if (name.trim().isEmpty) {
       throw const StorageError('Folder name cannot be empty');
     }
-    if (parentUuid != null &&
-        !_folders.any((f) => f.uuid == parentUuid)) {
+    if (parentUuid != null && !_folders.any((f) => f.uuid == parentUuid)) {
       throw const FolderNotFoundError();
     }
     final uuid = 'folder-${_nextFolderId++}';
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    _folders.add(rust.Folder(
-      uuid: uuid,
-      name: name.trim(),
-      parentUuid: parentUuid,
-      createdAt: now,
-      updatedAt: now,
-    ));
+    _folders.add(
+      rust.Folder(
+        uuid: uuid,
+        name: name.trim(),
+        parentUuid: parentUuid,
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
     return uuid;
   }
 
@@ -654,6 +682,7 @@ class FakeVaultService extends VaultService {
     if (name.trim().isEmpty) {
       throw const StorageError('Folder name cannot be empty');
     }
+
     // Walk up from the proposed parent: reaching this folder means a cycle.
     var cursor = parentUuid;
     var hops = 0;
@@ -672,6 +701,17 @@ class FakeVaultService extends VaultService {
       createdAt: old.createdAt,
       updatedAt: DateTime.now().millisecondsSinceEpoch ~/ 1000,
     );
+  }
+
+  @override
+  Future<void> setFolderFavorite({
+    required String uuid,
+    required bool favorite,
+  }) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    if (!_folders.any((f) => f.uuid == uuid)) {
+      throw const FolderNotFoundError();
+    }
   }
 
   @override
@@ -809,34 +849,45 @@ class FakeVaultService extends VaultService {
       final card = r.card;
       if (card?.expMonth != null && card?.expYear != null) {
         // Last day of the expiry month, treated as the expiry instant.
-        final end = DateTime.utc(card!.expYear!.toInt(), card.expMonth!.toInt() + 1, 0);
+        final end = DateTime.utc(
+          card!.expYear!.toInt(),
+          card.expMonth!.toInt() + 1,
+          0,
+        );
         final daysLeft = (end.millisecondsSinceEpoch ~/ 1000 - now) ~/ 86400;
         if (daysLeft <= daysAhead) {
-          out.add(rust.ExpiringItem(
-            uuid: r.uuid,
-            title: r.title,
-            kind: 'card',
-            field: 'expiry',
-            expiresOn: end.toIso8601String().split('T').first,
-            daysLeft: daysLeft,
-          ));
+          out.add(
+            rust.ExpiringItem(
+              uuid: r.uuid,
+              title: r.title,
+              kind: 'card',
+              field: 'expiry',
+              expiresOn: end.toIso8601String().split('T').first,
+              daysLeft: daysLeft,
+            ),
+          );
         }
       }
       final passport = r.identity?.passportExpiryDate ?? '';
       final licence = r.identity?.licenseExpiryDate ?? '';
-      for (final (kind, raw) in [('passport', passport), ('license', licence)]) {
+      for (final (kind, raw) in [
+        ('passport', passport),
+        ('license', licence),
+      ]) {
         final date = DateTime.tryParse(raw);
         if (date == null) continue;
         final daysLeft = (date.millisecondsSinceEpoch ~/ 1000 - now) ~/ 86400;
         if (daysLeft <= daysAhead) {
-          out.add(rust.ExpiringItem(
-            uuid: r.uuid,
-            title: r.title,
-            kind: kind,
-            field: 'expiry',
-            expiresOn: raw,
-            daysLeft: daysLeft,
-          ));
+          out.add(
+            rust.ExpiringItem(
+              uuid: r.uuid,
+              title: r.title,
+              kind: kind,
+              field: 'expiry',
+              expiresOn: raw,
+              daysLeft: daysLeft,
+            ),
+          );
         }
       }
     }

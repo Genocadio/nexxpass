@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
+
 import '../core/errors/vault_errors.dart';
 import '../core/rust/api/core.dart' as rust;
 import '../core/rust/errors.dart' as frb;
@@ -158,6 +159,11 @@ abstract class VaultService {
     String? parentUuid,
   });
 
+  Future<void> setFolderFavorite({
+    required String uuid,
+    required bool favorite,
+  });
+
   /// Delete a folder. Its children and records move up to its parent.
   Future<void> deleteFolder(String uuid);
 
@@ -290,7 +296,9 @@ class RustVaultService extends VaultService {
         await rust.migrateVaultToV2(dbPath: path, masterPassword: password);
       } catch (e) {
         if (kDebugMode) {
-          debugPrint('[VaultService] v1→v2 migration deferred: ${e.runtimeType}');
+          debugPrint(
+            '[VaultService] v1→v2 migration deferred: ${e.runtimeType}',
+          );
         }
       }
     } catch (e) {
@@ -630,6 +638,18 @@ class RustVaultService extends VaultService {
   }
 
   @override
+  Future<void> setFolderFavorite({
+    required String uuid,
+    required bool favorite,
+  }) async {
+    try {
+      await rust.setFolderFavorite(uuid: uuid, favorite: favorite);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
   Future<void> deleteFolder(String uuid) async {
     try {
       await rust.deleteFolder(uuid: uuid);
@@ -752,8 +772,7 @@ class RustVaultService extends VaultService {
     if (e is frb.NexxError) {
       return switch (e) {
         frb.NexxError_VaultNotFound() => const VaultNotFoundError(),
-        frb.NexxError_VaultAlreadyExists() =>
-          const VaultAlreadyExistsError(),
+        frb.NexxError_VaultAlreadyExists() => const VaultAlreadyExistsError(),
         frb.NexxError_InvalidMasterPassword() =>
           const InvalidMasterPasswordError(),
         frb.NexxError_VaultLocked() => const VaultLockedError(),
@@ -761,13 +780,16 @@ class RustVaultService extends VaultService {
         frb.NexxError_FolderNotFound() => const FolderNotFoundError(),
         frb.NexxError_FolderCycle() => const FolderCycleError(),
         frb.NexxError_AttachmentNotFound() => const AttachmentNotFoundError(),
-        frb.NexxError_AttachmentTooLarge(:final limit) => AttachmentTooLargeError(
-          limit: limit.toInt(),
+        frb.NexxError_AttachmentTooLarge(:final limit) =>
+          AttachmentTooLargeError(limit: limit.toInt()),
+        frb.NexxError_VaultIntegrityError(:final kind) => VaultIntegrityError(
+          _integrityLabel(kind),
         ),
-        frb.NexxError_VaultIntegrityError(:final kind) =>
-          VaultIntegrityError(_integrityLabel(kind)),
         frb.NexxError_StorageError(:final field0) => StorageError(field0),
         frb.NexxError_CryptoError(:final field0) => CryptoError(field0),
+        frb.NexxError_InvalidRecord(:final field0) => InvalidRecordError(
+          field0,
+        ),
         frb.NexxError_UnsupportedFormatVersion(
           :final found,
           :final supported,
@@ -822,11 +844,13 @@ class RustVaultService extends VaultService {
   /// Turns the bridge's integrity kind into the parenthetical the user sees:
   /// `IntegrityFailureKind.missingRecord` explains nothing, "a record was
   /// deleted" does.
-  static String _integrityLabel(frb.IntegrityFailureKind kind) => switch (kind) {
-    frb.IntegrityFailureKind.missingRecord => 'a record was deleted',
-    frb.IntegrityFailureKind.unexpectedRecord => 'an unexpected record appeared',
-    frb.IntegrityFailureKind.versionMismatch => 'a record was rolled back',
-    frb.IntegrityFailureKind.ciphertextHashMismatch =>
-      'a record was modified',
-  };
+  static String _integrityLabel(frb.IntegrityFailureKind kind) =>
+      switch (kind) {
+        frb.IntegrityFailureKind.missingRecord => 'a record was deleted',
+        frb.IntegrityFailureKind.unexpectedRecord =>
+          'an unexpected record appeared',
+        frb.IntegrityFailureKind.versionMismatch => 'a record was rolled back',
+        frb.IntegrityFailureKind.ciphertextHashMismatch =>
+          'a record was modified',
+      };
 }

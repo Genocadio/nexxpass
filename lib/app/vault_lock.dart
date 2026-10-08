@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../features/authentication/providers/auth_provider.dart';
 import '../features/vault/providers/vault_provider.dart';
+import '../services/clipboard_service.dart';
 import '../services/vault_service.dart';
 import 'router.dart';
 
@@ -28,6 +31,10 @@ Future<void> closeVaultSession() async {
 /// so each caller keeps its own concerns: the observer must refuse to lock
 /// during an autofill unlock session, the button must not.
 void finishVaultLock(T Function<T>(ProviderListenable<T>) read) {
+  // Locking is a hard stop for anything we put on the clipboard: a copied
+  // password must not stay pasteable after the vault is closed. clearNow is a
+  // best-effort (it only wipes a clip that still holds our value).
+  unawaited(ClipboardService.instance.clearNow());
   read(isUnlockedProvider.notifier).state = false;
   read(recordsProvider.notifier).state = [];
   read(searchQueryProvider.notifier).state = '';

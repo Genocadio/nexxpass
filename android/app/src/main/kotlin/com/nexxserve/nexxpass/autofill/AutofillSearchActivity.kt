@@ -1,7 +1,7 @@
 package com.nexxserve.nexxpass.autofill
 
 import android.app.Activity
-import android.app.AlertDialog
+import androidx.appcompat.app.AlertDialog
 import android.app.assist.AssistStructure
 import android.content.Intent
 import android.os.Build
@@ -390,7 +390,7 @@ class AutofillSearchActivity : Activity() {
 
     private fun showLocked() {
         if (isFinishing) return
-        lockedDialog = AlertDialog.Builder(this)
+        lockedDialog = AlertDialog.Builder(this, R.style.Theme_NexxPass_AutofillDialog)
             .setTitle("NexxPass is locked")
             .setMessage("Unlock NexxPass, then choose Search NexxPass again.")
             .setCancelable(false)

@@ -26,8 +26,11 @@
 
     <!-- Vault search opened from the autofill popup ("Search NexxPass").
          A normal opaque screen: the user is choosing a login, not answering a
-         prompt over another app. -->
-    <style name="Theme.NexxPass.AutofillSearch" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+         prompt over another app. DayNight so the screen follows the system
+         theme like the rest of the app (it used to be locked to Light and
+         glared in dark mode); the layout reads ?textColorPrimary/Secondary and
+         ?listDivider, which AppCompat resolves for both modes. -->
+    <style name="Theme.NexxPass.AutofillSearch" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="android:windowNoTitle">true</item>
     </style>
 
@@ -38,5 +41,23 @@
         <item name="android:backgroundDimEnabled">true</item>
         <item name="android:backgroundDimAmount">0.6</item>
         <item name="android:windowAnimationStyle">@android:style/Animation.Dialog</item>
+    </style>
+
+    <!-- Autofill dialogs (unlock, save-confirm, locked notice).
+
+         The autofill activities run under the ancient framework
+         Theme.Translucent, so a bare android.app.AlertDialog inherits Holo-era
+         styling — the black-and-white "old school" prompt that used to come up
+         when unlocking to autofill or to save a captured login. This DayNight
+         AppCompat alert theme gives every autofill dialog the modern device
+         look (rounded card, dark in night mode) with the app's indigo accent
+         on the buttons and the password field's cursor/underline, matching
+         what the Flutter unlock screen and the system BiometricPrompt
+         already show. Used by AutofillAuthActivity (fill unlock, save-new and
+         save-update unlock), SaveConfirmActivity and AutofillSearchActivity. -->
+    <style name="Theme.NexxPass.AutofillDialog" parent="Theme.AppCompat.DayNight.Dialog.Alert">
+        <item name="colorAccent">@color/nexxpass_seed</item>
+        <item name="colorPrimary">@color/nexxpass_seed</item>
+        <item name="colorPrimaryDark">@color/nexxpass_seed</item>
     </style>
 </resources>

@@ -203,7 +203,7 @@ mod tests {
     }
 
     #[test]
-    fn test_record_folder_membership_and_delete_reparents() {
+    fn test_record_folder_membership_and_delete_trashes_the_subtree() {
         let (_tmp, _path, _guard) = open_vault();
 
         let work = add_folder("Work".to_string(), None).expect("work");
@@ -221,16 +221,30 @@ mod tests {
             .expect("row");
         assert_eq!(item.folder_uuid.as_deref(), Some(aws.as_str()));
 
-        // Deleting the folder moves the record up to its parent; the record
-        // itself is never deleted.
+        // Deleting the folder trashes the record rather than reparenting it;
+        // the record leaves the live list but stays recoverable in the trash.
         delete_folder(aws).expect("delete folder");
+        assert!(
+            !list_records().expect("list").iter().any(|r| r.uuid == uuid),
+            "a record in a deleted folder leaves the live list"
+        );
+        let trashed = list_trashed_records().expect("trashed");
+        assert_eq!(trashed.len(), 1);
+        assert_eq!(trashed[0].uuid, uuid);
+        assert!(
+            trashed[0].folder_uuid.is_none(),
+            "the trashed record no longer points at the deleted folder"
+        );
+        assert_eq!(list_folders().expect("list").len(), 1);
+
+        // Restoring re-files it into the surviving folder rather than the root.
+        restore_record(uuid.clone()).expect("restore");
         let item = list_records()
             .expect("list")
             .into_iter()
             .find(|r| r.uuid == uuid)
-            .expect("row survives");
+            .expect("row is back");
         assert_eq!(item.folder_uuid.as_deref(), Some(work.as_str()));
-        assert_eq!(list_folders().expect("list").len(), 1);
 
         // Assigning a record to a folder that does not exist is an error.
         let mut record = get_record(uuid).expect("get");
@@ -239,6 +253,86 @@ mod tests {
             update_record(record),
             Err(NexxError::FolderNotFound)
         ));
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_starring_a_folder_clears_the_star_on_the_others() {
+        let (_tmp, _path, _guard) = open_vault();
+
+        let personal = add_folder("Personal".to_string(), None).expect("personal");
+        let work = add_folder("Work".to_string(), None).expect("work");
+
+        // Starring one folder retires the rest in the same call: the
+        // "at most one default" rule is a vault invariant, not a UI habit.
+        set_folder_favorite(personal.clone(), true).expect("star personal");
+        assert!(list_folders()
+            .expect("list")
+            .iter()
+            .find(|f| f.uuid == personal)
+            .expect("personal")
+            .favorite);
+        assert!(!list_folders()
+            .expect("list")
+            .iter()
+            .find(|f| f.uuid == work)
+            .expect("work")
+            .favorite);
+
+        // Starring the other one moves the mark rather than doubling it.
+        set_folder_favorite(work.clone(), true).expect("star work");
+        let folders = list_folders().expect("list");
+        assert!(
+            !folders.iter().find(|f| f.uuid == personal).unwrap().favorite,
+            "starring work clears personal"
+        );
+        assert!(
+            folders.iter().find(|f| f.uuid == work).unwrap().favorite,
+            "work keeps its star"
+        );
+        assert_eq!(folders.iter().filter(|f| f.favorite).count(), 1);
+
+        // Unstarring the current default leaves no star at all.
+        set_folder_favorite(work, false).expect("unstar work");
+        assert_eq!(
+            list_folders()
+                .expect("list")
+                .iter()
+                .filter(|f| f.favorite)
+                .count(),
+            0
+        );
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_the_last_folder_can_be_deleted_and_the_vault_stays_sane() {
+        let (_tmp, path, _guard) = open_vault();
+
+        // The default folder, alone in the vault, holding one record.
+        let personal = add_folder("Personal".to_string(), None).expect("personal");
+        let uuid = add_login("Console");
+        let mut record = get_record(uuid.clone()).expect("get");
+        record.folder_uuid = Some(personal.clone());
+        update_record(record).expect("assign folder");
+
+        // Deleting it is allowed: the vault may hold zero folders. The record
+        // goes to the trash — recoverable, not destroyed, not left outside a
+        // folder in the live list.
+        delete_folder(personal).expect("the only folder can be deleted");
+        assert!(list_folders().expect("list").is_empty());
+        assert!(list_records().expect("list").is_empty());
+        let trashed = list_trashed_records().expect("trashed");
+        assert_eq!(trashed.len(), 1);
+        assert_eq!(trashed[0].uuid, uuid);
+
+        // A zero-folder vault still locks and unlocks cleanly — the manifest
+        // it writes and verifies simply carries no folder entries.
+        lock_vault().expect("lock");
+        unlock_vault(path, b"testpass".to_vec()).expect("unlock");
+        assert!(list_folders().expect("list").is_empty());
 
         lock_vault().expect("lock");
     }

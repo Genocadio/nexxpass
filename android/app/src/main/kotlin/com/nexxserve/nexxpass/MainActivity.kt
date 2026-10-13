@@ -142,7 +142,7 @@ class MainActivity : FlutterFragmentActivity() {
         super.onCreate(savedInstanceState)
         // AGENTS2 §4 & AGENTS §19: Block screen capture and prevent switcher
         // leaks by default. Flutter can toggle this via the platform channel.
-        applySecureFlag(false) // TEMP-DEBUG
+        applySecureFlag(true)
         handleAutofillIntent(intent)
     }
 

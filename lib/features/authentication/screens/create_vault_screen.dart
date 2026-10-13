@@ -130,6 +130,19 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
         await VaultService.instance.unlockVault(unlockBytes);
         if (!mounted) return;
         ref.read(isUnlockedProvider.notifier).state = true;
+        // Every vault starts with one folder, so records, imports and
+        // autofill saves always have somewhere to land. Best effort: a vault
+        // without it still works, and the home screen offers "Add folder".
+        try {
+          final folderUuid = await VaultService.instance.addFolder(
+            name: 'Personal',
+            parentUuid: null,
+          );
+          debugPrint('[CreateVault] default folder $folderUuid');
+        } catch (e) {
+          debugPrint('[CreateVault] default folder not created: $e');
+        }
+        if (!mounted) return;
         context.go('/vault');
       } on VaultError catch (e) {
         // Vault was created but unlock failed — show the error and let

@@ -172,16 +172,24 @@ class AutofillAuthActivity : FragmentActivity() {
                         try {
                             val secret = successCipher.doFinal(wrappedSecret)
                             val engine = obtainEngine()
-                            if (engine != null) {
+                            val unlocked = engine?.let {
                                 NexxPassAutofillService.queryBridge(
-                                    engine,
+                                    it,
                                     "unlockBiometric",
                                     mapOf("secret" to secret),
                                     NexxPassAutofillService.UNLOCK_TIMEOUT_MS
                                 )
-                            }
+                            } == true
                             secret.fill(0)
-                            completeAfterUnlock()
+                            if (unlocked) {
+                                completeAfterUnlock()
+                            } else {
+                                runOnUiThread {
+                                    showPasswordDialog(
+                                        "Biometric unlock failed. Enter your master password."
+                                    )
+                                }
+                            }
                         } catch (e: Exception) {
                             Log.e(TAG, "Biometric unwrap failed: ${e.javaClass.simpleName}")
                             runOnUiThread { showPasswordDialog("Biometric unlock failed. Enter your master password.") }
@@ -394,15 +402,22 @@ class AutofillAuthActivity : FragmentActivity() {
 
             var written = 0
             for (raw in pending) {
+                // Pass the capture through verbatim (card number, expiry,
+                // identity fields, …): a queued card replayed through a
+                // login-shaped subset would be written as a broken login.
                 val args = try {
                     val json = JSONObject(raw)
-                    mapOf<String, Any?>(
-                        "title" to json.optString("title", ""),
-                        "username" to json.optString("username", ""),
-                        "password" to json.optString("password", ""),
-                        "url" to json.optString("url", ""),
-                        "package" to json.optString("package", "")
-                    )
+                    val map = mutableMapOf<String, Any?>()
+                    val keys = json.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        when (val value = json.get(key)) {
+                            JSONObject.NULL -> continue
+                            is String -> if (value.isNotEmpty()) map[key] = value
+                            else -> map[key] = value
+                        }
+                    }
+                    map as Map<String, Any?>
                 } catch (_: Exception) {
                     null
                 }

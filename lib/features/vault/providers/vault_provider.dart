@@ -31,7 +31,24 @@ bool hasFavorite(rust.RecordListItem r) => r.tags.contains(favoriteTag);
 bool hasTwoFactor(rust.RecordListItem r) =>
     r.recordType == 'authenticator' || r.hasTotp;
 
-/// Filtered records: the dock's type filter and the search query, ANDed —
+/// Whether a row belongs to a given dashboard card / list scope.
+///
+/// `null` means "everything". Logins includes standalone authenticators: 2FA
+/// and logins are listed together now, and an authenticator is still an
+/// account you sign in to. A direct `'authenticator'` scope means "show
+/// everything with a code" — standalone authenticators *and* logins with a
+/// linked key. Other scopes stay type-exact.
+bool matchesScope(rust.RecordListItem r, String? type) {
+  if (type == null) return true;
+  return switch (type) {
+    'authenticator' => hasTwoFactor(r),
+    'login' => r.recordType == 'login' || r.recordType == 'authenticator',
+    'favorite' => hasFavorite(r),
+    _ => r.recordType == type,
+  };
+}
+
+/// Filtered records: the active list scope and the search query, ANDed —
 /// then starred first.
 final filteredRecordsProvider = Provider<List<rust.RecordListItem>>((ref) {
   final records = ref.watch(recordsProvider);
@@ -39,19 +56,7 @@ final filteredRecordsProvider = Provider<List<rust.RecordListItem>>((ref) {
   final type = ref.watch(recordTypeFilterProvider);
 
   final filtered = records.where((r) {
-    if (type != null) {
-      // Logins includes standalone authenticators: 2FA and logins are listed
-      // together now, and an authenticator is still an account you sign in
-      // to. A direct `'authenticator'` filter (no longer offered by the dock)
-      // means "show everything with a code" — standalone authenticators
-      // *and* logins with a linked key. Other filters stay type-exact.
-      final matches = switch (type) {
-        'authenticator' => hasTwoFactor(r),
-        'login' => r.recordType == 'login' || r.recordType == 'authenticator',
-        _ => r.recordType == type,
-      };
-      if (!matches) return false;
-    }
+    if (!matchesScope(r, type)) return false;
     if (query.isEmpty) return true;
     return r.title.toLowerCase().contains(query) ||
         r.username.toLowerCase().contains(query) ||
@@ -93,3 +98,50 @@ final filteredRecordsProvider = Provider<List<rust.RecordListItem>>((ref) {
 /// is what lets the redirect stay **synchronous** — an async redirect made
 /// every navigation await a disk probe.
 final vaultExistsProvider = StateProvider<bool?>((ref) => null);
+
+/// The generated [rust.Record] has no `copyWith`; this rebuilds one with a
+/// different folder — the only field a move changes.
+rust.Record withFolder(rust.Record record, String? folderUuid) => rust.Record(
+  uuid: record.uuid,
+  title: record.title,
+  username: record.username,
+  password: record.password,
+  url: record.url,
+  totpSecret: record.totpSecret,
+  uris: record.uris,
+  notes: record.notes,
+  tags: record.tags,
+  favorite: record.favorite,
+  archived: record.archived,
+  createdAt: record.createdAt,
+  updatedAt: record.updatedAt,
+  recordType: record.recordType,
+  login: record.login,
+  secureNote: record.secureNote,
+  card: record.card,
+  identity: record.identity,
+  sshKey: record.sshKey,
+  wifi: record.wifi,
+  database: record.database,
+  apiCredential: record.apiCredential,
+  customFields: record.customFields,
+  securityQuestions: record.securityQuestions,
+  passwordHistory: record.passwordHistory,
+  linkedRecords: record.linkedRecords,
+  folderUuid: folderUuid,
+  attachments: record.attachments,
+  trashedAt: record.trashedAt,
+);
+
+/// Where new records and restored/migrated ones land by default: the starred
+/// folder if there is one, otherwise the oldest folder (the one the vault
+/// was created with). `null` only when the vault has no folders at all.
+String? defaultFolderUuid(List<rust.Folder> folders) {
+  if (folders.isEmpty) return null;
+  for (final folder in folders) {
+    if (folder.favorite) return folder.uuid;
+  }
+  final sorted = folders.toList()
+    ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+  return sorted.first.uuid;
+}

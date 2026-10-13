@@ -260,10 +260,6 @@ fn detect_format(payload: &[u8]) -> Result<ImportFormat, String> {
                 {
                     return Ok(ImportFormat::BitwardenJson);
                 }
-                // Fallback for generic JSON items array
-                if v.is_array() {
-                    return Ok(ImportFormat::BitwardenJson);
-                }
             }
         }
         // Check for CSV headers
@@ -809,13 +805,18 @@ fn parse_universal_csv(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
             totp_idx = Some(i);
         }
     }
+    if title_idx.is_none()
+        || (url_idx.is_none() && username_idx.is_none() && password_idx.is_none())
+    {
+        return Err(
+            "Unsupported CSV format. Expected a Google Chrome export with name, url, username, or password columns."
+                .to_string(),
+        );
+    }
 
     let mut out = Vec::new();
     for result in rdr.records() {
-        let record = match result {
-            Ok(r) => r,
-            Err(_) => continue,
-        };
+        let record = result.map_err(|e| format!("Invalid CSV row: {e}"))?;
 
         let raw_title = title_idx
             .and_then(|i| record.get(i))
@@ -882,6 +883,10 @@ fn parse_universal_csv(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
         });
     }
 
+    if out.is_empty() {
+        return Err("The CSV contains no importable password records.".to_string());
+    }
+
     Ok(out)
 }
 
@@ -912,13 +917,19 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
     let root: serde_json::Value =
         serde_json::from_str(text).map_err(|e| format!("Invalid JSON: {e}"))?;
 
-    let mut raw_items = Vec::new();
+    let mut raw_items: Vec<(&serde_json::Value, Option<String>)> = Vec::new();
     if let Some(accounts) = root.get("accounts").and_then(|a| a.as_array()) {
         for acc in accounts {
             if let Some(vaults) = acc.get("vaults").and_then(|v| v.as_array()) {
                 for vault in vaults {
                     if let Some(items) = vault.get("items").and_then(|i| i.as_array()) {
-                        raw_items.extend(items.iter());
+                        let folder = vault
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|name| !name.is_empty())
+                            .map(str::to_string);
+                        raw_items.extend(items.iter().map(|item| (item, folder.clone())));
                     }
                 }
             }
@@ -926,19 +937,25 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
     } else if let Some(vaults) = root.get("vaults").and_then(|v| v.as_array()) {
         for vault in vaults {
             if let Some(items) = vault.get("items").and_then(|i| i.as_array()) {
-                raw_items.extend(items.iter());
+                let folder = vault
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_string);
+                raw_items.extend(items.iter().map(|item| (item, folder.clone())));
             }
         }
     } else if let Some(items) = root.get("items").and_then(|i| i.as_array()) {
-        raw_items.extend(items.iter());
+        raw_items.extend(items.iter().map(|item| (item, None)));
     } else if let Some(arr) = root.as_array() {
-        raw_items.extend(arr.iter());
+        raw_items.extend(arr.iter().map(|item| (item, None)));
     } else {
         return Err("No valid 1Password accounts or items found in JSON".to_string());
     }
 
     let mut out = Vec::new();
-    for item in raw_items {
+    for (item, folder_name) in raw_items {
         let item_start = out.len();
         let overview = item.get("overview");
         let details = item.get("details");
@@ -975,9 +992,7 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
             .or_else(|| item.get("categoryUuid"))
             .and_then(|v| v.as_str())
             .unwrap_or("<missing>");
-        eprintln!(
-            "[1pux] item raw_category={raw_cat} -> normalized={category} title={title:?}"
-        );
+        eprintln!("[1pux] item raw_category={raw_cat} -> normalized={category} title={title:?}");
 
         let mut uris = Vec::new();
         if let Some(u) = overview
@@ -1481,6 +1496,7 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
             record.favorite = favorite;
             record.archived = archived;
             record.tags = tags.clone();
+            record.folder_name = folder_name.clone();
         }
     }
 
@@ -1633,6 +1649,22 @@ Netflix,https://netflix.com,netflix_fan,stream99,,
         assert_eq!(records[1].url.as_deref(), Some("https://netflix.com"));
         assert_eq!(records[1].username, "netflix_fan");
         assert_eq!(records[1].password, "stream99");
+    }
+
+    #[test]
+    fn test_rejects_unrelated_csv() {
+        let result = parse_universal_csv(b"first,last,department\nAda,Lovelace,Engineering\n");
+        assert!(result
+            .expect_err("unrelated CSV must be rejected")
+            .contains("Unsupported CSV format"));
+    }
+
+    #[test]
+    fn test_rejects_empty_supported_csv() {
+        let result = parse_universal_csv(b"name,url,username,password\n");
+        assert!(result
+            .expect_err("empty password CSV must be rejected")
+            .contains("no importable"));
     }
 
     #[test]

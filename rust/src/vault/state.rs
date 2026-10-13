@@ -9,6 +9,7 @@
 //! opened by master password — same DEK, same guarantees. [`SessionOrigin`] is
 //! recorded only so the API boundary can reason about how the session began.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use zeroize::Zeroizing;
@@ -32,6 +33,10 @@ pub struct VaultSession {
     pub db_path: PathBuf,
     /// How this session was opened. Does not affect security semantics.
     pub origin: SessionOrigin,
+    /// UUID-to-row index learned while listing records. UUIDs stay encrypted;
+    /// this in-memory index avoids decrypting every record again when a row is
+    /// opened from the list.
+    pub record_index: Mutex<HashMap<String, i64>>,
 }
 
 /// The single global vault session. `None` means the vault is locked.

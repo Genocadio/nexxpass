@@ -345,6 +345,20 @@ pub fn load_all_envelopes(conn: &Connection) -> Result<Vec<RawEnvelopeRecord>, N
     Ok(rows)
 }
 
+pub fn load_envelope(conn: &Connection, rid: i64) -> Result<RawEnvelopeRecord, NexxError> {
+    conn.query_row(
+        "SELECT rid, envelope FROM records WHERE rid = ?1",
+        params![rid],
+        |row| {
+            Ok(RawEnvelopeRecord {
+                rid: row.get(0)?,
+                envelope: row.get(1)?,
+            })
+        },
+    )
+    .map_err(|_| NexxError::RecordNotFound)
+}
+
 // ── folders (v2) ─────────────────────────────────────────────────────────────
 
 /// Insert an empty placeholder folder envelope, returning the new stable `fid`.

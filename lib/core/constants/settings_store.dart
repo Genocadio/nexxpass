@@ -10,7 +10,7 @@ class SettingsStore {
 
   static int get clipboardTimeout => _prefs?.getInt('clipboard_timeout') ?? 30;
   static int get autoLockTimeout => _prefs?.getInt('auto_lock_timeout') ?? 120;
-  static bool get flagSecure => _prefs?.getBool('flag_secure') ?? false; // TEMP-DEBUG
+  static bool get flagSecure => _prefs?.getBool('flag_secure') ?? true;
   static bool get websiteIcons => _prefs?.getBool('website_icons') ?? true;
 
   static set clipboardTimeout(int v) => _prefs?.setInt('clipboard_timeout', v);

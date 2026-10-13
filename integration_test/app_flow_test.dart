@@ -68,8 +68,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(createButton);
 
-    // Vault home appears once creation + unlock complete.
-    await pumpUntilFound(tester, find.text('No passwords yet.'));
-    expect(find.text('Add your first password'), findsOneWidget);
+    // Vault home appears once creation + unlock complete. The default
+    // "Personal" folder is seeded at creation, so the empty state is the
+    // normal one, not the "Add folder" gate.
+    await pumpUntilFound(tester, find.text('No items yet.'));
+    expect(find.text('Add your first item'), findsOneWidget);
   });
 }

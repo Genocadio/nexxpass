@@ -15,6 +15,7 @@ void main() {
     fakeVault = FakeVaultService(hasVault: true);
     await fakeVault.unlockVault(
         Uint8List.fromList('testpassword123'.codeUnits));
+    await fakeVault.addFolder(name: 'Personal');
     VaultService.instance = fakeVault;
   });
 

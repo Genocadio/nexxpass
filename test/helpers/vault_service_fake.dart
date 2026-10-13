@@ -196,6 +196,13 @@ class FakeVaultService extends VaultService {
 
   @override
   Future<String> addRecord(rust.NewRecord record) async {
+    // The Rust core rejects a record filed under a folder the vault does not
+    // hold; a fake that silently accepted it would let a test pass on a
+    // dangling folder the real app refuses to write.
+    if (record.folderUuid != null &&
+        !_folders.any((f) => f.uuid == record.folderUuid)) {
+      throw const FolderNotFoundError();
+    }
     final uuid = 'fake-uuid-${_nextId++}';
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     _records.add(
@@ -243,6 +250,12 @@ class FakeVaultService extends VaultService {
   Future<void> updateRecord(rust.Record record) async {
     final idx = _records.indexWhere((r) => r.uuid == record.uuid);
     if (idx < 0) throw const RecordNotFoundError();
+    // Same rule as addRecord: a folder the vault does not hold cannot take
+    // the record (Rust returns FolderNotFound).
+    if (record.folderUuid != null &&
+        !_folders.any((f) => f.uuid == record.folderUuid)) {
+      throw const FolderNotFoundError();
+    }
     // Folder membership follows the edited record (an editor can move a
     // record into another folder), and attachment refs are taken from the
     // record only when it carries them, mirroring the Rust update path.
@@ -593,24 +606,29 @@ class FakeVaultService extends VaultService {
   )?
   onImportVaultRecords;
 
-  @override
-  Future<rust.ImportResult> importVaultRecords({
-    required List<int> payload,
-    rust.ImportFormat format = rust.ImportFormat.autoDetect,
-  }) async {
-    if (!_isUnlocked) throw const VaultLockedError();
-    if (onImportVaultRecords != null) {
-      return await onImportVaultRecords!(payload, format);
-    }
-    if (payload.isEmpty) {
-      return const rust.ImportResult(
-        totalFound: 0,
-        importedCount: 0,
-        skippedCount: 0,
-        errors: [],
-      );
-    }
-    // Default mock behavior: add a dummy imported record
+  /// Optional hook for tests to override the behavior of [scanImport].
+  ///
+  /// Lets a test hand back duplicates without building a real export.
+  Future<rust.ImportScan> Function(List<int> payload, rust.ImportFormat format)?
+  onScanImport;
+
+  /// Optional hook for tests to override the behavior of [applyImport].
+  Future<rust.ImportResult> Function(
+    List<int> payload,
+    rust.ImportFormat format,
+    List<rust.ImportPlanEntry> plan,
+  )?
+  onApplyImport;
+
+  /// The destination the most recent [applyImport] was handed, whether or not
+  /// a test overrode the hook — lets a test assert "which folder?".
+  String? lastAppliedFolderUuid;
+
+  /// Whether that import kept the export's own grouping. The fake has no
+  /// export folders to create, so this only records the decision.
+  bool lastKeptExportFolders = true;
+
+  void _addDummyImportedRecord({String? folderUuid}) {
     final id = _nextId++;
     _records.add(
       rust.Record(
@@ -629,13 +647,127 @@ class FakeVaultService extends VaultService {
         card: null,
         identity: null,
         attachments: const [],
+        folderUuid: folderUuid,
       ),
     );
+  }
+
+  @override
+  Future<rust.ImportResult> importVaultRecords({
+    required List<int> payload,
+    rust.ImportFormat format = rust.ImportFormat.autoDetect,
+  }) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    if (onImportVaultRecords != null) {
+      return await onImportVaultRecords!(payload, format);
+    }
+    if (payload.isEmpty) {
+      return const rust.ImportResult(
+        totalFound: 0,
+        importedCount: 0,
+        mergedCount: 0,
+        skippedCount: 0,
+        errors: [],
+      );
+    }
+    // Default mock behavior: add a dummy imported record
+    _addDummyImportedRecord();
     return const rust.ImportResult(
       totalFound: 1,
       importedCount: 1,
+      mergedCount: 0,
       skippedCount: 0,
       errors: [],
+    );
+  }
+
+  @override
+  Future<rust.ImportScan> scanImport({
+    required List<int> payload,
+    rust.ImportFormat format = rust.ImportFormat.autoDetect,
+  }) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    if (onScanImport != null) {
+      return await onScanImport!(payload, format);
+    }
+    // The default fake behaves like a fresh vault: nothing is a duplicate yet.
+    if (payload.isEmpty) {
+      return const rust.ImportScan(
+        format: 'AutoDetect',
+        totalFound: 0,
+        duplicateCount: 0,
+        candidates: [],
+        folderNames: [],
+      );
+    }
+    return const rust.ImportScan(
+      format: 'AutoDetect',
+      totalFound: 1,
+      duplicateCount: 0,
+      candidates: [
+        rust.ImportCandidate(
+          index: 0,
+          title: 'Imported Entry 1',
+          username: 'imported_user@example.com',
+          url: 'https://example.com',
+          recordType: 'login',
+        ),
+      ],
+      folderNames: [],
+    );
+  }
+
+  @override
+  Future<rust.ImportResult> applyImport({
+    required List<int> payload,
+    rust.ImportFormat format = rust.ImportFormat.autoDetect,
+    required List<rust.ImportPlanEntry> plan,
+    String? folderUuid,
+    bool groupByExportFolder = true,
+  }) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    // Rust ignores a destination the vault does not hold rather than failing
+    // the batch; mirror that so tests cannot pass on a dangling folder.
+    final destination =
+        (folderUuid != null && _folders.any((f) => f.uuid == folderUuid))
+            ? folderUuid
+            : null;
+    lastAppliedFolderUuid = destination;
+    lastKeptExportFolders = groupByExportFolder;
+    if (onApplyImport != null) {
+      return await onApplyImport!(payload, format, plan);
+    }
+    if (payload.isEmpty) {
+      return const rust.ImportResult(
+        totalFound: 0,
+        importedCount: 0,
+        mergedCount: 0,
+        skippedCount: 0,
+        errors: [],
+      );
+    }
+    var totalFound = 0;
+    var imported = 0;
+    var merged = 0;
+    var skipped = 0;
+    for (final entry in plan) {
+      totalFound++;
+      switch (entry.action) {
+        case rust.ImportAction.insert:
+          _addDummyImportedRecord(folderUuid: destination);
+          imported++;
+        case rust.ImportAction.merge:
+          merged++;
+        case rust.ImportAction.skip:
+          skipped++;
+      }
+    }
+    return rust.ImportResult(
+      totalFound: totalFound,
+      importedCount: imported,
+      mergedCount: merged,
+      skippedCount: skipped,
+      errors: const [],
     );
   }
 
@@ -662,6 +794,7 @@ class FakeVaultService extends VaultService {
       rust.Folder(
         uuid: uuid,
         name: name.trim(),
+        favorite: false,
         parentUuid: parentUuid,
         createdAt: now,
         updatedAt: now,
@@ -697,6 +830,7 @@ class FakeVaultService extends VaultService {
     _folders[idx] = rust.Folder(
       uuid: uuid,
       name: name.trim(),
+      favorite: old.favorite,
       parentUuid: parentUuid,
       createdAt: old.createdAt,
       updatedAt: DateTime.now().millisecondsSinceEpoch ~/ 1000,
@@ -712,6 +846,22 @@ class FakeVaultService extends VaultService {
     if (!_folders.any((f) => f.uuid == uuid)) {
       throw const FolderNotFoundError();
     }
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    // The star marks the default folder, so at most one carries it: setting
+    // it clears the rest, exactly like the Rust implementation.
+    for (var i = 0; i < _folders.length; i++) {
+      final f = _folders[i];
+      final next = f.uuid == uuid ? favorite : (favorite ? false : f.favorite);
+      if (next == f.favorite) continue;
+      _folders[i] = rust.Folder(
+        uuid: f.uuid,
+        name: f.name,
+        favorite: next,
+        parentUuid: f.parentUuid,
+        createdAt: f.createdAt,
+        updatedAt: now,
+      );
+    }
   }
 
   @override
@@ -719,24 +869,29 @@ class FakeVaultService extends VaultService {
     if (!_isUnlocked) throw const VaultLockedError();
     final idx = _folders.indexWhere((f) => f.uuid == uuid);
     if (idx < 0) throw const FolderNotFoundError();
-    final parent = _folders[idx].parentUuid;
-    // Children move up, records move up, nothing is deleted.
-    for (var i = 0; i < _folders.length; i++) {
-      if (_folders[i].parentUuid == uuid) {
-        final child = _folders[i];
-        _folders[i] = rust.Folder(
-          uuid: child.uuid,
-          name: child.name,
-          parentUuid: parent,
-          createdAt: child.createdAt,
-          updatedAt: DateTime.now().millisecondsSinceEpoch ~/ 1000,
-        );
+    // The folder and every descendant are removed; records anywhere in the
+    // subtree go to the trash, exactly like the Rust implementation.
+    final subtree = <String>{uuid};
+    var grew = true;
+    while (grew) {
+      grew = false;
+      for (final f in _folders) {
+        if (f.parentUuid != null &&
+            subtree.contains(f.parentUuid) &&
+            !subtree.contains(f.uuid)) {
+          subtree.add(f.uuid);
+          grew = true;
+        }
       }
     }
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     for (final entry in _folderByRecord.entries.toList()) {
-      if (entry.value == uuid) _folderByRecord[entry.key] = parent;
+      if (subtree.contains(entry.value)) {
+        _trashedAtByRecord[entry.key] ??= now;
+        _folderByRecord.remove(entry.key);
+      }
     }
-    _folders.removeAt(idx);
+    _folders.removeWhere((f) => subtree.contains(f.uuid));
   }
 
   @override
@@ -818,6 +973,20 @@ class FakeVaultService extends VaultService {
   Future<void> restoreRecord(String uuid) async {
     if (!_isUnlocked) throw const VaultLockedError();
     _trashedAtByRecord.remove(uuid);
+    // A record trashed by a folder deletion has no folder left; restore
+    // re-files it into the first live folder, like the Rust side.
+    final current = _folderByRecord[uuid];
+    final alive =
+        current != null && _folders.any((f) => f.uuid == current);
+    if (!alive) {
+      final folders = _folders.toList()
+        ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+      if (folders.isNotEmpty) {
+        _folderByRecord[uuid] = folders.first.uuid;
+      } else {
+        _folderByRecord.remove(uuid);
+      }
+    }
   }
 
   @override

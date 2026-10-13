@@ -33,6 +33,7 @@ use crate::vault::header::{
     DEFAULT_KDF_ITERATIONS, DEFAULT_KDF_MEMORY_KIB, DEFAULT_KDF_PARALLELISM, FORMAT_VERSION_V2,
     KDF_ID_ARGON2ID, SLOT_TYPE_ANDROID_KEYSTORE, SLOT_TYPE_MASTER_PASSWORD,
 };
+use crate::vault::importers::ImportedRecord;
 use crate::vault::manifest::{
     decrypt_manifest, decrypt_manifest_v2, encrypt_manifest, encrypt_manifest_v2, verify_manifest,
     verify_manifest_v2, Manifest, ManifestBlobEntry, ManifestEntry, ManifestEntryV2, ManifestV2,
@@ -42,7 +43,6 @@ use crate::vault::records::{
     decrypt_record, decrypt_record_v2, encrypt_record, encrypt_record_v2, RecordPlaintext,
 };
 use crate::vault::state::{self, SessionOrigin, VaultSession};
-use crate::vault::importers::ImportedRecord;
 
 // ── Shared data types exposed to Dart ────────────────────────────────────────
 
@@ -61,6 +61,8 @@ pub enum ImportFormat {
 pub struct ImportResult {
     pub total_found: u32,
     pub imported_count: u32,
+    /// Records folded into an existing twin rather than inserted.
+    pub merged_count: u32,
     pub skipped_count: u32,
     pub errors: Vec<String>,
 }
@@ -302,6 +304,7 @@ pub struct IdentityData {
 pub struct Folder {
     pub uuid: String,
     pub name: String,
+    pub favorite: bool,
     /// `None` for a top-level folder.
     pub parent_uuid: Option<String>,
     pub created_at: i64,
@@ -1123,6 +1126,7 @@ fn folder_from_plaintext(f: &stored::FolderPlaintext) -> Folder {
     Folder {
         uuid: f.uuid.clone(),
         name: f.name.clone(),
+        favorite: f.favorite,
         parent_uuid: f.parent_uuid.clone(),
         created_at: f.created_at,
         updated_at: f.updated_at,
@@ -1504,6 +1508,7 @@ pub fn unlock_vault(db_path: String, master_password: Vec<u8>) -> Result<(), Nex
         dek,
         db_path: std::path::PathBuf::from(&db_path),
         origin: SessionOrigin::MasterPassword,
+        record_index: std::sync::Mutex::new(std::collections::HashMap::new()),
     });
 
     // Housekeeping: a record trashed more than 30 days ago is purged the next
@@ -1692,6 +1697,14 @@ pub fn list_records() -> Result<Vec<RecordListItem>, NexxError> {
         let header_bytes = database::load_header(&conn)?;
         let header = VaultHeader::from_bytes(&header_bytes)?;
         let mut stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        if let Ok(mut index) = session.record_index.lock() {
+            index.clear();
+            for item in &stored {
+                if let Some(rid) = item.rid {
+                    index.insert(item.plaintext.uuid.clone(), rid as i64);
+                }
+            }
+        }
         // Trashed records belong to the Recently Deleted view, never the list.
         stored.retain(|s| s.plaintext.trashed_at.is_none());
 
@@ -1776,13 +1789,27 @@ pub fn get_record(uuid: String) -> Result<Record, NexxError> {
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
         let header = VaultHeader::from_bytes(&header_bytes)?;
-        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
-
-        let pt = stored
-            .into_iter()
-            .find(|s| s.plaintext.uuid == uuid)
-            .ok_or(NexxError::RecordNotFound)?
-            .plaintext;
+        let cached_rid = session
+            .record_index
+            .lock()
+            .ok()
+            .and_then(|index| index.get(&uuid).copied());
+        let pt = if let Some(rid) = cached_rid {
+            let raw = database::load_envelope(&conn, rid)?;
+            decrypt_record_v2(&session.dek, &header_bytes, rid as u64, &raw.envelope)?
+        } else {
+            let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+            let item = stored
+                .into_iter()
+                .find(|s| s.plaintext.uuid == uuid)
+                .ok_or(NexxError::RecordNotFound)?;
+            if let Some(rid) = item.rid {
+                if let Ok(mut index) = session.record_index.lock() {
+                    index.insert(uuid.clone(), rid as i64);
+                }
+            }
+            item.plaintext
+        };
 
         validate_record_payload(&pt)?;
         Ok(record_from_plaintext(&pt))
@@ -2097,29 +2124,74 @@ pub fn update_folder(
     name: String,
     parent_uuid: Option<String>,
 ) -> Result<(), NexxError> {
-    update_folder_inner(uuid, name, parent_uuid, None)
+    update_folder_inner(uuid, name, parent_uuid)
 }
 
-/// Set whether a folder is shown as a favorite without changing its name or
+/// Set whether a folder is the default, without changing its name or
 /// position in the folder tree.
+///
+/// The star marks the *default* folder — where new records and autofill
+/// saves land when nothing else says otherwise — so at most one folder
+/// carries it: setting it clears the star from every other folder in the
+/// same transaction. The invariant holds no matter which surface calls
+/// this, and `defaultFolderUuid` never has to break a tie.
 pub fn set_folder_favorite(uuid: String, favorite: bool) -> Result<(), NexxError> {
     state::with_session(|session| {
-        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
         let header = VaultHeader::from_bytes(&header_bytes)?;
         require_v2(&header)?;
         let folders = load_folders_decrypted(&conn, &header_bytes, &session.dek)?;
-        let folder = folders
+        let (target_fid, target) = folders
             .iter()
             .find(|(_, f)| f.uuid == uuid)
-            .map(|(_, f)| f.clone())
+            .map(|(id, f)| (*id, f.clone()))
             .ok_or(NexxError::FolderNotFound)?;
-        update_folder_inner(
-            uuid,
-            folder.name.clone(),
-            folder.parent_uuid.clone(),
-            Some(favorite),
-        )
+
+        let now = now_unix();
+        let tx = conn.transaction()?;
+
+        // Starring one folder retires the rest; unstarring only touches the
+        // one that had it.
+        if favorite {
+            for (fid, f) in &folders {
+                if f.uuid == uuid || !f.favorite {
+                    continue;
+                }
+                let mut cleared = f.clone();
+                cleared.favorite = false;
+                cleared.updated_at = now;
+                let envelope =
+                    blobs::encrypt_folder(&session.dek, &header_bytes, *fid as u64, &cleared)?;
+                database::update_folder(&tx, *fid, &envelope)?;
+                let hash = blake3::hash(&envelope).to_hex().to_string();
+                update_manifest_v2_after_write(&tx, &session.dek, &header_bytes, |manifest| {
+                    manifest.folders.retain(|entry| entry.id != *fid as u64);
+                    manifest.folders.push(ManifestBlobEntry {
+                        id: *fid as u64,
+                        envelope_hash: hash.clone(),
+                    });
+                })?;
+            }
+        }
+
+        let mut folder = target;
+        folder.favorite = favorite;
+        folder.updated_at = now;
+        let envelope =
+            blobs::encrypt_folder(&session.dek, &header_bytes, target_fid as u64, &folder)?;
+        database::update_folder(&tx, target_fid, &envelope)?;
+        let hash = blake3::hash(&envelope).to_hex().to_string();
+        update_manifest_v2_after_write(&tx, &session.dek, &header_bytes, |manifest| {
+            manifest.folders.retain(|entry| entry.id != target_fid as u64);
+            manifest.folders.push(ManifestBlobEntry {
+                id: target_fid as u64,
+                envelope_hash: hash.clone(),
+            });
+        })?;
+
+        tx.commit()?;
+        Ok(())
     })
 }
 
@@ -2127,7 +2199,6 @@ fn update_folder_inner(
     uuid: String,
     name: String,
     parent_uuid: Option<String>,
-    favorite: Option<bool>,
 ) -> Result<(), NexxError> {
     state::with_session(|session| {
         let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
@@ -2161,9 +2232,6 @@ fn update_folder_inner(
         let mut folder = existing;
         folder.name = clean_folder_name(&name)?;
         folder.parent_uuid = parent_uuid;
-        if let Some(favorite) = favorite {
-            folder.favorite = favorite;
-        }
         folder.updated_at = now_unix();
 
         let tx = conn.transaction()?;
@@ -2182,8 +2250,15 @@ fn update_folder_inner(
     })
 }
 
-/// Delete a folder. Its child folders and every record inside it are moved up
-/// to the deleted folder's parent — a folder deletion never destroys data.
+/// Delete a folder and everything filed under it.
+///
+/// Every record in the folder *or any of its subfolders* is moved to the
+/// trash — recoverable, never silently destroyed, and never left pointing
+/// at a folder that no longer exists. The subfolders are removed with their
+/// parent. The UI warns about the contents before calling this.
+///
+/// The last folder may be deleted too: a vault with no folders at all is a
+/// valid state, and the UI offers "Add folder" until one exists again.
 pub fn delete_folder(uuid: String) -> Result<(), NexxError> {
     state::with_session(|session| {
         let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
@@ -2192,57 +2267,60 @@ pub fn delete_folder(uuid: String) -> Result<(), NexxError> {
         require_v2(&header)?;
 
         let folders = load_folders_decrypted(&conn, &header_bytes, &session.dek)?;
-        let (fid, target) = folders
-            .iter()
-            .find(|(_, f)| f.uuid == uuid)
-            .map(|(id, f)| (*id, f.clone()))
-            .ok_or(NexxError::FolderNotFound)?;
-        let parent = target.parent_uuid.clone();
-        let now = now_unix();
+        if !folders.iter().any(|(_, f)| f.uuid == uuid) {
+            return Err(NexxError::FolderNotFound);
+        }
 
-        let children: Vec<(i64, stored::FolderPlaintext)> = folders
-            .iter()
-            .filter(|(_, f)| f.parent_uuid.as_deref() == Some(uuid.as_str()))
-            .cloned()
-            .collect();
+        // The folder plus every descendant: records anywhere in this subtree
+        // are trashed, and every folder row in it is removed.
+        let mut subtree: Vec<String> = vec![uuid.clone()];
+        let mut i = 0;
+        while i < subtree.len() {
+            let parent_id = subtree[i].clone();
+            for (_, f) in &folders {
+                if f.parent_uuid.as_deref() == Some(parent_id.as_str())
+                    && !subtree.contains(&f.uuid)
+                {
+                    subtree.push(f.uuid.clone());
+                }
+            }
+            i += 1;
+        }
 
         let stored_records = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
-        let members: Vec<StoredRecord> = stored_records
-            .into_iter()
-            .filter(|s| s.plaintext.folder_uuid.as_deref() == Some(uuid.as_str()))
-            .collect();
-
+        let now = now_unix();
         let tx = conn.transaction()?;
 
-        for (child_fid, mut child) in children {
-            child.parent_uuid = parent.clone();
-            child.updated_at = now;
-            let envelope =
-                blobs::encrypt_folder(&session.dek, &header_bytes, child_fid as u64, &child)?;
-            database::update_folder(&tx, child_fid, &envelope)?;
-            let hash = blake3::hash(&envelope).to_hex().to_string();
+        for s in stored_records {
+            let in_subtree = s
+                .plaintext
+                .folder_uuid
+                .as_deref()
+                .is_some_and(|f| subtree.iter().any(|u| u == f));
+            if !in_subtree {
+                continue;
+            }
+            let Some(rid) = s.rid else { continue };
+            let mut pt = s.plaintext.clone();
+            // The folder is going away: file the record at "no folder" while
+            // it waits in the trash. Restore re-files it into a live folder.
+            pt.folder_uuid = None;
+            if pt.trashed_at.is_none() {
+                pt.trashed_at = Some(now);
+            }
+            rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
+        }
+
+        for (fid, f) in &folders {
+            if !subtree.contains(&f.uuid) {
+                continue;
+            }
+            database::delete_folder_row(&tx, *fid)?;
             update_manifest_v2_after_write(&tx, &session.dek, &header_bytes, |manifest| {
-                manifest.folders.retain(|f| f.id != child_fid as u64);
-                manifest.folders.push(ManifestBlobEntry {
-                    id: child_fid as u64,
-                    envelope_hash: hash.clone(),
-                });
+                manifest.folders.retain(|entry| entry.id != *fid as u64);
             })?;
         }
 
-        for member in members {
-            if let Some(rid) = member.rid {
-                let mut pt = member.plaintext.clone();
-                pt.folder_uuid = parent.clone();
-                pt.updated_at = now;
-                rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
-            }
-        }
-
-        database::delete_folder_row(&tx, fid)?;
-        update_manifest_v2_after_write(&tx, &session.dek, &header_bytes, |manifest| {
-            manifest.folders.retain(|f| f.id != fid as u64);
-        })?;
         tx.commit()?;
         Ok(())
     })
@@ -2421,8 +2499,42 @@ pub fn trash_record(uuid: String) -> Result<(), NexxError> {
 }
 
 /// Restore a trashed record to the live list.
+///
+/// A record trashed by a folder deletion has no folder left; restore re-files
+/// it into the first live folder (by creation order) so nothing comes back
+/// outside a folder. A vault with no folders simply restores it folder-less —
+/// the UI's "Add folder" state still applies.
 pub fn restore_record(uuid: String) -> Result<(), NexxError> {
-    set_record_trashed(uuid, None)
+    state::with_session(|session| {
+        let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        require_v2(&header)?;
+
+        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        let existing = stored
+            .iter()
+            .find(|s| s.plaintext.uuid == uuid)
+            .ok_or(NexxError::RecordNotFound)?;
+        let rid = existing.rid.ok_or(NexxError::RecordNotFound)?;
+        let mut pt = existing.plaintext.clone();
+        pt.trashed_at = None;
+
+        let mut folders = load_folders_decrypted(&conn, &header_bytes, &session.dek)?;
+        let folder_alive = pt
+            .folder_uuid
+            .as_deref()
+            .is_some_and(|f| folders.iter().any(|(_, row)| row.uuid == f));
+        if !folder_alive {
+            folders.sort_by_key(|(_, f)| f.created_at);
+            pt.folder_uuid = folders.first().map(|(_, f)| f.uuid.clone());
+        }
+
+        let tx = conn.transaction()?;
+        rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
+        tx.commit()?;
+        Ok(())
+    })
 }
 
 fn set_record_trashed(uuid: String, trashed_at: Option<i64>) -> Result<(), NexxError> {
@@ -2792,6 +2904,7 @@ pub fn unlock_with_biometric_secret(secret: Vec<u8>) -> Result<(), NexxError> {
         dek,
         db_path: path,
         origin: SessionOrigin::BiometricSecret,
+        record_index: std::sync::Mutex::new(std::collections::HashMap::new()),
     });
 
     Ok(())
@@ -4337,13 +4450,11 @@ fn verify_vault_integrity(
         let envelopes = database::load_all_envelopes(conn)?;
         let folders = database::load_all_folders(conn)?;
         let attachments = database::load_all_attachments(conn)?;
-        // Verify the manifest hashes first (tamper/rollback → hash mismatch),
-        // then decrypt every envelope as defense in depth. Decryption also
-        // validates the rid binding, rejecting relocated/reordered rows.
+        // Verify the manifest hashes first (tamper/rollback → hash mismatch).
+        // Record AEAD and row-binding checks happen when records are listed
+        // or opened, avoiding a full decrypt pass here and immediately again
+        // for the first vault screen.
         verify_manifest_v2(&manifest, &envelopes, &folders, &attachments)?;
-        for rec in &envelopes {
-            decrypt_record_v2(dek, header_bytes, rec.rid as u64, &rec.envelope)?;
-        }
         for folder in &folders {
             blobs::decrypt_folder(dek, header_bytes, folder.fid as u64, &folder.envelope)?;
         }
@@ -4497,23 +4608,402 @@ pub(crate) fn build_import_login(rec: &ImportedRecord) -> Option<stored::LoginDa
     }
 }
 
-/// Ingests and batch-imports records from raw payload bytes (JSON, CSV, or .1pux zip) into the active unlocked vault.
-pub fn import_vault_records(
-    payload: Vec<u8>,
-    format: ImportFormat,
-) -> Result<ImportResult, NexxError> {
-    use crate::vault::importers::{self, ImportFormat as StoredImportFormat};
+// ── Import: duplicate scan, merge plan ────────────────────────────────────────
 
-    let stored_format = match format {
+/// An already-stored record that collides with an incoming one.
+#[derive(Debug, Clone)]
+pub struct ExistingImportMatch {
+    pub uuid: String,
+    pub title: String,
+    pub username: String,
+    pub url: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// One parsed export record, flagged when the vault already holds its twin.
+#[derive(Debug, Clone)]
+pub struct ImportCandidate {
+    pub index: u32,
+    pub title: String,
+    pub username: String,
+    pub url: Option<String>,
+    pub record_type: String,
+    pub created_at: Option<i64>,
+    pub updated_at: Option<i64>,
+    /// Vault twin this candidate collides with, if any.
+    pub existing: Option<ExistingImportMatch>,
+}
+
+/// Dry-run result: what the export holds and which of it already exists.
+#[derive(Debug, Clone)]
+pub struct ImportScan {
+    pub format: String,
+    pub total_found: u32,
+    pub duplicate_count: u32,
+    pub candidates: Vec<ImportCandidate>,
+    /// Distinct folder names the export files its own records under, sorted.
+    ///
+    /// Empty when the source carries no grouping (Chrome CSV, 1Password),
+    /// which is the signal for the UI to skip the "how should this be filed?"
+    /// question entirely.
+    pub folder_names: Vec<String>,
+}
+
+/// What should happen to a single incoming record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportAction {
+    Insert,
+    Skip,
+    Merge,
+}
+
+/// A per-record decision handed back to Rust by the import UI.
+#[derive(Debug, Clone)]
+pub struct ImportPlanEntry {
+    pub index: u32,
+    pub action: ImportAction,
+    /// Existing uuid folded into when `action` is [`ImportAction::Merge`].
+    pub merge_uuid: Option<String>,
+}
+
+fn to_stored_format(format: ImportFormat) -> crate::vault::importers::ImportFormat {
+    use crate::vault::importers::ImportFormat as StoredImportFormat;
+    match format {
         ImportFormat::AutoDetect => StoredImportFormat::AutoDetect,
         ImportFormat::BitwardenJson => StoredImportFormat::BitwardenJson,
         ImportFormat::ChromeCsv => StoredImportFormat::ChromeCsv,
         ImportFormat::OnePassword1Pux => StoredImportFormat::OnePassword1Pux,
         ImportFormat::OnePasswordJson => StoredImportFormat::OnePasswordJson,
-    };
+    }
+}
 
-    let (imported_records, _) = importers::parse_import_payload(&payload, stored_format)
-        .map_err(NexxError::StorageError)?;
+/// Normalise a URL down to the part that makes two links "the same": lowercase,
+/// trailing slashes stripped. Scheme differences (`https` vs `http`) are kept —
+/// a different scheme is still a different site in practice.
+fn normalize_url(raw: Option<&str>) -> String {
+    let mut u = raw.unwrap_or_default().trim().to_lowercase();
+    while u.len() > "https:".len() && u.ends_with('/') {
+        u.pop();
+    }
+    u
+}
+
+/// The username a record is filed under: its login username, or the identity /
+/// cardholder it belongs to. Used so a Card never misses its own twin.
+fn canonical_username(
+    username: &str,
+    identity: Option<&stored::IdentityData>,
+    card: Option<&stored::CardData>,
+) -> String {
+    if !username.trim().is_empty() {
+        return username.trim().to_string();
+    }
+    if let Some(i) = identity {
+        if !i.email.trim().is_empty() {
+            return i.email.trim().to_string();
+        }
+        if !i.full_name.trim().is_empty() {
+            return i.full_name.trim().to_string();
+        }
+    }
+    if let Some(c) = card {
+        if !c.cardholder_name.trim().is_empty() {
+            return c.cardholder_name.trim().to_string();
+        }
+    }
+    String::new()
+}
+
+fn record_url(pt: &RecordPlaintext) -> Option<String> {
+    pt.url
+        .clone()
+        .filter(|u| !u.trim().is_empty())
+        .or_else(|| pt.login.as_ref().and_then(|l| primary_uri(&l.uris)))
+        .or_else(|| primary_uri(&pt.uris))
+}
+
+fn display_username(pt: &RecordPlaintext) -> String {
+    let login_user = pt
+        .login
+        .as_ref()
+        .map(|l| l.username.as_str())
+        .unwrap_or_default();
+    canonical_username(login_user, pt.identity.as_ref(), pt.card.as_ref())
+}
+
+/// Identity used to decide whether an incoming record already exists:
+/// record type + title + username + url, all normalised. The type is part of
+/// the key so a Card never matches a Login that happens to share a title.
+fn import_dedupe_key(
+    record_type: stored::RecordType,
+    title: &str,
+    username: &str,
+    url: Option<&str>,
+) -> String {
+    format!(
+        "{}|{}|{}|{}",
+        record_type_name(record_type),
+        title.trim().to_lowercase(),
+        username.trim().to_lowercase(),
+        normalize_url(url),
+    )
+}
+
+fn incoming_username(rec: &ImportedRecord) -> String {
+    let login_user = rec
+        .login
+        .as_ref()
+        .map(|l| l.username.as_str())
+        .unwrap_or(rec.username.as_str());
+    canonical_username(login_user, rec.identity.as_ref(), rec.card.as_ref())
+}
+
+fn incoming_url(rec: &ImportedRecord) -> Option<String> {
+    rec.url
+        .clone()
+        .filter(|u| !u.trim().is_empty())
+        .or_else(|| primary_uri(&rec.uris))
+}
+
+fn incoming_key(rec: &ImportedRecord) -> String {
+    import_dedupe_key(
+        rec.record_type,
+        &rec.title,
+        &incoming_username(rec),
+        incoming_url(rec).as_deref(),
+    )
+}
+
+fn existing_key(pt: &RecordPlaintext) -> String {
+    import_dedupe_key(
+        pt.record_type,
+        &pt.title,
+        &display_username(pt),
+        record_url(pt).as_deref(),
+    )
+}
+
+/// `true` when the newer side of a merge has nothing to say about this field,
+/// so the older side's populated value survives. This is what stops an import
+/// line missing `notes` from blanking the notes you already typed.
+fn json_is_empty(v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Null => true,
+        serde_json::Value::Bool(b) => !b,
+        serde_json::Value::Number(n) => n.as_f64().map(|f| f == 0.0).unwrap_or(false),
+        serde_json::Value::String(s) => s.trim().is_empty(),
+        serde_json::Value::Array(a) => a.is_empty(),
+        serde_json::Value::Object(o) => o.is_empty(),
+    }
+}
+
+/// Concatenate two JSON lists without repeating entries. `uris` compare on the
+/// `uri` property (each entry carries a `type`/`match` too), everything else
+/// compares whole values (that's the `tags` case).
+fn union_json_lists(
+    newer: &[serde_json::Value],
+    older: &[serde_json::Value],
+    key: &str,
+) -> serde_json::Value {
+    let mut out: Vec<serde_json::Value> = newer.to_vec();
+    for ov in older {
+        let dup = out.iter().any(|x| {
+            if key == "uris" {
+                x.get("uri") == ov.get("uri")
+            } else {
+                x == ov
+            }
+        });
+        if !dup {
+            out.push(ov.clone());
+        }
+    }
+    serde_json::Value::Array(out)
+}
+
+/// Recursive field-by-field merge: `newer` wins, unless it is empty.
+fn merge_fields(
+    newer: &serde_json::Value,
+    older: &serde_json::Value,
+    key: &str,
+) -> serde_json::Value {
+    match (newer, older) {
+        (serde_json::Value::Object(n), serde_json::Value::Object(o)) => {
+            let mut out = serde_json::Map::new();
+            for (k, ov) in o {
+                out.insert(k.clone(), ov.clone());
+            }
+            for (k, nv) in n {
+                let ov = o.get(k).cloned().unwrap_or(serde_json::Value::Null);
+                out.insert(k.clone(), merge_fields(nv, &ov, k));
+            }
+            serde_json::Value::Object(out)
+        }
+        (serde_json::Value::Array(n), serde_json::Value::Array(o))
+            if key == "uris" || key == "tags" =>
+        {
+            union_json_lists(n, o, key)
+        }
+        (n, o) => {
+            if json_is_empty(n) {
+                o.clone()
+            } else {
+                n.clone()
+            }
+        }
+    }
+}
+
+/// Fold an incoming record into an existing one.
+///
+/// Newest `updated_at` decides, **field by field**: each field takes the newer
+/// side's value, except where that value is empty — an absent note never erases
+/// a written one. Identity and curation are pinned afterwards so a merge can
+/// never move, re-identify or un-shelve a record.
+fn merge_plaintext(
+    existing: &RecordPlaintext,
+    incoming: &RecordPlaintext,
+) -> Result<RecordPlaintext, NexxError> {
+    let incoming_newer = incoming.updated_at > existing.updated_at;
+    let e_val = serde_json::to_value(existing)
+        .map_err(|e| NexxError::StorageError(format!("merge (existing): {e}")))?;
+    let i_val = serde_json::to_value(incoming)
+        .map_err(|e| NexxError::StorageError(format!("merge (incoming): {e}")))?;
+    let (newer, older) = if incoming_newer {
+        (&i_val, &e_val)
+    } else {
+        (&e_val, &i_val)
+    };
+    let merged = merge_fields(newer, older, "");
+
+    let mut out: RecordPlaintext = serde_json::from_value(merged)
+        .map_err(|e| NexxError::StorageError(format!("merge (decode): {e}")))?;
+
+    out.schema_version = stored::RECORD_SCHEMA_VERSION;
+    out.uuid = existing.uuid.clone();
+    out.record_type = existing.record_type;
+    out.created_at = existing.created_at;
+    out.updated_at = existing.updated_at.max(incoming.updated_at);
+    out.folder_uuid = existing.folder_uuid.clone();
+    out.trashed_at = existing.trashed_at;
+    out.attachments = existing.attachments.clone();
+    out.favorite = existing.favorite || incoming.favorite;
+    out.archived = existing.archived;
+    Ok(out)
+}
+
+/// Parse an export into vault-ready records. Shared by [`scan_import`] and
+/// [`apply_import`] so both agree on what the file contains.
+fn parse_imported_records(
+    payload: &[u8],
+    format: ImportFormat,
+) -> Result<(Vec<ImportedRecord>, crate::vault::importers::ImportFormat), NexxError> {
+    use crate::vault::importers;
+    let stored_format = to_stored_format(format);
+    importers::parse_import_payload(payload, stored_format).map_err(NexxError::StorageError)
+}
+
+/// Dry-run an export: parse it and report which incoming records already have a
+/// twin in the vault, so the UI can ask merge-or-skip before writing anything.
+///
+/// Nothing is written. Records the vault does not hold come back with
+/// `existing = null` and are meant to be inserted as-is.
+pub fn scan_import(payload: Vec<u8>, format: ImportFormat) -> Result<ImportScan, NexxError> {
+    let (records, detected) = parse_imported_records(&payload, format)?;
+    let total_found = records.len() as u32;
+
+    let mut existing_by_key: HashMap<String, ExistingImportMatch> = HashMap::new();
+    state::with_session(|session| {
+        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        for s in load_all_decrypted(&conn, &header, &header_bytes, &session.dek)? {
+            let pt = &s.plaintext;
+            existing_by_key
+                .entry(existing_key(pt))
+                .or_insert_with(|| ExistingImportMatch {
+                    uuid: pt.uuid.clone(),
+                    title: pt.title.clone(),
+                    username: display_username(pt),
+                    url: record_url(pt),
+                    created_at: pt.created_at,
+                    updated_at: pt.updated_at,
+                });
+        }
+        Ok(())
+    })?;
+
+    let mut duplicate_count: u32 = 0;
+    let mut candidates = Vec::with_capacity(records.len());
+    for (index, rec) in records.iter().enumerate() {
+        let existing = existing_by_key.get(&incoming_key(rec)).cloned();
+        if existing.is_some() {
+            duplicate_count += 1;
+        }
+        candidates.push(ImportCandidate {
+            index: index as u32,
+            title: rec.title.clone(),
+            username: incoming_username(rec),
+            url: incoming_url(rec),
+            record_type: record_type_name(rec.record_type).to_string(),
+            created_at: rec.created_at,
+            updated_at: rec.updated_at,
+            existing,
+        });
+    }
+
+    // What the export would call its folders, had the vault to put them in.
+    let mut folder_names: Vec<String> = records
+        .iter()
+        .filter_map(|r| r.folder_name.clone())
+        .filter(|n| !n.is_empty())
+        .collect();
+    folder_names.sort();
+    folder_names.dedup();
+
+    Ok(ImportScan {
+        format: format!("{detected:?}"),
+        total_found,
+        duplicate_count,
+        candidates,
+        folder_names,
+    })
+}
+
+/// Ingests and batch-imports records from raw payload bytes (JSON, CSV, or .1pux zip) into the active unlocked vault.
+///
+/// Shorthand for [`apply_import`] with an empty plan: every parsed record is
+/// inserted, nothing is merged or skipped.
+pub fn import_vault_records(
+    payload: Vec<u8>,
+    format: ImportFormat,
+) -> Result<ImportResult, NexxError> {
+    apply_import(payload, format, Vec::new(), None, true)
+}
+
+/// Writes an export into the vault, honouring the per-record decisions the UI
+/// collected after [`scan_import`]. Records absent from `plan` are inserted.
+///
+/// # Folder destination
+///
+/// * `group_by_export_folder = true` — the export's own folder names win:
+///   missing ones are created, records they name land in them, and records
+///   the export did not file land in `folder_uuid` (the default folder).
+/// * `group_by_export_folder = false` — the whole batch is folded into
+///   `folder_uuid` and no folder is invented. `None` means the vault root.
+///
+/// Either way an `folder_uuid` the vault does not hold falls back to the
+/// export's grouping rather than stranding the batch in a folder that no
+/// longer exists. Merged records keep the folder they already lived in.
+pub fn apply_import(
+    payload: Vec<u8>,
+    format: ImportFormat,
+    plan: Vec<ImportPlanEntry>,
+    folder_uuid: Option<String>,
+    group_by_export_folder: bool,
+) -> Result<ImportResult, NexxError> {
+    let (imported_records, _detected) = parse_imported_records(&payload, format)?;
 
     let total_found = imported_records.len() as u32;
     eprintln!(
@@ -4545,6 +5035,7 @@ pub fn import_vault_records(
         return Ok(ImportResult {
             total_found: 0,
             imported_count: 0,
+            merged_count: 0,
             skipped_count: 0,
             errors: Vec::new(),
         });
@@ -4563,20 +5054,55 @@ pub fn import_vault_records(
         let mut folder_map: std::collections::HashMap<String, String> =
             std::collections::HashMap::new();
         let mut folders_to_create: Vec<String> = Vec::new();
+        // `destination` holds every record when the export's grouping is not
+        // used; `fallback` holds only the ones the export did not file when
+        // it is. `use_export_folders` is which of the two is in play.
+        let mut destination: Option<String> = None;
+        let mut fallback: Option<String> = None;
+        let mut use_export_folders = false;
         if header_is_v2(&header) {
             let existing = load_folders_decrypted(&conn, &header_bytes, &session.dek)?;
+            // Only a folder the vault actually holds can take the batch.
+            let merge_requested = folder_uuid.is_some();
+            let asked = folder_uuid.filter(|uuid| existing.iter().any(|(_, f)| f.uuid == *uuid));
             for (_, f) in &existing {
                 folder_map.insert(f.name.clone(), f.uuid.clone());
             }
-            for rec in &imported_records {
-                if let Some(name) = rec.folder_name.as_deref() {
-                    if !name.is_empty() && !folder_map.contains_key(name) {
-                        // De-dupe requested names before creating anything.
-                        folder_map
-                            .entry(name.to_string())
-                            .or_insert_with(|| uuid::Uuid::new_v4().to_string());
-                        if !folders_to_create.iter().any(|n| n == name) {
-                            folders_to_create.push(name.to_string());
+
+            if existing.is_empty() {
+                // A v2 vault must never strand a new import at the root.
+                // Create the stable default destination inside this same
+                // transaction before inserting any records.
+                let personal_uuid = uuid::Uuid::new_v4().to_string();
+                folder_map.insert("Personal".to_string(), personal_uuid.clone());
+                folders_to_create.push("Personal".to_string());
+                destination = Some(personal_uuid);
+            } else if group_by_export_folder {
+                // "Create folders to match the export": names are honoured,
+                // `asked` is the home for whatever the export left unfoldered.
+                use_export_folders = true;
+                fallback = asked;
+            } else if merge_requested && asked.is_none() {
+                // An unknown destination would strand the whole batch at the
+                // root, so keep the export's own grouping instead.
+                use_export_folders = true;
+            } else {
+                // "Merge into one folder" — `asked` may be None, meaning the
+                // vault root for a vault with nowhere else to put them.
+                destination = asked;
+            }
+
+            if use_export_folders {
+                for rec in &imported_records {
+                    if let Some(name) = rec.folder_name.as_deref() {
+                        if !name.is_empty() && !folder_map.contains_key(name) {
+                            // De-dupe requested names before creating anything.
+                            folder_map
+                                .entry(name.to_string())
+                                .or_insert_with(|| uuid::Uuid::new_v4().to_string());
+                            if !folders_to_create.iter().any(|n| n == name) {
+                                folders_to_create.push(name.to_string());
+                            }
                         }
                     }
                 }
@@ -4585,10 +5111,24 @@ pub fn import_vault_records(
 
         let mut errors: Vec<String> = Vec::new();
         let mut imported_count: u32 = 0;
+        let mut merged_count: u32 = 0;
+
+        let plan_by_index: HashMap<u32, ImportPlanEntry> =
+            plan.iter().map(|p| (p.index, p.clone())).collect();
+        // Only paid for when the UI actually asked for a merge.
+        let mut existing_by_uuid: HashMap<String, (Option<i64>, RecordPlaintext)> = HashMap::new();
+        if plan.iter().any(|p| p.action == ImportAction::Merge) {
+            for s in load_all_decrypted(&conn, &header, &header_bytes, &session.dek)? {
+                existing_by_uuid
+                    .entry(s.plaintext.uuid.clone())
+                    .or_insert((s.rid, s.plaintext));
+            }
+        }
 
         if header_is_v2(&header) {
             let tx = conn.transaction()?;
             let mut new_manifest_entries = Vec::new();
+            let mut merged_manifest_entries = Vec::new();
             let mut new_folder_manifest = Vec::new();
 
             // Create the missing folders first so records can reference them.
@@ -4613,13 +5153,24 @@ pub fn import_vault_records(
                 });
             }
 
-            for rec in &imported_records {
+            for (idx, rec) in imported_records.iter().enumerate() {
+                let action = plan_by_index
+                    .get(&(idx as u32))
+                    .map(|p| p.action)
+                    .unwrap_or(ImportAction::Insert);
+                if action == ImportAction::Skip {
+                    continue;
+                }
                 let uuid = uuid::Uuid::new_v4().to_string();
-                let folder_uuid = rec
-                    .folder_name
-                    .as_deref()
-                    .filter(|n| !n.is_empty())
-                    .and_then(|n| folder_map.get(n).cloned());
+                let folder_uuid = if use_export_folders {
+                    rec.folder_name
+                        .as_deref()
+                        .filter(|n| !n.is_empty())
+                        .and_then(|n| folder_map.get(n).cloned())
+                        .or_else(|| fallback.clone())
+                } else {
+                    destination.clone()
+                };
 
                 let pt = RecordPlaintext {
                     schema_version: stored::RECORD_SCHEMA_VERSION,
@@ -4663,6 +5214,41 @@ pub fn import_vault_records(
                     pt.api_credential.is_some(),
                     pt.schema_version,
                 );
+                if action == ImportAction::Merge {
+                    let Some(target) = plan_by_index
+                        .get(&(idx as u32))
+                        .and_then(|p| p.merge_uuid.clone())
+                    else {
+                        errors.push(format!("{} — merge target missing", pt.title));
+                        continue;
+                    };
+                    let Some((rid, existing)) = existing_by_uuid.get(&target).cloned() else {
+                        errors.push(format!("{} — nothing to merge into", pt.title));
+                        continue;
+                    };
+                    let Some(rid) = rid else {
+                        errors.push(format!("{} — merge target is not a v2 record", pt.title));
+                        continue;
+                    };
+                    let merged = merge_plaintext(&existing, &pt)?;
+                    if let Err(e) = validate_record_payload(&merged) {
+                        eprintln!("[import] skipping v2 merge {:?}: {e}", merged.title);
+                        errors.push(format!("{} — {e}", merged.title));
+                        continue;
+                    }
+                    let envelope =
+                        encrypt_record_v2(&session.dek, &header_bytes, rid as u64, &merged)?;
+                    database::update_envelope(&tx, rid, &envelope)?;
+                    let ct_hash = blake3::hash(&envelope).to_hex().to_string();
+                    merged_manifest_entries.push(ManifestEntryV2 {
+                        rid: rid as u64,
+                        envelope_hash: ct_hash,
+                        attachments: attachment_manifest_entries(&tx, &merged.attachments)?,
+                    });
+                    merged_count += 1;
+                    continue;
+                }
+
                 if let Err(e) = validate_record_payload(&pt) {
                     eprintln!("[import] skipping v2 record {:?}: {e}", pt.title);
                     errors.push(format!("{} — {e}", pt.title));
@@ -4683,6 +5269,10 @@ pub fn import_vault_records(
 
             update_manifest_v2_after_write(&tx, &session.dek, &header_bytes, |manifest| {
                 manifest.entries.extend(new_manifest_entries);
+                for e in merged_manifest_entries {
+                    manifest.entries.retain(|x| x.rid != e.rid);
+                    manifest.entries.push(e);
+                }
                 for fe in new_folder_manifest {
                     manifest.folders.retain(|f| f.id != fe.id);
                     manifest.folders.push(fe);
@@ -4692,7 +5282,26 @@ pub fn import_vault_records(
             tx.commit()?;
         } else {
             let mut new_manifest_entries = Vec::new();
-            for rec in &imported_records {
+            let mut merged_manifest_entries: Vec<ManifestEntry> = Vec::new();
+            // v1 identifies rows by uuid, and merging must bump the version of
+            // the row it overwrites — so index the current table up front.
+            let raw_by_uuid: HashMap<String, RawRecord> =
+                if plan.iter().any(|p| p.action == ImportAction::Merge) {
+                    database::load_all_records(&conn)?
+                        .into_iter()
+                        .map(|r| (r.uuid.clone(), r))
+                        .collect()
+                } else {
+                    HashMap::new()
+                };
+            for (idx, rec) in imported_records.iter().enumerate() {
+                let action = plan_by_index
+                    .get(&(idx as u32))
+                    .map(|p| p.action)
+                    .unwrap_or(ImportAction::Insert);
+                if action == ImportAction::Skip {
+                    continue;
+                }
                 let uuid = uuid::Uuid::new_v4().to_string();
                 let pt = RecordPlaintext {
                     schema_version: stored::RECORD_SCHEMA_VERSION,
@@ -4737,6 +5346,48 @@ pub fn import_vault_records(
                     pt.api_credential.is_some(),
                     pt.schema_version,
                 );
+                if action == ImportAction::Merge {
+                    let Some(target) = plan_by_index
+                        .get(&(idx as u32))
+                        .and_then(|p| p.merge_uuid.clone())
+                    else {
+                        errors.push(format!("{} — merge target missing", pt.title));
+                        continue;
+                    };
+                    let Some((_, existing)) = existing_by_uuid.get(&target).cloned() else {
+                        errors.push(format!("{} — nothing to merge into", pt.title));
+                        continue;
+                    };
+                    let Some(existing_raw) = raw_by_uuid.get(&target).cloned() else {
+                        errors.push(format!("{} — merge target not found in vault", pt.title));
+                        continue;
+                    };
+                    let merged = merge_plaintext(&existing, &pt)?;
+                    if let Err(e) = validate_record_payload(&merged) {
+                        eprintln!("[import] skipping v1 merge {:?}: {e}", merged.title);
+                        errors.push(format!("{} — {e}", merged.title));
+                        continue;
+                    }
+                    let record_version = (existing_raw.record_version as u32).saturating_add(1);
+                    let (nonce, ciphertext, ct_hash) =
+                        encrypt_record(&session.dek, &header_bytes, &merged, record_version)?;
+                    let raw = RawRecord {
+                        uuid: target.clone(),
+                        nonce: nonce.to_vec(),
+                        ciphertext,
+                        record_version: record_version as i64,
+                        updated_at: now,
+                    };
+                    database::upsert_record(&conn, &raw)?;
+                    merged_manifest_entries.push(ManifestEntry {
+                        uuid: target,
+                        record_version,
+                        ciphertext_hash: ct_hash.to_hex().to_string(),
+                    });
+                    merged_count += 1;
+                    continue;
+                }
+
                 if let Err(e) = validate_record_payload(&pt) {
                     eprintln!("[import] skipping v1 record {:?}: {e}", pt.title);
                     errors.push(format!("{} — {e}", pt.title));
@@ -4764,17 +5415,22 @@ pub fn import_vault_records(
 
             update_manifest_after_write(&conn, &session.dek, &header_bytes, |manifest| {
                 manifest.entries.extend(new_manifest_entries);
+                for e in merged_manifest_entries {
+                    manifest.entries.retain(|x| x.uuid != e.uuid);
+                    manifest.entries.push(e);
+                }
             })?;
         }
 
-        let skipped_count = total_found - imported_count;
+        let skipped_count = total_found - imported_count - merged_count;
         eprintln!(
-            "[import] done: imported={imported_count} skipped={skipped_count} errors={}",
+            "[import] done: imported={imported_count} merged={merged_count}              skipped={skipped_count} errors={}",
             errors.len()
         );
         Ok(ImportResult {
             total_found,
             imported_count,
+            merged_count,
             skipped_count,
             errors,
         })
@@ -4888,8 +5544,12 @@ mod tests {
                 attachments: Vec::new(),
                 trashed_at: None,
             };
-            validate_record_payload(&pt)
-                .unwrap_or_else(|e| panic!("record {:?} ({:?}) failed validation: {e}", pt.title, pt.record_type));
+            validate_record_payload(&pt).unwrap_or_else(|e| {
+                panic!(
+                    "record {:?} ({:?}) failed validation: {e}",
+                    pt.title, pt.record_type
+                )
+            });
         }
     }
 
@@ -4951,5 +5611,160 @@ mod tests {
             days_from_civil(2027, 12, 31)
         );
         assert_eq!(iso_date(2030, 1, 4), "2030-01-04");
+    }
+
+    fn mk_record(uuid: &str, title: &str, updated_at: i64) -> RecordPlaintext {
+        RecordPlaintext {
+            schema_version: stored::RECORD_SCHEMA_VERSION,
+            uuid: uuid.to_string(),
+            title: title.to_string(),
+            notes: None,
+            url: None,
+            tags: Vec::new(),
+            favorite: false,
+            archived: false,
+            created_at: 100,
+            updated_at,
+            record_type: stored::RecordType::Login,
+            login: None,
+            uris: Vec::new(),
+            secure_note: None,
+            card: None,
+            identity: None,
+            ssh_key: None,
+            wifi: None,
+            database: None,
+            api_credential: None,
+            custom_fields: Vec::new(),
+            security_questions: Vec::new(),
+            password_history: Vec::new(),
+            linked_records: Vec::new(),
+            folder_uuid: None,
+            attachments: Vec::new(),
+            trashed_at: None,
+        }
+    }
+
+    fn mk_login(username: &str, password: &str) -> stored::LoginData {
+        stored::LoginData {
+            username: username.to_string(),
+            password: password.to_string(),
+            totp: None,
+            uris: Vec::new(),
+            second_password: None,
+            password_changed_at: None,
+        }
+    }
+
+    #[test]
+    fn test_merge_plaintext_newer_wins_but_empty_never_erases() {
+        let mut existing = mk_record("uuid-existing", "Old title", 200);
+        existing.notes = Some("keep me".to_string());
+        existing.tags = vec!["keep".to_string()];
+        existing.login = Some(mk_login("alice", "old-pass"));
+
+        let mut incoming = mk_record("uuid-incoming", "New title", 300);
+        incoming.notes = None; // absent in the export
+        incoming.tags = vec!["add".to_string()];
+        incoming.login = Some(mk_login("alice", "new-pass"));
+
+        let merged = merge_plaintext(&existing, &incoming).expect("merge");
+        assert_eq!(merged.title, "New title", "newer title wins");
+        assert_eq!(
+            merged.notes.as_deref(),
+            Some("keep me"),
+            "an absent field must not blank a populated one"
+        );
+        assert_eq!(
+            merged.login.as_ref().map(|l| l.password.clone()).as_deref(),
+            Some("new-pass"),
+            "newer password wins"
+        );
+        assert!(merged.tags.contains(&"keep".to_string()));
+        assert!(merged.tags.contains(&"add".to_string()), "tags union");
+        assert_eq!(merged.uuid, "uuid-existing", "uuid is pinned to the target");
+        assert_eq!(merged.created_at, 100, "created_at is pinned to the target");
+        assert_eq!(merged.updated_at, 300, "updated_at moves to the newest");
+    }
+
+    #[test]
+    fn test_merge_plaintext_older_wins_when_incoming_is_stale() {
+        let mut existing = mk_record("uuid-existing", "Existing", 500);
+        existing.folder_uuid = Some("folder-b".to_string());
+        existing.archived = true;
+        existing.trashed_at = Some(700);
+
+        let mut incoming = mk_record("uuid-incoming", "Incoming", 100);
+        incoming.favorite = true;
+        incoming.archived = false;
+        incoming.created_at = 1;
+
+        let merged = merge_plaintext(&existing, &incoming).expect("merge");
+        assert_eq!(merged.title, "Existing", "stale export cannot rename");
+        assert_eq!(merged.folder_uuid.as_deref(), Some("folder-b"));
+        assert_eq!(merged.created_at, 100, "created_at is pinned to the target");
+        assert_eq!(merged.updated_at, 500, "a stale import cannot lower it");
+        assert!(merged.archived, "merging must not un-shelve a record");
+        assert!(merged.favorite, "favourites union, never drop");
+        assert_eq!(merged.trashed_at, Some(700), "trash state is pinned");
+        assert_eq!(merged.record_type, stored::RecordType::Login);
+    }
+
+    #[test]
+    fn test_import_dedupe_key_is_normalized_and_type_scoped() {
+        let login = import_dedupe_key(
+            stored::RecordType::Login,
+            "  GitHub ",
+            " Alice ",
+            Some("https://github.com/"),
+        );
+        let same = import_dedupe_key(
+            stored::RecordType::Login,
+            "github",
+            "alice",
+            Some("HTTPS://GitHub.com"),
+        );
+        assert_eq!(
+            login, same,
+            "case, padding and trailing slash are irrelevant"
+        );
+
+        let card = import_dedupe_key(stored::RecordType::Card, "GitHub", "Alice", None);
+        assert_ne!(login, card, "a Card must never match a Login");
+
+        let other_user = import_dedupe_key(
+            stored::RecordType::Login,
+            "GitHub",
+            "bob",
+            Some("https://github.com/"),
+        );
+        assert_ne!(
+            login, other_user,
+            "a different username is a different record"
+        );
+    }
+
+    #[test]
+    fn test_canonical_username_falls_back_to_identity_and_card() {
+        assert_eq!(
+            canonical_username(" alice ", Some(&stored::IdentityData::default()), None),
+            "alice",
+            "the login username wins when present"
+        );
+
+        let mut id = stored::IdentityData::default();
+        id.email = "alice@example.com".to_string();
+        id.full_name = "Alice Example".to_string();
+        assert_eq!(canonical_username("", Some(&id), None), "alice@example.com");
+
+        let mut id2 = stored::IdentityData::default();
+        id2.full_name = "Alice Example".to_string();
+        assert_eq!(canonical_username("", Some(&id2), None), "Alice Example");
+
+        let mut card = stored::CardData::default();
+        card.cardholder_name = "Alice Example".to_string();
+        assert_eq!(canonical_username("", None, Some(&card)), "Alice Example");
+
+        assert_eq!(canonical_username("", None, None), "");
     }
 }

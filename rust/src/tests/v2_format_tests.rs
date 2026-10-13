@@ -176,7 +176,10 @@ mod tests {
             0,
             "padded {padded} not step-aligned"
         );
-        assert_eq!(padded, padded_record_len(serde_json::to_vec(&pt).unwrap().len()));
+        assert_eq!(
+            padded,
+            padded_record_len(serde_json::to_vec(&pt).unwrap().len())
+        );
 
         let decrypted = decrypt_record_v2(&dek, &header_bytes, 1, &envelope).expect("decrypt");
         assert_eq!(decrypted.uuid, "uuid-a");

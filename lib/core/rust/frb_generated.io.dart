@@ -59,6 +59,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DatabaseData dco_decode_box_autoadd_database_data(dynamic raw);
 
   @protected
+  ExistingImportMatch dco_decode_box_autoadd_existing_import_match(dynamic raw);
+
+  @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
@@ -104,6 +107,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DatabaseData dco_decode_database_data(dynamic raw);
 
   @protected
+  ExistingImportMatch dco_decode_existing_import_match(dynamic raw);
+
+  @protected
   ExpiringItem dco_decode_expiring_item(dynamic raw);
 
   @protected
@@ -122,10 +128,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   IdentityData dco_decode_identity_data(dynamic raw);
 
   @protected
+  ImportAction dco_decode_import_action(dynamic raw);
+
+  @protected
+  ImportCandidate dco_decode_import_candidate(dynamic raw);
+
+  @protected
   ImportFormat dco_decode_import_format(dynamic raw);
 
   @protected
+  ImportPlanEntry dco_decode_import_plan_entry(dynamic raw);
+
+  @protected
   ImportResult dco_decode_import_result(dynamic raw);
+
+  @protected
+  ImportScan dco_decode_import_scan(dynamic raw);
 
   @protected
   IntegrityFailureKind dco_decode_integrity_failure_kind(dynamic raw);
@@ -150,6 +168,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Folder> dco_decode_list_folder(dynamic raw);
+
+  @protected
+  List<ImportCandidate> dco_decode_list_import_candidate(dynamic raw);
+
+  @protected
+  List<ImportPlanEntry> dco_decode_list_import_plan_entry(dynamic raw);
 
   @protected
   List<LinkedRecordRef> dco_decode_list_linked_record_ref(dynamic raw);
@@ -213,6 +237,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DatabaseData? dco_decode_opt_box_autoadd_database_data(dynamic raw);
+
+  @protected
+  ExistingImportMatch? dco_decode_opt_box_autoadd_existing_import_match(
+    dynamic raw,
+  );
 
   @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
@@ -349,6 +378,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ExistingImportMatch sse_decode_box_autoadd_existing_import_match(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
@@ -400,6 +434,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DatabaseData sse_decode_database_data(SseDeserializer deserializer);
 
   @protected
+  ExistingImportMatch sse_decode_existing_import_match(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ExpiringItem sse_decode_expiring_item(SseDeserializer deserializer);
 
   @protected
@@ -418,10 +457,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   IdentityData sse_decode_identity_data(SseDeserializer deserializer);
 
   @protected
+  ImportAction sse_decode_import_action(SseDeserializer deserializer);
+
+  @protected
+  ImportCandidate sse_decode_import_candidate(SseDeserializer deserializer);
+
+  @protected
   ImportFormat sse_decode_import_format(SseDeserializer deserializer);
 
   @protected
+  ImportPlanEntry sse_decode_import_plan_entry(SseDeserializer deserializer);
+
+  @protected
   ImportResult sse_decode_import_result(SseDeserializer deserializer);
+
+  @protected
+  ImportScan sse_decode_import_scan(SseDeserializer deserializer);
 
   @protected
   IntegrityFailureKind sse_decode_integrity_failure_kind(
@@ -454,6 +505,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Folder> sse_decode_list_folder(SseDeserializer deserializer);
+
+  @protected
+  List<ImportCandidate> sse_decode_list_import_candidate(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ImportPlanEntry> sse_decode_list_import_plan_entry(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<LinkedRecordRef> sse_decode_list_linked_record_ref(
@@ -529,6 +590,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DatabaseData? sse_decode_opt_box_autoadd_database_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ExistingImportMatch? sse_decode_opt_box_autoadd_existing_import_match(
     SseDeserializer deserializer,
   );
 
@@ -699,6 +765,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_existing_import_match(
+    ExistingImportMatch self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
     SseSerializer serializer,
@@ -768,6 +840,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_database_data(DatabaseData self, SseSerializer serializer);
 
   @protected
+  void sse_encode_existing_import_match(
+    ExistingImportMatch self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_expiring_item(ExpiringItem self, SseSerializer serializer);
 
   @protected
@@ -786,10 +864,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_identity_data(IdentityData self, SseSerializer serializer);
 
   @protected
+  void sse_encode_import_action(ImportAction self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_import_candidate(
+    ImportCandidate self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_import_format(ImportFormat self, SseSerializer serializer);
 
   @protected
+  void sse_encode_import_plan_entry(
+    ImportPlanEntry self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_import_result(ImportResult self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_import_scan(ImportScan self, SseSerializer serializer);
 
   @protected
   void sse_encode_integrity_failure_kind(
@@ -832,6 +928,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_folder(List<Folder> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_import_candidate(
+    List<ImportCandidate> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_import_plan_entry(
+    List<ImportPlanEntry> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_linked_record_ref(
@@ -929,6 +1037,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_database_data(
     DatabaseData? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_existing_import_match(
+    ExistingImportMatch? self,
     SseSerializer serializer,
   );
 

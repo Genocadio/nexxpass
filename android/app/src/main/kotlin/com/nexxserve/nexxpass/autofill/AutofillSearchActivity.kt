@@ -211,36 +211,42 @@ class AutofillSearchActivity : Activity() {
     private fun loadRecords() {
         subtitleView.text = "Loading vault…"
         executor.execute {
-            val obtained = NexxPassAutofillService.obtainEngine(
-                this,
-                NexxPassAutofillService.UNLOCK_ENGINE_READY_TIMEOUT_MS
-            )
-            if (obtained == null) {
-                post { showNotice("NexxPass is still starting. Try again in a moment.") }
-                return@execute
-            }
-            engine = obtained
-            val unlocked =
-                NexxPassAutofillService.queryBridge(obtained, "isUnlocked", null) as? Boolean
-                    ?: false
-            if (!unlocked) {
-                post { showLocked() }
-                return@execute
-            }
-            val raw = NexxPassAutofillService.queryBridge(obtained, "listRecords", null)
-            // The bridge returns every record; keep only the kind this form
-            // accepts so a username is never shown next to a card number.
-            val records = decodeRecords(raw)
-                .filter { it["recordType"] == if (formKind == "card") "card" else "login" }
-            post {
-                allRecords = records
-                val noun = if (formKind == "card") "card" else "login"
-                subtitleView.text = if (records.isEmpty()) {
-                    if (formKind == "card") "No saved cards yet" else "No saved logins yet"
-                } else {
-                    "${records.size} saved $noun${if (records.size == 1) "" else "s"}"
+            try {
+                val obtained = NexxPassAutofillService.obtainEngine(
+                    this,
+                    NexxPassAutofillService.UNLOCK_ENGINE_READY_TIMEOUT_MS
+                )
+                if (obtained == null) {
+                    post { showNotice("NexxPass is still starting. Try again in a moment.") }
+                    return@execute
                 }
-                applyFilter()
+                engine = obtained
+                val unlocked =
+                    NexxPassAutofillService.queryBridge(obtained, "isUnlocked", null) as? Boolean
+                        ?: false
+                if (!unlocked) {
+                    post { showLocked() }
+                    return@execute
+                }
+                val raw = NexxPassAutofillService.queryBridge(obtained, "listRecords", null)
+                // The bridge returns every record; keep only the kind this form
+                // accepts so a username is never shown next to a card number.
+                val records = decodeRecords(raw)
+                    .filter { it["recordType"] == if (formKind == "card") "card" else "login" }
+                post {
+                    allRecords = records
+                    val noun = if (formKind == "card") "card" else "login"
+                    subtitleView.text = if (records.isEmpty()) {
+                        if (formKind == "card") "No saved cards yet" else "No saved logins yet"
+                    } else {
+                        "${records.size} saved $noun${if (records.size == 1) "" else "s"}"
+                    }
+                    applyFilter()
+                }
+            } catch (e: Exception) {
+                // An exception escaping an executor Runnable reaches the
+                // default uncaught handler and kills the app process.
+                post { showNotice("Could not reach the vault. Try again in a moment.") }
             }
         }
     }
@@ -249,54 +255,66 @@ class AutofillSearchActivity : Activity() {
         val selectedEngine = engine ?: return
         subtitleView.text = "Filling…"
         executor.execute {
-            val unlocked =
-                NexxPassAutofillService.queryBridge(selectedEngine, "isUnlocked", null) as? Boolean
-                    ?: false
-            if (!unlocked) {
-                post { showLocked() }
-                return@execute
-            }
-            if (accessibilityPick) {
-                fillViaAccessibility(selectedEngine, record)
-                return@execute
-            }
-            val targets = cardTargets
-            val dataset = if (formKind == "card" && targets != null) {
-                NexxPassAutofillService.buildCardDataset(
-                    this,
-                    inlineSpec = null,
-                    engine = selectedEngine,
-                    record = record,
-                    card = NexxPassAutofillService.Companion.ParsedCard(
-                        targets = targets,
-                        numberIds = targets.keys.toList(),
-                        optionalIds = emptyList(),
-                    ),
-                )
-            } else {
-                NexxPassAutofillService.buildDataset(
-                    this,
-                    inlineSpec = null,
-                    engine = selectedEngine,
-                    record = record,
-                    usernameIds = usernameIds,
-                    passwordIds = passwordIds
-                )
-            }
-            post {
-                if (dataset == null) {
+            try {
+                val unlocked =
+                    NexxPassAutofillService.queryBridge(selectedEngine, "isUnlocked", null) as? Boolean
+                        ?: false
+                if (!unlocked) {
+                    post { showLocked() }
+                    return@execute
+                }
+                if (accessibilityPick) {
+                    fillViaAccessibility(selectedEngine, record)
+                    return@execute
+                }
+                val targets = cardTargets
+                val dataset = if (formKind == "card" && targets != null) {
+                    NexxPassAutofillService.buildCardDataset(
+                        this,
+                        inlineSpec = null,
+                        engine = selectedEngine,
+                        record = record,
+                        card = NexxPassAutofillService.Companion.ParsedCard(
+                            targets = targets,
+                            numberIds = targets.keys.toList(),
+                            optionalIds = emptyList(),
+                        ),
+                    )
+                } else {
+                    NexxPassAutofillService.buildDataset(
+                        this,
+                        inlineSpec = null,
+                        engine = selectedEngine,
+                        record = record,
+                        usernameIds = usernameIds,
+                        passwordIds = passwordIds
+                    )
+                }
+                post {
+                    if (dataset == null) {
+                        subtitleView.text = if (formKind == "card") {
+                            "Could not fill that card"
+                        } else {
+                            "Could not fill that login"
+                        }
+                        return@post
+                    }
+                    setResult(
+                        RESULT_OK,
+                        Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, dataset)
+                    )
+                    finish()
+                }
+            } catch (e: Exception) {
+                // Same as loadRecords: an escaping exception here would
+                // reach the uncaught handler and kill the app process.
+                post {
                     subtitleView.text = if (formKind == "card") {
                         "Could not fill that card"
                     } else {
                         "Could not fill that login"
                     }
-                    return@post
                 }
-                setResult(
-                    RESULT_OK,
-                    Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, dataset)
-                )
-                finish()
             }
         }
     }

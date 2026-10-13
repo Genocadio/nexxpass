@@ -473,18 +473,108 @@ manually override. The `ImportFormat` enum supports explicit selection.
 
 ---
 
-### 🔴 REMAINING-14: No import preview or deduplication
+### ✅ REMAINING-14: Import preview and deduplication (resolved)
 
-**File:** `import_data_dialog.dart`, `core.rs:4375`
-**Severity:** Medium — UX gap
+**File:** `import_data_dialog.dart`, `core.rs` (`scan_import` / `apply_import`)
+**Fixed in:** duplicate-review pass
 
-The import executes immediately. There is no:
-- Preview of what will be imported (count by type, sample records)
-- Deduplication against existing vault records
-- Option to merge into existing folders vs create new ones
-- Undo capability
+Import no longer writes blindly. It is now a two-step transaction:
 
-Importing the same file twice creates duplicate records.
+1. **`scan_import(payload, format)`** — dry-run. Parses the export, indexes
+   the unlocked vault, and returns one `ImportCandidate` per record carrying
+   the vault twin it collides with (`ExistingImportMatch`: uuid, title,
+   username, url, `created_at`/`updated_at`).
+2. **`apply_import(payload, format, plan)`** — honours a per-record
+   `ImportPlanEntry { index, action, merge_uuid }` where `action` is
+   `Insert`, `Skip` or `Merge`. `import_vault_records` is now just
+   `apply_import(.., vec![])`.
+
+**Duplicate key** = `record_type | title | username | url`, each part
+case-folded and trimmed, URL trailing-slashes stripped
+(`import_dedupe_key`). The record type is part of the key so a Card never
+matches a Login that shares a title; a Card with no login username matches
+on its cardholder name / identity name instead (`canonical_username`).
+
+**Merge** folds the incoming record into the existing one (`merge_plaintext`):
+newest `updated_at` wins *field by field*, and an empty value (`""`, `null`,
+`false`, `0`, `[]`) never erases a populated one. `tags` and `uris` union.
+`uuid`, `created_at`, `record_type`, `folder_uuid`, `trashed_at` and
+`attachments` are pinned to the existing record; `updated_at` moves to the
+newest; `favorite` unions; `archived` stays as it was.
+
+**UI** (`import_data_dialog.dart`): after picking a file the dialog scans; if
+`duplicateCount == 0` it applies straight away, otherwise it walks one
+duplicate at a time — *"Duplicate N of M"* with an *Already in your vault* vs
+*From this export* pair showing both `Updated …` dates, **Merge** / **Skip**
+buttons, and a **Skip all remaining duplicates** checkbox that turns the rest
+into skips. Resolving the last duplicate applies immediately. The summary now
+reports `found / imported / merged / skipped`.
+
+Still missing (separate items): a full preview of *new* records before
+writing, and undo.
+
+### ✅ REMAINING-15: Destination folder for imported records (resolved)
+
+**Was:** an import either invented folders named after the export (Bitwarden
+`folders[]`) or dropped everything at the vault root — never the folder the
+user actually wanted.
+
+**Fixed at:** `rust/src/api/core.rs` — `apply_import(payload, format, plan,
+folder_uuid, group_by_export_folder)`. `import_vault_records` keeps passing
+`(None, true)`, so the legacy path is unchanged.
+
+**Behaviour:**
+
+| Vault folders | Destination | What happens |
+|---|---|---|
+| none | `None` | Records land at the root; the home screen files them into the default folder later. |
+| exactly one | that folder | Picked automatically — nobody is asked. |
+| more than one | — | The dialog asks *Choose where these records land* before anything is written. |
+
+With `group_by_export_folder == false` the destination wins for every
+**inserted** record and the export's folder names are **not** invented (they
+are the source of accidental junk folders). With `true` the export's own
+grouping is honoured instead — see REMAINING-16. Merged records keep the
+folder they already had either way, and a destination uuid the vault does not
+hold falls back to the export's own names rather than stranding records in a
+folder that no longer exists.
+
+**UI** (`import_data_dialog.dart`): the choice sits between the scan and the
+duplicate review, preselecting *Personal* (else the alphabetically first
+path). With `duplicateCount == 0` the flow goes scan → *Continue* → written in
+one step; with duplicates it goes scan → *Continue* → merge/skip review →
+written.
+---
+
+### ✅ REMAINING-16: Export folder grouping offered, not assumed (resolved)
+
+**Was:** an export that groups its records (today: Bitwarden JSON `folders[]`
+/ `folderId`, surfaced as `ImportScan.folderNames`) either had those names
+silently ignored, or was left to invent folders the user never asked for.
+
+**Fixed at:** `rust/src/api/core.rs` — `ImportScan.folder_names`, plus the
+5th parameter of `apply_import(..., group_by_export_folder)`:
+
+| `group_by_export_folder` | Destination | What happens |
+|---|---|---|
+| `true` | fallback for unfiled records | Existing export folders are reused, missing ones are created, and only records the export did not file go to `folder_uuid`. |
+| `false` | every inserted record | No folder is invented; the whole batch lands in `folder_uuid`. |
+
+`group_by_export_folder == true` with an unknown `folder_uuid` falls back to
+export grouping rather than stranding the batch at the root.
+
+**UI:** whenever the scan reports folder names *and* the vault has at least
+one folder to file into, the dialog shows a *Choose how these records are
+filed* step **before anything is written** — two modes, *Create folders to
+match the export* (preselected) and *Merge everything into one folder* —
+above the usual folder list, whose heading follows the mode (*Records the
+export did not file go to* / *Everything goes to*). A flat export, or a vault
+with nothing to choose between, keeps the original single question from
+REMAINING-15.
+
+**Coverage:** `rust/src/tests/import_fixture_tests.rs`
+(`test_apply_import_can_match_the_exports_folders`) and four widget tests in
+`test/features/settings/settings_import_test.dart`.
 
 ---
 
@@ -647,7 +737,9 @@ These require schema changes (with `#[serde(default)]` for backward compat):
 | REM-11 | P2 | 🔴 OPEN | Feature | No Proton Pass importer |
 | REM-12 | P2 | 🔴 OPEN | UX | No per-item error reporting; skipped_count always 0 |
 | REM-13 | P2 | 🔴 OPEN | UX | No manual format selection in UI |
-| REM-14 | P2 | 🔴 OPEN | UX | No import preview or deduplication |
+| REM-14 | P2 | ✅ FIXED | UX | Scan → per-duplicate merge/skip review |
+| REM-15 | P2 | ✅ FIXED | UX | Destination folder chosen before the write |
+| REM-16 | P2 | ✅ FIXED | UX | Export folder grouping offered, not assumed |
 | DR-01 | — | ⚪ DESIGN | BW | Types 6-8 as raw-JSON notes (data preserved, not structured) |
 | DR-02 | — | ⚪ DESIGN | 1P | Unknown categories → SecureNote (data in custom_fields) |
 | DR-03 | — | ⚪ DESIGN | 1P | `typed_value_text` misses date/address/sshKey/gender/reference |
@@ -675,7 +767,8 @@ These require schema changes (with `#[serde(default)]` for backward compat):
    parsers, return real `skipped_count`.
 9. **REMAINING-11** (Proton Pass importer) — largest feature; ZIP reader
    already exists for 1PUX.
-10. **REMAINING-13/14** (UI: format selection, preview, dedup) — UX improvements.
+10. **REMAINING-13** (UI: format selection, preview of new records) — UX.
+    REMAINING-14 (dedup) is now done.
 11. **REMAINING-09/10** (attachments, Document items) — requires ImportedRecord
     schema change.
 12. **Add missing tests** (Section 5).

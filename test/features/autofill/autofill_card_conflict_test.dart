@@ -23,6 +23,8 @@ void main() {
   setUp(() async {
     fakeVault = FakeVaultService(hasVault: true);
     await fakeVault.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
+    // Every record lives in a folder; the vault's only one receives saves.
+    await fakeVault.addFolder(name: 'Personal');
     // A saved card for the same site. A card has no username, so this record
     // can only be recognised by its number.
     await fakeVault.addRecord(rust.NewRecord(

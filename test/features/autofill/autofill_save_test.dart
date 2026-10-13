@@ -41,6 +41,14 @@ void main() {
     AutofillPlatformService.instance = const ChannelAutofillPlatformService();
   });
 
+  // Every record lives in a folder; the vault's only one receives saves.
+  Future<void> unlock() async {
+    await fakeVault.unlockVault(
+      Uint8List.fromList('testpassword123'.codeUnits),
+    );
+    await fakeVault.addFolder(name: 'Personal');
+  }
+
   group('Autofill Save Credential Bridge Tests', () {
     test('rejects save when vault is locked', () async {
       // Vault is locked by default
@@ -60,7 +68,7 @@ void main() {
 
     test('creates new record when vault is unlocked and no duplicate exists',
         () async {
-      await fakeVault.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
+      await unlock();
       expect(fakeVault.isUnlocked(), isTrue);
 
       final decoded = await sendSave({
@@ -87,7 +95,7 @@ void main() {
     test(
         'same-site duplicate is reported for confirmation, not written until confirmed',
         () async {
-      await fakeVault.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
+      await unlock();
 
       // Add initial record
       await fakeVault.addRecord(
@@ -147,7 +155,7 @@ void main() {
 
     test('"save as new" keeps both the original and the captured record',
         () async {
-      await fakeVault.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
+      await unlock();
 
       await fakeVault.addRecord(
         rust.NewRecord(
@@ -186,7 +194,7 @@ void main() {
     test(
         'pending drain reports conflicts without writing, resolveAutofillSave confirms them',
         () async {
-      await fakeVault.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
+      await unlock();
 
       await fakeVault.addRecord(
         rust.NewRecord(
@@ -243,7 +251,7 @@ void main() {
     });
 
     test('drain writes non-conflicting captures immediately', () async {
-      await fakeVault.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
+      await unlock();
 
       fakePlatform.pendingSaves.add(
         jsonEncode({
@@ -263,6 +271,125 @@ void main() {
       final records = await fakeVault.listRecords();
       expect(records.length, 1);
       expect(records.first.title, 'GitHub');
+    });
+
+    group('folder resolution', () {
+      Map<String, Object?> capture() => {
+        'title': 'Example',
+        'username': 'user@example.com',
+        'password': 'supersecretpassword',
+        'url': 'https://example.com',
+        'package': 'com.example.app',
+      };
+
+      test('a vault with no folder cannot file the capture', () async {
+        await fakeVault.unlockVault(
+          Uint8List.fromList('testpassword123'.codeUnits),
+        );
+
+        final decoded = await sendSave(capture());
+        expect(decoded['success'], isFalse);
+        expect(decoded['needsFolder'], isTrue);
+        expect(decoded['folders'], isEmpty);
+        expect(await fakeVault.listRecords(), isEmpty);
+      });
+
+      test(
+        'multiple folders with no star ask, and folderUuid files it',
+        () async {
+          await unlock();
+          final work = await fakeVault.addFolder(name: 'Work');
+
+          final decoded = await sendSave(capture());
+          expect(decoded['success'], isFalse);
+          expect(decoded['needsFolder'], isTrue);
+          final folders = decoded['folders'] as List;
+          expect(folders, hasLength(2));
+          expect(await fakeVault.listRecords(), isEmpty);
+
+          // The caller retries with the user's pick.
+          final filed = await sendSave({...capture(), 'folderUuid': work});
+          expect(filed['success'], isTrue);
+          final saved = (await fakeVault.listRecords()).single;
+          expect(saved.folderUuid, work);
+        },
+      );
+
+      test('the starred folder receives saves without asking', () async {
+        await unlock();
+        final work = await fakeVault.addFolder(name: 'Work');
+        final personal = (await fakeVault.listFolders())
+            .firstWhere((f) => f.uuid != work).uuid;
+        await fakeVault.setFolderFavorite(uuid: personal, favorite: true);
+
+        final decoded = await sendSave(capture());
+        expect(decoded['success'], isTrue);
+        final saved = (await fakeVault.listRecords()).single;
+        expect(saved.folderUuid, personal);
+      });
+
+      test('an explicit folderUuid beats the star', () async {
+        await unlock();
+        final work = await fakeVault.addFolder(name: 'Work');
+        final personal = (await fakeVault.listFolders())
+            .firstWhere((f) => f.uuid != work).uuid;
+        await fakeVault.setFolderFavorite(uuid: personal, favorite: true);
+
+        final decoded = await sendSave({...capture(), 'folderUuid': work});
+        expect(decoded['success'], isTrue);
+        final saved = (await fakeVault.listRecords()).single;
+        expect(saved.folderUuid, work);
+      });
+
+      test('a folderUuid that no longer exists is not trusted', () async {
+        await unlock();
+
+        final decoded = await sendSave({
+          ...capture(),
+          'folderUuid': 'folder-gone',
+        });
+        expect(decoded['success'], isFalse);
+        expect(decoded['needsFolder'], isTrue);
+        expect(await fakeVault.listRecords(), isEmpty);
+      });
+
+      test('drain reports captures that need a folder choice', () async {
+        await fakeVault.unlockVault(
+          Uint8List.fromList('testpassword123'.codeUnits),
+        );
+        await fakeVault.addFolder(name: 'Personal');
+        await fakeVault.addFolder(name: 'Work');
+
+        fakePlatform.pendingSaves.add(
+          jsonEncode({
+            'title': 'GitHub',
+            'username': 'octocat',
+            'password': 'fresh-password',
+            'url': 'https://github.com',
+            'package': 'com.github.android',
+            'timestamp': 0,
+          }),
+        );
+
+        final pending = await processPendingAutofillSaves();
+        expect(pending.savedCount, 0);
+        expect(pending.conflicts, isEmpty);
+        expect(pending.folderChoices, hasLength(1));
+        expect(await fakeVault.listRecords(), isEmpty);
+
+        // The UI picks a folder and resolves the capture.
+        final work = (await fakeVault.listFolders())
+            .firstWhere((f) => f.name == 'Work')
+            .uuid;
+        final result = await resolveAutofillSave(
+          pending.folderChoices.first.capture,
+          action: 'new',
+          folderUuid: work,
+        );
+        expect(result['success'], isTrue);
+        final saved = (await fakeVault.listRecords()).single;
+        expect(saved.folderUuid, work);
+      });
     });
   });
 }

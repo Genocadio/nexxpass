@@ -89,6 +89,20 @@
             android:noHistory="true"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode" />
 
+        <!-- Shown over the calling app when a captured login has no default
+             folder (several folders, none starred): asks which folder to file
+             it in before anything is written. Guarded by AutofillLaunchGuard
+             because its intent carries a captured password. -->
+        <activity
+            android:name=".autofill.SaveFolderActivity"
+            android:theme="@style/Theme.NexxPass.Translucent"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:finishOnTaskLaunch="true"
+            android:noHistory="true"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode" />
+
         <!-- Autofill Service (Task 4): allows NexxPass to fill credentials
              into other apps and browsers. -->
         <service

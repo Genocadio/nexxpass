@@ -15,6 +15,9 @@ void main() {
   setUp(() async {
     fakeVault = FakeVaultService(hasVault: true);
     await fakeVault.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
+    // The real app files every record in a folder; seed one so saves pass
+    // the editor's folder guard.
+    await fakeVault.addFolder(name: 'Personal');
     VaultService.instance = fakeVault;
   });
 
@@ -211,4 +214,53 @@ void main() {
       'https://github.com',
     );
   });
+
+  testWidgets('saving after the record\'s folder was deleted falls back to '
+      'the default folder', (tester) async {
+    // The record lives in Work; the editor opens with that selection; Work
+    // is deleted while the form is on screen. The save must not write a
+    // root record or fail — it re-files into the surviving default.
+    final work = await fakeVault.addFolder(name: 'Work');
+    final uuid = await fakeVault.addRecord(rust.NewRecord(
+      title: 'Console',
+      username: 'ada',
+      password: 'hunter2',
+      tags: const [],
+      recordType: rust.RecordType.login,
+      folderUuid: work,
+      uris: const [],
+    ));
+    final personal = (await fakeVault.listFolders())
+        .firstWhere((f) => f.uuid != work)
+        .uuid;
+
+    await pumpEditor(tester, uuid: uuid);
+    await fakeVault.deleteFolder(work);
+
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Title *'), 'Console renamed');
+    await tapSave(tester);
+
+    final saved = await fakeVault.getRecord(uuid);
+    expect(saved.title, 'Console renamed');
+    expect(saved.folderUuid, personal,
+        reason: 'a deleted folder is replaced by the default, not the root');
+  });
+}
+
+/// Scrolls the fixed bottom bar's Save button into view and taps it.
+Future<void> tapSave(WidgetTester tester) async {
+  final finder = find.text('Save');
+  for (var attempt = 0; attempt < 30; attempt++) {
+    final center = tester.getCenter(finder, warnIfMissed: false);
+    if (center.dy >= 0 && center.dy <= 520) break;
+    await tester.drag(
+      find.byType(SingleChildScrollView),
+      const Offset(0, -180),
+    );
+    await tester.pumpAndSettle();
+  }
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
 }

@@ -21,18 +21,21 @@ void main() {
   setUp(() async {
     fakeVault = FakeVaultService(hasVault: true);
     await fakeVault.unlockVault(
-        Uint8List.fromList('testpassword123'.codeUnits));
+      Uint8List.fromList('testpassword123'.codeUnits),
+    );
     // One standalone authenticator — the row the clock ring belongs to.
-    await fakeVault.addRecord(rust.NewRecord(
-      title: 'GitHub 2FA',
-      username: '',
-      password: '',
-      totpSecret: 'JBSWY3DPEHPK3PXP',
-      tags: const [],
-      recordType: rust.RecordType.authenticator,
-      card: null,
-      uris: const [],
-    ));
+    await fakeVault.addRecord(
+      rust.NewRecord(
+        title: 'GitHub 2FA',
+        username: '',
+        password: '',
+        totpSecret: 'JBSWY3DPEHPK3PXP',
+        tags: const [],
+        recordType: rust.RecordType.authenticator,
+        card: null,
+        uris: const [],
+      ),
+    );
     VaultService.instance = fakeVault;
     AutofillPlatformService.instance = FakeAutofillPlatformService();
 
@@ -84,16 +87,22 @@ void main() {
 
   Future<void> pumpHome(WidgetTester tester) async {
     await tester.pumpWidget(
-      const ProviderScope(
-        child: MaterialApp(home: VaultHomeScreen()),
-      ),
+      const ProviderScope(child: MaterialApp(home: VaultHomeScreen())),
     );
     await tester.pumpAndSettle();
   }
 
-  testWidgets('the list shows a live clock ring and never the code',
-      (tester) async {
+  /// The dashboard lists no rows — the clock lives on a list page.
+  Future<void> openAllList(WidgetTester tester) async {
+    await tester.tap(find.text('All'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('the list shows a live clock ring and never the code', (
+    tester,
+  ) async {
     await pumpHome(tester);
+    await openAllList(tester);
 
     expect(find.byTooltip('Copy 2FA code'), findsOneWidget);
     // The code itself is nowhere in the tree.
@@ -101,19 +110,25 @@ void main() {
 
     // The ring counts the current step down off the wall clock.
     final before = tester
-        .widget<CircularProgressIndicator>(find.byType(CircularProgressIndicator))
+        .widget<CircularProgressIndicator>(
+          find.byType(CircularProgressIndicator),
+        )
         .value!;
     await tester.pump(const Duration(seconds: 1));
     final after = tester
-        .widget<CircularProgressIndicator>(find.byType(CircularProgressIndicator))
+        .widget<CircularProgressIndicator>(
+          find.byType(CircularProgressIndicator),
+        )
         .value!;
     expect(before, inInclusiveRange(0.0, 1.0));
     expect(after, isNot(before));
   });
 
-  testWidgets('tapping the clock copies the live code without rendering it',
-      (tester) async {
+  testWidgets('tapping the clock copies the live code without rendering it', (
+    tester,
+  ) async {
     await pumpHome(tester);
+    await openAllList(tester);
 
     // A bare MaterialApp has no GoRouter: if this tap bubbled to the row's
     // onTap, context.push would throw and fail the test right here.

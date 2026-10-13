@@ -715,19 +715,25 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
 
           if (identity.linkedCardUuid != null &&
               identity.linkedCardUuid!.isNotEmpty) {
-            VaultService.instance.listRecords().then((records) {
-              if (mounted) {
-                final found = records
-                    .where((r) => r.uuid == identity.linkedCardUuid)
-                    .toList();
-                if (found.isNotEmpty) {
-                  setState(() {
-                    _identityLinkedCard = found.first;
-                    _hasInlineIdentityCard = false;
-                  });
-                }
-              }
-            });
+            VaultService.instance
+                .listRecords()
+                .then((records) {
+                  if (mounted) {
+                    final found = records
+                        .where((r) => r.uuid == identity.linkedCardUuid)
+                        .toList();
+                    if (found.isNotEmpty) {
+                      setState(() {
+                        _identityLinkedCard = found.first;
+                        _hasInlineIdentityCard = false;
+                      });
+                    }
+                  }
+                })
+                // A relock between the record load and this lookup must not
+                // surface as an unhandled zone error; the row simply stays
+                // unlinked until the form is reopened.
+                .catchError((_) {});
           }
         }
         // Prefer the stored URI list; fall back to the single url field for a
@@ -737,7 +743,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         } else if ((rec.url ?? '').isNotEmpty) {
           _uris.add(_UriRow(uri: rec.url!, matchMode: 'domain', pattern: ''));
         }
-        _folderUuid = rec.folderUuid;
+        // Every record lives in a folder; a root-less legacy record falls
+        // back to the default once the folder tree has loaded.
+        if (rec.folderUuid != null) _folderUuid = rec.folderUuid;
         // The record already carries its attachment metadata; the bytes are
         // fetched only when the user opens one.
         _attachments = rec.attachments;
@@ -1049,12 +1057,20 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   }
 
   /// Loads the folder tree for the picker. Best-effort: a failure simply
-  /// leaves the picker empty, and the record stays at the root.
+  /// leaves the picker empty.
+  ///
+  /// Every record lives in a folder, so a null (or vanished) folder selection
+  /// falls back to the default — the starred folder, else the oldest.
   Future<void> _loadFolders() async {
     try {
       final folders = await VaultService.instance.listFolders();
       if (!mounted) return;
-      setState(() => _folders = folders);
+      setState(() {
+        _folders = folders;
+        final valid =
+            _folderUuid != null && folders.any((f) => f.uuid == _folderUuid);
+        if (!valid) _folderUuid = defaultFolderUuid(folders);
+      });
     } catch (_) {
       // A v1 vault (or a failed read) leaves the picker unusable, not the form.
     }
@@ -1304,17 +1320,34 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     // A card or identity never gains an authenticator here; for logins the field
     // is validated through the Rust parser so the message the user sees comes
     // from the same code that will later generate the codes.
+    // Claim the save before the first await (the TOTP parser): a second tap
+    // during that window must not start a second write. Every validation
+    // exit below releases the claim; the write paths keep it until the
+    // finally at the end.
+    setState(() {
+      _saving = true;
+      _errorMessage = null;
+    });
     String? totpValue;
     if (!_isCard && !_isIdentity) {
       final input = _totpCtrl.text.trim();
       if (_isAuthenticator && input.isEmpty) {
-        setState(() => _errorMessage = 'An authenticator needs its key.');
+        setState(() {
+          _saving = false;
+          _errorMessage = 'An authenticator needs its key.';
+        });
         return;
       }
       if (input.isNotEmpty) {
         final setup = await TotpService.instance.parseSetup(input);
+        // Auto-lock or a back gesture can dispose the form mid-parse; the
+        // validation exits below all touch state, so bail before them.
+        if (!mounted) return;
         if (!setup.valid) {
-          setState(() => _errorMessage = setup.error);
+          setState(() {
+            _saving = false;
+            _errorMessage = setup.error;
+          });
           return;
         }
         totpValue = setup.stored;
@@ -1330,33 +1363,74 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     final uris = (_isAuthenticator || _isTypedNonLogin)
         ? <rust.RecordUri>[]
         : _buildUris();
-    if (uris == null) return;
+    if (uris == null) {
+      setState(() => _saving = false);
+      return;
+    }
     final card = _isCard
         ? _buildCard()
         : (_isIdentity && _hasInlineIdentityCard
               ? _buildInlineIdentityCard()
               : null);
-    if (_isCard && card == null) return;
+    if (_isCard && card == null) {
+      setState(() => _saving = false);
+      return;
+    }
     if (_isIdentity &&
         _hasInlineIdentityCard &&
         card == null &&
         _errorMessage != null) {
+      setState(() => _saving = false);
       return;
     }
     final identity = _isIdentity ? _buildIdentity() : null;
     if (_kind == _RecordKind.sshKey && _sshPrivateKeyCtrl.text.trim().isEmpty) {
-      setState(() => _errorMessage = 'A private key is required.');
+      setState(() {
+        _saving = false;
+        _errorMessage = 'A private key is required.';
+      });
       return;
     }
     if (_kind == _RecordKind.wifi && _wifiSsidCtrl.text.trim().isEmpty) {
-      setState(() => _errorMessage = 'A network name is required.');
+      setState(() {
+        _saving = false;
+        _errorMessage = 'A network name is required.';
+      });
       return;
     }
-
-    setState(() {
-      _saving = true;
-      _errorMessage = null;
-    });
+    // Every record lives in a folder, and the Rust core refuses a folder it
+    // does not hold. Re-check the selection at write time: a null means the
+    // earlier read failed, and a folder deleted while this form was open
+    // would be rejected as dangling — both fall back to the default, or
+    // explain themselves rather than write a root record.
+    try {
+      final folders = await VaultService.instance.listFolders();
+      if (!mounted) return;
+      final stillValid =
+          _folderUuid != null && folders.any((f) => f.uuid == _folderUuid);
+      if (!stillValid) {
+        final resolved = defaultFolderUuid(folders);
+        if (resolved == null) {
+          setState(() {
+            _saving = false;
+            _errorMessage =
+                'Your vault has no folder to file this in. '
+                'Create one and try again.';
+          });
+          return;
+        }
+        setState(() => _folderUuid = resolved);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _errorMessage =
+            'Your folders could not be loaded, so this cannot be '
+            'filed. Try again in a moment.';
+      });
+      return;
+    }
 
     final recordType = switch (_kind) {
       _RecordKind.login => rust.RecordType.login,
@@ -1549,19 +1623,38 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   Future<void> _saveLink() async {
     final target = _linkTarget!;
     final input = _totpCtrl.text.trim();
+    // Claim before the first await, same as `_save`: the key parser and the
+    // record fetch below yield, and a second tap must not start a second
+    // write. Every exit releases the claim; the write path keeps it until
+    // the finally.
+    setState(() {
+      _saving = true;
+      _errorMessage = null;
+    });
     if (input.isEmpty) {
-      setState(() => _errorMessage = 'An authenticator needs its key.');
+      setState(() {
+        _saving = false;
+        _errorMessage = 'An authenticator needs its key.';
+      });
       return;
     }
     final setup = await TotpService.instance.parseSetup(input);
+    if (!mounted) return;
     if (!setup.valid) {
-      setState(() => _errorMessage = setup.error);
+      setState(() {
+        _saving = false;
+        _errorMessage = setup.error;
+      });
       return;
     }
 
     final existing = await VaultService.instance.getRecord(target.uuid);
     if (!mounted) return;
     if ((existing.totpSecret ?? '').isNotEmpty) {
+      // The replace prompt is modal, so the Save button cannot be tapped
+      // behind it — drop the claim while it is up (a held claim keeps the
+      // app-bar spinner animating) and take it back only on acceptance.
+      setState(() => _saving = false);
       final replace = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -1582,13 +1675,11 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         ),
       );
       if (replace != true) return;
+      if (!mounted) return;
+      setState(() => _saving = true);
     }
     if (!mounted) return;
 
-    setState(() {
-      _saving = true;
-      _errorMessage = null;
-    });
     try {
       await VaultService.instance.updateRecord(
         rust.Record(

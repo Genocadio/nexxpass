@@ -196,6 +196,9 @@ void main() {
       // provides Vault, Monitor, Add and Settings.
       expect(find.text('Vault'), findsOneWidget);
       expect(find.text('No items yet.'), findsOneWidget);
+      // …and the vault starts with its default folder.
+      final folders = await VaultService.instance.listFolders();
+      expect(folders.map((f) => f.name), ['Personal']);
     });
 
     testWidgets('Unlock with wrong password shows a generic error',
@@ -258,7 +261,11 @@ void main() {
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
 
-      // Back on the vault home with the new record listed.
+      // Back on the dashboard. Records live on a list page now, so open the
+      // "All" card to see the row that was just written.
+      expect(find.text('GitHub'), findsNothing);
+      await tester.tap(find.text('All'));
+      await tester.pumpAndSettle();
       expect(find.text('GitHub'), findsOneWidget);
       expect(find.text('user@example.com'), findsOneWidget);
     });
@@ -299,6 +306,11 @@ void main() {
           child: MaterialApp(home: VaultHomeScreen()),
         ),
       );
+      await tester.pumpAndSettle();
+
+      // The dashboard is a grid of cards; the rows are on the "All" page.
+      expect(find.text('GitHub'), findsNothing);
+      await tester.tap(find.text('All'));
       await tester.pumpAndSettle();
 
       expect(find.text('GitHub'), findsOneWidget);

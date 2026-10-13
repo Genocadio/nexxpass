@@ -8,9 +8,9 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `as_bytes`, `attachment_info`, `attachment_manifest_entries`, `authenticator_subtitle`, `boot_time_ms`, `civil_from_days`, `clean_folder_name`, `contains_word`, `days_from_civil`, `days_until`, `db_path`, `delete_record_attachments`, `domain_match_score`, `effective_login_from_record`, `effective_login`, `expiry_month_end_days`, `extract_domain_label`, `extract_package_label`, `folder_from_plaintext`, `from_stored_api_credential`, `from_stored_attachments`, `from_stored_card`, `from_stored_custom_fields`, `from_stored_database`, `from_stored_identity`, `from_stored_linked_records`, `from_stored_login`, `from_stored_password_history`, `from_stored_secure_note`, `from_stored_security_questions`, `from_stored_ssh_key`, `from_stored_uris`, `from_stored_wifi`, `generate`, `header_is_v2`, `is_android_uri`, `is_generic_package_label`, `iso_date`, `join_address`, `load_all_decrypted`, `load_folders_decrypted`, `looks_like_package`, `non_empty`, `normalise_domain`, `notes_match_score`, `now_unix`, `package_match_score`, `parse_iso_date`, `parse_uri_match_mode`, `primary_uri`, `record_expiries`, `record_from_plaintext`, `record_type_name`, `registrable_domain`, `require_v2`, `rewrite_record_v2`, `sanitize_filename`, `set_record_trashed`, `slot_aad`, `stored_record_type`, `strip_scheme`, `title_match_score`, `to_stored_api_credential`, `to_stored_attachments`, `to_stored_card`, `to_stored_custom_fields`, `to_stored_database`, `to_stored_identity`, `to_stored_linked_records`, `to_stored_login`, `to_stored_password_history`, `to_stored_secure_note`, `to_stored_security_questions`, `to_stored_ssh_key`, `to_stored_uris`, `to_stored_wifi`, `update_folder_inner`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `uri_entry_score`, `uri_match_mode_name`, `validate_record_payload`, `vault_db_path`, `verify_schema_consistency`, `verify_vault_integrity`
+// These functions are ignored because they are not marked as `pub`: `as_bytes`, `attachment_info`, `attachment_manifest_entries`, `authenticator_subtitle`, `boot_time_ms`, `build_import_login`, `canonical_username`, `civil_from_days`, `clean_folder_name`, `contains_word`, `days_from_civil`, `days_until`, `db_path`, `delete_record_attachments`, `display_username`, `domain_match_score`, `effective_login_from_record`, `effective_login`, `existing_key`, `expiry_month_end_days`, `extract_domain_label`, `extract_package_label`, `folder_from_plaintext`, `from_stored_api_credential`, `from_stored_attachments`, `from_stored_card`, `from_stored_custom_fields`, `from_stored_database`, `from_stored_identity`, `from_stored_linked_records`, `from_stored_login`, `from_stored_password_history`, `from_stored_secure_note`, `from_stored_security_questions`, `from_stored_ssh_key`, `from_stored_uris`, `from_stored_wifi`, `generate`, `header_is_v2`, `import_dedupe_key`, `incoming_key`, `incoming_url`, `incoming_username`, `is_android_uri`, `is_generic_package_label`, `iso_date`, `join_address`, `json_is_empty`, `load_all_decrypted`, `load_folders_decrypted`, `looks_like_package`, `merge_fields`, `merge_plaintext`, `non_empty`, `normalise_domain`, `normalize_url`, `notes_match_score`, `now_unix`, `package_match_score`, `parse_imported_records`, `parse_iso_date`, `parse_uri_match_mode`, `primary_uri`, `record_expiries`, `record_from_plaintext`, `record_type_name`, `record_url`, `registrable_domain`, `require_v2`, `rewrite_record_v2`, `sanitize_filename`, `set_record_trashed`, `slot_aad`, `stored_record_type`, `strip_scheme`, `title_match_score`, `to_stored_api_credential`, `to_stored_attachments`, `to_stored_card`, `to_stored_custom_fields`, `to_stored_database`, `to_stored_format`, `to_stored_identity`, `to_stored_linked_records`, `to_stored_login`, `to_stored_password_history`, `to_stored_secure_note`, `to_stored_security_questions`, `to_stored_ssh_key`, `to_stored_uris`, `to_stored_wifi`, `union_json_lists`, `update_folder_inner`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `uri_entry_score`, `uri_match_mode_name`, `validate_record_payload`, `vault_db_path`, `verify_schema_consistency`, `verify_vault_integrity`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BiometricSecret`, `StoredRecord`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Register (or update) the vault database path.
 Future<void> setDbPath({required String path}) =>
@@ -154,6 +154,9 @@ Future<void> setFolderFavorite({
 
 /// Delete a folder. Its child folders and every record inside it are moved up
 /// to the deleted folder's parent — a folder deletion never destroys data.
+///
+/// The last folder may be deleted too: a vault with no folders at all is a
+/// valid state, and the UI offers "Add folder" until one exists again.
 Future<void> deleteFolder({required String uuid}) =>
     RustLib.instance.api.crateApiCoreDeleteFolder(uuid: uuid);
 
@@ -482,13 +485,57 @@ Future<void> initApp() => RustLib.instance.api.crateApiCoreInitApp();
 /// Returns the core library version string.
 Future<String> coreVersion() => RustLib.instance.api.crateApiCoreCoreVersion();
 
+/// Dry-run an export: parse it and report which incoming records already have a
+/// twin in the vault, so the UI can ask merge-or-skip before writing anything.
+///
+/// Nothing is written. Records the vault does not hold come back with
+/// `existing = null` and are meant to be inserted as-is.
+Future<ImportScan> scanImport({
+  required List<int> payload,
+  required ImportFormat format,
+}) => RustLib.instance.api.crateApiCoreScanImport(
+  payload: payload,
+  format: format,
+);
+
 /// Ingests and batch-imports records from raw payload bytes (JSON, CSV, or .1pux zip) into the active unlocked vault.
+///
+/// Shorthand for [`apply_import`] with an empty plan: every parsed record is
+/// inserted, nothing is merged or skipped.
 Future<ImportResult> importVaultRecords({
   required List<int> payload,
   required ImportFormat format,
 }) => RustLib.instance.api.crateApiCoreImportVaultRecords(
   payload: payload,
   format: format,
+);
+
+/// Writes an export into the vault, honouring the per-record decisions the UI
+/// collected after [`scan_import`]. Records absent from `plan` are inserted.
+///
+/// # Folder destination
+///
+/// * `group_by_export_folder = true` — the export's own folder names win:
+///   missing ones are created, records they name land in them, and records
+///   the export did not file land in `folder_uuid` (the default folder).
+/// * `group_by_export_folder = false` — the whole batch is folded into
+///   `folder_uuid` and no folder is invented. `None` means the vault root.
+///
+/// Either way an `folder_uuid` the vault does not hold falls back to the
+/// export's grouping rather than stranding the batch in a folder that no
+/// longer exists. Merged records keep the folder they already lived in.
+Future<ImportResult> applyImport({
+  required List<int> payload,
+  required ImportFormat format,
+  required List<ImportPlanEntry> plan,
+  String? folderUuid,
+  required bool groupByExportFolder,
+}) => RustLib.instance.api.crateApiCoreApplyImport(
+  payload: payload,
+  format: format,
+  plan: plan,
+  folderUuid: folderUuid,
+  groupByExportFolder: groupByExportFolder,
 );
 
 class ApiCredentialData {
@@ -963,6 +1010,46 @@ class DatabaseData {
           options == other.options;
 }
 
+/// An already-stored record that collides with an incoming one.
+class ExistingImportMatch {
+  final String uuid;
+  final String title;
+  final String username;
+  final String? url;
+  final PlatformInt64 createdAt;
+  final PlatformInt64 updatedAt;
+
+  const ExistingImportMatch({
+    required this.uuid,
+    required this.title,
+    required this.username,
+    this.url,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  @override
+  int get hashCode =>
+      uuid.hashCode ^
+      title.hashCode ^
+      username.hashCode ^
+      url.hashCode ^
+      createdAt.hashCode ^
+      updatedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ExistingImportMatch &&
+          runtimeType == other.runtimeType &&
+          uuid == other.uuid &&
+          title == other.title &&
+          username == other.username &&
+          url == other.url &&
+          createdAt == other.createdAt &&
+          updatedAt == other.updatedAt;
+}
+
 /// Something approaching its expiry date (a card, passport or licence).
 class ExpiringItem {
   final String uuid;
@@ -1025,7 +1112,7 @@ class Folder {
   const Folder({
     required this.uuid,
     required this.name,
-    this.favorite = false,
+    required this.favorite,
     this.parentUuid,
     required this.createdAt,
     required this.updatedAt,
@@ -1035,6 +1122,7 @@ class Folder {
   int get hashCode =>
       uuid.hashCode ^
       name.hashCode ^
+      favorite.hashCode ^
       parentUuid.hashCode ^
       createdAt.hashCode ^
       updatedAt.hashCode;
@@ -1220,6 +1308,59 @@ class IdentityData {
           emergencyContactPhone == other.emergencyContactPhone;
 }
 
+/// What should happen to a single incoming record.
+enum ImportAction { insert, skip, merge }
+
+/// One parsed export record, flagged when the vault already holds its twin.
+class ImportCandidate {
+  final int index;
+  final String title;
+  final String username;
+  final String? url;
+  final String recordType;
+  final PlatformInt64? createdAt;
+  final PlatformInt64? updatedAt;
+
+  /// Vault twin this candidate collides with, if any.
+  final ExistingImportMatch? existing;
+
+  const ImportCandidate({
+    required this.index,
+    required this.title,
+    required this.username,
+    this.url,
+    required this.recordType,
+    this.createdAt,
+    this.updatedAt,
+    this.existing,
+  });
+
+  @override
+  int get hashCode =>
+      index.hashCode ^
+      title.hashCode ^
+      username.hashCode ^
+      url.hashCode ^
+      recordType.hashCode ^
+      createdAt.hashCode ^
+      updatedAt.hashCode ^
+      existing.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ImportCandidate &&
+          runtimeType == other.runtimeType &&
+          index == other.index &&
+          title == other.title &&
+          username == other.username &&
+          url == other.url &&
+          recordType == other.recordType &&
+          createdAt == other.createdAt &&
+          updatedAt == other.updatedAt &&
+          existing == other.existing;
+}
+
 /// Supported import formats exposed to Dart.
 enum ImportFormat {
   autoDetect,
@@ -1229,16 +1370,47 @@ enum ImportFormat {
   onePasswordJson,
 }
 
+/// A per-record decision handed back to Rust by the import UI.
+class ImportPlanEntry {
+  final int index;
+  final ImportAction action;
+
+  /// Existing uuid folded into when `action` is [`ImportAction::Merge`].
+  final String? mergeUuid;
+
+  const ImportPlanEntry({
+    required this.index,
+    required this.action,
+    this.mergeUuid,
+  });
+
+  @override
+  int get hashCode => index.hashCode ^ action.hashCode ^ mergeUuid.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ImportPlanEntry &&
+          runtimeType == other.runtimeType &&
+          index == other.index &&
+          action == other.action &&
+          mergeUuid == other.mergeUuid;
+}
+
 /// Result summary of an import operation.
 class ImportResult {
   final int totalFound;
   final int importedCount;
+
+  /// Records folded into an existing twin rather than inserted.
+  final int mergedCount;
   final int skippedCount;
   final List<String> errors;
 
   const ImportResult({
     required this.totalFound,
     required this.importedCount,
+    required this.mergedCount,
     required this.skippedCount,
     required this.errors,
   });
@@ -1250,6 +1422,7 @@ class ImportResult {
   int get hashCode =>
       totalFound.hashCode ^
       importedCount.hashCode ^
+      mergedCount.hashCode ^
       skippedCount.hashCode ^
       errors.hashCode;
 
@@ -1260,8 +1433,51 @@ class ImportResult {
           runtimeType == other.runtimeType &&
           totalFound == other.totalFound &&
           importedCount == other.importedCount &&
+          mergedCount == other.mergedCount &&
           skippedCount == other.skippedCount &&
           errors == other.errors;
+}
+
+/// Dry-run result: what the export holds and which of it already exists.
+class ImportScan {
+  final String format;
+  final int totalFound;
+  final int duplicateCount;
+  final List<ImportCandidate> candidates;
+
+  /// Distinct folder names the export files its own records under, sorted.
+  ///
+  /// Empty when the source carries no grouping (Chrome CSV, 1Password),
+  /// which is the signal for the UI to skip the "how should this be filed?"
+  /// question entirely.
+  final List<String> folderNames;
+
+  const ImportScan({
+    required this.format,
+    required this.totalFound,
+    required this.duplicateCount,
+    required this.candidates,
+    required this.folderNames,
+  });
+
+  @override
+  int get hashCode =>
+      format.hashCode ^
+      totalFound.hashCode ^
+      duplicateCount.hashCode ^
+      candidates.hashCode ^
+      folderNames.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ImportScan &&
+          runtimeType == other.runtimeType &&
+          format == other.format &&
+          totalFound == other.totalFound &&
+          duplicateCount == other.duplicateCount &&
+          candidates == other.candidates &&
+          folderNames == other.folderNames;
 }
 
 class LinkedRecordRef {
@@ -1414,9 +1630,6 @@ class NewRecord {
     this.linkedRecords = const [],
     this.folderUuid,
   });
-
-  static Future<NewRecord> default_() =>
-      RustLib.instance.api.crateApiCoreNewRecordDefault();
 
   @override
   int get hashCode =>
@@ -1903,7 +2116,11 @@ class RecordListItem {
   /// `androidapp://` URIs are never useful as a display URL, so they are
   /// skipped.
   final String? primaryUri;
-  String? get url => primaryUri;
+
+  /// Alias for [primaryUri], so call sites can use the same `url` name the
+  /// full [Record] exposes. Codegen only emits `primary_uri` (Rust has no
+  /// separate `url` field), so this is a hand-patch.
+  final String? url;
 
   /// Free-text notes and tags, projected so the list screen can search
   /// them like title and username. They are already decrypted while the
@@ -1932,14 +2149,14 @@ class RecordListItem {
     this.hasTotp = false,
     this.favorite = false,
     this.archived = false,
-    String? primaryUri,
+    this.primaryUri,
     String? url,
     this.tags = const [],
     this.notes,
     this.folderUuid,
     required this.attachmentCount,
     this.trashedAt,
-  }) : primaryUri = primaryUri ?? url;
+  }) : url = url ?? primaryUri;
 
   @override
   int get hashCode =>
@@ -1953,6 +2170,7 @@ class RecordListItem {
       favorite.hashCode ^
       archived.hashCode ^
       primaryUri.hashCode ^
+      url.hashCode ^
       tags.hashCode ^
       notes.hashCode ^
       folderUuid.hashCode ^
@@ -1974,6 +2192,7 @@ class RecordListItem {
           favorite == other.favorite &&
           archived == other.archived &&
           primaryUri == other.primaryUri &&
+          url == other.url &&
           tags == other.tags &&
           notes == other.notes &&
           folderUuid == other.folderUuid &&

@@ -11,6 +11,7 @@ import '../../../services/clipboard_service.dart';
 import '../../../services/favicon_cache.dart';
 import '../../../services/totp_service.dart';
 import '../../../services/vault_service.dart';
+import '../../../widgets/new_folder_dialog.dart';
 import '../../../widgets/totp_ticker.dart';
 import '../../../app/tokens.dart';
 import '../../../widgets/vault_favicon.dart';
@@ -23,6 +24,43 @@ import '../providers/vault_provider.dart';
 
 /// Navigation tabs on the home screen single dock.
 enum _HomeTab { vault, monitor, generator, settings }
+
+/// Every dashboard card, in the order the grid shows them.
+const _dashboardScopes = <String>[
+  'all',
+  'favorite',
+  'login',
+  'card',
+  'identity',
+  'authenticator',
+  'secure_note',
+  'ssh_key',
+  'wifi',
+  'database',
+  'api_credential',
+];
+
+/// The label a scope wears — as a card and as the list page's title.
+/// Icon, label and tone for a dashboard card.
+(String, IconData, Color) _scopeMeta(String scope, ColorScheme scheme) =>
+    switch (scope) {
+      'all' => ('All', Icons.apps_outlined, scheme.onSurfaceVariant),
+      'favorite' => ('Favorites', Icons.star_outline, AppColors.favorite),
+      'login' => ('Logins', Icons.key_outlined, scheme.primary),
+      'card' => ('Cards', Icons.credit_card_outlined, scheme.secondary),
+      'identity' => ('Identities', Icons.badge_outlined, scheme.tertiary),
+      'authenticator' => ('2FA', Icons.pin_outlined, AppColors.authenticator),
+      'secure_note' => (
+        'Secure notes',
+        Icons.sticky_note_2_outlined,
+        AppColors.secureNote,
+      ),
+      'ssh_key' => ('SSH keys', Icons.terminal_outlined, AppColors.sshKey),
+      'wifi' => ('Wi-Fi', Icons.wifi_outlined, AppColors.wifi),
+      'database' => ('Databases', Icons.storage_outlined, AppColors.database),
+      'api_credential' => ('API', Icons.api_outlined, AppColors.api),
+      _ => ('Records', Icons.folder_outlined, scheme.primary),
+    };
 
 class VaultHomeScreen extends ConsumerStatefulWidget {
   const VaultHomeScreen({super.key});
@@ -41,6 +79,10 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   /// Monitor state.
   rust.PasswordHealth? _passwordHealth;
   bool _loadingMonitor = false;
+
+  /// Set when records change while an audit is still running, so the newer
+  /// state is audited instead of dropped on the floor.
+  bool _monitorAuditQueued = false;
   List<rust.RecordListItem> _staleLogins = [];
 
   /// Cards, passports and licences expiring within 30 days (expired ones
@@ -50,16 +92,39 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   /// The folder tree behind the vault tab's chips, and the folder currently
   /// being browsed (`null` = every live record).
   List<rust.Folder> _folders = [];
+
+  /// False until the first folder read settles — until then the pill and the
+  /// folder-dependent empty state stay out of the way rather than flashing
+  /// an "Add folder" state at a vault that has folders.
+  bool _foldersLoaded = false;
   final Set<String> _favoriteFolderUuids = {};
   String? _currentFolder;
+
+  /// Re-entrancy guard for [_migrateRootRecords] — folder loads and record
+  /// publishes both trigger it, and one pass at a time is enough.
+  bool _rootMigrationRunning = false;
+
+  /// `null` while the vault tab is showing the dashboard; otherwise the scope
+  /// of the list page that was opened from a dashboard card (`'all'`,
+  /// `'favorite'` or a record type). The list lives on its own page, never
+  /// below the dashboard, so tapping a card lands on the first row.
+  String? _listScope;
+
+  /// Rows currently sitting in Recently deleted — the dashboard only offers
+  /// the card while there is something in it to look at.
+  int _trashCount = 0;
 
   @override
   void initState() {
     super.initState();
+    // The default folder is created once, when the vault is. Deleting it is
+    // a real decision: nothing here brings it back, so a vault that ends up
+    // with no folder at all simply shows the "Add folder" state.
+    //
+    // Folders gate the header and the empty state, so read them straight
+    // away — alongside the records, not after them.
+    unawaited(_loadFolders());
     _loadRecords();
-    _loadFolders();
-    // Ensure a default 'personal' folder exists and migrate existing entries.
-    _ensurePersonalFolder();
   }
 
   @override
@@ -68,101 +133,91 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     super.dispose();
   }
 
-  /// Ensures a default 'personal' folder exists and migrate existing entries.
-  Future<void> _ensurePersonalFolder() async {
-    // First load folders to have up-to-date list
-    await _loadFolders();
-
-    // Check if a 'personal' folder already exists.
-    String? personalFolderUuid;
-    try {
-      final personalFolder = _folders.firstWhere(
-        (f) => f.name.toLowerCase() == 'personal',
-      );
-      personalFolderUuid = personalFolder.uuid;
-    } catch (_) {
-      // Not found, continue to create
-    }
-
-    if (personalFolderUuid == null) {
-      // Create the 'personal' folder at root level.
-      personalFolderUuid = await VaultService.instance.addFolder(
-        name: 'Personal',
-        parentUuid: null,
-      );
-      await _loadFolders();
-      if (mounted) setState(() => _currentFolder = personalFolderUuid);
-    }
-
-    // Migrate existing records without folder to personal folder
-    await _migrateRecordsToPersonalFolder(personalFolderUuid);
-    await _refreshList();
-  }
-
-  Future<void> _migrateRecordsToPersonalFolder(
-    String personalFolderUuid,
-  ) async {
-    final records = await VaultService.instance.listRecords();
-    for (final record in records) {
-      if (record.folderUuid == null) {
-        // Update record to assign to personal folder
-        final fullRecord = await VaultService.instance.getRecord(record.uuid);
-        final updatedRecord = rust.Record(
-          uuid: fullRecord.uuid,
-          title: fullRecord.title,
-          username: fullRecord.username,
-          password: fullRecord.password,
-          url: fullRecord.url,
-          notes: fullRecord.notes,
-          totpSecret: fullRecord.totpSecret,
-          tags: fullRecord.tags,
-          createdAt: fullRecord.createdAt,
-          updatedAt: fullRecord.updatedAt,
-          recordType: fullRecord.recordType,
-          card: fullRecord.card,
-          identity: fullRecord.identity,
-          uris: fullRecord.uris,
-          folderUuid: personalFolderUuid,
-          attachments: fullRecord.attachments,
-          trashedAt: fullRecord.trashedAt,
-        );
-        await VaultService.instance.updateRecord(updatedRecord);
-      }
-    }
-  }
-
   Future<void> _loadRecords() async {
+    final started = Stopwatch()..start();
     _setLoading(true);
-    var savedCount = 0;
-    var conflicts = <AutofillSaveConflict>[];
     try {
-      final pending = await processPendingAutofillSaves();
-      savedCount = pending.savedCount;
-      conflicts = pending.conflicts;
-      await _refreshList();
+      // UnlockScreen already loads the live projection before routing here.
+      // Reusing it avoids a second full-vault decrypt/bridge round trip for
+      // large vaults. An empty projection still needs one query because an
+      // empty vault is a valid loaded state.
+      final cachedRecords = ref.read(recordsProvider);
+      if (cachedRecords.isNotEmpty) {
+        _publishRecords(cachedRecords);
+        debugPrint(
+          '[VaultHome] reused ${cachedRecords.length} cached records in '
+          '${started.elapsedMilliseconds}ms',
+        );
+      } else {
+        await _refreshList();
+      }
+      if (cachedRecords.isNotEmpty) {
+        unawaited(_loadTrashCount());
+      }
+      _setLoading(false);
+      // Keep the dashboard's expiry warning current without making the first
+      // record list wait for the full security audit.
+      if (mounted) {
+        unawaited(_loadMonitorData(ref.read(recordsProvider)));
+      }
+      debugPrint(
+        '[VaultHome] dashboard records ready in '
+        '${started.elapsedMilliseconds}ms',
+      );
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
           ..showSnackBar(
             const SnackBar(
-              content: Text("Couldn't load your vault. Pull down to retry."),
+              content: Text(
+                "Couldn't load your vault. It retries when you "
+                "come back to the vault.",
+              ),
             ),
           );
       }
-    } finally {
       _setLoading(false);
     }
 
+    var savedCount = 0;
+    var conflicts = <AutofillSaveConflict>[];
+    var folderChoices = <AutofillFolderChoice>[];
+    try {
+      final pending = await processPendingAutofillSaves();
+      savedCount = pending.savedCount;
+      conflicts = pending.conflicts;
+      folderChoices = pending.folderChoices;
+    } catch (_) {
+      // The vault is already usable; pending autofill work can retry later.
+    }
+
     for (final conflict in conflicts) {
-      if (!mounted) {
+      try {
+        if (!mounted) {
+          await _requeueConflict(conflict);
+          continue;
+        }
+        await _confirmConflict(conflict);
+      } catch (_) {
+        // Already dequeued on the Android side; an escaping write (vault
+        // re-locked, record vanished) must not silently drop the capture.
         await _requeueConflict(conflict);
-        continue;
       }
-      await _confirmConflict(conflict);
+    }
+    for (final choice in folderChoices) {
+      try {
+        if (!mounted) {
+          await _requeueFolderChoice(choice);
+          continue;
+        }
+        await _fileFolderChoice(choice);
+      } catch (_) {
+        await _requeueFolderChoice(choice);
+      }
     }
     if (!mounted) return;
-    if (conflicts.isNotEmpty) {
+    if (conflicts.isNotEmpty || folderChoices.isNotEmpty) {
       try {
         await _refreshList();
       } catch (_) {}
@@ -180,8 +235,20 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   }
 
   Future<void> _refreshList() async {
+    final started = Stopwatch()..start();
     final records = await VaultService.instance.listRecords();
     if (!mounted) return;
+    _publishRecords(records);
+    // These are independent full-vault reads. Keep them off the critical
+    // path so counts and cards appear as soon as the primary list is ready.
+    debugPrint(
+      '[VaultHome] listRecords returned ${records.length} records in '
+      '${started.elapsedMilliseconds}ms',
+    );
+    unawaited(_loadTrashCount());
+  }
+
+  void _publishRecords(List<rust.RecordListItem> records) {
     ref.read(recordsProvider.notifier).state = records;
     // Folders may have been created, moved or deleted since the last load.
     _loadFolders();
@@ -193,7 +260,23 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
             .toSet(),
       );
     }
-    _loadMonitorData(records);
+  }
+
+  /// Reads the Recently deleted count for the dashboard's trash card. A
+  /// locked or failing trash lookup simply leaves the card hidden.
+  Future<void> _loadTrashCount() async {
+    final started = Stopwatch()..start();
+    try {
+      final items = await VaultService.instance.listTrashedRecords();
+      debugPrint(
+        '[VaultHome] trash count ${items.length} ready in '
+        '${started.elapsedMilliseconds}ms',
+      );
+      if (!mounted || _trashCount == items.length) return;
+      setState(() => _trashCount = items.length);
+    } catch (_) {
+      // No trash (or trash unavailable) — the card stays off the dashboard.
+    }
   }
 
   void _setLoading(bool value) {
@@ -202,7 +285,11 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   }
 
   Future<void> _loadMonitorData(List<rust.RecordListItem> records) async {
-    if (_loadingMonitor) return;
+    if (!mounted) return;
+    if (_loadingMonitor) {
+      _monitorAuditQueued = true;
+      return;
+    }
     setState(() => _loadingMonitor = true);
     try {
       final health = await VaultService.instance.passwordHealth();
@@ -230,6 +317,10 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     } catch (_) {
       if (mounted) setState(() => _loadingMonitor = false);
     }
+    if (_monitorAuditQueued && mounted) {
+      _monitorAuditQueued = false;
+      await _loadMonitorData(ref.read(recordsProvider));
+    }
   }
 
   /// Refreshes the folder tree. Called on load and after the editor may have
@@ -238,16 +329,76 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     try {
       final folders = await VaultService.instance.listFolders();
       if (!mounted) return;
+      debugPrint(
+        '[VaultHome] folders: ${folders.map((f) => f.name).toList()}',
+      );
       setState(() {
         _folders = folders;
+        _foldersLoaded = true;
+        _favoriteFolderUuids
+          ..removeWhere((uuid) => !folders.any((f) => f.uuid == uuid))
+          ..addAll(folders.where((f) => f.favorite).map((f) => f.uuid));
         // A folder deleted elsewhere must not leave the tab pointing at it.
-        if (_currentFolder != null &&
-            !folders.any((f) => f.uuid == _currentFolder)) {
+        if (_currentFolder != null && !folders.any((f) => f.uuid == _currentFolder)) {
           _currentFolder = null;
         }
+        final records = ref.read(recordsProvider);
+        // A lone folder is the vault's identity: the tab opens straight into
+        // it — including an empty one, so a fresh vault starts on its default
+        // folder rather than on a scope its own menu does not offer.
+        final only = folders.length == 1 ? folders.first : null;
+        if (only != null &&
+            (records.isEmpty ||
+                records.every(
+                  (record) => record.folderUuid == only.uuid,
+                ))) {
+          _currentFolder = only.uuid;
+        }
       });
-    } catch (_) {
-      // A v1 vault has no folders yet; the chip row simply stays absent.
+      unawaited(_migrateRootRecords());
+    } catch (e) {
+      // Nothing could be read (a vault still on the v1 format, unlocked
+      // without its migration): report the read as settled so the header
+      // renders instead of waiting forever.
+      debugPrint('[VaultHome] listFolders failed: $e');
+      if (mounted) setState(() => _foldersLoaded = true);
+    }
+  }
+
+  /// Files any record still sitting at the vault root into the default
+  /// folder. Nothing in the UI creates a root record anymore; this clears
+  /// out vaults from before folders became mandatory, and records that
+  /// somehow arrive root-less. Runs after every folder load — a no-op once
+  /// nothing is left at the root.
+  Future<void> _migrateRootRecords() async {
+    if (_rootMigrationRunning) return;
+    _rootMigrationRunning = true;
+    try {
+      final target = defaultFolderUuid(_folders);
+      if (target == null) return;
+      final roots = ref
+          .read(recordsProvider)
+          .where((r) => r.folderUuid == null)
+          .toList();
+      if (roots.isEmpty) return;
+      var moved = 0;
+      for (final root in roots) {
+        try {
+          final record = await VaultService.instance.getRecord(root.uuid);
+          await VaultService.instance.updateRecord(
+            withFolder(record, target),
+          );
+          moved++;
+        } catch (e) {
+          debugPrint('[VaultHome] migrate root record ${root.uuid} failed: $e');
+        }
+      }
+      if (moved == 0) return;
+      debugPrint('[VaultHome] filed $moved root record(s) into $target');
+      final records = await VaultService.instance.listRecords();
+      if (mounted) _publishRecords(records);
+    } finally {
+      _rootMigrationRunning = false;
     }
   }
 
@@ -306,10 +457,30 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       ),
     );
     if (decision == null || decision == 'discard') return;
-    final result = await resolveAutofillSave(
+    var result = await resolveAutofillSave(
       conflict.capture,
       action: decision,
     );
+    if (result['needsFolder'] == true) {
+      // "Save as new" into a vault with no default folder: asking here keeps
+      // the user out of an endless conflict→requeue→conflict loop — the
+      // requeued capture has no action, so the next drain would only detect
+      // the same collision again.
+      if (!mounted) {
+        await _requeueConflict(conflict);
+        return;
+      }
+      final picked = await _askFolder();
+      if (picked == null || !mounted) {
+        await _requeueConflict(conflict);
+        return;
+      }
+      result = await resolveAutofillSave(
+        conflict.capture,
+        action: decision,
+        folderUuid: picked,
+      );
+    }
     if (result['success'] != true) {
       await _requeueConflict(conflict);
     }
@@ -323,7 +494,95 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     } catch (_) {}
   }
 
+  Future<void> _requeueFolderChoice(AutofillFolderChoice choice) async {
+    try {
+      await AutofillPlatformService.instance.addPendingSave(
+        jsonEncode(choice.capture),
+      );
+    } catch (_) {}
+  }
+
+  /// Asks which folder to file a capture in, or null when the user defers.
+  Future<String?> _askFolder() async {
+    if (!mounted) return null;
+    if (!_foldersLoaded || _folders.isEmpty) return null;
+    return showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Choose a folder'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: RadioGroup<String>(
+            onChanged: (v) {
+              if (v != null) Navigator.pop(ctx, v);
+            },
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final f in _folders)
+                  RadioListTile<String>(value: f.uuid, title: Text(f.name)),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Later'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// A capture with no default folder: ask which folder to file it in, then
+  /// retry the save. Cancelling leaves the capture requeued, not lost.
+  Future<void> _fileFolderChoice(AutofillFolderChoice choice) async {
+    if (!_foldersLoaded || _folders.isEmpty) {
+      // The vault lost its folders since the capture was taken; the folder
+      // sheet creates one and the capture retries on the next drain.
+      await _requeueFolderChoice(choice);
+      return;
+    }
+    // Capture maps arrive via jsonDecode; tolerate a foreign or hand-edited
+    // entry rather than throwing inside the drain's requeue loop.
+    final rawTitle = choice.capture['title'];
+    final title = rawTitle is String ? rawTitle : '';
+    final picked = await _askFolder();
+    if (picked == null) {
+      await _requeueFolderChoice(choice);
+      return;
+    }
+    // No action: the bridge re-detects collisions on this retry. If a record
+    // for the same site appeared while the picker was open, the answer is
+    // `needsConfirmation` and the capture is requeued for the next drain to
+    // ask about — never a silent duplicate.
+    final result = await resolveAutofillSave(
+      choice.capture,
+      action: '',
+      folderUuid: picked,
+    );
+    if (result['success'] != true) {
+      await _requeueFolderChoice(choice);
+    } else if (mounted) {
+      try {
+        await _refreshList();
+      } catch (_) {}
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('"${title.isEmpty ? "Capture" : title}" saved')),
+      );
+    }
+  }
+
   void _showAddSheet() {
+    // Nothing can be added without somewhere to put it: a vault with no
+    // folder at all asks for one first, then carries straight on.
+    if (_foldersLoaded && _folders.isEmpty) {
+      _showFolderRequiredSheet();
+      return;
+    }
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -416,33 +675,127 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
 
   void _openNewRecord(BuildContext sheetContext, String type) {
     Navigator.of(sheetContext).pop();
-    final folderParam = _currentFolder != null
-        ? '?folder=$_currentFolder&type=$type'
-        : '?type=$type';
+    // New records always land in a folder: the one being browsed, or the
+    // default (starred, else oldest) when browsing "All folders".
+    final folder = _currentFolder ?? defaultFolderUuid(_folders);
+    final folderParam = '?type=$type${folder == null ? '' : '&folder=$folder'}';
     context.push('/vault/new$folderParam');
+  }
+
+  /// What the add sheet shows while the vault holds no folder: one question,
+  /// one answer — and the add sheet comes straight back once it is answered.
+  void _showFolderRequiredSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final theme = Theme.of(sheetContext);
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(left: 8, bottom: 16),
+                  child: Text(
+                    'Add to Vault',
+                    style: theme.textTheme.titleLarge
+                        ?.copyWith(fontWeight: FontWeight.bold),
+                  ),
+                ),
+                Icon(
+                  Icons.create_new_folder_outlined,
+                  size: 48,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'Your vault needs a folder first',
+                  style: theme.textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Nothing can be added or imported until at least one '
+                  'folder exists.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 20),
+                FilledButton.icon(
+                  onPressed: () async {
+                    Navigator.pop(sheetContext);
+                    final created = await _createFolderFromHome();
+                    if (created && mounted) _showAddSheet();
+                  },
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add folder'),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      extendBody: true,
-      body: switch (_currentTab) {
-        _HomeTab.vault => _buildVaultTab(),
-        _HomeTab.monitor => _buildMonitorTab(),
-        _HomeTab.generator => _buildGeneratorTab(),
-        _HomeTab.settings => _buildSettingsTab(),
+    // Deleting or restoring a record anywhere else in the app rewrites
+    // `recordsProvider` directly, so the trash card follows that stream
+    // rather than waiting for the dashboard to be rebuilt. `ref.listen`
+    // only runs from `build`, which is exactly where this belongs.
+    ref.listen(recordsProvider, (previous, next) {
+      if (identical(previous, next)) return;
+      // Every write path in the app rewrites this provider, so the trash
+      // card, the folder chips, the dashboard's expiry banner and the
+      // monitor's audit all follow storage with nobody pulling anything.
+      _loadFolders();
+      if (_currentTab == _HomeTab.monitor) {
+        _loadMonitorData(next);
+      }
+    });
+
+    return PopScope(
+      // The list opened from a dashboard card is a page of the dashboard,
+      // not a route of its own — so a system back walks out of the list
+      // first, and only pops the vault once the dashboard is showing.
+      canPop: _listScope == null,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) _closeList();
       },
-      bottomNavigationBar: SafeArea(
-        bottom: true,
-        child: _SingleDock(
-          currentTab: _currentTab,
-          onTabChanged: (tab) {
-            setState(() => _currentTab = tab);
-            if (tab == _HomeTab.monitor) {
-              _loadMonitorData(ref.read(recordsProvider));
-            }
-          },
-          onAdd: _showAddSheet,
+      child: Scaffold(
+        extendBody: true,
+        // The list opened from a dashboard card is a page of the dashboard,
+        // so it wears neither an app bar nor a back button of its own: the
+        // header starts at the search field, exactly like the dashboard, and
+        // a back gesture walks out of the list before it leaves the vault.
+        body: switch (_currentTab) {
+          _HomeTab.vault => _buildVaultTab(),
+          _HomeTab.monitor => _buildMonitorTab(),
+          _HomeTab.generator => _buildGeneratorTab(),
+          _HomeTab.settings => _buildSettingsTab(),
+        },
+        bottomNavigationBar: SafeArea(
+          bottom: true,
+          child: _SingleDock(
+            currentTab: _currentTab,
+            onTabChanged: (tab) {
+              setState(() {
+                _currentTab = tab;
+                // A different tab is a different page: coming back to the
+                // vault lands on the dashboard again, not a stale list.
+                if (tab != _HomeTab.vault) _listScope = null;
+              });
+              if (tab == _HomeTab.monitor) {
+                _loadMonitorData(ref.read(recordsProvider));
+              }
+            },
+            onAdd: _showAddSheet,
+          ),
         ),
       ),
     );
@@ -450,39 +803,38 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
 
   // ── 1. VAULT TAB ─────────────────────────────────────────────────────────
 
+  /// The vault tab opens on a dashboard. Every scope is a card that pushes
+  /// its own list page — records are never rendered underneath the grid, so
+  /// a list starts at its first row instead of below a screen of cards.
   Widget _buildVaultTab() {
-    final allRecords = ref.watch(filteredRecordsProvider);
-    final records = _currentFolder == null
-        ? allRecords
-        : allRecords.where((r) => r.folderUuid == _currentFolder).toList();
-    final activeType = ref.watch(recordTypeFilterProvider);
     final scheme = Theme.of(context).colorScheme;
+    final scope = _listScope;
+    return scope == null
+        ? _buildDashboard(scheme)
+        : _buildListPage(scope, scheme);
+  }
+
+  // ── 1a. DASHBOARD ────────────────────────────────────────────────────────
+
+  Widget _buildDashboard(ColorScheme scheme) {
     final urgent = _expiring.where((e) => e.daysLeft <= 30).toList();
 
     return Column(
       children: [
+        // The same header the list page wears: search, then the folder the
+        // numbers below belong to.
         SafeArea(
           bottom: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: Row(
-              children: [
-                Expanded(child: _buildSearchField()),
-                const SizedBox(width: 8),
-                _buildFilterDropdown(activeType, scheme),
-                IconButton(
-                  tooltip: 'Recently deleted',
-                  icon: const Icon(Icons.delete_outline),
-                  onPressed: () async {
-                    await context.push('/trash');
-                    if (mounted) await _refreshList();
-                  },
-                ),
-              ],
-            ),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                child: Row(children: [Expanded(child: _buildSearchLauncher())]),
+              ),
+              _buildActiveFolderPill(scheme),
+            ],
           ),
         ),
-        _buildActiveFolderPill(scheme),
         if (urgent.isNotEmpty)
           _ExpiryBanner(
             items: urgent,
@@ -491,139 +843,227 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
               _loadMonitorData(ref.read(recordsProvider));
             },
           ),
-        Expanded(
-          child: RefreshIndicator(
-            onRefresh: _loadRecords,
-            child: _currentFolder == null
-                ? _buildRootContent(records, scheme)
-                : records.isEmpty
-                ? LayoutBuilder(
-                    builder: (context, constraints) => SingleChildScrollView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      child: SizedBox(
-                        height: constraints.maxHeight,
-                        child: _loading
-                            ? const Center(child: CircularProgressIndicator())
-                            : _EmptyState(
-                                isFiltered:
-                                    _searchController.text.trim().isNotEmpty ||
-                                    activeType != null,
-                                onAdd: () => context.push('/vault/new'),
-                              ),
-                      ),
-                    ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.only(top: 4, bottom: 96),
-                    itemCount: records.length,
-                    itemBuilder: (context, i) {
-                      final rec = records[i];
-                      final isCard = rec.recordType == 'card';
-                      final isAuthenticator = rec.recordType == 'authenticator';
-                      return ListTile(
-                        leading: isAuthenticator
-                            ? CircleAvatar(
-                                backgroundColor: scheme.tertiaryContainer,
-                                child: Icon(
-                                  Icons.pin_outlined,
-                                  color: scheme.onTertiaryContainer,
-                                ),
-                              )
-                            : isCard
-                            ? CircleAvatar(
-                                backgroundColor: scheme.secondaryContainer,
-                                child: Icon(
-                                  Icons.credit_card,
-                                  color: scheme.onSecondaryContainer,
-                                ),
-                              )
-                            : VaultFavicon(
-                                url: rec.url,
-                                title: rec.title,
-                                size: 40,
-                              ),
-                        title: Text(rec.title),
-                        subtitle: Text(
-                          isCard
-                              ? (rec.cardBrand ?? 'Payment card')
-                              : rec.username,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (hasFavorite(rec)) ...[
-                              const Icon(
-                                Icons.star,
-                                size: 18,
-                                color: AppColors.favorite,
-                              ),
-                              const SizedBox(width: 4),
-                            ],
-                            if (hasTwoFactor(rec)) ...[
-                              _TotpClockButton(uuid: rec.uuid),
-                              const SizedBox(width: 4),
-                            ],
-                            const Icon(Icons.chevron_right),
-                          ],
-                        ),
-                        onTap: () => context.push('/vault/record/${rec.uuid}'),
-                      );
-                    },
-                  ),
+        Expanded(child: _buildDashboardContent(scheme)),
+      ],
+    );
+  }
+
+  Widget _buildDashboardContent(ColorScheme scheme) {
+    final all = ref.watch(recordsProvider);
+    // The dashboard reports on the folder being browsed, exactly like the
+    // list page does. "All folders" is simply every live record.
+    final records = _currentFolder == null
+        ? all
+        : all.where((r) => r.folderUuid == _currentFolder).toList();
+
+    final cards = <Widget>[
+      for (final scope in _dashboardScopes)
+        _scopeCard(scope, _countForScope(scope, records), scheme),
+      // Trash is only worth a door while there is something behind it.
+      if (_trashCount > 0) _trashCard(scheme),
+    ];
+
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+      children: [
+        Text(
+          'Your vault',
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.titleMedium
+              ?.copyWith(fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 10),
+        if (records.isEmpty &&
+            _trashCount == 0 &&
+            !_loading &&
+            _foldersLoaded)
+          _EmptyState(
+            isFiltered: false,
+            needsFolder: _folders.isEmpty,
+            onAdd: () => context.push(_newRecordLocation()),
+            onCreateFolder: _createFolderFromHome,
           ),
+        GridView(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3,
+            childAspectRatio: .9,
+            crossAxisSpacing: 10,
+            mainAxisSpacing: 10,
+          ),
+          children: cards,
         ),
       ],
     );
   }
 
-  Widget _buildActiveFolderPill(ColorScheme scheme) {
-    final folder = _folderById(_currentFolder);
-    final label = folder == null ? 'All folders' : _folderPath(folder);
-    final count = ref
-        .watch(filteredRecordsProvider)
-        .where(
-          (record) =>
-              _currentFolder == null || record.folderUuid == _currentFolder,
-        )
-        .length;
+  Widget _scopeCard(String scope, int count, ColorScheme scheme) {
+    final meta = _scopeMeta(scope, scheme);
+    return _TypeCountCard(
+      label: meta.$1,
+      count: count,
+      icon: meta.$2,
+      tone: meta.$3,
+      onTap: () => _openList(scope),
+    );
+  }
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Center(
-        child: ActionChip(
-          avatar: const Icon(Icons.folder_outlined, size: 18),
-          label: Text('$label  ·  $count'),
-          onPressed: _showFolderMenu,
+  Widget _trashCard(ColorScheme scheme) {
+    return Card(
+      margin: EdgeInsets.zero,
+      child: InkWell(
+        borderRadius: AppRadius.radiusMd,
+        onTap: () async {
+          await context.push('/trash');
+          if (mounted) {
+            await _refreshList();
+            await _loadTrashCount();
+          }
+        },
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.delete_outline, color: scheme.error, size: 22),
+              const SizedBox(height: 4),
+              Text(
+                '$_trashCount',
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                  color: scheme.error,
+                ),
+              ),
+              Text(
+                'Trash',
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildRootContent(
-    List<rust.RecordListItem> records,
-    ColorScheme scheme,
-  ) {
-    return ListView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.only(bottom: 96),
-      children: [
-        _buildFolderGrid(),
-        if (records.isNotEmpty)
-          ...records.map(
-            (rec) => ListTile(
-              leading: VaultFavicon(url: rec.url, title: rec.title, size: 40),
-              title: Text(rec.title),
-              subtitle: Text(
-                rec.username,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => context.push('/vault/record/${rec.uuid}'),
-            ),
+  int _countForScope(String scope, List<rust.RecordListItem> records) => records
+      .where((r) => matchesScope(r, scope == 'all' ? null : scope))
+      .length;
+
+  void _openList(String scope) {
+    ref.read(recordTypeFilterProvider.notifier).state = scope == 'all'
+        ? null
+        : scope;
+    setState(() => _listScope = scope);
+  }
+
+  void _closeList() {
+    // Back to the dashboard with no card scope left behind: the next card
+    // opens fresh, and nothing on the dashboard is filtered.
+    ref.read(recordTypeFilterProvider.notifier).state = null;
+    setState(() => _listScope = null);
+  }
+
+  /// Where the "add" button should land — a new record filed in the folder
+  /// the user is standing in, or the default folder when browsing "All".
+  String _newRecordLocation() {
+    final folder = _currentFolder ?? defaultFolderUuid(_folders);
+    return folder == null ? '/vault/new' : '/vault/new?folder=$folder';
+  }
+
+  /// The dashboard's search bar is a launcher, not a filter: it opens the
+  /// "All" list, which is where typing actually narrows anything down.
+  Widget _buildSearchLauncher() {
+    final scheme = Theme.of(context).colorScheme;
+    final query = ref.watch(searchQueryProvider);
+    final hintStyle = Theme.of(context).textTheme.bodyLarge
+        ?.copyWith(color: scheme.onSurfaceVariant);
+
+    return InkWell(
+      borderRadius: AppRadius.radiusMd,
+      onTap: () => _openList('all'),
+      child: InputDecorator(
+        decoration: InputDecoration(
+          prefixIcon: const Icon(Icons.search),
+          border: AppShapes.search,
+          enabledBorder: AppShapes.search,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 12,
           ),
+        ),
+        child: Text(
+          query.isEmpty ? 'Search your vault…' : query,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: query.isEmpty
+              ? hintStyle
+              : Theme.of(context).textTheme.bodyLarge,
+        ),
+      ),
+    );
+  }
+
+  // ── 1b. LIST PAGE ────────────────────────────────────────────────────────
+
+  /// The page a dashboard card opens: search, folder scope and the rows —
+  /// with nothing of the dashboard stacked above them.
+  Widget _buildListPage(String scope, ColorScheme scheme) {
+    final query = ref.watch(searchQueryProvider);
+    final records = ref
+        .watch(filteredRecordsProvider)
+        .where(
+          (r) => _currentFolder == null || r.folderUuid == _currentFolder,
+        )
+        .toList();
+
+    return Column(
+      children: [
+        SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: Row(children: [Expanded(child: _buildSearchField())]),
+          ),
+        ),
+        _buildActiveFolderPill(scheme),
+        Expanded(
+          child: records.isEmpty
+              ? LayoutBuilder(
+                  builder: (context, constraints) => SingleChildScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    child: SizedBox(
+                      height: constraints.maxHeight,
+                      child: _loading || !_foldersLoaded
+                          ? const Center(child: CircularProgressIndicator())
+                          : _EmptyState(
+                              isFiltered:
+                                  query.trim().isNotEmpty || scope != 'all',
+                              needsFolder: _folders.isEmpty,
+                              onAdd: () => context.push(_newRecordLocation()),
+                              onCreateFolder: _createFolderFromHome,
+                            ),
+                    ),
+                  ),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.only(top: 4, bottom: 96),
+                  itemCount: records.length,
+                  itemBuilder: (context, i) {
+                    final rec = records[i];
+                    return _VaultRecordCard(
+                      record: rec,
+                      scheme: scheme,
+                      onTap: () => context.push('/vault/record/${rec.uuid}'),
+                    );
+                  },
+                ),
+        ),
       ],
     );
   }
@@ -656,175 +1096,66 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     );
   }
 
-  Widget _buildFilterDropdown(String? activeType, ColorScheme scheme) {
-    return PopupMenuButton<String>(
-      tooltip: 'Filter records',
-      initialValue: activeType ?? 'all',
-      onSelected: (val) {
-        ref.read(recordTypeFilterProvider.notifier).state = val == 'all'
-            ? null
-            : val;
-      },
-      itemBuilder: (context) => const [
-        PopupMenuItem(
-          value: 'all',
-          child: Row(
-            children: [
-              Icon(Icons.apps_outlined, size: 18),
-              SizedBox(width: 10),
-              Text('All'),
-            ],
-          ),
-        ),
-        PopupMenuItem(
-          value: 'favorite',
-          child: Row(
-            children: [
-              Icon(Icons.star_outline, size: 18, color: AppColors.favorite),
-              SizedBox(width: 10),
-              Text('Favorites'),
-            ],
-          ),
-        ),
-        PopupMenuItem(
-          value: 'login',
-          child: Row(
-            children: [
-              Icon(Icons.key_outlined, size: 18),
-              SizedBox(width: 10),
-              Text('Logins'),
-            ],
-          ),
-        ),
-        PopupMenuItem(
-          value: 'card',
-          child: Row(
-            children: [
-              Icon(Icons.credit_card_outlined, size: 18),
-              SizedBox(width: 10),
-              Text('Cards'),
-            ],
-          ),
-        ),
-        PopupMenuItem(
-          value: 'identity',
-          child: Row(
-            children: [
-              Icon(Icons.badge_outlined, size: 18),
-              SizedBox(width: 10),
-              Text('Identities'),
-            ],
-          ),
-        ),
-      ],
-      child: Container(
-        width: 48,
-        height: 48,
-        decoration: BoxDecoration(
-          color: activeType != null
-              ? scheme.primaryContainer
-              : scheme.surfaceContainerHighest,
-          shape: BoxShape.circle,
-          border: activeType != null
-              ? Border.all(
-                  color: scheme.primary.withValues(alpha: 0.5),
-                  width: 1.5,
-                )
-              : null,
-        ),
+  Widget _buildActiveFolderPill(ColorScheme scheme) {
+    // Still reading: no chip at all beats one that claims the wrong scope.
+    if (!_foldersLoaded) return const SizedBox.shrink();
+
+    // No folder left: the pill is no longer a scope, it is the way to make
+    // the first one.
+    if (_folders.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
         child: Center(
-          child: Icon(
-            activeType == 'favorite'
-                ? Icons.star
-                : activeType == 'login'
-                ? Icons.key
-                : activeType == 'card'
-                ? Icons.credit_card
-                : activeType == 'identity'
-                ? Icons.badge
-                : Icons.filter_list,
-            size: 20,
-            color: activeType != null
-                ? scheme.onPrimaryContainer
-                : scheme.onSurfaceVariant,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: ActionChip(
+              avatar: const Icon(Icons.create_new_folder_outlined, size: 18),
+              label: const Text('Add folder'),
+              onPressed: _createFolderFromHome,
+            ),
           ),
         ),
-      ),
-    );
-  }
-
-  /// Folder grid view shown when All is selected.
-  Widget _buildFolderGrid() {
-    final allRecords = ref.watch(filteredRecordsProvider);
-    final typeCounts = <String, int>{};
-    for (final record in allRecords) {
-      final type = record.recordType.isEmpty ? 'login' : record.recordType;
-      typeCounts[type] = (typeCounts[type] ?? 0) + 1;
+      );
     }
-    final typeMeta = <String, (String, IconData, Color)>{
-      'login': (
-        'Logins',
-        Icons.key_outlined,
-        Theme.of(context).colorScheme.primary,
-      ),
-      'card': (
-        'Cards',
-        Icons.credit_card_outlined,
-        Theme.of(context).colorScheme.secondary,
-      ),
-      'identity': (
-        'Identities',
-        Icons.badge_outlined,
-        Theme.of(context).colorScheme.tertiary,
-      ),
-      'authenticator': ('2FA', Icons.pin_outlined, AppColors.authenticator),
-      'secure_note': (
-        'Secure notes',
-        Icons.sticky_note_2_outlined,
-        AppColors.secureNote,
-      ),
-      'ssh_key': ('SSH keys', Icons.terminal_outlined, AppColors.sshKey),
-      'wifi': ('Wi-Fi', Icons.wifi_outlined, AppColors.wifi),
-      'database': ('Databases', Icons.storage_outlined, AppColors.database),
-      'api_credential': ('API', Icons.api_outlined, AppColors.api),
-    };
 
-    return ListView(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-      children: [
-        Text(
-          'Your vault',
-          style: Theme.of(context).textTheme.titleMedium
-              ?.copyWith(fontWeight: FontWeight.bold),
-        ),
-        const SizedBox(height: 10),
-        GridView(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 3,
-            childAspectRatio: .9,
-            crossAxisSpacing: 10,
-            mainAxisSpacing: 10,
+    final folder = _folderById(_currentFolder);
+    final label = folder == null ? 'All folders' : _folderPath(folder);
+    // The pill says how many records the folder *holds*, so it never jumps
+    // around with the list's search box or card scope.
+    final count = ref
+        .watch(recordsProvider)
+        .where(
+          (record) =>
+              _currentFolder == null || record.folderUuid == _currentFolder,
+        )
+        .length;
+
+    // Aligned with the search field above it, and never wider than it: a
+    // deep path (`Work / AWS / Production`) clips rather than splitting the
+    // chip across two lines.
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: ActionChip(
+            avatar: const Icon(Icons.folder_outlined, size: 18),
+            label: Text(
+              '$label  ·  $count',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            onPressed: _showFolderMenu,
           ),
-          children: typeMeta.entries.map((entry) {
-            final meta = entry.value;
-            return _TypeCountCard(
-              label: meta.$1,
-              count: typeCounts[entry.key] ?? 0,
-              icon: meta.$2,
-              tone: meta.$3,
-              onTap: () =>
-                  ref.read(recordTypeFilterProvider.notifier).state = entry.key,
-            );
-          }).toList(),
         ),
-      ],
+      ),
     );
   }
 
+  /// The star marks the *default* folder — where autofill saves and new
+  /// records land when nothing else says otherwise — so at most one folder
+  /// carries it. The vault enforces that in one transaction; this only
+  /// keeps the local caches in step.
   Future<void> _toggleFolderFavorite(rust.Folder folder) async {
     final favorite = !_favoriteFolderUuids.contains(folder.uuid);
     try {
@@ -835,10 +1166,27 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       if (!mounted) return;
       setState(() {
         if (favorite) {
-          _favoriteFolderUuids.add(folder.uuid);
+          _favoriteFolderUuids
+            ..clear()
+            ..add(folder.uuid);
         } else {
           _favoriteFolderUuids.remove(folder.uuid);
         }
+        // Keep the folder cache honest: any later sort reads `favorite` from
+        // these objects, not from the id set.
+        _folders = [
+          for (final f in _folders)
+            f.favorite == _favoriteFolderUuids.contains(f.uuid)
+                ? f
+                : rust.Folder(
+                    uuid: f.uuid,
+                    name: f.name,
+                    favorite: _favoriteFolderUuids.contains(f.uuid),
+                    parentUuid: f.parentUuid,
+                    createdAt: f.createdAt,
+                    updatedAt: f.updatedAt,
+                  ),
+        ];
       });
     } on VaultError catch (e) {
       if (mounted) {
@@ -846,35 +1194,22 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           ..hideCurrentSnackBar()
           ..showSnackBar(SnackBar(content: Text(e.userMessage)));
       }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text('Could not update folder: $e')),
+          );
+      }
     }
   }
 
-  /// Creates a folder nested under the one currently being browsed.
-  Future<void> _createFolderFromHome() async {
-    final controller = TextEditingController();
-    final name = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('New folder'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(labelText: 'Folder name'),
-          onSubmitted: (value) => Navigator.of(ctx).pop(value),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(controller.text),
-            child: const Text('Create'),
-          ),
-        ],
-      ),
-    );
-    if (name == null || name.trim().isEmpty || !mounted) return;
+  /// Creates a folder nested under the one currently being browsed, and
+  /// reports whether one was actually created.
+  Future<bool> _createFolderFromHome() async {
+    final name = await promptNewFolderName(context);
+    if (name == null || !mounted) return false;
     try {
       final uuid = await VaultService.instance.addFolder(
         name: name,
@@ -882,11 +1217,89 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       );
       await _loadFolders();
       if (mounted) setState(() => _currentFolder = uuid);
+      return true;
     } on VaultError catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
           ..showSnackBar(SnackBar(content: Text(e.userMessage)));
+      }
+      return false;
+    }
+  }
+
+  /// Deletes a folder after spelling out what happens to what was inside it:
+  /// every record in the folder or any of its subfolders goes to Recently
+  /// deleted (recoverable), and the subfolders go with the parent. The last
+  /// folder goes too — the vault simply falls back to its "Add folder" state.
+  Future<void> _deleteFolder(rust.Folder folder) async {
+    final path = _folderPath(folder);
+    // Count what stands to be trashed: records anywhere in the subtree.
+    final subtree = <String>{folder.uuid};
+    var grew = true;
+    while (grew) {
+      grew = false;
+      for (final f in _folders) {
+        if (f.parentUuid != null &&
+            subtree.contains(f.parentUuid) &&
+            !subtree.contains(f.uuid)) {
+          subtree.add(f.uuid);
+          grew = true;
+        }
+      }
+    }
+    final itemCount = ref
+        .read(recordsProvider)
+        .where((r) => subtree.contains(r.folderUuid))
+        .length;
+    final subfolderCount = subtree.length - 1;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Delete "$path"?'),
+        content: Text(
+          itemCount == 0 && subfolderCount == 0
+              ? 'This folder is empty and will be deleted.'
+              : [
+                  if (itemCount > 0)
+                    '$itemCount ${itemCount == 1 ? "item" : "items"} '
+                        'will be moved to Recently deleted.',
+                  if (subfolderCount > 0)
+                    '$subfolderCount '
+                        '${subfolderCount == 1 ? "subfolder" : "subfolders"} '
+                        'will be deleted too.',
+                ].join(' '),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await VaultService.instance.deleteFolder(folder.uuid);
+      // Records were trashed by the deletion, so both lists have to follow.
+      await _refreshList();
+      await _loadFolders();
+      unawaited(_loadTrashCount());
+    } on VaultError catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(e.userMessage)));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text('Could not delete folder: $e')));
       }
     }
   }
@@ -895,71 +1308,111 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.folder_copy_outlined),
-              title: const Text('All folders'),
-              trailing: _currentFolder == null ? const Icon(Icons.check) : null,
-              onTap: () {
-                setState(() => _currentFolder = null);
-                Navigator.pop(sheetContext);
-              },
+      // The sheet is its own route: starring updates the home screen's state,
+      // but only this builder can repaint the stars the user just tapped.
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) => SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * 0.6,
             ),
-            if (_folders.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(16),
-                child: Text('No folders yet'),
-              ),
-            for (final folder
-                in (_folders.toList()..sort((a, b) {
-                  final aFavorite = _favoriteFolderUuids.contains(a.uuid);
-                  final bFavorite = _favoriteFolderUuids.contains(b.uuid);
-                  if (aFavorite != bFavorite) return aFavorite ? -1 : 1;
-                  return _folderPath(a)
-                      .toLowerCase()
-                      .compareTo(_folderPath(b).toLowerCase());
-                })))
-              ListTile(
-                leading: const Icon(Icons.folder_outlined),
-                title: Text(_folderPath(folder)),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      tooltip: _favoriteFolderUuids.contains(folder.uuid)
-                          ? 'Remove folder favorite'
-                          : 'Favorite folder',
-                      icon: Icon(
-                        _favoriteFolderUuids.contains(folder.uuid)
-                            ? Icons.star
-                            : Icons.star_outline,
-                        color: _favoriteFolderUuids.contains(folder.uuid)
-                            ? AppColors.favorite
-                            : null,
-                      ),
-                      onPressed: () => _toggleFolderFavorite(folder),
+            // A vault may hold more folders than fit on a short screen: the
+            // menu scrolls rather than overflowing its own layout.
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                if (_folders.length > 1)
+                  ListTile(
+                    leading: const Icon(Icons.folder_copy_outlined),
+                    title: const Text('All folders'),
+                    subtitle: Text(
+                      '${ref.read(recordsProvider).length} records',
                     ),
-                    if (_currentFolder == folder.uuid) const Icon(Icons.check),
-                  ],
-                ),
-                onTap: () {
-                  setState(() => _currentFolder = folder.uuid);
-                  Navigator.pop(sheetContext);
-                },
-              ),
-            const Divider(),
-            ListTile(
-              leading: const Icon(Icons.create_new_folder_outlined),
-              title: const Text('Create new folder'),
-              onTap: () async {
-                Navigator.pop(sheetContext);
-                await _createFolderFromHome();
-              },
+                    trailing: _currentFolder == null
+                        ? const Icon(Icons.check)
+                        : null,
+                    onTap: () {
+                      setState(() => _currentFolder = null);
+                      Navigator.pop(sheetContext);
+                    },
+                  ),
+                if (_folders.isEmpty)
+                  ListTile(
+                    leading: const Icon(Icons.create_new_folder_outlined),
+                    title: const Text('Add folder'),
+                    subtitle: const Text('Your vault needs at least one'),
+                    onTap: () async {
+                      Navigator.pop(sheetContext);
+                      await _createFolderFromHome();
+                    },
+                  ),
+                for (final folder
+                    in (_folders.toList()..sort((a, b) {
+                      final aFavorite = _favoriteFolderUuids.contains(a.uuid);
+                      final bFavorite = _favoriteFolderUuids.contains(b.uuid);
+                      if (aFavorite != bFavorite) return aFavorite ? -1 : 1;
+                      return _folderPath(a)
+                          .toLowerCase()
+                          .compareTo(_folderPath(b).toLowerCase());
+                    })))
+                  ListTile(
+                    leading: const Icon(Icons.folder_outlined),
+                    title: Text(_folderPath(folder)),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: _favoriteFolderUuids.contains(folder.uuid)
+                              ? 'Unset default folder'
+                              : 'Set as default folder',
+                          icon: Icon(
+                            _favoriteFolderUuids.contains(folder.uuid)
+                                ? Icons.star
+                                : Icons.star_outline,
+                            color: _favoriteFolderUuids.contains(folder.uuid)
+                                ? AppColors.favorite
+                                : null,
+                          ),
+                          onPressed: () async {
+                            await _toggleFolderFavorite(folder);
+                            // The sheet can be swiped away while the write is
+                            // in flight; repainting a defunct element throws.
+                            if (sheetContext.mounted) {
+                              setSheetState(() {});
+                            }
+                          },
+                        ),
+                        IconButton(
+                          tooltip: 'Delete folder',
+                          icon: const Icon(Icons.delete_outline),
+                          onPressed: () {
+                            Navigator.pop(sheetContext);
+                            unawaited(_deleteFolder(folder));
+                          },
+                        ),
+                        if (_currentFolder == folder.uuid)
+                          const Icon(Icons.check),
+                      ],
+                    ),
+                    onTap: () {
+                      setState(() => _currentFolder = folder.uuid);
+                      Navigator.pop(sheetContext);
+                    },
+                  ),
+                if (_folders.isNotEmpty) ...[
+                  const Divider(),
+                  ListTile(
+                    leading: const Icon(Icons.create_new_folder_outlined),
+                    title: const Text('Create new folder'),
+                    onTap: () async {
+                      Navigator.pop(sheetContext);
+                      await _createFolderFromHome();
+                    },
+                  ),
+                ],
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -971,7 +1424,6 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     final health = _passwordHealth;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final allRecords = ref.watch(recordsProvider);
 
     final score = _computeHealthScore(
       health,
@@ -1000,287 +1452,275 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           bottom: false,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  'Security Monitor',
-                  style: Theme.of(context).textTheme.titleLarge
-                      ?.copyWith(fontWeight: FontWeight.bold),
-                ),
-                IconButton.filledTonal(
-                  icon: const Icon(Icons.refresh),
-                  tooltip: 'Re-audit',
-                  onPressed: () => _loadMonitorData(allRecords),
-                ),
-              ],
+            child: Text(
+              'Security Monitor',
+              style: Theme.of(context).textTheme.titleLarge
+                  ?.copyWith(fontWeight: FontWeight.bold),
             ),
           ),
         ),
         Expanded(
           child: _loadingMonitor && health == null
               ? const Center(child: CircularProgressIndicator())
-              : RefreshIndicator(
-                  onRefresh: () => _loadMonitorData(allRecords),
-                  child: ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-                    children: [
-                      // Overall Health Score Hero
-                      Card(
-                        elevation: 2,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: AppRadius.radiusLg,
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(20),
-                          child: Row(
-                            children: [
-                              Stack(
-                                alignment: Alignment.center,
-                                children: [
-                                  SizedBox(
-                                    width: 84,
-                                    height: 84,
-                                    child: CircularProgressIndicator(
-                                      value: (score / 100.0).clamp(0.0, 1.0),
-                                      strokeWidth: 8,
-                                      backgroundColor:
-                                          scheme.surfaceContainerHighest,
-                                      valueColor: AlwaysStoppedAnimation<Color>(
-                                        scoreColor,
-                                      ),
+              : ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+                  children: [
+                    // Overall Health Score Hero
+                    Card(
+                      elevation: 2,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: AppRadius.radiusLg,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Row(
+                          children: [
+                            Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                SizedBox(
+                                  width: 84,
+                                  height: 84,
+                                  child: CircularProgressIndicator(
+                                    value: (score / 100.0).clamp(0.0, 1.0),
+                                    strokeWidth: 8,
+                                    backgroundColor:
+                                        scheme.surfaceContainerHighest,
+                                    valueColor: AlwaysStoppedAnimation<Color>(
+                                      scoreColor,
                                     ),
                                   ),
-                                  Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        '$score',
-                                        style: theme.textTheme.headlineMedium
-                                            ?.copyWith(
-                                              fontWeight: FontWeight.bold,
-                                              color: scoreColor,
-                                            ),
-                                      ),
-                                      Text(
-                                        '/100',
-                                        style: theme.textTheme.labelSmall,
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(width: 20),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                ),
+                                Column(
+                                  mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Text(
-                                      scoreLabel,
-                                      style: theme.textTheme.titleMedium
+                                      '$score',
+                                      style: theme.textTheme.headlineMedium
                                           ?.copyWith(
                                             fontWeight: FontWeight.bold,
                                             color: scoreColor,
                                           ),
                                     ),
-                                    const SizedBox(height: 4),
                                     Text(
-                                      health == null || health.total == 0
-                                          ? 'Add logins to your vault to monitor password health and weak credentials.'
-                                          : '${health.total} accounts monitored. '
-                                                '${health.weak.length + health.reusedCount + _staleLogins.length + _expiring.length == 0 ? "No active security vulnerabilities detected." : "Review flagged items below to strengthen your vault."}',
-                                      style: theme.textTheme.bodySmall
-                                          ?.copyWith(
-                                            color: scheme.onSurfaceVariant,
-                                          ),
+                                      '/100',
+                                      style: theme.textTheme.labelSmall,
                                     ),
                                   ],
                                 ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-
-                      // Quick Metric Grid
-                      _MonitorGrid(
-                        weakCount: health?.weak.length ?? 0,
-                        reusedCount: health?.reusedCount ?? 0,
-                        staleCount: _staleLogins.length,
-                        expiringCardsCount: _expiring.length,
-                        noTwoFactorCount: health?.noTwoFactor ?? 0,
-                      ),
-                      const SizedBox(height: 16),
-
-                      // 1. Weak Passwords Section
-                      if (health != null && health.weak.isNotEmpty) ...[
-                        _SectionTitle(
-                          title: 'Weak Passwords (${health.weak.length})',
-                          subtitle: 'Guessable or easily crackable in minutes',
-                          icon: Icons.warning_amber_rounded,
-                          tone: scheme.error,
-                        ),
-                        for (final item in health.weak)
-                          Card(
-                            margin: const EdgeInsets.symmetric(vertical: 4),
-                            child: ListTile(
-                              title: Text(
-                                item.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              subtitle: Text(
-                                '${item.username.isNotEmpty ? "${item.username} · " : ""}${item.crackTime.isNotEmpty ? item.crackTime : "Crackable in seconds"}',
-                                style: TextStyle(
-                                  color: scheme.error,
-                                  fontSize: 12,
-                                ),
-                              ),
-                              trailing: const Icon(Icons.chevron_right),
-                              onTap: () =>
-                                  context.push('/vault/record/${item.uuid}'),
+                              ],
                             ),
-                          ),
-                        const SizedBox(height: 12),
-                      ],
-
-                      // 2. Reused Passwords / Duplicates Section
-                      if (health != null && health.reused.isNotEmpty) ...[
-                        _SectionTitle(
-                          title:
-                              'Reused Passwords (${health.reusedCount} entries)',
-                          subtitle: 'Accounts sharing the exact same password',
-                          icon: Icons.copy_all_outlined,
-                          tone: AppColors.attention,
-                        ),
-                        for (final group in health.reused)
-                          Card(
-                            margin: const EdgeInsets.symmetric(vertical: 4),
-                            child: Padding(
-                              padding: const EdgeInsets.all(12),
+                            const SizedBox(width: 20),
+                            Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    'Shared by ${group.items.length} accounts:',
-                                    style: theme.textTheme.labelMedium
-                                        ?.copyWith(color: AppColors.attention),
+                                    scoreLabel,
+                                    style: theme.textTheme.titleMedium
+                                        ?.copyWith(
+                                          fontWeight: FontWeight.bold,
+                                          color: scoreColor,
+                                        ),
                                   ),
-                                  const Divider(height: 12),
-                                  for (final item in group.items)
-                                    ListTile(
-                                      dense: true,
-                                      contentPadding: EdgeInsets.zero,
-                                      title: Text(item.title),
-                                      subtitle: item.username.isNotEmpty
-                                          ? Text(item.username)
-                                          : null,
-                                      trailing: const Icon(
-                                        Icons.chevron_right,
-                                        size: 18,
-                                      ),
-                                      onTap: () => context.push(
-                                        '/vault/record/${item.uuid}',
-                                      ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    health == null || health.total == 0
+                                        ? 'Add logins to your vault to monitor password health and weak credentials.'
+                                        : '${health.total} accounts monitored. '
+                                              '${health.weak.length + health.reusedCount + _staleLogins.length + _expiring.length == 0 ? "No active security vulnerabilities detected." : "Review flagged items below to strengthen your vault."}',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: scheme.onSurfaceVariant,
                                     ),
+                                  ),
                                 ],
                               ),
                             ),
-                          ),
-                        const SizedBox(height: 12),
-                      ],
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
 
-                      // 3. Stale Passwords (Long Time No Change)
-                      if (_staleLogins.isNotEmpty) ...[
-                        _SectionTitle(
-                          title: 'Long Time No Change (${_staleLogins.length})',
-                          subtitle: 'Passwords unchanged for over 90 days',
+                    // Quick Metric Grid
+                    _MonitorGrid(
+                      weakCount: health?.weak.length ?? 0,
+                      reusedCount: health?.reusedCount ?? 0,
+                      staleCount: _staleLogins.length,
+                      expiringCardsCount: _expiring.length,
+                      noTwoFactorCount: health?.noTwoFactor ?? 0,
+                    ),
+                    const SizedBox(height: 16),
+
+                    // 1. Weak Passwords Section
+                    if (health != null && health.weak.isNotEmpty) ...[
+                      _SectionTitle(
+                        title: 'Weak Passwords (${health.weak.length})',
+                        subtitle: 'Guessable or easily crackable in minutes',
+                        icon: Icons.warning_amber_rounded,
+                        tone: scheme.error,
+                      ),
+                      for (final item in health.weak)
+                        _MonitorRow(
+                          icon: Icons.gpp_bad_outlined,
+                          tone: scheme.error,
+                          title: item.title,
+                          subtitle:
+                              '${item.username.isNotEmpty ? "${item.username} · " : ""}${item.crackTime.isNotEmpty ? item.crackTime : "Crackable in seconds"}',
+                          subtitleColor: scheme.error,
+                          onTap: () =>
+                              context.push('/vault/record/${item.uuid}'),
+                        ),
+                      const SizedBox(height: 12),
+                    ],
+
+                    // 2. Reused Passwords / Duplicates Section
+                    if (health != null && health.reused.isNotEmpty) ...[
+                      _SectionTitle(
+                        title:
+                            'Reused Passwords (${health.reusedCount} entries)',
+                        subtitle: 'Accounts sharing the exact same password',
+                        icon: Icons.copy_all_outlined,
+                        tone: AppColors.attention,
+                      ),
+                      for (final group in health.reused)
+                        Card(
+                          margin: const EdgeInsets.symmetric(vertical: 4),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: AppRadius.radiusMd,
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    _ToneAvatar(
+                                      icon: Icons.copy_all_outlined,
+                                      tone: AppColors.attention,
+                                      size: 36,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        'Shared by ${group.items.length} '
+                                        'accounts:',
+                                        style: theme.textTheme.labelMedium
+                                            ?.copyWith(
+                                              color: AppColors.attention,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                const Divider(height: 1),
+                                for (final item in group.items)
+                                  ListTile(
+                                    dense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    leading: _ToneAvatar(
+                                      icon: Icons.link_outlined,
+                                      tone: AppColors.attention,
+                                      size: 32,
+                                    ),
+                                    title: Text(item.title),
+                                    subtitle: item.username.isNotEmpty
+                                        ? Text(item.username)
+                                        : null,
+                                    trailing: Icon(
+                                      Icons.chevron_right,
+                                      size: 18,
+                                      color: scheme.outline,
+                                    ),
+                                    onTap: () => context.push(
+                                      '/vault/record/${item.uuid}',
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      const SizedBox(height: 12),
+                    ],
+
+                    // 3. Stale Passwords (Long Time No Change)
+                    if (_staleLogins.isNotEmpty) ...[
+                      _SectionTitle(
+                        title: 'Long Time No Change (${_staleLogins.length})',
+                        subtitle: 'Passwords unchanged for over 90 days',
+                        icon: Icons.history_outlined,
+                        tone: AppColors.database,
+                      ),
+                      for (final item in _staleLogins)
+                        _MonitorRow(
                           icon: Icons.history_outlined,
                           tone: AppColors.database,
+                          title: item.title,
+                          subtitle: item.username.isNotEmpty
+                              ? item.username
+                              : 'Password not rotated recently',
+                          onTap: () =>
+                              context.push('/vault/record/${item.uuid}'),
                         ),
-                        for (final item in _staleLogins)
-                          Card(
-                            margin: const EdgeInsets.symmetric(vertical: 4),
-                            child: ListTile(
-                              title: Text(
-                                item.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              subtitle: Text(
-                                item.username.isNotEmpty
-                                    ? item.username
-                                    : 'Password not rotated recently',
-                                style: const TextStyle(fontSize: 12),
-                              ),
-                              trailing: const Icon(Icons.chevron_right),
-                              onTap: () =>
-                                  context.push('/vault/record/${item.uuid}'),
-                            ),
-                          ),
-                        const SizedBox(height: 12),
-                      ],
-
-                      // 4. Expiring cards, passports and licences
-                      if (_expiring.isNotEmpty) ...[
-                        _SectionTitle(
-                          title: 'Expiring Soon (${_expiring.length})',
-                          subtitle: 'Cards and documents needing renewal',
-                          icon: Icons.event_busy_outlined,
-                          tone: AppColors.warningStrong,
-                        ),
-                        for (final item in _expiring)
-                          Card(
-                            margin: const EdgeInsets.symmetric(vertical: 4),
-                            child: ListTile(
-                              leading: Icon(switch (item.kind) {
-                                'card' => Icons.credit_card,
-                                'passport' => Icons.flight_outlined,
-                                _ => Icons.directions_car_outlined,
-                              }, color: AppColors.favorite),
-                              title: Text(item.title),
-                              subtitle: Text(
-                                '${_expiryKindLabel(item.kind)} · '
-                                '${item.daysLeft < 0 ? 'expired' : 'expires'} '
-                                '${item.expiresOn}'
-                                '${item.daysLeft < 0 ? '' : ' (${item.daysLeft} days)'}',
-                                style: TextStyle(
-                                  color: AppColors.warningStrong,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              trailing: const Icon(Icons.chevron_right),
-                              onTap: () =>
-                                  context.push('/vault/record/${item.uuid}'),
-                            ),
-                          ),
-                        const SizedBox(height: 12),
-                      ],
-
-                      // 5. Without 2FA Alert
-                      if (health != null && health.noTwoFactor > 0) ...[
-                        _SectionTitle(
-                          title: 'Without 2FA (${health.noTwoFactor})',
-                          subtitle: 'Logins lacking time-based one-time password security',
-                          icon: Icons.shield_outlined,
-                          tone: scheme.outline,
-                        ),
-                        Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(16),
-                            child: Text(
-                              '${health.noTwoFactor} accounts rely purely on single-factor passwords. '
-                              'Link an authenticator key to critical accounts to prevent account takeover.',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
+                      const SizedBox(height: 12),
                     ],
-                  ),
+
+                    // 4. Expiring cards, passports and licences
+                    if (_expiring.isNotEmpty) ...[
+                      _SectionTitle(
+                        title: 'Expiring Soon (${_expiring.length})',
+                        subtitle: 'Cards and documents needing renewal',
+                        icon: Icons.event_busy_outlined,
+                        tone: AppColors.warningStrong,
+                      ),
+                      for (final item in _expiring)
+                        _MonitorRow(
+                          icon: switch (item.kind) {
+                            'card' => Icons.credit_card,
+                            'passport' => Icons.flight_outlined,
+                            _ => Icons.directions_car_outlined,
+                          },
+                          tone: AppColors.warningStrong,
+                          title: item.title,
+                          subtitle:
+                              '${_expiryKindLabel(item.kind)} · '
+                              '${item.daysLeft < 0 ? 'expired' : 'expires'} '
+                              '${item.expiresOn}'
+                              '${item.daysLeft < 0 ? '' : ' (${item.daysLeft} days)'}',
+                          subtitleColor: AppColors.warningStrong,
+                          subtitleWeight: FontWeight.w600,
+                          onTap: () =>
+                              context.push('/vault/record/${item.uuid}'),
+                        ),
+                      const SizedBox(height: 12),
+                    ],
+
+                    // 5. Without 2FA Alert
+                    if (health != null && health.noTwoFactor > 0) ...[
+                      _SectionTitle(
+                        title: 'Without 2FA (${health.noTwoFactor})',
+                        subtitle: 'Logins lacking time-based one-time password security',
+                        icon: Icons.shield_outlined,
+                        tone: scheme.outline,
+                      ),
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Text(
+                            '${health.noTwoFactor} accounts rely purely on single-factor passwords. '
+                            'Link an authenticator key to critical accounts to prevent account takeover.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
         ),
       ],
@@ -1332,14 +1772,11 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           bottom: false,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: Row(
-              children: [
-                Text(
-                  'Generator',
-                  style: Theme.of(context).textTheme.titleLarge
-                      ?.copyWith(fontWeight: FontWeight.bold),
-                ),
-              ],
+            child: Text(
+              'Generator',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.titleLarge
+                  ?.copyWith(fontWeight: FontWeight.bold),
             ),
           ),
         ),
@@ -1362,14 +1799,11 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           bottom: false,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: Row(
-              children: [
-                Text(
-                  'Settings',
-                  style: Theme.of(context).textTheme.titleLarge
-                      ?.copyWith(fontWeight: FontWeight.bold),
-                ),
-              ],
+            child: Text(
+              'Settings',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.titleLarge
+                  ?.copyWith(fontWeight: FontWeight.bold),
             ),
           ),
         ),
@@ -1685,6 +2119,102 @@ class _MonitorGrid extends StatelessWidget {
   }
 }
 
+/// The tinted chip that gives a monitor row a face instead of a bare
+/// leading blank, so the card reads as an object rather than a line of text.
+class _ToneAvatar extends StatelessWidget {
+  final IconData icon;
+  final Color tone;
+  final double size;
+  const _ToneAvatar({required this.icon, required this.tone, this.size = 40});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: tone.withValues(alpha: 0.14),
+        borderRadius: AppRadius.radiusSm,
+      ),
+      child: Icon(icon, size: size * 0.5, color: tone),
+    );
+  }
+}
+
+/// One flagged record on the Monitor: what it is, what is wrong with it and
+/// where to go to fix it — a card with a face, not text with an arrow.
+class _MonitorRow extends StatelessWidget {
+  final IconData icon;
+  final Color tone;
+  final String title;
+  final String subtitle;
+  final Color? subtitleColor;
+  final FontWeight? subtitleWeight;
+  final VoidCallback onTap;
+
+  const _MonitorRow({
+    required this.icon,
+    required this.tone,
+    required this.title,
+    required this.subtitle,
+    this.subtitleColor,
+    this.subtitleWeight,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusMd),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        borderRadius: AppRadius.radiusMd,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              _ToneAvatar(icon: icon, tone: tone),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: subtitleColor ?? scheme.onSurfaceVariant,
+                        fontWeight: subtitleWeight,
+                        height: 1.3,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(Icons.chevron_right, size: 20, color: scheme.outline),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _SectionTitle extends StatelessWidget {
   final String title;
   final String subtitle;
@@ -1778,6 +2308,126 @@ class _AddOptionCard extends StatelessWidget {
       ),
     );
   }
+}
+
+class _VaultRecordCard extends StatelessWidget {
+  final rust.RecordListItem record;
+  final ColorScheme scheme;
+  final VoidCallback onTap;
+
+  const _VaultRecordCard({
+    required this.record,
+    required this.scheme,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isCard = record.recordType == 'card';
+    final subtitle = isCard
+        ? (record.cardBrand ?? 'Payment card')
+        : record.username.trim().isNotEmpty
+        ? record.username
+        : _recordTypeLabel(record.recordType);
+    final icon = switch (record.recordType) {
+      'card' => Icons.credit_card_outlined,
+      'identity' => Icons.badge_outlined,
+      'authenticator' => Icons.pin_outlined,
+      'secure_note' => Icons.sticky_note_2_outlined,
+      'ssh_key' => Icons.terminal_outlined,
+      'wifi' => Icons.wifi_outlined,
+      'database' => Icons.storage_outlined,
+      'api_credential' => Icons.api_outlined,
+      _ => Icons.key_outlined,
+    };
+    final tone = switch (record.recordType) {
+      'card' => scheme.secondary,
+      'identity' => scheme.tertiary,
+      'authenticator' => AppColors.authenticator,
+      'secure_note' => AppColors.secureNote,
+      'ssh_key' => AppColors.sshKey,
+      'wifi' => AppColors.wifi,
+      'database' => AppColors.database,
+      'api_credential' => AppColors.api,
+      _ => scheme.primary,
+    };
+
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+          child: Row(
+            children: [
+              if (record.recordType != 'login')
+                CircleAvatar(
+                  radius: 24,
+                  backgroundColor: tone.withValues(alpha: 0.14),
+                  child: Icon(icon, color: tone),
+                )
+              else
+                VaultFavicon(url: record.url, title: record.title, size: 48),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      record.title.trim().isEmpty
+                          ? _recordTypeLabel(record.recordType)
+                          : record.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodyMedium
+                          ?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                    if (record.url != null && !isCard) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        record.url!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: scheme.outline),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (hasFavorite(record))
+                    const Icon(Icons.star, size: 18, color: AppColors.favorite),
+                  if (hasTwoFactor(record)) _TotpClockButton(uuid: record.uuid),
+                  const Icon(Icons.chevron_right),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _recordTypeLabel(String type) => switch (type) {
+    'secure_note' => 'Secure note',
+    'ssh_key' => 'SSH key',
+    'api_credential' => 'API credential',
+    'authenticator' => 'Authenticator',
+    _ => 'Login',
+  };
 }
 
 class _TypeCountCard extends StatelessWidget {
@@ -1882,8 +2532,11 @@ class _TotpClockButtonState extends State<_TotpClockButton> {
       if (key == null || key.isEmpty) return;
       final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
       final generated = await TotpService.instance.generate(key, nowSec);
+      if (!generated.valid) return;
       final code = generated.code;
-      final step = generated.period;
+      // A failed generation defaults the period to 0; feeding that into the
+      // ticker's modulo would throw on every tick, so only accept a real one.
+      final step = generated.period <= 0 ? 30 : generated.period;
       if (step != _step && mounted) {
         setState(() => _step = step);
       }
@@ -1939,30 +2592,57 @@ class _TotpClockButtonState extends State<_TotpClockButton> {
 
 class _EmptyState extends StatelessWidget {
   final bool isFiltered;
-  final VoidCallback onAdd;
 
-  const _EmptyState({required this.isFiltered, required this.onAdd});
+  /// True while the vault holds no folder at all: there is nowhere to put an
+  /// item yet, so the one action worth offering is making a folder.
+  final bool needsFolder;
+  final VoidCallback onAdd;
+  final VoidCallback onCreateFolder;
+
+  const _EmptyState({
+    required this.isFiltered,
+    required this.needsFolder,
+    required this.onAdd,
+    required this.onCreateFolder,
+  });
 
   @override
   Widget build(BuildContext context) {
+    final tone = Theme.of(context).colorScheme.onSurfaceVariant;
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Icon(
-            Icons.lock_open_outlined,
+            needsFolder
+                ? Icons.create_new_folder_outlined
+                : Icons.lock_open_outlined,
             size: 72,
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
+            color: tone,
           ),
           const SizedBox(height: 16),
           Text(
-            isFiltered ? 'No results found.' : 'No items yet.',
-            style: TextStyle(
-              fontSize: 18,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
+            isFiltered
+                ? 'No results found.'
+                : needsFolder
+                ? 'No folders yet.'
+                : 'No items yet.',
+            style: TextStyle(fontSize: 18, color: tone),
           ),
-          if (!isFiltered) ...[
+          if (needsFolder && !isFiltered) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Add a folder to start filling your vault.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13, color: tone),
+            ),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: onCreateFolder,
+              icon: const Icon(Icons.add),
+              label: const Text('Add folder'),
+            ),
+          ] else if (!isFiltered) ...[
             const SizedBox(height: 16),
             FilledButton.icon(
               onPressed: onAdd,

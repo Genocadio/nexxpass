@@ -51,16 +51,22 @@ class SaveConfirmActivity : Activity() {
          * Builds one confirmation payload from a `saveCredential` argument map
          * and the `existing` record the bridge reported as colliding.
          *
+         * The capture's own keys are copied verbatim (card number, expiry,
+         * identity fields, …) so an "update" decision replays the same shape
+         * the user captured — not a login-shaped subset of it.
+         *
          * Shared by [NexxPassAutofillService.onSaveRequest] (direct capture)
          * and [AutofillAuthActivity.drainPendingSaves] (queued capture).
          */
         fun confirmationFor(args: Map<String, Any?>, existing: Map<*, *>?): JSONObject =
             JSONObject().apply {
-                put("title", args["title"] ?: "")
-                put("username", args["username"] ?: "")
-                put("password", args["password"] ?: "")
-                put("url", args["url"] ?: "")
-                put("package", args["package"] ?: "")
+                for ((key, value) in args) {
+                    when (value) {
+                        null -> continue
+                        is String -> if (value.isNotEmpty()) put(key, value)
+                        else -> put(key, value)
+                    }
+                }
                 put("existingTitle", existing?.get("title") ?: "")
                 put("existingUsername", existing?.get("username") ?: "")
                 put("existingUuid", existing?.get("uuid") ?: "")
@@ -192,14 +198,22 @@ class SaveConfirmActivity : Activity() {
             this,
             NexxPassAutofillService.UNLOCK_ENGINE_READY_TIMEOUT_MS
         ) ?: return false
-        val args = mapOf<String, Any?>(
-            "title" to item.optString("title"),
-            "username" to item.optString("username"),
-            "password" to item.optString("password"),
-            "url" to item.optString("url"),
-            "package" to item.optString("package"),
-            "action" to action
-        )
+        // Pass the echoed capture through verbatim (card number, expiry,
+        // identity fields, …) so an "update" decision merges what the user
+        // actually captured, not a login-shaped subset of it. The existing*
+        // keys are display metadata for the dialog, never bridge arguments.
+        val args = mutableMapOf<String, Any?>()
+        val keys = item.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (key.startsWith("existing")) continue
+            when (val value = item.get(key)) {
+                JSONObject.NULL -> continue
+                is String -> if (value.isNotEmpty()) args[key] = value
+                else -> args[key] = value
+            }
+        }
+        args["action"] = action
         val result = NexxPassAutofillService.queryBridge(
             engine,
             "saveCredential",

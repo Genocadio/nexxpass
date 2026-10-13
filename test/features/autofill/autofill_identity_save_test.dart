@@ -43,9 +43,13 @@ void main() {
     AutofillPlatformService.instance = const ChannelAutofillPlatformService();
   });
 
-  Future<void> unlock() => fakeVault.unlockVault(
-        Uint8List.fromList('testpassword123'.codeUnits),
-      );
+  Future<void> unlock() async {
+    await fakeVault.unlockVault(
+      Uint8List.fromList('testpassword123'.codeUnits),
+    );
+    // Every record lives in a folder; the vault's only one receives saves.
+    await fakeVault.addFolder(name: 'Personal');
+  }
 
   /// A capture as Android sends it: flat `identity*` keys, no username or
   /// password.

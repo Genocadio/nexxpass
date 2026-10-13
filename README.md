@@ -77,6 +77,13 @@ cd rust && cargo build && cd ..
 
 # Generate the Flutter-Rust bridge
 flutter_rust_bridge_codegen generate
+# NOTE: codegen rewrites lib/core/rust/api/core.dart from scratch and drops
+# the hand-patches that keep optional fields optional. Re-apply them if
+# `flutter analyze` reports `missing_required_argument` on a generated
+# constructor: Folder.favorite, IdentityData.addressLine3, NewRecord/Record
+# (favorite, archived, customFields, securityQuestions, passwordHistory,
+# linkedRecords) and RecordListItem (hasTotp, favorite, archived, tags, the
+# `url` alias param + `get url`).
 
 # Run tests
 flutter test

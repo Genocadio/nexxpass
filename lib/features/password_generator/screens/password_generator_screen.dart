@@ -103,7 +103,7 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
               borderRadius: AppRadius.radiusLg,
             ),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Row(
                   children: [
@@ -120,6 +120,7 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
                             )
                           : Text(
                               _generated,
+                              textAlign: TextAlign.center,
                               style: const TextStyle(
                                 fontFamily: 'monospace',
                                 fontSize: 18,
@@ -130,7 +131,12 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                Row(
+                // A Wrap rather than a Row: centred when the two fit side by
+                // side, and stacked instead of overflowing on a narrow phone.
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
                     FilledButton.icon(
                       onPressed:
@@ -140,7 +146,6 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
                       icon: const Icon(Icons.copy),
                       label: const Text('Copy'),
                     ),
-                    const SizedBox(width: 8),
                     OutlinedButton.icon(
                       onPressed: _loading ? null : _generate,
                       icon: const Icon(Icons.refresh),
@@ -152,6 +157,7 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
                   const SizedBox(height: 8),
                   Text(
                     _copyConfirmation!,
+                    textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 12,
                       color: theme.colorScheme.secondary,

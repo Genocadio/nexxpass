@@ -427,6 +427,12 @@ bool _identityMatches(rust.IdentityData? stored, rust.IdentityData? captured) {
 ///   echo of the `capture`, so a human can decide first.
 /// - `'update'`: overwrite the existing record in place.
 /// - `'new'`: keep both and store the capture as a separate record.
+///
+/// Every record lives in a folder. `folderUuid` names the target explicitly
+/// (a picker choice); without it the save lands in the starred folder, or the
+/// only folder when the vault holds exactly one. Anything else answers
+/// `needsFolder: true` with the folder list and an echo of the capture —
+/// the caller asks the user and retries with `folderUuid` set.
 Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
   if (arguments is! Map) {
     return {'success': false, 'error': 'Invalid arguments'};
@@ -649,6 +655,31 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
     await VaultService.instance.updateRecord(updated);
     return {'success': true, 'updated': true, 'uuid': match.uuid};
   } else {
+    // Every record lives in a folder: an explicit choice wins, then the
+    // starred folder, then the vault's only folder. Multiple folders with
+    // no star have no default — the caller asks and retries with
+    // `folderUuid`.
+    final folders = await VaultService.instance.listFolders();
+    final explicit = _argString(arguments, 'folderUuid');
+    String? folderUuid;
+    if (explicit.isNotEmpty) {
+      folderUuid = folders.any((f) => f.uuid == explicit) ? explicit : null;
+    } else if (folders.length == 1) {
+      folderUuid = folders.first.uuid;
+    } else {
+      final starred = folders.where((f) => f.favorite).toList();
+      folderUuid = starred.isNotEmpty ? starred.first.uuid : null;
+    }
+    if (folderUuid == null) {
+      return {
+        'success': false,
+        'needsFolder': true,
+        'capture': capture,
+        'folders': [
+          for (final f in folders) {'uuid': f.uuid, 'name': f.name},
+        ],
+      };
+    }
     final newRec = rust.NewRecord(
       title: recordTitle,
       username: username,
@@ -656,7 +687,7 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
       url: url.isNotEmpty ? url : null,
       notes: null,
       tags: const ['autofill'],
-      folderUuid: null,
+      folderUuid: folderUuid,
       recordType: isCard
           ? rust.RecordType.card
           : (identity != null
@@ -785,13 +816,20 @@ bool _argBool(Object? arguments, String key) {
 /// Applies the user's decision to a capture previously reported as needing
 /// confirmation.
 ///
-/// [capture] is the `capture` map from the `needsConfirmation` response and
-/// [action] is `'update'` or `'new'` (`'discard'` writes nothing).
+/// [capture] is the `capture` map from the `needsConfirmation` (or
+/// `needsFolder`) response and [action] is `'update'`, `'new'`, or `''`
+/// to re-detect collisions and ask again (`'discard'` writes nothing).
+/// [folderUuid] names the folder for a save the caller was asked to file.
 Future<Map<String, Object?>> resolveAutofillSave(
   Map<String, dynamic> capture, {
   required String action,
+  String? folderUuid,
 }) {
-  return _saveCredential({...capture, 'action': action});
+  return _saveCredential({
+    ...capture,
+    'action': action,
+    'folderUuid': ?folderUuid,
+  });
 }
 
 /// A capture drained from the pending queue whose site already has a login:
@@ -806,23 +844,37 @@ class AutofillSaveConflict {
   final Map<String, Object?> existing;
 }
 
+/// A capture that could not be filed automatically: the vault holds several
+/// folders and none is starred, so the user has to pick one.
+class AutofillFolderChoice {
+  const AutofillFolderChoice({required this.capture});
+
+  /// Capture fields, echoed by the bridge — pass them to
+  /// [resolveAutofillSave] with the chosen `folderUuid`.
+  final Map<String, dynamic> capture;
+}
+
 /// Outcome of draining pending autofill saves: [savedCount] records were
-/// written, [conflicts] still need a user decision before any write.
+/// written; [conflicts] and [folderChoices] still need a user decision
+/// before any write.
 class AutofillPendingSavesResult {
   const AutofillPendingSavesResult({
     required this.savedCount,
     required this.conflicts,
+    this.folderChoices = const [],
   });
 
   final int savedCount;
   final List<AutofillSaveConflict> conflicts;
+  final List<AutofillFolderChoice> folderChoices;
 }
 
 /// Drains and saves any captured credentials queued while the vault was locked.
 ///
 /// Captures that collide with an existing login are **not** written here: they
 /// come back in [AutofillPendingSavesResult.conflicts] so the UI can ask the
-/// user whether to update the record in place.
+/// user whether to update the record in place. Captures with no default
+/// folder come back in [AutofillPendingSavesResult.folderChoices].
 Future<AutofillPendingSavesResult> processPendingAutofillSaves() async {
   const none = AutofillPendingSavesResult(
     savedCount: 0,
@@ -834,6 +886,7 @@ Future<AutofillPendingSavesResult> processPendingAutofillSaves() async {
   if (raws.isEmpty) return none;
   var saved = 0;
   final conflicts = <AutofillSaveConflict>[];
+  final folderChoices = <AutofillFolderChoice>[];
   for (final raw in raws) {
     try {
       final map = jsonDecode(raw) as Map<String, dynamic>;
@@ -847,11 +900,21 @@ Future<AutofillPendingSavesResult> processPendingAutofillSaves() async {
             existing: Map<String, Object?>.from(result['existing']! as Map),
           ),
         );
+      } else if (result['needsFolder'] == true) {
+        folderChoices.add(
+          AutofillFolderChoice(
+            capture: Map<String, dynamic>.from(result['capture']! as Map),
+          ),
+        );
       }
       // Other failures are dropped, exactly as before: a capture that can
       // never be written (e.g. empty password) must not ping-pong in the
       // queue forever.
     } catch (_) {}
   }
-  return AutofillPendingSavesResult(savedCount: saved, conflicts: conflicts);
+  return AutofillPendingSavesResult(
+    savedCount: saved,
+    conflicts: conflicts,
+    folderChoices: folderChoices,
+  );
 }

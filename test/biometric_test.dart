@@ -70,10 +70,11 @@ void main() {
       await tester.pumpWidget(_app(bio));
       await tester.pumpAndSettle();
 
-      // Biometric path ran and the vault opened without typing a password.
+      // Biometric path ran and the vault opened without typing a password —
+      // the home dashboard renders its (folder-less, empty) state.
       expect(bio.unlockCalls, 1);
       expect(vault.isUnlocked(), isTrue);
-      expect(find.text('No items yet.'), findsOneWidget);
+      expect(find.text('No folders yet.'), findsOneWidget);
     });
 
     testWidgets('does not auto-unlock when re-verification is required',
@@ -92,8 +93,9 @@ void main() {
         find.text('Enter your master password to unlock your vault.'),
         findsOneWidget,
       );
-      // A manual quick-unlock button is still available.
-      expect(find.text('Unlock with biometrics'), findsOneWidget);
+      // A manual quick-unlock button is still available (it is the
+      // fingerprint icon in the password field, so it carries a tooltip).
+      expect(find.byTooltip('Unlock with biometrics'), findsOneWidget);
     });
 
     testWidgets('handles Keystore invalidation by tearing enrolment down',

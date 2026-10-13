@@ -138,9 +138,41 @@ abstract class VaultService {
   /// Import vault records from raw payload bytes in the specified format.
   ///
   /// Supports Bitwarden JSON, Chrome/Universal CSV, and 1Password 1PUX/JSON.
+  ///
+  /// Every parsed record is inserted — nothing is merged or skipped. Prefer
+  /// [scanImport] + [applyImport] when the caller wants to ask about
+  /// duplicates first.
   Future<rust.ImportResult> importVaultRecords({
     required List<int> payload,
     rust.ImportFormat format = rust.ImportFormat.autoDetect,
+  });
+
+  /// Dry-run an export: parse it and report which incoming records already
+  /// have a twin in the vault. Writes nothing.
+  Future<rust.ImportScan> scanImport({
+    required List<int> payload,
+    rust.ImportFormat format = rust.ImportFormat.autoDetect,
+  });
+
+  /// Write an export into the vault honouring [plan], the per-record decisions
+  /// collected after [scanImport]. Records absent from [plan] are inserted.
+  ///
+  /// [folderUuid] is the destination the user picked, and
+  /// [groupByExportFolder] decides whose folder names win:
+  ///
+  /// * `true` — the export's own folders are honoured (missing ones created),
+  ///   [folderUuid] is only the home for records the export did not file.
+  /// * `false` — everything lands in [folderUuid] and no folder is invented.
+  ///
+  /// Merged records keep their folder either way, and an unknown
+  /// [folderUuid] falls back to the export's names rather than stranding
+  /// the batch.
+  Future<rust.ImportResult> applyImport({
+    required List<int> payload,
+    rust.ImportFormat format = rust.ImportFormat.autoDetect,
+    required List<rust.ImportPlanEntry> plan,
+    String? folderUuid,
+    bool groupByExportFolder = true,
   });
 
   // ── Organization: folders, attachments, trash (Task 6) ──────────────────
@@ -334,8 +366,16 @@ class RustVaultService extends VaultService {
 
   @override
   Future<List<rust.RecordListItem>> listRecords() async {
+    final started = Stopwatch()..start();
     try {
-      return await rust.listRecords();
+      final records = await rust.listRecords();
+      if (kDebugMode) {
+        debugPrint(
+          '[VaultService] listRecords ${records.length} rows '
+          '${started.elapsedMilliseconds}ms',
+        );
+      }
+      return records;
     } catch (e) {
       throw _mapError(e);
     }
@@ -343,8 +383,16 @@ class RustVaultService extends VaultService {
 
   @override
   Future<rust.Record> getRecord(String uuid) async {
+    final started = Stopwatch()..start();
     try {
-      return await rust.getRecord(uuid: uuid);
+      final record = await rust.getRecord(uuid: uuid);
+      if (kDebugMode) {
+        debugPrint(
+          '[VaultService] getRecord $uuid '
+          '${started.elapsedMilliseconds}ms',
+        );
+      }
+      return record;
     } catch (e) {
       throw _mapError(e);
     }
@@ -604,6 +652,39 @@ class RustVaultService extends VaultService {
     }
   }
 
+  @override
+  Future<rust.ImportScan> scanImport({
+    required List<int> payload,
+    rust.ImportFormat format = rust.ImportFormat.autoDetect,
+  }) async {
+    try {
+      return await rust.scanImport(payload: payload, format: format);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<rust.ImportResult> applyImport({
+    required List<int> payload,
+    rust.ImportFormat format = rust.ImportFormat.autoDetect,
+    required List<rust.ImportPlanEntry> plan,
+    String? folderUuid,
+    bool groupByExportFolder = true,
+  }) async {
+    try {
+      return await rust.applyImport(
+        payload: payload,
+        format: format,
+        plan: plan,
+        folderUuid: folderUuid,
+        groupByExportFolder: groupByExportFolder,
+      );
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
   // ── Organization: folders, attachments, trash (Task 6) ──────────────────
 
   @override
@@ -835,6 +916,11 @@ class RustVaultService extends VaultService {
     }
     if (combined.contains('storageerror')) return StorageError(e.toString());
     if (combined.contains('cryptoerror')) return CryptoError(e.toString());
+    if (e is RangeError) {
+      return InvalidRecordError(
+        'The record payload is incompatible with this app version.',
+      );
+    }
     if (kDebugMode) {
       debugPrint('[VaultService] Unmapped error type: ${e.runtimeType}');
     }

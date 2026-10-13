@@ -199,8 +199,9 @@ class NexxPassAutofillService : AutofillService() {
         ): FlutterEngine? {
             // The app's own engine is fully initialised before it is cached.
             FlutterEngineCache.getInstance()[ENGINE_ID]?.let {
-                Log.d(TAG, "obtainEngine: cached main engine")
-                return it
+                Log.d(TAG, "obtainEngine: cached main engine; waiting for bridge")
+                if (awaitBridgeReady(it, readyTimeoutMs)) return it
+                Log.w(TAG, "obtainEngine: cached bridge not ready; warming fallback")
             }
 
             val engine = sharedBackgroundEngine
@@ -2338,6 +2339,32 @@ class NexxPassAutofillService : AutofillService() {
                                 callback.onSuccess()
                             }
                         }
+                        // Several folders, none starred: the bridge could not
+                        // pick one, so the user chooses before anything is
+                        // written.
+                        map?.get("needsFolder") == true -> {
+                            val folders = JSONArray()
+                            @Suppress("UNCHECKED_CAST")
+                            (map["folders"] as? List<Map<String, Any?>>)?.forEach { f ->
+                                folders.put(
+                                    JSONObject().apply {
+                                        put("uuid", f["uuid"] ?: "")
+                                        put("name", f["name"] ?: "")
+                                    }
+                                )
+                            }
+                            val capture = JSONObject().apply {
+                                for ((key, value) in captureArgs) {
+                                    if (value is String && value.isNotEmpty()) put(key, value)
+                                    else if (value is Boolean && value) put(key, value)
+                                    else if (value is Number) put(key, value)
+                                }
+                            }
+                            if (!launchSaveFolder(folders, capture, callback)) {
+                                savePendingCredential(captureArgs)
+                                callback.onSuccess()
+                            }
+                        }
                         // The bridge could not persist it (vault locked again,
                         // engine not answering, …): queue the capture instead
                         // of silently dropping the user's credential.
@@ -2439,6 +2466,65 @@ class NexxPassAutofillService : AutofillService() {
             val intent = SaveConfirmActivity.newIntent(
                 this,
                 JSONArray().put(confirmation),
+                token
+            )
+            PendingIntent.getActivity(
+                this,
+                token.hashCode(),
+                intent,
+                pendingIntentFlags()
+            ).intentSender
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Shows [SaveFolderActivity] for one captured credential with no default
+     * folder and answers [callback].
+     *
+     * Returns false only when the launch itself failed — the callback is then
+     * **not** answered here, so the caller can fall back to the pending queue.
+     */
+    private fun launchSaveFolder(
+        folders: JSONArray,
+        capture: JSONObject,
+        callback: SaveCallback
+    ): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val sender = createSaveFolderIntentSender(folders, capture)
+            if (sender != null) {
+                callback.onSuccess(sender)
+                return true
+            }
+        }
+        return try {
+            // No window of our own: the picker has to open over the app
+            // the user is currently in.
+            val intent = SaveFolderActivity
+                .newIntent(this, folders, capture)
+                .addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                )
+            startActivity(intent)
+            callback.onSuccess()
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "launchSaveFolder failed: ${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    private fun createSaveFolderIntentSender(
+        folders: JSONArray,
+        capture: JSONObject
+    ): android.content.IntentSender? {
+        return try {
+            val token = AutofillLaunchGuard.issue()
+            val intent = SaveFolderActivity.newIntent(
+                this,
+                folders,
+                capture,
                 token
             )
             PendingIntent.getActivity(

@@ -22,6 +22,8 @@ void main() {
   setUp(() async {
     fakeVault = FakeVaultService(hasVault: true);
     await fakeVault.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
+    // Every record lives in a folder; the vault's only one receives saves.
+    await fakeVault.addFolder(name: 'Personal');
     await fakeVault.addRecord(
       rust.NewRecord(
         title: 'google.com',

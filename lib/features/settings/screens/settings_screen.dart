@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../app/tokens.dart';
+
 import '../../../services/platform_service.dart';
 import '../../../services/vault_service.dart';
 import '../../../core/errors/vault_errors.dart';
@@ -155,6 +157,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final clipTimeout = ref.watch(clipboardTimeoutProvider);
     final autoLockTimeout = ref.watch(autoLockTimeoutProvider);
     final flagSecure = ref.watch(flagSecureEnabledProvider);
@@ -171,189 +174,240 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               : const EdgeInsets.fromLTRB(0, 16, 0, 96)),
       children: [
         _SectionHeader(title: 'Security'),
-        ListTile(
-          leading: const Icon(Icons.password_outlined),
-          title: const Text('Change master password'),
-          subtitle: const Text('Re-encrypts the vault key with a new password'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => _showChangePasswordDialog(context),
-        ),
-        ListTile(
-          leading: const Icon(Icons.timer_outlined),
-          title: const Text('Clipboard auto-clear'),
-          subtitle: Text('$clipTimeout seconds (minimum 10s)'),
-          trailing: DropdownButton<int>(
-            value: clipTimeout,
-            underline: const SizedBox(),
-            items: [
-              if (![10, 30, 60, 120].contains(clipTimeout))
-                DropdownMenuItem(
-                  value: clipTimeout,
-                  child: Text('${clipTimeout}s'),
-                ),
-              const DropdownMenuItem(value: 10, child: Text('10s')),
-              const DropdownMenuItem(value: 30, child: Text('30s')),
-              const DropdownMenuItem(value: 60, child: Text('60s')),
-              const DropdownMenuItem(value: 120, child: Text('2 min')),
-            ],
-            onChanged: (val) {
-              if (val != null) {
-                ref.read(clipboardTimeoutProvider.notifier).state = val;
-              }
-            },
-          ),
-        ),
-        ListTile(
-          leading: const Icon(Icons.lock_clock_outlined),
-          title: const Text('Auto-lock inactivity'),
-          subtitle: Text(
-            autoLockTimeout == 0
-                ? 'Immediately on exit'
-                : (autoLockTimeout < 0
-                      ? 'Never (manual only)'
-                      : '${autoLockTimeout ~/ 60} min'),
-          ),
-          trailing: DropdownButton<int>(
-            value: autoLockTimeout,
-            underline: const SizedBox(),
-            items: [
-              if (![0, 60, 120, 300, 900, -1].contains(autoLockTimeout))
-                DropdownMenuItem(
-                  value: autoLockTimeout,
-                  child: Text('${autoLockTimeout}s'),
-                ),
-              const DropdownMenuItem(value: 0, child: Text('Immediately')),
-              const DropdownMenuItem(value: 60, child: Text('1 min')),
-              const DropdownMenuItem(value: 120, child: Text('2 min')),
-              const DropdownMenuItem(value: 300, child: Text('5 min')),
-              const DropdownMenuItem(value: 900, child: Text('15 min')),
-              const DropdownMenuItem(value: -1, child: Text('Never')),
-            ],
-            onChanged: (val) {
-              if (val != null) {
-                ref.read(autoLockTimeoutProvider.notifier).state = val;
-              }
-            },
-          ),
-        ),
-        SwitchListTile(
-          secondary: const Icon(Icons.shield_outlined),
-          title: const Text('Screen capture protection'),
-          subtitle: const Text(
-            'Blocks screenshots and app switcher preview (FLAG_SECURE)',
-          ),
-          value: flagSecure,
-          onChanged: (val) {
-            ref.read(flagSecureEnabledProvider.notifier).state = val;
-            unawaited(() async {
-              try {
-                await PlatformService.setSecureFlag(val);
-              } catch (_) {}
-            }());
-          },
-        ),
-        SwitchListTile(
-          secondary: const Icon(Icons.image_outlined),
-          title: const Text('Show website icons'),
-          subtitle: const Text('Fetch favicons for saved website entries'),
-          value: websiteIcons,
-          onChanged: (val) {
-            ref.read(websiteIconsEnabledProvider.notifier).state = val;
-          },
-        ),
-        const Divider(),
-        _SectionHeader(title: 'Quick unlock (biometric)'),
-        SwitchListTile(
-          secondary: const Icon(Icons.fingerprint),
-          title: const Text('Use biometrics to unlock'),
-          subtitle: quickUnlock
-              ? const Text('Unlock with a fingerprint or face match')
-              : const Text('Your secret stays sealed in device hardware'),
-          value: quickUnlock,
-          onChanged: (val) => _setBiometricEnabled(val),
-        ),
-        if (quickUnlock) ...[
-          ListTile(
-            leading: const Icon(Icons.timer_outlined),
-            title: const Text('Require master password'),
-            subtitle: Text(
-              'Re-verify after $reverifyDays days of quick unlock',
+        _SettingsGroup(
+          children: [
+            ListTile(
+              leading: _TonedIcon(
+                icon: Icons.password_outlined,
+                tone: scheme.primary,
+              ),
+              title: const Text('Change master password'),
+              subtitle: const Text(
+                'Re-encrypts the vault key with a new password',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _showChangePasswordDialog(context),
             ),
-            trailing: DropdownButton<int>(
-              value: reverifyDays,
-              underline: const SizedBox(),
-              items: const [
-                DropdownMenuItem(value: 7, child: Text('7 days')),
-                DropdownMenuItem(value: 14, child: Text('14 days')),
-                DropdownMenuItem(value: 30, child: Text('30 days')),
-              ],
+            ListTile(
+              leading: _TonedIcon(
+                icon: Icons.timer_outlined,
+                tone: scheme.primary,
+              ),
+              title: const Text('Clipboard auto-clear'),
+              subtitle: Text('$clipTimeout seconds (minimum 10s)'),
+              trailing: DropdownButton<int>(
+                value: clipTimeout,
+                underline: const SizedBox(),
+                items: [
+                  if (![10, 30, 60, 120].contains(clipTimeout))
+                    DropdownMenuItem(
+                      value: clipTimeout,
+                      child: Text('${clipTimeout}s'),
+                    ),
+                  const DropdownMenuItem(value: 10, child: Text('10s')),
+                  const DropdownMenuItem(value: 30, child: Text('30s')),
+                  const DropdownMenuItem(value: 60, child: Text('60s')),
+                  const DropdownMenuItem(value: 120, child: Text('2 min')),
+                ],
+                onChanged: (val) {
+                  if (val != null) {
+                    ref.read(clipboardTimeoutProvider.notifier).state = val;
+                  }
+                },
+              ),
+            ),
+            ListTile(
+              leading: _TonedIcon(
+                icon: Icons.lock_clock_outlined,
+                tone: scheme.primary,
+              ),
+              title: const Text('Auto-lock inactivity'),
+              subtitle: Text(
+                autoLockTimeout == 0
+                    ? 'Immediately on exit'
+                    : (autoLockTimeout < 0
+                          ? 'Never (manual only)'
+                          : '${autoLockTimeout ~/ 60} min'),
+              ),
+              trailing: DropdownButton<int>(
+                value: autoLockTimeout,
+                underline: const SizedBox(),
+                items: [
+                  if (![0, 60, 120, 300, 900, -1].contains(autoLockTimeout))
+                    DropdownMenuItem(
+                      value: autoLockTimeout,
+                      child: Text('${autoLockTimeout}s'),
+                    ),
+                  const DropdownMenuItem(value: 0, child: Text('Immediately')),
+                  const DropdownMenuItem(value: 60, child: Text('1 min')),
+                  const DropdownMenuItem(value: 120, child: Text('2 min')),
+                  const DropdownMenuItem(value: 300, child: Text('5 min')),
+                  const DropdownMenuItem(value: 900, child: Text('15 min')),
+                  const DropdownMenuItem(value: -1, child: Text('Never')),
+                ],
+                onChanged: (val) {
+                  if (val != null) {
+                    ref.read(autoLockTimeoutProvider.notifier).state = val;
+                  }
+                },
+              ),
+            ),
+            SwitchListTile(
+              secondary: _TonedIcon(
+                icon: Icons.shield_outlined,
+                tone: scheme.primary,
+              ),
+              title: const Text('Screen capture protection'),
+              subtitle: const Text(
+                'Blocks screenshots and app switcher preview (FLAG_SECURE)',
+              ),
+              value: flagSecure,
               onChanged: (val) {
-                if (val != null) {
-                  ref.read(reverifyIntervalDaysProvider.notifier).state = val;
-                  unawaited(() async {
-                    try {
-                      await VaultService.instance.setReverificationIntervalDays(
-                        val,
-                      );
-                    } catch (_) {}
-                  }());
-                }
+                ref.read(flagSecureEnabledProvider.notifier).state = val;
+                unawaited(() async {
+                  try {
+                    await PlatformService.setSecureFlag(val);
+                  } catch (_) {}
+                }());
               },
             ),
-          ),
-          SwitchListTile(
-            secondary: const Icon(Icons.pin_outlined),
-            title: const Text('Allow device PIN/password fallback'),
-            subtitle: const Text(
-              'Authenticate with phone unlock method as a fallback. Takes effect at the next enrolment.',
+            SwitchListTile(
+              secondary: _TonedIcon(
+                icon: Icons.image_outlined,
+                tone: scheme.primary,
+              ),
+              title: const Text('Show website icons'),
+              subtitle: const Text('Fetch favicons for saved website entries'),
+              value: websiteIcons,
+              onChanged: (val) {
+                ref.read(websiteIconsEnabledProvider.notifier).state = val;
+              },
             ),
-            value: pinFallback,
-            onChanged: (val) {
-              ref.read(pinFallbackEnabledProvider.notifier).state = val;
-              unawaited(() async {
-                try {
-                  await VaultService.instance.setPinFallbackEnabled(val);
-                } catch (_) {}
-              }());
-            },
-          ),
-        ],
-        const Divider(),
+          ],
+        ),
+        _SectionHeader(title: 'Quick unlock (biometric)'),
+        _SettingsGroup(
+          children: [
+            SwitchListTile(
+              secondary: _TonedIcon(
+                icon: Icons.fingerprint,
+                tone: scheme.tertiary,
+              ),
+              title: const Text('Use biometrics to unlock'),
+              subtitle: quickUnlock
+                  ? const Text('Unlock with a fingerprint or face match')
+                  : const Text('Your secret stays sealed in device hardware'),
+              value: quickUnlock,
+              onChanged: (val) => _setBiometricEnabled(val),
+            ),
+            if (quickUnlock) ...[
+              ListTile(
+                leading: _TonedIcon(
+                  icon: Icons.timer_outlined,
+                  tone: scheme.tertiary,
+                ),
+                title: const Text('Require master password'),
+                subtitle: Text(
+                  'Re-verify after $reverifyDays days of quick unlock',
+                ),
+                trailing: DropdownButton<int>(
+                  value: reverifyDays,
+                  underline: const SizedBox(),
+                  items: const [
+                    DropdownMenuItem(value: 7, child: Text('7 days')),
+                    DropdownMenuItem(value: 14, child: Text('14 days')),
+                    DropdownMenuItem(value: 30, child: Text('30 days')),
+                  ],
+                  onChanged: (val) {
+                    if (val != null) {
+                      ref.read(reverifyIntervalDaysProvider.notifier).state =
+                          val;
+                      unawaited(() async {
+                        try {
+                          await VaultService.instance
+                              .setReverificationIntervalDays(val);
+                        } catch (_) {}
+                      }());
+                    }
+                  },
+                ),
+              ),
+              SwitchListTile(
+                secondary: _TonedIcon(
+                  icon: Icons.pin_outlined,
+                  tone: scheme.tertiary,
+                ),
+                title: const Text('Allow device PIN/password fallback'),
+                subtitle: const Text(
+                  'Authenticate with phone unlock method as a fallback. Takes effect at the next enrolment.',
+                ),
+                value: pinFallback,
+                onChanged: (val) {
+                  ref.read(pinFallbackEnabledProvider.notifier).state = val;
+                  unawaited(() async {
+                    try {
+                      await VaultService.instance.setPinFallbackEnabled(val);
+                    } catch (_) {}
+                  }());
+                },
+              ),
+            ],
+          ],
+        ),
         _SectionHeader(title: 'Vault & Data'),
-        ListTile(
-          leading: const Icon(Icons.file_download_outlined),
-          title: const Text('Import data'),
-          subtitle: const Text(
-            'Bitwarden, Chrome/Browser CSV, 1Password (.1pux)',
-          ),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => _showImportDialog(context),
+        _SettingsGroup(
+          children: [
+            ListTile(
+              leading: _TonedIcon(
+                icon: Icons.file_download_outlined,
+                tone: scheme.secondary,
+              ),
+              title: const Text('Import data'),
+              subtitle: const Text(
+                'Bitwarden, Chrome/Browser CSV, 1Password (.1pux)',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _showImportDialog(context),
+            ),
+          ],
         ),
-        const Divider(),
         _SectionHeader(title: 'Autofill'),
-        ListTile(
-          leading: const Icon(Icons.autorenew),
-          title: const Text('Autofill'),
-          subtitle: const Text(
-            'Fill saved credentials in other apps and browsers',
-          ),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => context.push('/autofill'),
+        _SettingsGroup(
+          children: [
+            ListTile(
+              leading: _TonedIcon(icon: Icons.autorenew, tone: scheme.primary),
+              title: const Text('Autofill'),
+              subtitle: const Text(
+                'Fill saved credentials in other apps and browsers',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => context.push('/autofill'),
+            ),
+          ],
         ),
-        const Divider(),
         _SectionHeader(title: 'About'),
-        ListTile(
-          leading: const Icon(Icons.info_outline),
-          title: const Text('NexxPass'),
-          subtitle: const Text(
-            'Version 0.1.0\nProtected by Argon2id + XChaCha20-Poly1305',
-          ),
-          isThreeLine: true,
-        ),
-        ListTile(
-          leading: const Icon(Icons.memory_outlined),
-          title: const Text('Rust Core'),
-          subtitle: Text(_coreVer),
+        _SettingsGroup(
+          children: [
+            ListTile(
+              leading: _TonedIcon(
+                icon: Icons.info_outline,
+                tone: scheme.outline,
+              ),
+              title: const Text('NexxPass'),
+              subtitle: const Text(
+                'Version 0.1.0\nProtected by Argon2id + XChaCha20-Poly1305',
+              ),
+              isThreeLine: true,
+            ),
+            ListTile(
+              leading: _TonedIcon(
+                icon: Icons.memory_outlined,
+                tone: scheme.outline,
+              ),
+              title: const Text('Rust Core'),
+              subtitle: Text(_coreVer),
+            ),
+          ],
         ),
         const SizedBox(height: 24),
         Padding(
@@ -364,6 +418,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             style: OutlinedButton.styleFrom(
               foregroundColor: theme.colorScheme.error,
               side: BorderSide(color: theme.colorScheme.error),
+              minimumSize: const Size.fromHeight(48),
               padding: const EdgeInsets.symmetric(vertical: 14),
             ),
             onPressed: () async {
@@ -401,6 +456,47 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     showDialog(
       context: context,
       builder: (ctx) => const _ChangePasswordDialog(),
+    );
+  }
+}
+
+/// A section drawn as a real card: rounded, separated from its label and
+/// free of the hairline dividers that made the screen read as a form.
+class _SettingsGroup extends StatelessWidget {
+  final List<Widget> children;
+  const _SettingsGroup({required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      elevation: 0,
+      color: scheme.surfaceContainerLow,
+      shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusMd),
+      clipBehavior: Clip.antiAlias,
+      child: Column(children: children),
+    );
+  }
+}
+
+/// The tinted chip behind a row's icon, so each row has a shape of its own
+/// rather than a bare glyph floating beside the label.
+class _TonedIcon extends StatelessWidget {
+  final IconData icon;
+  final Color tone;
+  const _TonedIcon({required this.icon, required this.tone});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 36,
+      height: 36,
+      decoration: BoxDecoration(
+        color: tone.withValues(alpha: 0.14),
+        borderRadius: AppRadius.radiusSm,
+      ),
+      child: Icon(icon, size: 20, color: tone),
     );
   }
 }

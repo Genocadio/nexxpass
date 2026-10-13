@@ -172,32 +172,51 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
   Future<void> _onUnlocked() async {
     if (!mounted) return;
     ref.read(isUnlockedProvider.notifier).state = true;
+    final recordsStarted = Stopwatch()..start();
     try {
       final records = await VaultService.instance.listRecords();
       if (!mounted) return;
       ref.read(recordsProvider.notifier).state = records;
+      debugPrint(
+        '[Unlock] records ready: ${records.length} rows in '
+        '${recordsStarted.elapsedMilliseconds}ms',
+      );
     } catch (_) {
       // Record listing failed — vault is still unlocked, show empty list.
       if (!mounted) return;
       ref.read(recordsProvider.notifier).state = [];
+      debugPrint(
+        '[Unlock] records failed after '
+        '${recordsStarted.elapsedMilliseconds}ms',
+      );
     }
     if (!mounted) return;
 
+    final autofillStarted = Stopwatch()..start();
     final isAutofill = await AutofillPlatformService.instance
         .isAutofillUnlock();
+    debugPrint(
+      '[Unlock] autofill session check: $isAutofill in '
+      '${autofillStarted.elapsedMilliseconds}ms',
+    );
     if (isAutofill) {
       // Drain any credentials captured by the AutofillService while the vault
       // was locked (queued in SharedPreferences by onSaveRequest). They are
       // now safe to persist because the vault is unlocked.
       try {
         final pending = await processPendingAutofillSaves();
-        // Captures that collide with an already-saved login need a decision
-        // this flow must not block on — the user is waiting to be returned to
-        // the calling app. Put them back in the queue so the next vault
-        // visit asks before writing.
+        // Captures that collide with an already-saved login — or that have no
+        // default folder — need a decision this flow must not block on: the
+        // user is waiting to be returned to the calling app. Put them back in
+        // the queue so the next vault visit asks before writing.
         for (final conflict in pending.conflicts) {
           await AutofillPlatformService.instance.addPendingSave(
             jsonEncode(conflict.capture),
+          );
+        }
+        for (final choice in pending.folderChoices) {
+          await AutofillPlatformService.instance.addPendingSave(
+            jsonEncode(choice.capture),
           );
         }
       } catch (_) {
@@ -241,8 +260,13 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
     if (mounted) setState(() => _errorMessage = null);
 
     try {
+      final unlockStarted = Stopwatch()..start();
       final passwordBytes = encodeMasterPassword(password);
       await VaultService.instance.unlockVault(passwordBytes);
+      debugPrint(
+        '[Unlock] master password accepted in '
+        '${unlockStarted.elapsedMilliseconds}ms',
+      );
       // passwordBytes zeroed inside unlockVault.
       await _onUnlocked();
     } on InvalidMasterPasswordError {

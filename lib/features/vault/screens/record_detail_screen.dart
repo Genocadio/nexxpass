@@ -119,6 +119,7 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
   }
 
   Future<void> _loadRecord() async {
+    final started = Stopwatch()..start();
     try {
       final rec = await VaultService.instance.getRecord(widget.uuid);
       rust.Record? linkedCard;
@@ -131,6 +132,10 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
         } catch (_) {}
       }
       if (mounted) {
+        debugPrint(
+          '[RecordDetail] ${widget.uuid} visible in '
+          '${started.elapsedMilliseconds}ms',
+        );
         setState(() {
           _record = rec;
           _linkedCardRecord = linkedCard;
@@ -160,7 +165,8 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
     } catch (_) {}
   }
 
-  /// `Work / AWS` for the record's folder, or null at the root.
+  /// `Work / AWS` for the record's folder, or null when the folder tree has
+  /// not loaded (or the folder vanished).
   String? _folderLabel() {
     final uuid = _record?.folderUuid;
     if (uuid == null) return null;
@@ -180,6 +186,70 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
       cursor = found.parentUuid;
     }
     return parts.isEmpty ? null : parts.join(' / ');
+  }
+
+  /// Every record lives in a folder: tapping the folder label offers the
+  /// others, and the choice is written straight back through
+  /// `updateRecord`.
+  Future<void> _showMoveSheet() async {
+    final rec = _record;
+    if (rec == null) return;
+    // Re-read before asking: the list loaded at screen init may offer a
+    // folder deleted in the meantime, which the write would reject.
+    await _loadFolders();
+    if (!mounted || _folders.isEmpty) return;
+    final moved = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Move to folder'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: RadioGroup<String>(
+            groupValue: rec.folderUuid,
+            onChanged: (v) {
+              if (v != null) Navigator.pop(ctx, v);
+            },
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final f in _folders)
+                  RadioListTile<String>(value: f.uuid, title: Text(f.name)),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (moved == null || moved == rec.folderUuid) return;
+    try {
+      await VaultService.instance.updateRecord(withFolder(rec, moved));
+      // The home list scopes by folder, so it has to see the move before the
+      // user navigates back.
+      final records = await VaultService.instance.listRecords();
+      if (!mounted) return;
+      ref.read(recordsProvider.notifier).state = records;
+      await _loadRecord();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Moved to ${_folderLabel() ?? "folder"}')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            e is VaultError ? e.userMessage : 'Could not move this record.',
+          ),
+        ),
+      );
+    }
   }
 
   /// A warning banner when a card or document expiry is within 30 days (or
@@ -511,22 +581,39 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
             _expiryBadge()!,
             const SizedBox(height: 12),
           ],
-          if (_folderLabel() != null) ...[
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  Icons.folder_outlined,
-                  size: 16,
-                  color: Theme.of(context).colorScheme.outline,
+          if (_folders.isNotEmpty) ...[
+            InkWell(
+              borderRadius: AppRadius.radiusSm,
+              onTap: _showMoveSheet,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.folder_outlined,
+                      size: 16,
+                      color: Theme.of(context).colorScheme.outline,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        _folderLabel() ?? 'No folder',
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(
+                              color: Theme.of(context).colorScheme.outline,
+                            ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    Icon(
+                      Icons.chevron_right,
+                      size: 16,
+                      color: Theme.of(context).colorScheme.outline,
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 6),
-                Text(
-                  _folderLabel()!,
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: Theme.of(context).colorScheme.outline),
-                ),
-              ],
+              ),
             ),
             const SizedBox(height: 12),
           ],

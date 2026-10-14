@@ -150,6 +150,40 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
+        <!-- Credential Provider (passkeys, Android 14+). Exported only because
+             the framework binds to it; the permission restricts callers to the
+             system. Capability XML (public-key only) is @xml/provider. -->
+        <service
+            android:name=".passkey.NexxPassCredentialProviderService"
+            android:label="NexxPass"
+            android:permission="android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.credentials.CredentialProviderService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.credentials.provider"
+                android:resource="@xml/provider" />
+        </service>
+
+        <!-- Passkey trampoline: receives the PendingIntents the provider
+             service hands the framework and relays MainActivity's result back.
+             exported=false — only our own PendingIntents can reach it (the
+             framework fires them under our identity).
+
+             The theme is translucent, not Theme.NoDisplay: the trampoline has
+             to STAY ALIVE while MainActivity's ceremony covers it, because the
+             result chain is MainActivity → this activity's onActivityResult →
+             framework. A NoDisplay activity must finish() before onResume
+             completes (enforced as an exception on modern Android), and
+             noHistory would finish it the moment MainActivity came to the
+             front — either would break the relay. -->
+        <activity
+            android:name=".passkey.PasskeyTrampolineActivity"
+            android:exported="false"
+            android:theme="@style/Theme.NexxPass.Trampoline"
+            android:excludeFromRecents="true" />
+
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

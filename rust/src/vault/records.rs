@@ -52,6 +52,10 @@ pub enum RecordType {
     Wifi,
     Database,
     ApiCredential,
+    /// A passkey (WebAuthn/FIDO2 credential). The private key lives sealed
+    /// inside the record envelope like every other secret. Appended last so
+    /// existing variant indices stay stable.
+    Passkey,
 }
 
 impl Zeroize for RecordType {
@@ -420,6 +424,48 @@ pub struct ApiCredentialData {
     pub expires_at: Option<i64>,
 }
 
+/// A passkey (WebAuthn/FIDO2) credential.
+///
+/// The private key is a raw 32-byte P-256 scalar, base64url-encoded. It is
+/// sealed inside the record envelope by the same DEK that protects every
+/// other secret in the vault, and is zeroized on drop. The public half is
+/// kept as a COSE_Key (CBOR) so responses never need to re-derive it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct PasskeyData {
+    /// base64url credential id (128-bit random).
+    pub credential_id: String,
+    /// Relying Party id (the domain the credential is scoped to).
+    pub rp_id: String,
+    #[serde(default)]
+    pub rp_name: Option<String>,
+    /// base64url user handle (`user.id` from the creation options).
+    #[serde(default)]
+    pub user_id: Option<String>,
+    #[serde(default)]
+    pub user_name: Option<String>,
+    #[serde(default)]
+    pub user_display_name: Option<String>,
+    /// base64url 32-byte P-256 scalar. Sealed with the record; never leaves
+    /// the vault in plaintext except to sign an assertion.
+    pub private_key: String,
+    /// base64url CBOR COSE_Key (EC2/P-256/ES256) of the public half.
+    pub public_key_cose: String,
+    /// WebAuthn signature counter; incremented on every assertion. Clone
+    /// detection is the Relying Party's job — it compares against its own.
+    #[serde(default)]
+    pub sign_count: i64,
+    /// Whether this is a discoverable (resident) credential.
+    #[serde(default)]
+    pub discoverable: bool,
+    /// Transports reported to Relying Parties (e.g. `["internal"]`).
+    #[serde(default = "default_passkey_transports")]
+    pub transports: Vec<String>,
+}
+
+fn default_passkey_transports() -> Vec<String> {
+    vec!["internal".to_string()]
+}
+
 /// Typed custom field value. The secret variant drives masked-by-default UI.
 #[derive(Debug, Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 #[serde(tag = "type", content = "value", rename_all = "lowercase")]
@@ -526,6 +572,11 @@ pub struct RecordPlaintext {
     pub database: Option<DatabaseData>,
     #[serde(default)]
     pub api_credential: Option<ApiCredentialData>,
+    /// A passkey (WebAuthn/FIDO2) credential. May ride alongside a `login`
+    /// payload (a login that also holds a passkey) or stand alone on a
+    /// `Passkey`-type record.
+    #[serde(default)]
+    pub passkey: Option<PasskeyData>,
     /// User-defined fields, available on every record type.
     #[serde(default)]
     pub custom_fields: Vec<CustomField>,

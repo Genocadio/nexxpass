@@ -195,7 +195,9 @@ void main() {
       // Landed on the vault home screen, empty vault. The new Single Dock
       // provides Vault, Monitor, Add and Settings.
       expect(find.text('Vault'), findsOneWidget);
-      expect(find.text('No items yet.'), findsOneWidget);
+      // The empty dashboard is the folder pill ('Personal · 0') plus the
+      // centered "Add your first item" action.
+      expect(find.textContaining('Personal'), findsOneWidget);
       // …and the vault starts with its default folder.
       final folders = await VaultService.instance.listFolders();
       expect(folders.map((f) => f.name), ['Personal']);
@@ -242,7 +244,9 @@ void main() {
       await tester.ensureVisible(find.byType(FilledButton));
       await tester.tap(find.byType(FilledButton));
       await tester.pumpAndSettle();
-      expect(find.text('No items yet.'), findsOneWidget);
+      // The empty dashboard is the folder pill ('Personal · 0') plus the
+      // centered "Add your first item" action.
+      expect(find.textContaining('Personal'), findsOneWidget);
 
       // Open the new-record editor. The dock's add button opens a menu of
       // record kinds first — Login here — and then the editor shaped for it.
@@ -261,9 +265,9 @@ void main() {
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
 
-      // Back on the dashboard. Records live on a list page now, so open the
-      // "All" card to see the row that was just written.
-      expect(find.text('GitHub'), findsNothing);
+      // Back on the dashboard, the Recent strip already wears the new
+      // record; the "All" card opens the full list page behind it.
+      expect(find.text('GitHub'), findsOneWidget);
       await tester.tap(find.text('All'));
       await tester.pumpAndSettle();
       expect(find.text('GitHub'), findsOneWidget);
@@ -308,8 +312,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // The dashboard is a grid of cards; the rows are on the "All" page.
-      expect(find.text('GitHub'), findsNothing);
+      // The Recent strip carries the records on the dashboard; the "All"
+      // card opens the full list page.
+      expect(find.text('GitHub'), findsAtLeastNWidgets(1));
       await tester.tap(find.text('All'));
       await tester.pumpAndSettle();
 
@@ -349,7 +354,9 @@ void main() {
       await tester.ensureVisible(find.byType(FilledButton));
       await tester.tap(find.byType(FilledButton));
       await tester.pumpAndSettle();
-      expect(find.text('No items yet.'), findsOneWidget);
+      // The empty dashboard is the folder pill ('Personal · 0') plus the
+      // centered "Add your first item" action.
+      expect(find.textContaining('Personal'), findsOneWidget);
 
       // Background the app. Use the explicit state chain the framework expects;
 // the observer locks and redirects to /unlock.
@@ -378,7 +385,9 @@ void main() {
       expect(VaultService.instance.isUnlocked(), isTrue);
       // The single dock proves we are back on the vault home.
       expect(find.text('Vault'), findsOneWidget);
-      expect(find.text('No items yet.'), findsOneWidget);
+      // The empty dashboard is the folder pill ('Personal · 0') plus the
+      // centered "Add your first item" action.
+      expect(find.textContaining('Personal'), findsOneWidget);
     });
   });
 

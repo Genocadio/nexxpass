@@ -75,6 +75,24 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
     }
   }
 
+  /// Applies a character-class chip tap. A password needs at least one
+  /// class, so the last selected chip refuses to switch off instead of
+  /// leaving the generator with nothing to draw from.
+  void _setClass({bool? upper, bool? lower, bool? digits, bool? symbols}) {
+    final nextUpper = upper ?? _upper;
+    final nextLower = lower ?? _lower;
+    final nextDigits = digits ?? _digits;
+    final nextSymbols = symbols ?? _symbols;
+    if (!nextUpper && !nextLower && !nextDigits && !nextSymbols) return;
+    setState(() {
+      _upper = nextUpper;
+      _lower = nextLower;
+      _digits = nextDigits;
+      _symbols = nextSymbols;
+    });
+    _generate();
+  }
+
   void _copyPassword() {
     if (_generated.isEmpty || _error != null) return;
     final timeout = ClipboardService.instance.copyWithAutoClear(_generated);
@@ -203,34 +221,22 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
               FilterChip(
                 label: const Text('Uppercase (A-Z)'),
                 selected: _upper,
-                onSelected: (v) {
-                  setState(() => _upper = v);
-                  _generate();
-                },
+                onSelected: (v) => _setClass(upper: v),
               ),
               FilterChip(
                 label: const Text('Lowercase (a-z)'),
                 selected: _lower,
-                onSelected: (v) {
-                  setState(() => _lower = v);
-                  _generate();
-                },
+                onSelected: (v) => _setClass(lower: v),
               ),
               FilterChip(
                 label: const Text('Digits (0-9)'),
                 selected: _digits,
-                onSelected: (v) {
-                  setState(() => _digits = v);
-                  _generate();
-                },
+                onSelected: (v) => _setClass(digits: v),
               ),
               FilterChip(
                 label: const Text('Symbols (!@#…)'),
                 selected: _symbols,
-                onSelected: (v) {
-                  setState(() => _symbols = v);
-                  _generate();
-                },
+                onSelected: (v) => _setClass(symbols: v),
               ),
               FilterChip(
                 label: const Text('Exclude ambiguous (0Oo1Il|)'),

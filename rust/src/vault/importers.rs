@@ -9,8 +9,8 @@ use std::io::{Cursor, Read};
 
 use crate::vault::records::{
     ApiCredentialData, CardData, CustomField, CustomFieldValue, DatabaseData, IdentityData,
-    LinkedRecordRef, LoginData, PasswordHistoryEntry, RecordType, RecordUri, SecureNoteData,
-    SecureNoteFormat, SecurityQuestion, SshKeyData, UriMatchMode, WifiData,
+    LinkedRecordRef, LoginData, PasskeyData, PasswordHistoryEntry, RecordType, RecordUri,
+    SecureNoteData, SecureNoteFormat, SecurityQuestion, SshKeyData, UriMatchMode, WifiData,
 };
 
 /// Supported import format targets.
@@ -48,6 +48,9 @@ pub struct ImportedRecord {
     pub wifi: Option<WifiData>,
     pub database: Option<DatabaseData>,
     pub api_credential: Option<ApiCredentialData>,
+    /// Passkey rides alongside the login it belongs to (Bitwarden files its
+    /// credentials under `login.fido2Credentials`).
+    pub passkey: Option<PasskeyData>,
     pub custom_fields: Vec<CustomField>,
     pub security_questions: Vec<SecurityQuestion>,
     pub password_history: Vec<PasswordHistoryEntry>,
@@ -395,6 +398,7 @@ fn parse_bitwarden_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                     }
                 }
                 let primary_url = uris.first().map(|u| u.uri.clone());
+                let passkey = login.and_then(bitwarden_passkey);
 
                 out.push(ImportedRecord {
                     title,
@@ -408,6 +412,7 @@ fn parse_bitwarden_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                     card: None,
                     identity: None,
                     uris,
+                    passkey,
                     custom_fields,
                     ..Default::default()
                 });
@@ -737,6 +742,100 @@ fn parse_bitwarden_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
     }
 
     Ok(out)
+}
+
+/// Bitwarden files passkeys under `login.fido2Credentials` (plaintext JSON
+/// exports — encrypted exports are rejected up front). Only the first
+/// credential is taken: Bitwarden allows one passkey per login, and a
+/// credential whose key material cannot be represented (wrong curve, still
+/// encrypted) is skipped so the login itself still imports.
+fn bitwarden_passkey(login: &serde_json::Value) -> Option<PasskeyData> {
+    let creds = login.get("fido2Credentials")?.as_array()?;
+    let c = creds.first()?;
+    let rp_id = c.get("rpId")?.as_str()?.to_string();
+    let credential_id = c.get("credentialId")?.as_str()?;
+
+    let curve = c
+        .get("keyCurve")
+        .and_then(|v| v.as_str())
+        .unwrap_or("P-256");
+    if !curve.eq_ignore_ascii_case("P-256") {
+        eprintln!("[import] bitwarden passkey skipped: unsupported curve {curve}");
+        return None;
+    }
+    let key_encoded = c
+        .get("keyValue")
+        .or_else(|| c.get("encryptedPrivateKey"))
+        .and_then(|v| v.as_str())?;
+    let scalar = match crate::vault::fido2::import_p256_scalar(key_encoded) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("[import] bitwarden passkey skipped: {e}");
+            return None;
+        }
+    };
+    let cose = match crate::vault::fido2::cose_from_scalar(&scalar) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("[import] bitwarden passkey skipped: {e}");
+            return None;
+        }
+    };
+
+    let sign_count = c
+        .get("counter")
+        .and_then(|v| v.as_str())
+        .and_then(|s| s.parse::<i64>().ok())
+        .or_else(|| c.get("counter").and_then(|v| v.as_i64()))
+        .unwrap_or(0);
+    let discoverable = match c.get("discoverable") {
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(serde_json::Value::String(s)) => s.eq_ignore_ascii_case("true"),
+        _ => false,
+    };
+
+    Some(PasskeyData {
+        credential_id: normalize_b64_to_b64u(credential_id),
+        rp_id,
+        rp_name: str_opt(c, "rpName"),
+        user_id: c
+            .get("userHandle")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(normalize_b64_to_b64u),
+        user_name: str_opt(c, "userName"),
+        user_display_name: str_opt(c, "userDisplayName"),
+        private_key: crate::vault::fido2::b64u_encode(&scalar),
+        public_key_cose: crate::vault::fido2::b64u_encode(&cose),
+        sign_count,
+        discoverable,
+        transports: vec!["internal".to_string()],
+    })
+}
+
+fn str_opt(v: &serde_json::Value, key: &str) -> Option<String> {
+    v.get(key)
+        .and_then(|x| x.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// Re-expresses an id Bitwarden exported as standard base64 into the
+/// canonical base64url the vault stores — both alphabets decode to the same
+/// bytes, but every consumer compares the encoded form. Anything that is
+/// not base64 in either alphabet passes through untouched.
+fn normalize_b64_to_b64u(raw: &str) -> String {
+    use base64::engine::general_purpose::STANDARD_NO_PAD;
+    use base64::Engine as _;
+    let t = raw.trim();
+    if let Ok(bytes) = crate::vault::fido2::b64u_decode(t) {
+        return crate::vault::fido2::b64u_encode(&bytes);
+    }
+    match STANDARD_NO_PAD.decode(t.trim_end_matches('=')) {
+        Ok(bytes) => crate::vault::fido2::b64u_encode(&bytes),
+        Err(_) => t.to_string(),
+    }
 }
 
 // ── Chrome & Universal CSV ──────────────────────────────────────────────────
@@ -1893,5 +1992,190 @@ Netflix,https://netflix.com,netflix_fan,stream99,,
         assert_eq!(card.code, "123");
         assert_eq!(card.exp_month, Some(12));
         assert_eq!(card.exp_year, Some(2028));
+    }
+
+    // ── Bitwarden passkeys (fido2Credentials) ────────────────────────────────
+
+    fn der_len(n: usize) -> Vec<u8> {
+        if n < 128 {
+            vec![n as u8]
+        } else {
+            vec![0x81, n as u8]
+        }
+    }
+
+    fn der_tlv(tag: u8, contents: &[u8]) -> Vec<u8> {
+        let mut v = vec![tag];
+        v.extend(der_len(contents.len()));
+        v.extend_from_slice(contents);
+        v
+    }
+
+    /// A real unencrypted PKCS8 `ECPrivateKey` (P-256) around `scalar` —
+    /// the shape WebAuthn's `exportKey("pkcs8")` produces and Bitwarden's
+    /// plaintext exports carry as `keyValue`.
+    fn pkcs8_p256(scalar: &[u8]) -> Vec<u8> {
+        let sk = p256::SecretKey::from_slice(scalar).expect("scalar");
+        let signing_key = p256::ecdsa::SigningKey::from(sk);
+        let verifying_key = signing_key.verifying_key();
+        let point = verifying_key.to_encoded_point(false);
+
+        let mut ec_key = vec![0x02, 0x01, 0x00];
+        ec_key.extend(der_tlv(0x04, scalar));
+        let mut bit_string = vec![0x00]; // zero unused bits
+        bit_string.extend_from_slice(point.as_bytes());
+        let mut key_bit_string = der_tlv(0x03, &bit_string);
+        let mut public_key_ctx = vec![0xa0];
+        public_key_ctx.extend(der_len(key_bit_string.len()));
+        public_key_ctx.append(&mut key_bit_string);
+        ec_key.append(&mut public_key_ctx);
+        let inner = der_tlv(0x30, &ec_key);
+
+        let algorithm_id = der_tlv(
+            0x30,
+            &[
+                0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, // id-ecPublicKey
+                0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, // prime256v1
+            ],
+        );
+        let mut content = vec![0x02, 0x01, 0x00];
+        content.extend(algorithm_id);
+        content.extend(der_tlv(0x04, &inner));
+        der_tlv(0x30, &content)
+    }
+
+    #[test]
+    fn test_bitwarden_json_imports_passkey_on_login() {
+        use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+        use base64::Engine as _;
+
+        let scalar = [7u8; 32];
+        let pkcs8 = pkcs8_p256(&scalar);
+        // Bytes whose standard base64 uses '+', '/' and '=' padding — the
+        // alphabet mismatch the normaliser must erase.
+        let credential_bytes = [0xff, 0xee, 0xdd, 0xcc, 0x05];
+        let user_handle_bytes = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06];
+
+        let json = serde_json::json!({
+            "encrypted": false,
+            "items": [{
+                "type": 1,
+                "name": "GitHub Account",
+                "login": {
+                    "username": "octocat",
+                    "password": "supersecretpassword",
+                    "uris": [{ "uri": "https://github.com" }],
+                    "fido2Credentials": [{
+                        "credentialId": STANDARD.encode(credential_bytes),
+                        "keyType": "public-key",
+                        "keyAlgorithm": "ECDSA",
+                        "keyCurve": "P-256",
+                        "keyValue": STANDARD.encode(&pkcs8),
+                        "rpId": "github.com",
+                        "rpName": "GitHub",
+                        "userHandle": STANDARD.encode(user_handle_bytes),
+                        "userName": "octocat@example.com",
+                        "userDisplayName": "Octo Cat",
+                        "counter": "7",
+                        "discoverable": "true"
+                    }]
+                }
+            }]
+        })
+        .to_string();
+
+        let records = parse_bitwarden_json(json.as_bytes()).expect("parse");
+        assert_eq!(records.len(), 1);
+        let rec = &records[0];
+        // The login itself is untouched by the credential.
+        assert_eq!(rec.record_type, RecordType::Login);
+        assert_eq!(rec.username, "octocat");
+        assert_eq!(rec.password, "supersecretpassword");
+
+        let pk = rec.passkey.as_ref().expect("passkey imported");
+        assert_eq!(pk.rp_id, "github.com");
+        assert_eq!(pk.rp_name.as_deref(), Some("GitHub"));
+        assert_eq!(pk.user_name.as_deref(), Some("octocat@example.com"));
+        assert_eq!(pk.user_display_name.as_deref(), Some("Octo Cat"));
+        assert_eq!(pk.sign_count, 7);
+        assert!(pk.discoverable);
+        // Standard base64 comes out as canonical base64url…
+        assert_eq!(pk.credential_id, URL_SAFE_NO_PAD.encode(credential_bytes));
+        assert_ne!(pk.credential_id, STANDARD.encode(credential_bytes));
+        assert_eq!(
+            pk.user_id.as_deref(),
+            Some(URL_SAFE_NO_PAD.encode(user_handle_bytes).as_str())
+        );
+        // …and the key round-trips to the raw scalar with a matching COSE.
+        assert_eq!(pk.private_key, crate::vault::fido2::b64u_encode(&scalar));
+        assert_eq!(
+            pk.public_key_cose,
+            crate::vault::fido2::b64u_encode(
+                &crate::vault::fido2::cose_from_scalar(&scalar).expect("cose")
+            )
+        );
+    }
+
+    #[test]
+    fn test_bitwarden_json_unusable_passkey_key_keeps_login() {
+        for (key_value, label) in [
+            ("2.abc|still-encrypted", "encrypted blob"),
+            ("not base64 !!", "invalid base64"),
+        ] {
+            let json = serde_json::json!({
+                "encrypted": false,
+                "items": [{
+                    "type": 1,
+                    "name": "Example",
+                    "login": {
+                        "username": "ada",
+                        "password": "pw",
+                        "fido2Credentials": [{
+                            "credentialId": "AQID",
+                            "keyCurve": "P-256",
+                            "keyValue": key_value,
+                            "rpId": "example.com"
+                        }]
+                    }
+                }]
+            })
+            .to_string();
+
+            let records = parse_bitwarden_json(json.as_bytes()).expect("parse");
+            assert_eq!(records.len(), 1, "{label}");
+            assert!(
+                records[0].passkey.is_none(),
+                "unusable key ({label}) must not produce a credential"
+            );
+            assert_eq!(records[0].password, "pw", "{label}");
+        }
+    }
+
+    #[test]
+    fn test_bitwarden_json_non_p256_curve_is_skipped() {
+        let scalar = [9u8; 32];
+        let json = serde_json::json!({
+            "encrypted": false,
+            "items": [{
+                "type": 1,
+                "name": "Example",
+                "login": {
+                    "username": "ada",
+                    "password": "pw",
+                    "fido2Credentials": [{
+                        "credentialId": "AQID",
+                        "keyCurve": "K-256",
+                        "keyValue": crate::vault::fido2::b64u_encode(&scalar),
+                        "rpId": "example.com"
+                    }]
+                }
+            }]
+        })
+        .to_string();
+
+        let records = parse_bitwarden_json(json.as_bytes()).expect("parse");
+        assert_eq!(records.len(), 1);
+        assert!(records[0].passkey.is_none());
+        assert_eq!(records[0].password, "pw");
     }
 }

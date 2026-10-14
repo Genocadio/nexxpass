@@ -92,10 +92,11 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
       await tester.pumpAndSettle();
 
-      // …and the vault drops into its "Add folder" state.
+      // …and the vault drops into its "Add folder" state: the pill is the
+      // whole dashboard.
       expect(folderPill(tester), 'Add folder');
-      expect(find.text('No folders yet.'), findsOneWidget);
-      expect(find.text('Add a folder to start filling your vault.'), findsOneWidget);
+      expect(find.text('No folders yet.'), findsNothing);
+      expect(find.text('No items yet.'), findsNothing);
 
       // Adding anything is gated: the sheet asks for a folder first.
       await tester.tap(find.byTooltip('Add item'));
@@ -103,9 +104,8 @@ void main() {
       expect(find.text('Your vault needs a folder first'), findsOneWidget);
       expect(find.text('Login'), findsNothing);
 
-      // Making a folder there carries straight into the add sheet.
-      // Scoped to the sheet: the empty state behind it also offers an
-      // "Add folder" button.
+      // Making a folder there carries straight into the add sheet. Scoped
+      // to the sheet so the finder cannot trip over anything else.
       final gateAddFolder = find.descendant(
         of: find.byType(BottomSheet),
         matching: find.widgetWithText(FilledButton, 'Add folder'),

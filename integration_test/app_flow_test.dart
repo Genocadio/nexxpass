@@ -69,9 +69,10 @@ void main() {
     await tester.tap(createButton);
 
     // Vault home appears once creation + unlock complete. The default
-    // "Personal" folder is seeded at creation, so the empty state is the
-    // normal one, not the "Add folder" gate.
-    await pumpUntilFound(tester, find.text('No items yet.'));
+    // "Personal" folder is seeded at creation, so the empty dashboard is
+    // the folder pill plus the centered add action.
+    await pumpUntilFound(tester, find.byType(ActionChip));
+    expect(find.textContaining('Personal'), findsOneWidget);
     expect(find.text('Add your first item'), findsOneWidget);
   });
 }

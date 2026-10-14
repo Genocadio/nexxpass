@@ -68,6 +68,8 @@ Future<Object?> _handleAutofillCall(MethodCall call) async {
       return _fillIdentity(call.arguments);
     case 'generatePassword':
       return _generatePassword(call.arguments);
+    case 'discoverPasskeysForRp':
+      return _discoverPasskeysForRp(call.arguments);
     case 'saveCredential':
       return _saveCredential(call.arguments);
     case 'getBiometricAuthInfo':
@@ -309,6 +311,35 @@ Future<String> _generatePassword(Object? arguments) async {
     );
   } catch (_) {
     return '';
+  }
+}
+
+/// The stored passkeys scoped to `rpId`, projected for the credential
+/// provider's picker (no private keys).
+///
+/// Invoked by the Kotlin `NexxPassCredentialProviderService` when the vault
+/// is already unlocked. Returns an empty list when locked or on any failure
+/// — the provider then offers no credential entries rather than hanging.
+Future<List<Map<String, Object?>>> _discoverPasskeysForRp(
+  Object? arguments,
+) async {
+  final rpId = _argString(arguments, 'rpId');
+  if (rpId.isEmpty) return const [];
+  final unlocked = await VaultService.instance.isUnlockedAsync();
+  if (!unlocked) return const [];
+  try {
+    final descriptors = await VaultService.instance.discoverPasskeys(rpId);
+    return [
+      for (final d in descriptors)
+        {
+          'credentialId': d.credentialId,
+          'title': d.title,
+          'userName': d.userName,
+          'userDisplayName': d.userDisplayName,
+        },
+    ];
+  } catch (_) {
+    return const [];
   }
 }
 

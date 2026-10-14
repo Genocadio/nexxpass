@@ -118,38 +118,46 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('the dashboard is a grid of cards and lists no records', (
+  testWidgets('the dashboard shows non-zero scopes and a recent strip', (
     tester,
   ) async {
     giveRoom(tester);
     await pumpHome(tester);
 
-    // Landing page: the heading, every scope as a card, and no rows —
-    // records only ever appear on a list page.
-    final title = tester.widget<Text>(find.text('Your vault'));
-    expect(title.textAlign, TextAlign.center);
-    for (final card in [
-      'All',
+    // Landing page: the Recent strip carries every record (four, under the
+    // five-card limit), and only scopes holding something earn a card —
+    // empty types are hidden rather than shown as zeroes.
+    expect(find.text('Recent'), findsOneWidget);
+    for (final title in ['GitHub', 'Dropbox', 'Visa', 'GitHub 2FA']) {
+      // At least one: the Visa card's brand subtitle repeats its title.
+      expect(
+        find.text(title),
+        findsAtLeastNWidgets(1),
+        reason: 'missing $title',
+      );
+    }
+    for (final card in ['All', 'Logins', 'Cards', '2FA']) {
+      expect(find.text(card), findsOneWidget, reason: 'missing $card card');
+    }
+    for (final empty in [
       'Favorites',
-      'Logins',
-      'Cards',
       'Identities',
-      '2FA',
       'Secure notes',
       'SSH keys',
       'Wi-Fi',
       'Databases',
       'API',
     ]) {
-      expect(find.text(card), findsOneWidget, reason: 'missing $card card');
+      expect(find.text(empty), findsNothing, reason: '$empty should be hidden');
     }
-    expect(find.text('GitHub'), findsNothing);
     // Trash is empty, so it earns no card.
     expect(find.byIcon(Icons.delete_outline), findsNothing);
 
-    // …and a card pushes its own list page.
+    // …and a card pushes its own list page, where the strip is gone and the
+    // rows live.
     await openScope(tester, 'All');
-    expect(find.text('GitHub'), findsOneWidget);
+    expect(find.text('Recent'), findsNothing);
+    expect(find.text('GitHub'), findsAtLeastNWidgets(1));
   });
 
   testWidgets('a dashboard card opens a list scoped to one record type', (
@@ -157,11 +165,12 @@ void main() {
   ) async {
     giveRoom(tester);
     await pumpHome(tester);
-    expect(find.text('GitHub'), findsNothing);
+    // On the dashboard the title lives in the Recent strip…
+    expect(find.text('GitHub'), findsOneWidget);
 
     await openScope(tester, 'Cards');
 
-    // No app bar of its own: the page starts at the search field.
+    // …and on the list page only the scoped rows remain.
     expect(find.byType(AppBar), findsNothing);
     expect(find.byType(TextField), findsOneWidget);
     expect(find.text('Visa'), findsAtLeastNWidgets(1));
@@ -206,18 +215,18 @@ void main() {
     await navigator.maybePop();
     await tester.pumpAndSettle();
 
-    expect(find.text('Your vault'), findsOneWidget);
     expect(find.text('All'), findsOneWidget);
-    expect(find.text('GitHub'), findsNothing);
+    // Back on the dashboard the Recent strip shows the records again.
+    expect(find.text('GitHub'), findsOneWidget);
   });
 
-  testWidgets('a scope with no records says so instead of "no items yet"', (
-    tester,
-  ) async {
+  testWidgets('a filtered list with no matches says so', (tester) async {
     giveRoom(tester);
     await pumpHome(tester);
 
-    await openScope(tester, 'Identities');
+    await openScope(tester, 'All');
+    await tester.enterText(find.byType(TextField).at(0), 'zzz');
+    await tester.pumpAndSettle();
 
     expect(find.text('No results found.'), findsOneWidget);
     expect(find.text('No items yet.'), findsNothing);
@@ -260,7 +269,7 @@ void main() {
     await pumpHome(tester);
 
     final clocks = find.byTooltip('Copy 2FA code');
-    // The dashboard renders no rows at all.
+    // The Recent strip carries no copy clocks — those live on list rows.
     expect(clocks, findsNothing);
 
     await openScope(tester, 'All');

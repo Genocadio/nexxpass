@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Credential-provider capabilities (Android 14+).
+     Only the public-key (passkey) capability is declared: NexxPass does not
+     manage Android username/password credentials, so the system never offers
+     it as a password provider. The framework reads this file via the
+     `android.credentials.provider` meta-data on the service. -->
+<credential-provider>
+    <capabilities>
+        <capability name="androidx.credentials.TYPE_PUBLIC_KEY_CREDENTIAL" />
+    </capabilities>
+</credential-provider>

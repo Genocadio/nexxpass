@@ -71,10 +71,12 @@ void main() {
       await tester.pumpAndSettle();
 
       // Biometric path ran and the vault opened without typing a password —
-      // the home dashboard renders its (folder-less, empty) state.
+      // the home dashboard renders its (folder-less, empty) state: the
+      // folder pill and the centered button both offer to make the first
+      // folder.
       expect(bio.unlockCalls, 1);
       expect(vault.isUnlocked(), isTrue);
-      expect(find.text('No folders yet.'), findsOneWidget);
+      expect(find.text('Add folder'), findsNWidgets(2));
     });
 
     testWidgets('does not auto-unlock when re-verification is required',

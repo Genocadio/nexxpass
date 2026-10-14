@@ -89,6 +89,10 @@ dependencies {
     implementation("androidx.autofill:autofill:1.1.0")
     // EncryptedSharedPreferences for securing pending autofill saves at rest.
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    // Credential Provider framework (passkeys, Android 14+): the provider
+    // service, entry builders and PendingIntentHandler the passkey plumbing
+    // relies on. Version pinned to match the reference implementation.
+    implementation("androidx.credentials:credentials:1.6.0")
 
     // JVM unit tests for pure-Kotlin security helpers (autofill launch guard).
     testImplementation("junit:junit:4.13.2")

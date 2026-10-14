@@ -51,6 +51,7 @@ fn test_real_export_fixture_end_to_end() {
             wifi: rec.wifi.clone(),
             database: rec.database.clone(),
             api_credential: rec.api_credential.clone(),
+            passkey: rec.passkey.clone(),
             custom_fields: rec.custom_fields.clone(),
             security_questions: rec.security_questions.clone(),
             password_history: rec.password_history.clone(),

@@ -35,6 +35,11 @@ enum _RecordKind {
   wifi,
   database,
   apiCredential,
+
+  /// A standalone WebAuthn credential. Its private key lives in the record's
+  /// `passkey` payload, which the editor never rewrites — the form offers
+  /// only what is safe to change (title, notes, folder, URIs, files).
+  passkey,
 }
 
 /// The match modes a URI entry can use, in the order they are offered.
@@ -553,6 +558,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   bool get _isCard => _kind == _RecordKind.card;
   bool get _isIdentity => _kind == _RecordKind.identity;
   bool get _isAuthenticator => _kind == _RecordKind.authenticator;
+  bool get _isPasskey => _kind == _RecordKind.passkey;
   bool get _isTypedNonLogin =>
       _kind == _RecordKind.secureNote ||
       _kind == _RecordKind.sshKey ||
@@ -579,6 +585,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           rust.RecordType.wifi => _RecordKind.wifi,
           rust.RecordType.database => _RecordKind.database,
           rust.RecordType.apiCredential => _RecordKind.apiCredential,
+          rust.RecordType.passkey => _RecordKind.passkey,
           _ => _RecordKind.login,
         };
         _totpCtrl.text = rec.totpSecret ?? '';
@@ -1442,6 +1449,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       _RecordKind.wifi => rust.RecordType.wifi,
       _RecordKind.database => rust.RecordType.database,
       _RecordKind.apiCredential => rust.RecordType.apiCredential,
+      _RecordKind.passkey => rust.RecordType.passkey,
     };
     final secureNote = _kind == _RecordKind.secureNote
         ? rust.SecureNoteData(
@@ -1585,6 +1593,20 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
             apiCredential: apiCredential,
             card: card,
             uris: uris,
+            // The credential payload and every value the editor does not
+            // model ride through unchanged. `update_record` writes exactly
+            // what it is handed, so omitting `passkey` here would destroy a
+            // credential's private key on save — and the same goes for the
+            // login's second password, password history, custom fields and
+            // the favourite/archived flags.
+            login: existing.login,
+            passkey: existing.passkey,
+            customFields: existing.customFields,
+            securityQuestions: existing.securityQuestions,
+            passwordHistory: existing.passwordHistory,
+            linkedRecords: existing.linkedRecords,
+            favorite: existing.favorite,
+            archived: existing.archived,
             // Attachment refs ride through the edit unchanged; the bytes are
             // owned by the attachment APIs.
             attachments: _attachments,
@@ -1694,12 +1716,28 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           createdAt: existing.createdAt,
           updatedAt: existing.updatedAt,
           // Linking 2FA must not disturb where the record lives or what is
-          // attached to it.
+          // attached to it — and it must not strip a payload either: every
+          // typed payload, the passkey credential and the flags are carried
+          // over verbatim, so linking a code to a login that holds a
+          // passkey leaves the credential intact.
           attachments: existing.attachments,
           folderUuid: existing.folderUuid,
           recordType: existing.recordType,
+          login: existing.login,
           card: existing.card,
           identity: existing.identity,
+          secureNote: existing.secureNote,
+          sshKey: existing.sshKey,
+          wifi: existing.wifi,
+          database: existing.database,
+          apiCredential: existing.apiCredential,
+          passkey: existing.passkey,
+          customFields: existing.customFields,
+          securityQuestions: existing.securityQuestions,
+          passwordHistory: existing.passwordHistory,
+          linkedRecords: existing.linkedRecords,
+          favorite: existing.favorite,
+          archived: existing.archived,
           uris: existing.uris,
         ),
       );
@@ -1777,6 +1815,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       _RecordKind.wifi => 'Wi-Fi',
       _RecordKind.database => 'database credential',
       _RecordKind.apiCredential => 'API credential',
+      _RecordKind.passkey => 'passkey',
     };
     final screenTitle = isNew ? 'Add $kindLabel' : 'Edit $kindLabel';
     final hasTotpData =
@@ -1851,6 +1890,8 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
               _buildDatabaseFields()
             else if (_kind == _RecordKind.apiCredential)
               _buildApiCredentialFields()
+            else if (_isPasskey)
+              _buildPasskeyFields()
             else
               _buildLoginFields(),
             if (!_isAuthenticator && !_isTypedNonLogin) ...[
@@ -2545,6 +2586,65 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
 
   Widget _buildSecureNoteFields() =>
       _recordField('Secure note', _secureNoteBodyCtrl, maxLines: 12);
+
+  /// Read-only credential facts for a standalone passkey.
+  ///
+  /// The relying party, user handle and private key are fixed when the
+  /// credential is registered — rewriting them would break the credential
+  /// against the site — so this section shows them as plain text. Everything
+  /// safe to change (title, notes, URIs, folder, files) stays editable in
+  /// the fields around this section.
+  Widget _buildPasskeyFields() {
+    final pk = _existingRecord?.passkey;
+    if (pk == null) {
+      return Text(
+        'This passkey’s credential data could not be read.',
+        style: TextStyle(color: Theme.of(context).colorScheme.error),
+      );
+    }
+    final rpLabel = (pk.rpName ?? '').isNotEmpty
+        ? '${pk.rpName} (${pk.rpId})'
+        : pk.rpId;
+    final user = (pk.userName ?? '').isNotEmpty
+        ? pk.userName!
+        : (pk.userDisplayName ?? '');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _passkeyFact('Relying party', rpLabel),
+        if (user.isNotEmpty) _passkeyFact('User', user),
+        _passkeyFact('Credential ID', pk.credentialId),
+        _passkeyFact(
+          'Kind',
+          pk.discoverable ? 'Discoverable passkey' : 'Non-discoverable passkey',
+        ),
+        Text(
+          'A passkey’s site, user and key are fixed when it is created and '
+          'cannot be edited here.',
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _passkeyFact(String label, String value) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(value, style: Theme.of(context).textTheme.bodyMedium),
+      ],
+    ),
+  );
 
   Widget _buildSshKeyFields() => Column(
     children: [
@@ -3415,6 +3515,24 @@ class _InlinePasswordGeneratorState extends State<_InlinePasswordGenerator> {
     }
   }
 
+  /// Applies a character-class chip tap. A password needs at least one
+  /// class, so the last selected chip refuses to switch off instead of
+  /// leaving the generator with nothing to draw from.
+  void _setClass({bool? upper, bool? lower, bool? digits, bool? symbols}) {
+    final nextUpper = upper ?? _upper;
+    final nextLower = lower ?? _lower;
+    final nextDigits = digits ?? _digits;
+    final nextSymbols = symbols ?? _symbols;
+    if (!nextUpper && !nextLower && !nextDigits && !nextSymbols) return;
+    setState(() {
+      _upper = nextUpper;
+      _lower = nextLower;
+      _digits = nextDigits;
+      _symbols = nextSymbols;
+    });
+    _generate();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -3465,34 +3583,22 @@ class _InlinePasswordGeneratorState extends State<_InlinePasswordGenerator> {
               FilterChip(
                 label: const Text('A-Z'),
                 selected: _upper,
-                onSelected: (v) {
-                  setState(() => _upper = v);
-                  _generate();
-                },
+                onSelected: (v) => _setClass(upper: v),
               ),
               FilterChip(
                 label: const Text('a-z'),
                 selected: _lower,
-                onSelected: (v) {
-                  setState(() => _lower = v);
-                  _generate();
-                },
+                onSelected: (v) => _setClass(lower: v),
               ),
               FilterChip(
                 label: const Text('0-9'),
                 selected: _digits,
-                onSelected: (v) {
-                  setState(() => _digits = v);
-                  _generate();
-                },
+                onSelected: (v) => _setClass(digits: v),
               ),
               FilterChip(
                 label: const Text('#@!'),
                 selected: _symbols,
-                onSelected: (v) {
-                  setState(() => _symbols = v);
-                  _generate();
-                },
+                onSelected: (v) => _setClass(symbols: v),
               ),
             ],
           ),

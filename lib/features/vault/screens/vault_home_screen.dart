@@ -30,6 +30,7 @@ const _dashboardScopes = <String>[
   'all',
   'favorite',
   'login',
+  'passkey',
   'card',
   'identity',
   'authenticator',
@@ -47,6 +48,7 @@ const _dashboardScopes = <String>[
       'all' => ('All', Icons.apps_outlined, scheme.onSurfaceVariant),
       'favorite' => ('Favorites', Icons.star_outline, AppColors.favorite),
       'login' => ('Logins', Icons.key_outlined, scheme.primary),
+      'passkey' => ('Passkeys', Icons.vpn_key_outlined, AppColors.passkey),
       'card' => ('Cards', Icons.credit_card_outlined, scheme.secondary),
       'identity' => ('Identities', Icons.badge_outlined, scheme.tertiary),
       'authenticator' => ('2FA', Icons.pin_outlined, AppColors.authenticator),
@@ -139,7 +141,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     try {
       // UnlockScreen already loads the live projection before routing here.
       // Reusing it avoids a second full-vault decrypt/bridge round trip for
-      // large vaults. An empty projection still needs one query because an
+      // large vaults. An empty projec12tion still needs one query because an
       // empty vault is a valid loaded state.
       final cachedRecords = ref.read(recordsProvider);
       if (cachedRecords.isNotEmpty) {
@@ -818,19 +820,26 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
 
   Widget _buildDashboard(ColorScheme scheme) {
     final urgent = _expiring.where((e) => e.daysLeft <= 30).toList();
+    final hasItems = ref.watch(recordsProvider).isNotEmpty;
 
     return Column(
       children: [
         // The same header the list page wears: search, then the folder the
-        // numbers below belong to.
+        // numbers below belong to. With nothing to search, the pill wears
+        // the top padding itself.
         SafeArea(
           bottom: false,
           child: Column(
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                child: Row(children: [Expanded(child: _buildSearchLauncher())]),
-              ),
+              if (hasItems)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  child: Row(
+                    children: [Expanded(child: _buildSearchLauncher())],
+                  ),
+                )
+            else
+                const SizedBox(height: 12),
               _buildActiveFolderPill(scheme),
             ],
           ),
@@ -856,45 +865,136 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         ? all
         : all.where((r) => r.folderUuid == _currentFolder).toList();
 
+    // An empty vault still shows the shape of what will live here: a few
+    // zero-count cards, then the one action that fills them. If there is
+    // nothing live but the trash holds items, its door stays.
+    if (all.isEmpty) {
+      final noFolders = _folders.isEmpty;
+      final cards = <Widget>[
+        for (final scope in const ['all', 'login', 'card'])
+          _scopeCard(scope, 0, scheme),
+        if (_trashCount > 0) _trashCard(scheme),
+      ];
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+        children: [
+          LayoutBuilder(
+            builder: (context, constraints) => GridView(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: switch (constraints.maxWidth) {
+                  < 340 => 2,
+                  >= 560 => 4,
+                  _ => 3,
+                },
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 10,
+                childAspectRatio: 1.15,
+              ),
+              children: cards,
+            ),
+          ),
+          const SizedBox(height: 32),
+          Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  noFolders
+                      ? Icons.create_new_folder_outlined
+                      : Icons.key_outlined,
+                  size: 56,
+                  color: scheme.onSurfaceVariant,
+                ),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: noFolders
+                      ? _createFolderFromHome
+                      : () => context.push(_newRecordLocation()),
+                  icon: const Icon(Icons.add),
+                  label: Text(
+                    noFolders ? 'Add folder' : 'Add your first item',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    // Type cards count the folder being browsed; scopes holding nothing are
+    // hidden rather than shown as zeroes. Trash keeps its door.
     final cards = <Widget>[
       for (final scope in _dashboardScopes)
-        _scopeCard(scope, _countForScope(scope, records), scheme),
-      // Trash is only worth a door while there is something behind it.
+        if (_countForScope(scope, records) > 0)
+          _scopeCard(scope, _countForScope(scope, records), scheme),
       if (_trashCount > 0) _trashCard(scheme),
     ];
+
+    // The five most recent records in the scope — the dashboard's answer to
+    // "where is the thing I just used", which no count tile can give.
+    final recent = records.toList()
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    final strip = recent.take(5).toList();
 
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
       children: [
-        Text(
-          'Your vault',
-          textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.titleMedium
-              ?.copyWith(fontWeight: FontWeight.bold),
-        ),
-        const SizedBox(height: 10),
-        if (records.isEmpty &&
-            _trashCount == 0 &&
-            !_loading &&
-            _foldersLoaded)
-          _EmptyState(
-            isFiltered: false,
-            needsFolder: _folders.isEmpty,
-            onAdd: () => context.push(_newRecordLocation()),
-            onCreateFolder: _createFolderFromHome,
+        if (strip.isNotEmpty) ...[
+          Text(
+            'Recent',
+            style: Theme.of(context).textTheme.titleSmall
+                ?.copyWith(fontWeight: FontWeight.bold),
           ),
-        GridView(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 3,
-            childAspectRatio: .9,
-            crossAxisSpacing: 10,
-            mainAxisSpacing: 10,
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 96,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                for (final record in strip) ...[
+                  _RecentCard(record: record, scheme: scheme),
+                  const SizedBox(width: 8),
+                ],
+              ],
+            ),
           ),
-          children: cards,
-        ),
+          const SizedBox(height: 12),
+        ],
+        if (_currentFolder != null && records.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 24, bottom: 8),
+            child: Text(
+              'This folder is empty',
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ),
+        if (cards.isNotEmpty)
+          LayoutBuilder(
+            builder: (context, constraints) => GridView(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                // Wide screens get more columns so the tiles stay card-sized
+                // instead of ballooning; narrow phones drop to two so the
+                // labels fit without ellipsing.
+                crossAxisCount: switch (constraints.maxWidth) {
+                  < 340 => 2,
+                  >= 560 => 4,
+                  _ => 3,
+                },
+                childAspectRatio: .9,
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 10,
+              ),
+              children: cards,
+            ),
+          ),
       ],
     );
   }
@@ -1424,6 +1524,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     final health = _passwordHealth;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    // The monitor audits live records only; with nothing in the vault
+    // there is no score to invent — say so instead of showing a fake 100.
+    final hasRecords = ref.watch(recordsProvider).isNotEmpty;
 
     final score = _computeHealthScore(
       health,
@@ -1460,7 +1563,39 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           ),
         ),
         Expanded(
-          child: _loadingMonitor && health == null
+          child: !hasRecords
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 32),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.health_and_safety_outlined,
+                          size: 56,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          'Nothing to monitor yet',
+                          style: theme.textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Add logins to your vault and the monitor will '
+                              'score password health, flag weak and reused '
+                              'credentials, and track expiring items.',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : _loadingMonitor && health == null
               ? const Center(child: CircularProgressIndicator())
               : ListView(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
@@ -1837,7 +1972,7 @@ class _SingleDock extends StatelessWidget {
 
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-      height: 64,
+      height: 68,
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHigh,
         borderRadius: AppRadius.pillAll,
@@ -1872,21 +2007,35 @@ class _SingleDock extends StatelessWidget {
               onTap: () => onTabChanged(_HomeTab.monitor),
             ),
           ),
-          // 3. Center Add Action Button
-          Container(
-            width: 48,
-            height: 48,
-            margin: const EdgeInsets.symmetric(horizontal: 4),
-            child: FloatingActionButton(
-              heroTag: 'dock_add_button',
-              elevation: 2,
-              backgroundColor: scheme.primary,
-              foregroundColor: scheme.onPrimary,
-              shape: const CircleBorder(),
-              onPressed: onAdd,
-              tooltip: 'Add item',
-              child: const Icon(Icons.add, size: 26),
-            ),
+          // 3. Center Add Action Button — labeled like its neighbours, so
+          // the empty vault's only way forward says what it is.
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                margin: const EdgeInsets.symmetric(horizontal: 4),
+                child: FloatingActionButton(
+                  heroTag: 'dock_add_button',
+                  elevation: 2,
+                  backgroundColor: scheme.primary,
+                  foregroundColor: scheme.onPrimary,
+                  shape: const CircleBorder(),
+                  onPressed: onAdd,
+                  tooltip: 'Add item',
+                  child: const Icon(Icons.add, size: 26),
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                'Add',
+                style: TextStyle(
+                  color: scheme.onSurfaceVariant,
+                  fontSize: 11,
+                ),
+              ),
+            ],
           ),
           // 4. Generator
           Expanded(
@@ -2310,6 +2459,110 @@ class _AddOptionCard extends StatelessWidget {
   }
 }
 
+/// One record on the dashboard's Recent strip: a compact card answering
+/// "where is the thing I just used" without opening a list page.
+class _RecentCard extends StatelessWidget {
+  final rust.RecordListItem record;
+  final ColorScheme scheme;
+  const _RecentCard({required this.record, required this.scheme});
+
+  @override
+  Widget build(BuildContext context) {
+    final isCard = record.recordType == 'card';
+    final subtitle = isCard
+        ? (record.cardBrand ?? 'Payment card')
+        : record.username.trim().isNotEmpty
+        ? record.username
+        : _recordTypeLabel(record.recordType);
+    final tone = switch (record.recordType) {
+      'card' => scheme.secondary,
+      'identity' => scheme.tertiary,
+      'authenticator' => AppColors.authenticator,
+      'secure_note' => AppColors.secureNote,
+      'ssh_key' => AppColors.sshKey,
+      'wifi' => AppColors.wifi,
+      'database' => AppColors.database,
+      'api_credential' => AppColors.api,
+      'passkey' => AppColors.passkey,
+      _ => scheme.primary,
+    };
+    final icon = switch (record.recordType) {
+      'card' => Icons.credit_card_outlined,
+      'identity' => Icons.badge_outlined,
+      'authenticator' => Icons.pin_outlined,
+      'secure_note' => Icons.sticky_note_2_outlined,
+      'ssh_key' => Icons.terminal_outlined,
+      'wifi' => Icons.wifi_outlined,
+      'database' => Icons.storage_outlined,
+      'api_credential' => Icons.api_outlined,
+      'passkey' => Icons.vpn_key_outlined,
+      _ => Icons.key_outlined,
+    };
+
+    return SizedBox(
+      width: 156,
+      child: Card(
+        margin: EdgeInsets.zero,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          borderRadius: AppRadius.radiusMd,
+          onTap: () => context.push('/vault/record/${record.uuid}'),
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Row(
+              children: [
+                if (record.recordType == 'login')
+                  VaultFavicon(url: record.url, title: record.title, size: 36)
+                else
+                  CircleAvatar(
+                    radius: 18,
+                    backgroundColor: tone.withValues(alpha: 0.14),
+                    child: Icon(icon, color: tone, size: 18),
+                  ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        record.title.trim().isEmpty
+                            ? _recordTypeLabel(record.recordType)
+                            : record.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodyMedium
+                            ?.copyWith(fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  static String _recordTypeLabel(String type) => switch (type) {
+    'secure_note' => 'Secure note',
+    'ssh_key' => 'SSH key',
+    'api_credential' => 'API credential',
+    'authenticator' => 'Authenticator',
+    'passkey' => 'Passkey',
+    _ => 'Login',
+  };
+}
+
 class _VaultRecordCard extends StatelessWidget {
   final rust.RecordListItem record;
   final ColorScheme scheme;
@@ -2338,6 +2591,7 @@ class _VaultRecordCard extends StatelessWidget {
       'wifi' => Icons.wifi_outlined,
       'database' => Icons.storage_outlined,
       'api_credential' => Icons.api_outlined,
+      'passkey' => Icons.vpn_key_outlined,
       _ => Icons.key_outlined,
     };
     final tone = switch (record.recordType) {
@@ -2349,6 +2603,7 @@ class _VaultRecordCard extends StatelessWidget {
       'wifi' => AppColors.wifi,
       'database' => AppColors.database,
       'api_credential' => AppColors.api,
+      'passkey' => AppColors.passkey,
       _ => scheme.primary,
     };
 
@@ -2426,6 +2681,7 @@ class _VaultRecordCard extends StatelessWidget {
     'ssh_key' => 'SSH key',
     'api_credential' => 'API credential',
     'authenticator' => 'Authenticator',
+    'passkey' => 'Passkey',
     _ => 'Login',
   };
 }

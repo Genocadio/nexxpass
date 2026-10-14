@@ -252,6 +252,121 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
     }
   }
 
+  /// The credential facts every record that holds a passkey shows, plus the
+  /// action that fits its shape: a login may shed its credential (the login
+  /// itself stays), while a standalone passkey *is* its credential — there
+  /// removing it would leave an empty shell, so the entry explains that
+  /// deleting the record is the way to remove it.
+  List<Widget> _passkeyTiles(rust.Record rec) {
+    final pk = rec.passkey;
+    if (pk == null) return const [];
+    final rpLabel = (pk.rpName ?? '').isNotEmpty
+        ? '${pk.rpName} (${pk.rpId})'
+        : pk.rpId;
+    final user = (pk.userName ?? '').isNotEmpty
+        ? pk.userName!
+        : (pk.userDisplayName ?? '');
+    final standalone = rec.recordType == rust.RecordType.passkey;
+    return [
+      _FieldTile(
+        label: 'Passkey for',
+        value: rpLabel,
+        onCopy: () => _copyToClipboard('Relying party', rpLabel),
+      ),
+      if (user.isNotEmpty)
+        _FieldTile(
+          label: 'Passkey user',
+          value: user,
+          onCopy: () => _copyToClipboard('Passkey user', user),
+        ),
+      _FieldTile(
+        label: 'Credential ID',
+        value: pk.credentialId,
+        onCopy: () => _copyToClipboard('Credential ID', pk.credentialId),
+      ),
+      Card(
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        child: standalone
+            ? ListTile(
+                leading: Icon(
+                  Icons.key,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                title: const Text('This entry is a passkey'),
+                subtitle: const Text(
+                  'Deleting the entry removes the credential.',
+                ),
+              )
+            : ListTile(
+                leading: Icon(
+                  Icons.remove_circle_outline,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+                title: const Text('Remove passkey'),
+                subtitle: Text(
+                  'Sign-in on ${pk.rpId} will stop working here.',
+                ),
+                onTap: () => _removePasskey(rec),
+              ),
+      ),
+    ];
+  }
+
+  /// Detaches the passkey from a login after an explicit confirmation. The
+  /// write carries every other field over verbatim — only the credential
+  /// goes.
+  Future<void> _removePasskey(rust.Record rec) async {
+    final pk = rec.passkey;
+    if (pk == null || rec.recordType == rust.RecordType.passkey) return;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove passkey?'),
+        content: Text(
+          '"${rec.title}" keeps its username, password and links, but the '
+          'saved passkey for ${pk.rpId} will be deleted. You would need to '
+          'create a new passkey on the site to sign in this way again.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              foregroundColor: Theme.of(ctx).colorScheme.error,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+    try {
+      await VaultService.instance.updateRecord(withoutPasskey(rec));
+      // The list's username projection comes from the record, so refresh it
+      // before the user navigates back.
+      final records = await VaultService.instance.listRecords();
+      if (!mounted) return;
+      ref.read(recordsProvider.notifier).state = records;
+      await _loadRecord();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Passkey removed')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            e is VaultError ? e.userMessage : 'Could not remove the passkey.',
+          ),
+        ),
+      );
+    }
+  }
+
   /// A warning banner when a card or document expiry is within 30 days (or
   /// already past). Computed locally from the record's own fields.
   Widget? _expiryBadge() {
@@ -714,6 +829,10 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
                 onCopied: (code) =>
                     _copyToClipboard('Authenticator code', code),
               ),
+          ] else if (rec.recordType == rust.RecordType.passkey) ...[
+            // A standalone passkey: the credential facts *are* the content —
+            // there is no username or password to show.
+            ..._passkeyTiles(rec),
           ] else ...[
             _FieldTile(
               label: 'Username',
@@ -744,6 +863,9 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
               ),
             if (rec.url != null && rec.url!.isNotEmpty)
               _FieldTile(label: 'URL', value: rec.url!),
+            // A login that also holds a passkey shows its credential facts
+            // (and the detach action) right after the fillable fields.
+            if (rec.passkey != null) ..._passkeyTiles(rec),
           ],
           if (rec.notes != null && rec.notes!.isNotEmpty)
             _FieldTile(label: 'Notes', value: rec.notes!),

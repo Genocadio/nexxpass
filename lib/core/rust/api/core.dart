@@ -8,9 +8,9 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `as_bytes`, `attachment_info`, `attachment_manifest_entries`, `authenticator_subtitle`, `boot_time_ms`, `build_import_login`, `canonical_username`, `civil_from_days`, `clean_folder_name`, `contains_word`, `days_from_civil`, `days_until`, `db_path`, `delete_record_attachments`, `display_username`, `domain_match_score`, `effective_login_from_record`, `effective_login`, `existing_key`, `expiry_month_end_days`, `extract_domain_label`, `extract_package_label`, `folder_from_plaintext`, `from_stored_api_credential`, `from_stored_attachments`, `from_stored_card`, `from_stored_custom_fields`, `from_stored_database`, `from_stored_identity`, `from_stored_linked_records`, `from_stored_login`, `from_stored_password_history`, `from_stored_secure_note`, `from_stored_security_questions`, `from_stored_ssh_key`, `from_stored_uris`, `from_stored_wifi`, `generate`, `header_is_v2`, `import_dedupe_key`, `incoming_key`, `incoming_url`, `incoming_username`, `is_android_uri`, `is_generic_package_label`, `iso_date`, `join_address`, `json_is_empty`, `load_all_decrypted`, `load_folders_decrypted`, `looks_like_package`, `merge_fields`, `merge_plaintext`, `non_empty`, `normalise_domain`, `normalize_url`, `notes_match_score`, `now_unix`, `package_match_score`, `parse_imported_records`, `parse_iso_date`, `parse_uri_match_mode`, `primary_uri`, `record_expiries`, `record_from_plaintext`, `record_type_name`, `record_url`, `registrable_domain`, `require_v2`, `rewrite_record_v2`, `sanitize_filename`, `set_record_trashed`, `slot_aad`, `stored_record_type`, `strip_scheme`, `title_match_score`, `to_stored_api_credential`, `to_stored_attachments`, `to_stored_card`, `to_stored_custom_fields`, `to_stored_database`, `to_stored_format`, `to_stored_identity`, `to_stored_linked_records`, `to_stored_login`, `to_stored_password_history`, `to_stored_secure_note`, `to_stored_security_questions`, `to_stored_ssh_key`, `to_stored_uris`, `to_stored_wifi`, `union_json_lists`, `update_folder_inner`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `uri_entry_score`, `uri_match_mode_name`, `validate_record_payload`, `vault_db_path`, `verify_schema_consistency`, `verify_vault_integrity`
+// These functions are ignored because they are not marked as `pub`: `as_bytes`, `attachment_info`, `attachment_manifest_entries`, `authenticator_subtitle`, `boot_time_ms`, `build_import_login`, `canonical_username`, `civil_from_days`, `clean_folder_name`, `contains_word`, `days_from_civil`, `days_until`, `db_path`, `delete_record_attachments`, `display_username`, `domain_match_score`, `effective_login_from_record`, `effective_login`, `existing_key`, `expiry_month_end_days`, `extract_domain_label`, `extract_package_label`, `folder_from_plaintext`, `from_stored_api_credential`, `from_stored_attachments`, `from_stored_card`, `from_stored_custom_fields`, `from_stored_database`, `from_stored_identity`, `from_stored_linked_records`, `from_stored_login`, `from_stored_passkey`, `from_stored_password_history`, `from_stored_secure_note`, `from_stored_security_questions`, `from_stored_ssh_key`, `from_stored_uris`, `from_stored_wifi`, `generate`, `header_is_v2`, `import_dedupe_key`, `incoming_key`, `incoming_url`, `incoming_username`, `is_android_uri`, `is_generic_package_label`, `iso_date`, `join_address`, `json_is_empty`, `load_all_decrypted`, `load_folders_decrypted`, `looks_like_package`, `merge_fields`, `merge_plaintext`, `non_empty`, `normalise_domain`, `normalize_url`, `notes_match_score`, `now_unix`, `package_match_score`, `parse_imported_records`, `parse_iso_date`, `parse_uri_match_mode`, `primary_uri`, `record_expiries`, `record_from_plaintext`, `record_type_name`, `record_url`, `registrable_domain`, `require_v2`, `rewrite_record_v2`, `sanitize_filename`, `set_record_trashed`, `slot_aad`, `stored_record_type`, `strip_scheme`, `title_match_score`, `to_stored_api_credential`, `to_stored_attachments`, `to_stored_card`, `to_stored_custom_fields`, `to_stored_database`, `to_stored_format`, `to_stored_identity`, `to_stored_linked_records`, `to_stored_login`, `to_stored_passkey`, `to_stored_password_history`, `to_stored_secure_note`, `to_stored_security_questions`, `to_stored_ssh_key`, `to_stored_uris`, `to_stored_wifi`, `union_json_lists`, `update_folder_inner`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `uri_entry_score`, `uri_match_mode_name`, `validate_record_payload`, `vault_db_path`, `verify_schema_consistency`, `verify_vault_integrity`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BiometricSecret`, `StoredRecord`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Register (or update) the vault database path.
 Future<void> setDbPath({required String path}) =>
@@ -142,8 +142,14 @@ Future<void> updateFolder({
   parentUuid: parentUuid,
 );
 
-/// Set whether a folder is shown as a favorite without changing its name or
+/// Set whether a folder is the default, without changing its name or
 /// position in the folder tree.
+///
+/// The star marks the *default* folder — where new records and autofill
+/// saves land when nothing else says otherwise — so at most one folder
+/// carries it: setting it clears the star from every other folder in the
+/// same transaction. The invariant holds no matter which surface calls
+/// this, and `defaultFolderUuid` never has to break a tie.
 Future<void> setFolderFavorite({
   required String uuid,
   required bool favorite,
@@ -152,8 +158,12 @@ Future<void> setFolderFavorite({
   favorite: favorite,
 );
 
-/// Delete a folder. Its child folders and every record inside it are moved up
-/// to the deleted folder's parent — a folder deletion never destroys data.
+/// Delete a folder and everything filed under it.
+///
+/// Every record in the folder *or any of its subfolders* is moved to the
+/// trash — recoverable, never silently destroyed, and never left pointing
+/// at a folder that no longer exists. The subfolders are removed with their
+/// parent. The UI warns about the contents before calling this.
 ///
 /// The last folder may be deleted too: a vault with no folders at all is a
 /// valid state, and the UI offers "Add folder" until one exists again.
@@ -201,6 +211,11 @@ Future<void> trashRecord({required String uuid}) =>
     RustLib.instance.api.crateApiCoreTrashRecord(uuid: uuid);
 
 /// Restore a trashed record to the live list.
+///
+/// A record trashed by a folder deletion has no folder left; restore re-files
+/// it into the first live folder (by creation order) so nothing comes back
+/// outside a folder. A vault with no folders simply restores it folder-less —
+/// the UI's "Add folder" state still applies.
 Future<void> restoreRecord({required String uuid}) =>
     RustLib.instance.api.crateApiCoreRestoreRecord(uuid: uuid);
 
@@ -477,6 +492,59 @@ Future<Map<String, Uint8List>> fillRecordIdentity({required String uuid}) =>
 /// explicitly selects a dataset — never proactively.
 Future<Uint8List> fillRecordPassword({required String uuid}) =>
     RustLib.instance.api.crateApiCoreFillRecordPassword(uuid: uuid);
+
+/// Parses a `PublicKeyCredentialCreationOptions` request into a bridge
+/// projection. Pure — works while the vault is locked.
+Future<PasskeyCreationOptions> parsePasskeyCreationOptions({
+  required String requestJson,
+}) => RustLib.instance.api.crateApiCoreParsePasskeyCreationOptions(
+  requestJson: requestJson,
+);
+
+/// Parses a `PublicKeyCredentialRequestOptions` request into a bridge
+/// projection. Pure — works while the vault is locked.
+Future<PasskeyAssertionOptions> parsePasskeyAssertionOptions({
+  required String requestJson,
+}) => RustLib.instance.api.crateApiCoreParsePasskeyAssertionOptions(
+  requestJson: requestJson,
+);
+
+/// Lists the stored passkeys scoped to `rp_id` (discoverable-credential
+/// discovery for the begin-get flow). Private keys are never included.
+Future<List<PasskeyDescriptor>> discoverPasskeys({required String rpId}) =>
+    RustLib.instance.api.crateApiCoreDiscoverPasskeys(rpId: rpId);
+
+/// Runs a registration ceremony and persists the new credential.
+///
+/// `record_uuid` attaches the passkey to an existing record (typically a
+/// `Login`); `None` creates a new standalone `Passkey` record. The caller
+/// (Kotlin) must have already validated origin and performed user
+/// verification; `folder_uuid` must name a real folder (the app-level rule
+/// that nothing lives outside a folder).
+Future<PasskeyRegistrationResult> registerPasskey({
+  required String origin,
+  required String creationOptionsJson,
+  String? recordUuid,
+  String? folderUuid,
+}) => RustLib.instance.api.crateApiCoreRegisterPasskey(
+  origin: origin,
+  creationOptionsJson: creationOptionsJson,
+  recordUuid: recordUuid,
+  folderUuid: folderUuid,
+);
+
+/// Runs an assertion ceremony for `credential_id` and bumps the stored
+/// signature counter. The caller must have validated origin and performed
+/// user verification first.
+Future<PasskeyAssertionResult> authenticatePasskey({
+  required String origin,
+  required String assertionOptionsJson,
+  required String credentialId,
+}) => RustLib.instance.api.crateApiCoreAuthenticatePasskey(
+  origin: origin,
+  assertionOptionsJson: assertionOptionsJson,
+  credentialId: credentialId,
+);
 
 /// Called once by the Flutter layer to initialise the Rust bridge.
 /// No sensitive state is set up here. Vault state is managed separately.
@@ -1112,7 +1180,7 @@ class Folder {
   const Folder({
     required this.uuid,
     required this.name,
-    required this.favorite,
+    this.favorite = false,
     this.parentUuid,
     required this.createdAt,
     required this.updatedAt,
@@ -1591,6 +1659,10 @@ class NewRecord {
   final DatabaseData? database;
   final ApiCredentialData? apiCredential;
 
+  /// A passkey (WebAuthn/FIDO2) credential. May ride alongside a `login`
+  /// payload or stand alone on a `Passkey`-type record.
+  final PasskeyData? passkey;
+
   /// User-defined fields, available on every record type.
   final List<CustomField> customFields;
 
@@ -1612,7 +1684,7 @@ class NewRecord {
     this.totpSecret,
     required this.uris,
     this.notes,
-    required this.tags,
+    this.tags = const [],
     this.favorite = false,
     this.archived = false,
     required this.recordType,
@@ -1624,12 +1696,16 @@ class NewRecord {
     this.wifi,
     this.database,
     this.apiCredential,
+    this.passkey,
     this.customFields = const [],
     this.securityQuestions = const [],
     this.passwordHistory = const [],
     this.linkedRecords = const [],
     this.folderUuid,
   });
+
+  static Future<NewRecord> default_() =>
+      RustLib.instance.api.crateApiCoreNewRecordDefault();
 
   @override
   int get hashCode =>
@@ -1652,6 +1728,7 @@ class NewRecord {
       wifi.hashCode ^
       database.hashCode ^
       apiCredential.hashCode ^
+      passkey.hashCode ^
       customFields.hashCode ^
       securityQuestions.hashCode ^
       passwordHistory.hashCode ^
@@ -1682,11 +1759,288 @@ class NewRecord {
           wifi == other.wifi &&
           database == other.database &&
           apiCredential == other.apiCredential &&
+          passkey == other.passkey &&
           customFields == other.customFields &&
           securityQuestions == other.securityQuestions &&
           passwordHistory == other.passwordHistory &&
           linkedRecords == other.linkedRecords &&
           folderUuid == other.folderUuid;
+}
+
+/// Parsed `PublicKeyCredentialRequestOptions`, projected for the bridge.
+class PasskeyAssertionOptions {
+  final String rpId;
+  final String challenge;
+
+  /// base64url credential ids the RP will accept; empty means any.
+  final List<String> allowCredentialIds;
+  final String userVerification;
+
+  const PasskeyAssertionOptions({
+    required this.rpId,
+    required this.challenge,
+    required this.allowCredentialIds,
+    required this.userVerification,
+  });
+
+  static Future<PasskeyAssertionOptions> default_() =>
+      RustLib.instance.api.crateApiCorePasskeyAssertionOptionsDefault();
+
+  @override
+  int get hashCode =>
+      rpId.hashCode ^
+      challenge.hashCode ^
+      allowCredentialIds.hashCode ^
+      userVerification.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PasskeyAssertionOptions &&
+          runtimeType == other.runtimeType &&
+          rpId == other.rpId &&
+          challenge == other.challenge &&
+          allowCredentialIds == other.allowCredentialIds &&
+          userVerification == other.userVerification;
+}
+
+/// Result of a successful authentication (assertion).
+class PasskeyAssertionResult {
+  final String recordUuid;
+
+  /// `PublicKeyCredential` JSON to hand back to the platform.
+  final String responseJson;
+  final PlatformInt64 signCount;
+
+  const PasskeyAssertionResult({
+    required this.recordUuid,
+    required this.responseJson,
+    required this.signCount,
+  });
+
+  @override
+  int get hashCode =>
+      recordUuid.hashCode ^ responseJson.hashCode ^ signCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PasskeyAssertionResult &&
+          runtimeType == other.runtimeType &&
+          recordUuid == other.recordUuid &&
+          responseJson == other.responseJson &&
+          signCount == other.signCount;
+}
+
+/// Parsed `PublicKeyCredentialCreationOptions`, projected for the bridge.
+class PasskeyCreationOptions {
+  final String rpId;
+  final String? rpName;
+
+  /// base64url user handle.
+  final String userId;
+  final String? userName;
+  final String? userDisplayName;
+
+  /// base64url challenge.
+  final String challenge;
+
+  /// base64url credential ids the RP does not want duplicated.
+  final List<String> excludeCredentialIds;
+  final String userVerification;
+  final String residentKey;
+
+  const PasskeyCreationOptions({
+    required this.rpId,
+    this.rpName,
+    required this.userId,
+    this.userName,
+    this.userDisplayName,
+    required this.challenge,
+    required this.excludeCredentialIds,
+    required this.userVerification,
+    required this.residentKey,
+  });
+
+  static Future<PasskeyCreationOptions> default_() =>
+      RustLib.instance.api.crateApiCorePasskeyCreationOptionsDefault();
+
+  @override
+  int get hashCode =>
+      rpId.hashCode ^
+      rpName.hashCode ^
+      userId.hashCode ^
+      userName.hashCode ^
+      userDisplayName.hashCode ^
+      challenge.hashCode ^
+      excludeCredentialIds.hashCode ^
+      userVerification.hashCode ^
+      residentKey.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PasskeyCreationOptions &&
+          runtimeType == other.runtimeType &&
+          rpId == other.rpId &&
+          rpName == other.rpName &&
+          userId == other.userId &&
+          userName == other.userName &&
+          userDisplayName == other.userDisplayName &&
+          challenge == other.challenge &&
+          excludeCredentialIds == other.excludeCredentialIds &&
+          userVerification == other.userVerification &&
+          residentKey == other.residentKey;
+}
+
+/// A passkey (WebAuthn/FIDO2) credential.
+///
+/// The private key is a raw 32-byte P-256 scalar, base64url-encoded, sealed
+/// inside the record envelope by the vault DEK. The public half is a
+/// base64url COSE_Key (CBOR). Never leave the vault except to sign.
+class PasskeyData {
+  /// base64url credential id (128-bit random).
+  final String credentialId;
+
+  /// Relying Party id (the domain this credential is scoped to).
+  final String rpId;
+  final String? rpName;
+
+  /// base64url user handle (`user.id` from the creation options).
+  final String? userId;
+  final String? userName;
+  final String? userDisplayName;
+
+  /// base64url 32-byte P-256 scalar.
+  final String privateKey;
+
+  /// base64url CBOR COSE_Key (EC2/P-256/ES256) of the public half.
+  final String publicKeyCose;
+
+  /// WebAuthn signature counter; incremented on every assertion.
+  final PlatformInt64 signCount;
+
+  /// Whether this is a discoverable (resident) credential.
+  final bool discoverable;
+
+  /// Transports reported to Relying Parties (e.g. `["internal"]`).
+  final List<String> transports;
+
+  const PasskeyData({
+    required this.credentialId,
+    required this.rpId,
+    this.rpName,
+    this.userId,
+    this.userName,
+    this.userDisplayName,
+    required this.privateKey,
+    required this.publicKeyCose,
+    required this.signCount,
+    required this.discoverable,
+    required this.transports,
+  });
+
+  static Future<PasskeyData> default_() =>
+      RustLib.instance.api.crateApiCorePasskeyDataDefault();
+
+  @override
+  int get hashCode =>
+      credentialId.hashCode ^
+      rpId.hashCode ^
+      rpName.hashCode ^
+      userId.hashCode ^
+      userName.hashCode ^
+      userDisplayName.hashCode ^
+      privateKey.hashCode ^
+      publicKeyCose.hashCode ^
+      signCount.hashCode ^
+      discoverable.hashCode ^
+      transports.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PasskeyData &&
+          runtimeType == other.runtimeType &&
+          credentialId == other.credentialId &&
+          rpId == other.rpId &&
+          rpName == other.rpName &&
+          userId == other.userId &&
+          userName == other.userName &&
+          userDisplayName == other.userDisplayName &&
+          privateKey == other.privateKey &&
+          publicKeyCose == other.publicKeyCose &&
+          signCount == other.signCount &&
+          discoverable == other.discoverable &&
+          transports == other.transports;
+}
+
+/// A stored passkey, projected for the picker without its private key.
+class PasskeyDescriptor {
+  final String recordUuid;
+  final String credentialId;
+  final String rpId;
+  final String? rpName;
+  final String? userName;
+  final String? userDisplayName;
+  final String title;
+
+  const PasskeyDescriptor({
+    required this.recordUuid,
+    required this.credentialId,
+    required this.rpId,
+    this.rpName,
+    this.userName,
+    this.userDisplayName,
+    required this.title,
+  });
+
+  @override
+  int get hashCode =>
+      recordUuid.hashCode ^
+      credentialId.hashCode ^
+      rpId.hashCode ^
+      rpName.hashCode ^
+      userName.hashCode ^
+      userDisplayName.hashCode ^
+      title.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PasskeyDescriptor &&
+          runtimeType == other.runtimeType &&
+          recordUuid == other.recordUuid &&
+          credentialId == other.credentialId &&
+          rpId == other.rpId &&
+          rpName == other.rpName &&
+          userName == other.userName &&
+          userDisplayName == other.userDisplayName &&
+          title == other.title;
+}
+
+/// Result of a successful registration.
+class PasskeyRegistrationResult {
+  final String recordUuid;
+
+  /// `PublicKeyCredential` JSON to hand back to the platform.
+  final String responseJson;
+
+  const PasskeyRegistrationResult({
+    required this.recordUuid,
+    required this.responseJson,
+  });
+
+  @override
+  int get hashCode => recordUuid.hashCode ^ responseJson.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PasskeyRegistrationResult &&
+          runtimeType == other.runtimeType &&
+          recordUuid == other.recordUuid &&
+          responseJson == other.responseJson;
 }
 
 /// Passphrase generator options from the Flutter layer.
@@ -1967,6 +2321,10 @@ class Record {
   final DatabaseData? database;
   final ApiCredentialData? apiCredential;
 
+  /// A passkey (WebAuthn/FIDO2) credential. May ride alongside a `login`
+  /// payload or stand alone on a `Passkey`-type record.
+  final PasskeyData? passkey;
+
   /// User-defined fields, available on every record type.
   final List<CustomField> customFields;
 
@@ -1996,7 +2354,7 @@ class Record {
     this.totpSecret,
     required this.uris,
     this.notes,
-    required this.tags,
+    this.tags = const [],
     this.favorite = false,
     this.archived = false,
     required this.createdAt,
@@ -2010,12 +2368,13 @@ class Record {
     this.wifi,
     this.database,
     this.apiCredential,
+    this.passkey,
     this.customFields = const [],
     this.securityQuestions = const [],
     this.passwordHistory = const [],
     this.linkedRecords = const [],
     this.folderUuid,
-    required this.attachments,
+    this.attachments = const [],
     this.trashedAt,
   });
 
@@ -2043,6 +2402,7 @@ class Record {
       wifi.hashCode ^
       database.hashCode ^
       apiCredential.hashCode ^
+      passkey.hashCode ^
       customFields.hashCode ^
       securityQuestions.hashCode ^
       passwordHistory.hashCode ^
@@ -2078,6 +2438,7 @@ class Record {
           wifi == other.wifi &&
           database == other.database &&
           apiCredential == other.apiCredential &&
+          passkey == other.passkey &&
           customFields == other.customFields &&
           securityQuestions == other.securityQuestions &&
           passwordHistory == other.passwordHistory &&
@@ -2150,12 +2511,12 @@ class RecordListItem {
     this.favorite = false,
     this.archived = false,
     this.primaryUri,
-    String? url,
     this.tags = const [],
     this.notes,
     this.folderUuid,
     required this.attachmentCount,
     this.trashedAt,
+    String? url,
   }) : url = url ?? primaryUri;
 
   @override
@@ -2170,7 +2531,6 @@ class RecordListItem {
       favorite.hashCode ^
       archived.hashCode ^
       primaryUri.hashCode ^
-      url.hashCode ^
       tags.hashCode ^
       notes.hashCode ^
       folderUuid.hashCode ^
@@ -2192,7 +2552,6 @@ class RecordListItem {
           favorite == other.favorite &&
           archived == other.archived &&
           primaryUri == other.primaryUri &&
-          url == other.url &&
           tags == other.tags &&
           notes == other.notes &&
           folderUuid == other.folderUuid &&
@@ -2213,7 +2572,11 @@ enum RecordType {
   sshKey,
   wifi,
   database,
-  apiCredential;
+  apiCredential,
+
+  /// A passkey (WebAuthn/FIDO2) credential. Appended last so existing
+  /// variant indices stay stable.
+  passkey;
 
   static Future<RecordType> default_() =>
       RustLib.instance.api.crateApiCoreRecordTypeDefault();

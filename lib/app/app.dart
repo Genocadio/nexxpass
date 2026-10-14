@@ -4,7 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/constants/app_constants.dart';
+import '../features/authentication/providers/auth_provider.dart';
 import '../features/biometric/providers/biometric_providers.dart';
+import '../features/passkey/passkey_ceremony.dart';
+import '../features/passkey/passkey_ceremony_overlay.dart';
 import '../features/settings/providers/settings_provider.dart';
 import '../services/platform_service.dart';
 import '../services/vault_service.dart';
@@ -27,6 +30,12 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
   void initState() {
     super.initState();
     _lifecycleObserver = AppLifecycleObserver(ref);
+    // The passkey ceremony unlocks the vault from outside the unlock screen;
+    // flip the same provider the router and unlock screen use so the rest of
+    // the app agrees the vault is open.
+    PasskeyCeremonyController.instance.onUnlocked = () {
+      ref.read(isUnlockedProvider.notifier).state = true;
+    };
     // Apply the persisted FLAG_SECURE setting on launch (Android only).
     unawaited(
       PlatformService.setSecureFlag(ref.read(flagSecureEnabledProvider)),
@@ -64,13 +73,41 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
       onPointerHover: (_) => _lifecycleObserver.noteInteraction(),
       onPointerSignal: (_) => _lifecycleObserver.noteInteraction(),
       behavior: HitTestBehavior.translucent,
-      child: MaterialApp.router(
-        title: AppConstants.appName,
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.lightTheme,
-        darkTheme: AppTheme.darkTheme,
-        themeMode: ThemeMode.system,
-        routerConfig: router,
+      child: Directionality(
+        // The Stack wraps MaterialApp from outside, so it (and the ceremony
+        // overlay, which is not inside the navigator) needs its own
+        // directionality. MaterialApp re-establishes this inside the tree.
+        textDirection: TextDirection.ltr,
+        child: MaterialApp.router(
+          title: AppConstants.appName,
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.lightTheme,
+          darkTheme: AppTheme.darkTheme,
+          themeMode: ThemeMode.system,
+          routerConfig: router,
+          // The passkey ceremony overlay sits above the router so it is
+          // visible on every route — including /unlock, which is where a
+          // cold-started ceremony lands when the vault is locked. It is
+          // mounted here (inside MaterialApp) rather than outside it so the
+          // card inherits the app Theme and MaterialLocalizations (the
+          // unlock TextField asserts without them). It gets its own Overlay
+          // because this builder sits above the Navigator's.
+          builder: (context, child) => Stack(
+            children: [
+              child ?? const SizedBox.shrink(),
+              Positioned.fill(
+                child: Overlay(
+                  initialEntries: [
+                    OverlayEntry(
+                      builder: (_) => const PasskeyCeremonyOverlay(),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+
       ),
     );
   }

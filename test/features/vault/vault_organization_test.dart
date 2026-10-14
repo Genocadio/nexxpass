@@ -101,9 +101,9 @@ void main() {
     );
 
     await pumpHome(tester);
-    expect(find.text('Your vault'), findsOneWidget);
-    // The dashboard is a grid, not a list: no rows sit under it.
-    expect(find.text('Console'), findsNothing);
+    // The dashboard carries the records in its Recent strip — the full rows
+    // live on the list page behind the cards.
+    expect(find.text('Console'), findsOneWidget);
 
     await tester.tap(find.text('All'));
     await tester.pumpAndSettle();
@@ -144,9 +144,9 @@ void main() {
 
     await pumpHome(tester);
 
-    // The dashboard comes first — the list is a page of its own.
-    expect(find.text('Your vault'), findsOneWidget);
-    expect(find.text('Only record'), findsNothing);
+    // The dashboard comes first, wearing the record in its Recent strip —
+    // the full list is a page of its own behind the cards.
+    expect(find.text('Only record'), findsOneWidget);
 
     await tester.tap(find.text('All'));
     await tester.pumpAndSettle();
@@ -174,7 +174,6 @@ void main() {
 
     // Dashboard first — the folder pill is on it, exactly where the list
     // page puts it, and it starts on "All folders".
-    expect(find.text('Your vault'), findsOneWidget);
     expect(folderPill(tester), startsWith('All folders'));
 
     await tester.tap(find.text('All'));
@@ -198,9 +197,10 @@ void main() {
 
     expect(find.text('Trash'), findsOneWidget);
     expect(find.byIcon(Icons.delete_outline), findsOneWidget);
-    // An otherwise empty vault still needs a way in, so the dashboard shows
-    // its grid rather than the add-first-item placeholder.
+    // The empty vault shows its few zero-count cards plus the trash door —
+    // no placeholder among them.
     expect(find.text('No items yet.'), findsNothing);
+    expect(find.byType(Card), findsNWidgets(4));
   });
 
   testWidgets('an empty trash earns no card on the dashboard', (tester) async {
@@ -208,10 +208,12 @@ void main() {
 
     expect(find.byIcon(Icons.delete_outline), findsNothing);
     expect(find.text('Trash'), findsNothing);
-    // No folder exists yet, so the empty state is the one that offers to
-    // make it rather than the one that offers an item.
-    expect(find.text('No folders yet.'), findsOneWidget);
-    expect(find.widgetWithText(FilledButton, 'Add folder'), findsOneWidget);
+    // Nothing live: the dashboard shows a few zero-count cards so the shape
+    // of the vault is visible, then the action that fills it. The folder
+    // pill is the way to make the first folder.
+    expect(folderPill(tester), 'Add folder');
+    expect(find.byType(Card), findsNWidgets(3));
+    expect(find.text('No folders yet.'), findsNothing);
     expect(find.text('No items yet.'), findsNothing);
   });
 
@@ -314,7 +316,6 @@ void main() {
 
     // Two folders means nothing is pinned: the pill offers "All folders"
     // and every card counts the whole vault.
-    expect(find.text('Your vault'), findsOneWidget);
     expect(folderPill(tester), startsWith('All folders'));
     expect(cardCount('All', '2'), findsOneWidget);
 
@@ -324,12 +325,12 @@ void main() {
     await tester.pumpAndSettle();
 
     // Still the dashboard — only the folder behind it changed, so the pill
-    // names it and the cards count what it holds.
-    expect(find.text('Your vault'), findsOneWidget);
+    // names it, the strip shows what it holds, and the cards count it.
     expect(folderPill(tester), contains('Work'));
     expect(folderPill(tester), endsWith('1'));
     expect(cardCount('All', '1'), findsOneWidget);
-    expect(cardCount('Favorites', '0'), findsOneWidget);
+    // An empty scope wears no card at all — zeroes are hidden.
+    expect(cardCount('Favorites', '0'), findsNothing);
   });
 
   testWidgets('the trash card is never scoped to a folder', (tester) async {
@@ -352,8 +353,9 @@ void main() {
     await tester.pumpAndSettle();
 
     // …but Trash keeps its count: it belongs to the vault, not the folder.
-    expect(find.text('Your vault'), findsOneWidget);
-    expect(cardCount('All', '0'), findsOneWidget);
+    // The emptied folder says so instead of wearing zero-count cards.
+    expect(find.text('This folder is empty'), findsOneWidget);
+    expect(cardCount('All', '0'), findsNothing);
     expect(cardCount('Trash', '1'), findsOneWidget);
     expect(find.byIcon(Icons.delete_outline), findsOneWidget);
   });
@@ -411,8 +413,12 @@ void main() {
     expect(find.text('Your vault needs a folder first'), findsOneWidget);
     expect(find.text('Login'), findsNothing);
 
-    // …and making one there brings the add sheet straight back.
-    await tester.tap(find.widgetWithText(FilledButton, 'Add folder'));
+    // …and making one there brings the add sheet straight back. The sheet's
+    // button sits over the dashboard's own "Add folder" CTA, so pick the
+    // one on top.
+    await tester.tap(
+      find.widgetWithText(FilledButton, 'Add folder').last,
+    );
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, 'Personal');
     await tester.tap(find.widgetWithText(FilledButton, 'Create'));

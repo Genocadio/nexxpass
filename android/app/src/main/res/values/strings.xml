@@ -1,6 +1,11 @@
 <resources>
     <string name="autofill_search_title">Search NexxPass</string>
     <string name="autofill_search_hint">Search title or username</string>
+    <!-- Account name shown by the system in the passkey-creation picker. The
+         vault is single-account, so this is simply the app name. -->
+    <string name="passkey_vault_name">NexxPass</string>
+    <string name="passkey_create_description">Your passkey will be saved to your NexxPass vault</string>
+    <string name="passkey_unlock_title">Unlock NexxPass</string>
     <string name="accessibility_fill_label">NexxPass autofill fallback</string>
     <string name="accessibility_fill_description">Lets NexxPass see forms that apps draw themselves, which the Android autofill service cannot read. Off by default: it can read the text of any screen on this device. Nothing is ever filled until you pick a record from your vault.</string>
 </resources>

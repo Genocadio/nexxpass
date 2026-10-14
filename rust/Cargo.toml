@@ -22,6 +22,12 @@ hmac = "0.12"
 sha1 = "0.10"
 sha2 = "0.10"
 
+# Passkeys (WebAuthn/FIDO2): P-256 (ES256) keygen + ECDSA signing, base64url
+# for credential ids. The fixed COSE/attestation CBOR structures are encoded
+# by hand (see vault/fido2.rs) for deterministic output.
+p256 = { version = "0.13", features = ["ecdsa"] }
+base64 = "0.22"
+
 # Identity & Serialisation
 uuid = { version = "1", features = ["v4"] }
 serde = { version = "1", features = ["derive"] }

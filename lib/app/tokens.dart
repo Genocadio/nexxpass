@@ -170,6 +170,7 @@ abstract final class AppColors {
   /// three types Material already tones (login, card, identity).
   static Color forRecordType(String type, ColorScheme scheme) => switch (type) {
     'login' => scheme.primary,
+    'passkey' => passkey,
     'card' => scheme.secondary,
     'identity' => scheme.tertiary,
     'authenticator' => authenticator,
@@ -188,6 +189,7 @@ abstract final class AppColors {
   static const Color wifi = Color(0xFF009688);
   static const Color database = Color(0xFF3F51B5);
   static const Color api = Color(0xFF673AB7);
+  static const Color passkey = Color(0xFF00ACC1);
 }
 
 /// Shared text styles that are not part of [TextTheme] but appear on every

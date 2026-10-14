@@ -1801,4 +1801,113 @@ mod tests {
 
         lock_vault().expect("lock");
     }
+
+    /// Creation options whose RP id is the domain under test, so a registered
+    /// credential lands on the same site the fill query asks for.
+    fn passkey_creation_json(rp: &str) -> String {
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        use base64::Engine as _;
+        serde_json::json!({
+            "rp": { "id": rp, "name": "Example RP" },
+            "user": {
+                "id": URL_SAFE_NO_PAD.encode(b"user-handle-0001"),
+                "name": "alice@example.com",
+                "displayName": "Alice"
+            },
+            "challenge": URL_SAFE_NO_PAD.encode(b"challenge-1"),
+            "authenticatorSelection": {
+                "residentKey": "preferred",
+                "userVerification": "required"
+            }
+        })
+        .to_string()
+    }
+
+    /// A standalone passkey's `https://rp_id` URI must not score it into the
+    /// password picker: it has no password to fill (the credential provider
+    /// serves it), and an empty-username dead entry would only confuse —
+    /// selecting it would make `fill_record_password` fail on the type.
+    #[test]
+    fn test_standalone_passkey_is_offered_on_no_password_form() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        add_record(NewRecord {
+            title: "GitHub".to_string(),
+            username: "user@example.com".to_string(),
+            password: "secret123".to_string(),
+            url: Some("https://github.com/login".to_string()),
+            notes: None,
+            tags: vec![],
+            ..Default::default()
+        })
+        .expect("add github");
+
+        register_passkey(
+            "https://github.com".to_string(),
+            passkey_creation_json("github.com"),
+            None,
+            None,
+        )
+        .expect("register passkey");
+
+        let matches =
+            fill_records_for_domain("github.com".to_string(), String::new(), "login".to_string())
+                .expect("fill");
+        assert_eq!(
+            matches.len(),
+            1,
+            "the passkey must not appear as a password suggestion"
+        );
+        assert_eq!(matches[0].username, "user@example.com");
+
+        lock_vault().expect("lock");
+    }
+
+    /// A *login* that also holds a passkey still has a password to fill —
+    /// only the standalone `Passkey` type is skipped.
+    #[test]
+    fn test_login_with_attached_passkey_is_still_offered() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        let uuid = add_record(NewRecord {
+            title: "GitHub".to_string(),
+            username: "user@example.com".to_string(),
+            password: "secret123".to_string(),
+            url: Some("https://github.com/login".to_string()),
+            notes: None,
+            tags: vec![],
+            ..Default::default()
+        })
+        .expect("add github");
+
+        register_passkey(
+            "https://github.com".to_string(),
+            passkey_creation_json("github.com"),
+            Some(uuid.clone()),
+            None,
+        )
+        .expect("attach passkey to login");
+
+        let record = get_record(uuid).expect("get");
+        assert_eq!(record.record_type, RecordType::Login);
+        assert!(record.passkey.is_some(), "credential attached");
+
+        let matches =
+            fill_records_for_domain("github.com".to_string(), String::new(), "login".to_string())
+                .expect("fill");
+        assert_eq!(
+            matches.len(),
+            1,
+            "a login with a passkey keeps its password fill"
+        );
+        assert_eq!(matches[0].username, "user@example.com");
+
+        lock_vault().expect("lock");
+    }
 }

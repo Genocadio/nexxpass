@@ -234,6 +234,47 @@ abstract class VaultService {
 
   /// Cards, passports and licences expiring within [daysAhead] days.
   Future<List<rust.ExpiringItem>> expiringRecords(int daysAhead);
+
+  // ── Passkeys (WebAuthn/FIDO2) ─────────────────────────────────────────────
+
+  /// Parses a `PublicKeyCredentialCreationOptions` request into a bridge
+  /// projection. Pure — works while the vault is locked.
+  Future<rust.PasskeyCreationOptions> parsePasskeyCreationOptions(
+    String requestJson,
+  );
+
+  /// Parses a `PublicKeyCredentialRequestOptions` request into a bridge
+  /// projection. Pure — works while the vault is locked.
+  Future<rust.PasskeyAssertionOptions> parsePasskeyAssertionOptions(
+    String requestJson,
+  );
+
+  /// Lists the stored passkeys scoped to [rpId] (discoverable-credential
+  /// discovery for the begin-get flow). Private keys are never included.
+  Future<List<rust.PasskeyDescriptor>> discoverPasskeys(String rpId);
+
+  /// Runs a registration ceremony and persists the new credential.
+  ///
+  /// [recordUuid] attaches the passkey to an existing record (typically a
+  /// `Login`); `null` creates a new standalone `Passkey` record. The caller
+  /// must have already validated origin and performed user verification;
+  /// [folderUuid] must name a real folder (the app-level rule that nothing
+  /// lives outside a folder).
+  Future<rust.PasskeyRegistrationResult> registerPasskey({
+    required String origin,
+    required String creationOptionsJson,
+    String? recordUuid,
+    String? folderUuid,
+  });
+
+  /// Runs an assertion ceremony for [credentialId] and bumps the stored
+  /// signature counter. The caller must have validated origin and performed
+  /// user verification first.
+  Future<rust.PasskeyAssertionResult> authenticatePasskey({
+    required String origin,
+    required String assertionOptionsJson,
+    required String credentialId,
+  });
 }
 
 // ── Production implementation ───────────────────────────────────────────────
@@ -840,6 +881,77 @@ class RustVaultService extends VaultService {
   Future<List<rust.ExpiringItem>> expiringRecords(int daysAhead) async {
     try {
       return await rust.expiringRecords(daysAhead: daysAhead);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  // ── Passkeys (WebAuthn/FIDO2) ─────────────────────────────────────────────
+
+  @override
+  Future<rust.PasskeyCreationOptions> parsePasskeyCreationOptions(
+    String requestJson,
+  ) async {
+    try {
+      return await rust.parsePasskeyCreationOptions(requestJson: requestJson);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<rust.PasskeyAssertionOptions> parsePasskeyAssertionOptions(
+    String requestJson,
+  ) async {
+    try {
+      return await rust.parsePasskeyAssertionOptions(requestJson: requestJson);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<List<rust.PasskeyDescriptor>> discoverPasskeys(
+    String rpId,
+  ) async {
+    try {
+      return await rust.discoverPasskeys(rpId: rpId);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<rust.PasskeyRegistrationResult> registerPasskey({
+    required String origin,
+    required String creationOptionsJson,
+    String? recordUuid,
+    String? folderUuid,
+  }) async {
+    try {
+      return await rust.registerPasskey(
+        origin: origin,
+        creationOptionsJson: creationOptionsJson,
+        recordUuid: recordUuid,
+        folderUuid: folderUuid,
+      );
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<rust.PasskeyAssertionResult> authenticatePasskey({
+    required String origin,
+    required String assertionOptionsJson,
+    required String credentialId,
+  }) async {
+    try {
+      return await rust.authenticatePasskey(
+        origin: origin,
+        assertionOptionsJson: assertionOptionsJson,
+        credentialId: credentialId,
+      );
     } catch (e) {
       throw _mapError(e);
     }

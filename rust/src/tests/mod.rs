@@ -3,6 +3,7 @@
 pub mod autofill_tests;
 pub mod biometric_tests;
 pub mod crypto_kats;
+pub mod fido2_tests;
 pub mod generator_tests;
 pub mod health_tests;
 pub mod import_fixture_tests;

@@ -91,6 +91,16 @@ abstract class BiometricUnlockService {
     required Uint8List wrappedSecret,
   });
 
+  /// Bare user verification: show a biometric prompt with no crypto object
+  /// and report whether the user passed.
+  ///
+  /// Used by the passkey ceremony for WebAuthn `userVerification`. Unlike
+  /// [unlock] this touches no key material — it only proves a human is
+  /// present. Returns false when no biometric hardware is available or the
+  /// user cancels; throws only for hardware/policy failures the caller
+  /// should surface.
+  Future<bool> verify();
+
   /// Delete the Keystore key. Safe to call when none exists.
   Future<void> destroy();
 }
@@ -151,6 +161,20 @@ class ChannelBiometricUnlockService implements BiometricUnlockService {
       return Uint8List.fromList(secret);
     }
     return Uint8List.fromList((secret as List).cast<int>());
+  }
+
+  @override
+  Future<bool> verify() async {
+    try {
+      return await _channel.invokeMethod<bool>('verify') ?? false;
+    } on PlatformException catch (e) {
+      // A user dismissal is a normal outcome for a verification prompt, not
+      // an error the ceremony should abort on.
+      if (e.code == 'cancelled') return false;
+      throw _mapCode(e.code, e.message);
+    } on MissingPluginException {
+      return false;
+    }
   }
 
   @override

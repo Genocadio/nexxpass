@@ -1,0 +1,162 @@
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nexxpass/core/rust/api/core.dart' as rust;
+import 'package:nexxpass/features/autofill/autofill_platform_service.dart';
+import 'package:nexxpass/features/vault/screens/vault_home_screen.dart';
+import 'package:nexxpass/services/vault_service.dart';
+
+import '../../helpers/autofill_platform_service_fake.dart';
+import '../../helpers/vault_service_fake.dart';
+
+/// P2: standalone passkeys are first-class on the dashboard — their own
+/// scope card, their own row label, and type-exact filtering (never leaked
+/// into the Logins scope, never swallowing other types).
+void main() {
+  late FakeVaultService fakeVault;
+
+  setUp(() async {
+    fakeVault = FakeVaultService(hasVault: true);
+    await fakeVault.unlockVault(
+      Uint8List.fromList('testpassword123'.codeUnits),
+    );
+
+    await fakeVault.addRecord(
+      rust.NewRecord(
+        title: 'GitHub',
+        username: 'ada@example.com',
+        password: 'pw',
+        tags: const [],
+        recordType: rust.RecordType.login,
+        uris: const [],
+      ),
+    );
+    await fakeVault.addRecord(
+      rust.NewRecord(
+        title: 'Visa',
+        username: '',
+        password: '',
+        tags: const [],
+        recordType: rust.RecordType.card,
+        card: const rust.CardData(
+          cardholderName: 'ADA LOVELACE',
+          number: '4111111111111111',
+          expMonth: 3,
+          expYear: 2029,
+          code: '123',
+          brand: 'Visa',
+        ),
+        uris: const [],
+      ),
+    );
+    // A standalone passkey: no username of its own, the credential is the
+    // whole record.
+    await fakeVault.seedRecord(
+      rust.Record(
+        uuid: 'pk-1',
+        title: 'Example',
+        username: '',
+        password: '',
+        url: 'https://example.com',
+        createdAt: 1,
+        updatedAt: 1,
+        recordType: rust.RecordType.passkey,
+        passkey: const rust.PasskeyData(
+          credentialId: 'cred-1',
+          rpId: 'example.com',
+          rpName: 'Example',
+          userId: 'dXNlcg',
+          userName: 'ada@example.com',
+          userDisplayName: 'Ada',
+          privateKey: 'cHJpdmF0',
+          publicKeyCose: 'cHVibGlj',
+          signCount: 0,
+          discoverable: true,
+          transports: ['internal'],
+        ),
+        tags: const [],
+        uris: const [],
+        attachments: const [],
+      ),
+    );
+
+    VaultService.instance = fakeVault;
+    AutofillPlatformService.instance = FakeAutofillPlatformService();
+  });
+
+  tearDown(() {
+    VaultService.instance = RustVaultService();
+    AutofillPlatformService.instance = const ChannelAutofillPlatformService();
+  });
+
+  void giveRoom(WidgetTester tester) {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+  }
+
+  Future<void> pumpHome(WidgetTester tester) async {
+    await tester.pumpWidget(
+      const ProviderScope(child: MaterialApp(home: VaultHomeScreen())),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> openScope(WidgetTester tester, String label) async {
+    await tester.tap(find.text(label).first);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('the dashboard earns a Passkeys card when one exists', (
+    tester,
+  ) async {
+    giveRoom(tester);
+    await pumpHome(tester);
+
+    expect(find.text('Passkeys'), findsOneWidget);
+    // Its neighbours still hold their own cards.
+    expect(find.text('Logins'), findsOneWidget);
+    expect(find.text('Cards'), findsOneWidget);
+  });
+
+  testWidgets('the Passkeys scope lists only passkey records', (tester) async {
+    giveRoom(tester);
+    await pumpHome(tester);
+
+    await openScope(tester, 'Passkeys');
+
+    // The row subtitle is the credential's user name (the list projection),
+    // not a generic type label.
+    expect(find.text('Example'), findsAtLeastNWidgets(1));
+    expect(find.text('ada@example.com'), findsOneWidget);
+    expect(find.text('GitHub'), findsNothing);
+    expect(find.text('Visa'), findsNothing);
+  });
+
+  testWidgets('the Logins scope never absorbs a standalone passkey', (
+    tester,
+  ) async {
+    giveRoom(tester);
+    await pumpHome(tester);
+
+    await openScope(tester, 'Logins');
+
+    expect(find.text('GitHub'), findsOneWidget);
+    expect(find.text('Example'), findsNothing);
+    expect(find.text('Visa'), findsNothing);
+  });
+
+  testWidgets('the All scope carries every type together', (tester) async {
+    giveRoom(tester);
+    await pumpHome(tester);
+
+    await openScope(tester, 'All');
+
+    expect(find.text('GitHub'), findsOneWidget);
+    expect(find.text('Visa'), findsAtLeastNWidgets(1));
+    expect(find.text('Example'), findsAtLeastNWidgets(1));
+  });
+}

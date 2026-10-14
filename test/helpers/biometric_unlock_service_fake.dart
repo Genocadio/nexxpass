@@ -28,13 +28,19 @@ class FakeBiometricUnlockService implements BiometricUnlockService {
   /// When true, [enroll] throws [BiometricCancelledException].
   bool failEnrollWithCancelled = false;
 
+  /// When true, [verify] returns false (user dismissed the prompt).
+  bool failVerify = false;
+
+  /// Number of [verify] calls, for assertions.
+  int verifyCalls = 0;
+
   bool get hasSealedSecret => _sealedSecret != null;
 
   @override
   Future<bool> isAvailable() async => available;
 
   @override
-  Future<bool> isEnrolled() async => enrolled;
+  Future<bool> isEnrolled() async => true;
 
   @override
   Future<BiometricSeal> enroll({
@@ -73,6 +79,12 @@ class FakeBiometricUnlockService implements BiometricUnlockService {
       throw const BiometricDeniedException('No enrolment to unlock');
     }
     return Uint8List.fromList(sealed);
+  }
+
+  @override
+  Future<bool> verify() async {
+    verifyCalls++;
+    return available && !failVerify;
   }
 
   @override

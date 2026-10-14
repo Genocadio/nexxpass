@@ -43,6 +43,20 @@
         <item name="android:windowAnimationStyle">@android:style/Animation.Dialog</item>
     </style>
 
+    <!-- Passkey trampoline: transparent and non-drawing, but NOT Theme.NoDisplay.
+
+         The trampoline starts MainActivity for a result and must outlive it so
+         onActivityResult can relay the ceremony outcome back to the credential
+         framework. Theme.NoDisplay would require finish() before onResume
+         completes (an exception on modern Android), and noHistory would finish
+         it as soon as MainActivity covered it — both break the result chain. -->
+    <style name="Theme.NexxPass.Trampoline" parent="@android:style/Theme.Translucent.NoTitleBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
+
     <!-- Autofill dialogs (unlock, save-confirm, locked notice).
 
          The autofill activities run under the ancient framework

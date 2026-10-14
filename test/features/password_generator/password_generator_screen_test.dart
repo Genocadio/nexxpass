@@ -99,16 +99,15 @@ void main() {
     ClipboardService.instance.cancelPendingClear();
   });
 
-  testWidgets('a generation failure shows a message and disables Copy',
+  testWidgets('the last selected character class refuses to switch off',
       (tester) async {
     await pumpScreen(tester);
     expect(find.text('Generated-pw-20'), findsOneWidget);
 
-    // Turn every character class off — the core refuses.
+    // Turn three of the four classes off — allowed, one remains.
     for (final label in [
       'Uppercase (A-Z)',
       'Lowercase (a-z)',
-      'Digits (0-9)',
       'Symbols (!@#…)',
     ]) {
       final chip = find.widgetWithText(FilterChip, label);
@@ -117,23 +116,34 @@ void main() {
       await tester.tap(chip);
       await tester.pumpAndSettle();
     }
-
-    // The reason is shown where the password was — and it is not copyable.
-    expect(find.text('Enable at least one character class.'), findsOneWidget);
-    expect(find.text('Generated-pw-20'), findsNothing);
-
-    final copy = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'Copy'),
+    expect(
+      tester.widget<FilterChip>(find.widgetWithText(FilterChip, 'Digits (0-9)'))
+          .selected,
+      isTrue,
     );
-    expect(copy.onPressed, isNull);
-    expect(clipboardText, isNull);
+    expect(find.text('Generated-pw-20'), findsOneWidget);
 
-    // Re-enabling a class restores a real password.
-    await tester.ensureVisible(find.widgetWithText(FilterChip, 'Digits (0-9)'));
+    // The last one stays on: no error, the password keeps flowing, and the
+    // chip visibly refuses the tap.
+    final last = find.widgetWithText(FilterChip, 'Digits (0-9)');
+    await tester.ensureVisible(last);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilterChip, 'Digits (0-9)'));
+    await tester.tap(last);
     await tester.pumpAndSettle();
+    expect(
+      tester.widget<FilterChip>(last).selected,
+      isTrue,
+      reason: 'the only remaining class stays selected',
+    );
     expect(find.text('Generated-pw-20'), findsOneWidget);
     expect(find.text('Enable at least one character class.'), findsNothing);
+
+    // Re-enabling another class works as before.
+    final symbols = find.widgetWithText(FilterChip, 'Symbols (!@#…)');
+    await tester.ensureVisible(symbols);
+    await tester.pumpAndSettle();
+    await tester.tap(symbols);
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilterChip>(symbols).selected, isTrue);
   });
 }

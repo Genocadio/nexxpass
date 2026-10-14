@@ -1,0 +1,645 @@
+//! Pure WebAuthn/FIDO2 authenticator engine for passkeys.
+//!
+//! Spec: WebAuthn Level 2 (https://www.w3.org/TR/webauthn-2/). This module
+//! produces and consumes bytes only — no storage, no I/O, no session. The
+//! caller (api layer) owns persistence and user verification; this engine
+//! owns key generation, CBOR/COSE encoding, authenticator data, client data
+//! and ECDSA (ES256) signing.
+//!
+//! Attestation format is `"none"`: NexxPass is a software platform
+//! authenticator, so the attestation statement is empty and Relying Parties
+//! that require a hardware attestation format will not accept these
+//! credentials — the standard trade-off for third-party passkey managers
+//! (Bitwarden ships the same).
+//!
+//! The two CBOR structures this engine emits (COSE_Key for EC2/P-256 and the
+//! `"none"` attestation object) have fixed shape, so they are encoded by hand
+//! for deterministic output rather than through a general CBOR serializer.
+//!
+//! Private keys never leave this layer as anything but the 32-byte scalar
+//! the caller stores sealed inside the vault DEK envelope; signatures are
+//! ASN.1 DER, as the WebAuthn ES256 profile requires.
+
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
+use p256::ecdsa::{signature::Signer, Signature, SigningKey};
+use p256::SecretKey;
+use rand::RngCore;
+use serde_json::{json, Value as Json};
+use sha2::{Digest, Sha256};
+
+use crate::errors::NexxError;
+
+/// User-present flag in authenticator data.
+pub const FLAG_UP: u8 = 0x01;
+/// User-verified flag in authenticator data.
+pub const FLAG_UV: u8 = 0x04;
+/// Attested-credential-data flag in authenticator data.
+pub const FLAG_AT: u8 = 0x40;
+
+/// Credential id length in bytes (128-bit, the WebAuthn minimum).
+const CREDENTIAL_ID_LEN: usize = 32;
+/// AAGUID reported for this software authenticator — all zeros, the
+/// convention for a non-hardware, non-attested authenticator.
+const AAGUID: [u8; 16] = [0u8; 16];
+
+// ── base64url ────────────────────────────────────────────────────────────────
+
+/// base64url (RFC 4648 §5) without padding — the encoding WebAuthn uses for
+/// every byte string that crosses the JSON boundary.
+pub fn b64u_encode(bytes: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// Decodes base64url, tolerating padded input (some Android clients send
+/// `=`-padded base64url despite the spec).
+pub fn b64u_decode(s: &str) -> Result<Vec<u8>, NexxError> {
+    let trimmed = s.trim_end_matches('=');
+    URL_SAFE_NO_PAD
+        .decode(trimmed)
+        .map_err(|_| NexxError::InvalidRecord("invalid base64url encoding".into()))
+}
+
+// ── Importing key material from other managers ──────────────────────────────
+
+/// Imports P-256 private-key material from another manager's export and
+/// returns the raw 32-byte scalar — the exact shape [generate_credential]
+/// mints and [perform_assertion] signs with.
+///
+/// Exports encode the key in one of three shapes, in base64url *or*
+/// standard base64: a raw 32-byte scalar, a SEC1 `04 20 ‖ scalar` blob, or
+/// a PKCS8 DER `ECPrivateKey` (what WebAuthn `exportKey("pkcs8")` produces
+/// and Bitwarden's plaintext exports carry as `keyValue`).
+pub fn import_p256_scalar(encoded: &str) -> Result<Vec<u8>, NexxError> {
+    let bytes = decode_export_key(encoded)?;
+    if bytes.len() == 32 {
+        return validate_scalar(&bytes);
+    }
+    if bytes.len() == 34 && bytes[0] == 0x04 && bytes[1] == 0x20 {
+        return validate_scalar(&bytes[2..34]);
+    }
+    if bytes.first() == Some(&0x30) {
+        // PKCS8 wraps an ECPrivateKey whose scalar sits in an OCTET STRING
+        // of length 32 — the first `04 20` in the structure, before the
+        // optional public key. Random `04 20` inside key coordinates can
+        // only occur later, and a wrong candidate fails scalar validation.
+        for i in 0..bytes.len().saturating_sub(33) {
+            if bytes[i] == 0x04 && bytes[i + 1] == 0x20 {
+                if let Ok(scalar) = validate_scalar(&bytes[i + 2..i + 34]) {
+                    return Ok(scalar);
+                }
+            }
+        }
+    }
+    Err(NexxError::CryptoError(
+        "unsupported P-256 private key encoding".into(),
+    ))
+}
+
+/// Derives the COSE public half from an imported scalar, so a record built
+/// from an export carries the same `public_key_cose` a local registration
+/// would.
+pub fn cose_from_scalar(scalar: &[u8]) -> Result<Vec<u8>, NexxError> {
+    let secret = SecretKey::from_slice(scalar)
+        .map_err(|e| NexxError::CryptoError(format!("p256 load: {e}")))?;
+    let signing_key = SigningKey::from(secret);
+    let verifying_key = signing_key.verifying_key();
+    let encoded = verifying_key.to_encoded_point(false);
+    let bytes = encoded.as_bytes(); // 0x04 ‖ x(32) ‖ y(32)
+    if bytes.len() != 65 {
+        return Err(NexxError::CryptoError("unexpected p256 point size".into()));
+    }
+    cose_ec2_public_key(&bytes[1..33], &bytes[33..65])
+}
+
+fn validate_scalar(candidate: &[u8]) -> Result<Vec<u8>, NexxError> {
+    SecretKey::from_slice(candidate)
+        .map(|_| candidate.to_vec())
+        .map_err(|e| NexxError::CryptoError(format!("p256 key import: {e}")))
+}
+
+/// Decodes key material in base64url *or* standard base64 — exports
+/// disagree on the alphabet and the padding.
+fn decode_export_key(encoded: &str) -> Result<Vec<u8>, NexxError> {
+    let trimmed = encoded.trim();
+    if let Ok(bytes) = b64u_decode(trimmed) {
+        return Ok(bytes);
+    }
+    use base64::engine::general_purpose::STANDARD_NO_PAD;
+    STANDARD_NO_PAD
+        .decode(trimmed.trim_end_matches('='))
+        .map_err(|_| NexxError::CryptoError("private key is not valid base64".into()))
+}
+
+// ── Minimal CBOR encoding (deterministic, for the two fixed structures) ─────
+
+fn cbor_uint(out: &mut Vec<u8>, n: u64) {
+    if n < 24 {
+        out.push(n as u8);
+    } else if n < u8::MAX as u64 + 1 {
+        out.push(0x18);
+        out.push(n as u8);
+    } else if n < u16::MAX as u64 + 1 {
+        out.push(0x19);
+        out.extend_from_slice(&(n as u16).to_be_bytes());
+    } else {
+        out.push(0x1a);
+        out.extend_from_slice(&(n as u32).to_be_bytes());
+    }
+}
+
+/// Encodes a CBOR negative integer. CBOR stores `-1 - n` in the value bits,
+/// so the argument is the absolute value below zero: `cbor_neg(out, 6)`
+/// emits `-7`.
+fn cbor_neg(out: &mut Vec<u8>, n: u64) {
+    if n < 24 {
+        out.push(0x20 | n as u8);
+    } else if n < u8::MAX as u64 + 1 {
+        out.push(0x38);
+        out.push(n as u8);
+    } else if n < u16::MAX as u64 + 1 {
+        out.push(0x39);
+        out.extend_from_slice(&(n as u16).to_be_bytes());
+    } else {
+        out.push(0x3a);
+        out.extend_from_slice(&(n as u32).to_be_bytes());
+    }
+}
+
+fn cbor_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
+    let n = bytes.len();
+    if n < 24 {
+        out.push(0x40 | n as u8);
+    } else if n < 256 {
+        out.push(0x58);
+        out.push(n as u8);
+    } else {
+        out.push(0x59);
+        out.extend_from_slice(&(n as u16).to_be_bytes());
+    }
+    out.extend_from_slice(bytes);
+}
+
+fn cbor_text(out: &mut Vec<u8>, s: &str) {
+    let n = s.len();
+    if n < 24 {
+        out.push(0x60 | n as u8);
+    } else if n < 256 {
+        out.push(0x78);
+        out.push(n as u8);
+    } else {
+        out.push(0x79);
+        out.extend_from_slice(&(n as u16).to_be_bytes());
+    }
+    out.extend_from_slice(s.as_bytes());
+}
+
+fn cbor_map_header(out: &mut Vec<u8>, pairs: u64) {
+    if pairs < 24 {
+        out.push(0xa0 | pairs as u8);
+    } else {
+        out.push(0xb8);
+        out.push(pairs as u8);
+    }
+}
+
+// ── Request-option parsing ───────────────────────────────────────────────────
+
+/// Parsed `PublicKeyCredentialCreationOptions` (WebAuthn §5.5.3).
+#[derive(Debug, Clone)]
+pub struct ParsedCreationOptions {
+    pub rp_id: String,
+    pub rp_name: Option<String>,
+    pub user_id: Vec<u8>,
+    pub user_name: Option<String>,
+    pub user_display_name: Option<String>,
+    pub challenge: Vec<u8>,
+    pub exclude_credential_ids: Vec<Vec<u8>>,
+    /// `"required"`, `"preferred"` or `"discouraged"`.
+    pub user_verification: String,
+    /// `"required"`, `"preferred"` or `"discouraged"`.
+    pub resident_key: String,
+}
+
+/// Parsed `PublicKeyCredentialRequestOptions` (WebAuthn §5.5.4).
+#[derive(Debug, Clone)]
+pub struct ParsedAssertionOptions {
+    pub rp_id: String,
+    pub challenge: Vec<u8>,
+    pub allow_credential_ids: Vec<Vec<u8>>,
+    /// `"required"`, `"preferred"` or `"discouraged"`.
+    pub user_verification: String,
+}
+
+/// The platform hands us the bare options object; some wrappers nest it
+/// under `"publicKey"`. Accept both.
+fn unwrap_options(v: Json) -> Json {
+    match v.get("publicKey") {
+        Some(inner) if inner.is_object() => inner.clone(),
+        _ => v,
+    }
+}
+
+fn parse_uv(v: &Json) -> String {
+    v.get("userVerification")
+        .and_then(Json::as_str)
+        .unwrap_or("preferred")
+        .to_string()
+}
+
+/// Parses a `PublicKeyCredentialCreationOptions` JSON document.
+pub fn parse_creation_options(request_json: &str) -> Result<ParsedCreationOptions, NexxError> {
+    let v: Json = serde_json::from_str(request_json)
+        .map_err(|_| NexxError::InvalidRecord("creation options are not valid JSON".into()))?;
+    let v = unwrap_options(v);
+
+    let rp = v
+        .get("rp")
+        .and_then(Json::as_object)
+        .ok_or_else(|| NexxError::InvalidRecord("missing rp".into()))?;
+    let rp_id = rp
+        .get("id")
+        .and_then(Json::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| NexxError::InvalidRecord("missing rp.id".into()))?
+        .to_string();
+    let rp_name = rp.get("name").and_then(Json::as_str).map(String::from);
+
+    let user = v
+        .get("user")
+        .and_then(Json::as_object)
+        .ok_or_else(|| NexxError::InvalidRecord("missing user".into()))?;
+    let user_id = user
+        .get("id")
+        .and_then(Json::as_str)
+        .map(b64u_decode)
+        .transpose()?
+        .ok_or_else(|| NexxError::InvalidRecord("missing user.id".into()))?;
+    let user_name = user.get("name").and_then(Json::as_str).map(String::from);
+    let user_display_name = user
+        .get("displayName")
+        .and_then(Json::as_str)
+        .map(String::from);
+
+    let challenge = v
+        .get("challenge")
+        .and_then(Json::as_str)
+        .map(b64u_decode)
+        .transpose()?
+        .ok_or_else(|| NexxError::InvalidRecord("missing challenge".into()))?;
+
+    let exclude_credential_ids = v
+        .get("excludeCredentials")
+        .and_then(Json::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|c| c.get("id").and_then(Json::as_str))
+                .filter_map(|id| b64u_decode(id).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let (user_verification, resident_key) = match v.get("authenticatorSelection") {
+        Some(sel) => {
+            let uv = parse_uv(sel);
+            let rk = sel
+                .get("residentKey")
+                .and_then(Json::as_str)
+                .map(String::from)
+                .or_else(|| {
+                    sel.get("requireResidentKey")
+                        .and_then(Json::as_bool)
+                        .map(|b| if b { "required" } else { "discouraged" }.to_string())
+                })
+                .unwrap_or_else(|| "preferred".to_string());
+            (uv, rk)
+        }
+        None => ("preferred".to_string(), "preferred".to_string()),
+    };
+
+    Ok(ParsedCreationOptions {
+        rp_id,
+        rp_name,
+        user_id,
+        user_name,
+        user_display_name,
+        challenge,
+        exclude_credential_ids,
+        user_verification,
+        resident_key,
+    })
+}
+
+/// Parses a `PublicKeyCredentialRequestOptions` JSON document.
+pub fn parse_assertion_options(request_json: &str) -> Result<ParsedAssertionOptions, NexxError> {
+    let v: Json = serde_json::from_str(request_json)
+        .map_err(|_| NexxError::InvalidRecord("assertion options are not valid JSON".into()))?;
+    let v = unwrap_options(v);
+
+    let rp_id = v
+        .get("rpId")
+        .and_then(Json::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| NexxError::InvalidRecord("missing rpId".into()))?
+        .to_string();
+    let challenge = v
+        .get("challenge")
+        .and_then(Json::as_str)
+        .map(b64u_decode)
+        .transpose()?
+        .ok_or_else(|| NexxError::InvalidRecord("missing challenge".into()))?;
+    let allow_credential_ids = v
+        .get("allowCredentials")
+        .and_then(Json::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|c| c.get("id").and_then(Json::as_str))
+                .filter_map(|id| b64u_decode(id).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    let user_verification = parse_uv(&v);
+
+    Ok(ParsedAssertionOptions {
+        rp_id,
+        challenge,
+        allow_credential_ids,
+        user_verification,
+    })
+}
+
+// ── Key generation & COSE ────────────────────────────────────────────────────
+
+/// A freshly generated passkey credential: the raw material the caller
+/// stores, plus the public-key encoding the response and vault need.
+#[derive(Debug, Clone)]
+pub struct GeneratedCredential {
+    pub credential_id: Vec<u8>,
+    /// 32-byte P-256 scalar. The caller seals this inside the record.
+    pub private_key: Vec<u8>,
+    /// CBOR COSE_Key (EC2 / P-256 / ES256) of the public half.
+    pub public_key_cose: Vec<u8>,
+}
+
+/// Generates a fresh ES256 credential with a random 128-bit credential id.
+pub fn generate_credential() -> Result<GeneratedCredential, NexxError> {
+    let mut scalar = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut scalar);
+    let secret = SecretKey::from_slice(&scalar)
+        .map_err(|e| NexxError::CryptoError(format!("p256 keygen: {e}")))?;
+
+    let signing_key = SigningKey::from(secret);
+    let verifying_key = signing_key.verifying_key();
+    let encoded = verifying_key.to_encoded_point(false);
+    let bytes = encoded.as_bytes(); // 0x04 ‖ x(32) ‖ y(32)
+    if bytes.len() != 65 {
+        return Err(NexxError::CryptoError("unexpected p256 point size".into()));
+    }
+    let public_key_cose = cose_ec2_public_key(&bytes[1..33], &bytes[33..65])?;
+
+    let mut credential_id = [0u8; CREDENTIAL_ID_LEN];
+    rand::rngs::OsRng.fill_bytes(&mut credential_id);
+
+    Ok(GeneratedCredential {
+        credential_id: credential_id.to_vec(),
+        private_key: scalar.to_vec(),
+        public_key_cose,
+    })
+}
+
+/// COSE_Key (RFC 8152 §7.1, EC2 / P-256) CBOR map:
+/// `{1: 2, 3: -7, -1: 1, -2: x, -3: y}` — kty=EC2, alg=ES256, crv=P-256.
+fn cose_ec2_public_key(x: &[u8], y: &[u8]) -> Result<Vec<u8>, NexxError> {
+    if x.len() != 32 || y.len() != 32 {
+        return Err(NexxError::CryptoError("P-256 coordinates must be 32 bytes".into()));
+    }
+    let mut out = Vec::with_capacity(77);
+    cbor_map_header(&mut out, 5);
+    cbor_uint(&mut out, 1); // kty
+    cbor_uint(&mut out, 2); //   EC2
+    cbor_uint(&mut out, 3); // alg
+    cbor_neg(&mut out, 6); //   ES256 (-7)
+    cbor_neg(&mut out, 0); // crv
+    cbor_uint(&mut out, 1); //   P-256
+    cbor_neg(&mut out, 1); // x
+    cbor_bytes(&mut out, x);
+    cbor_neg(&mut out, 2); // y
+    cbor_bytes(&mut out, y);
+    Ok(out)
+}
+
+// ── Authenticator data & client data ─────────────────────────────────────────
+
+/// SHA-256 of the relying party id — the rpIdHash authData leads with.
+pub fn rp_id_hash(rp_id: &str) -> [u8; 32] {
+    Sha256::digest(rp_id.as_bytes()).into()
+}
+
+/// Builds authenticator data (WebAuthn §6.1):
+/// `rpIdHash(32) ‖ flags(1) ‖ signCount(4, BE) ‖ [attestedCredentialData]`.
+///
+/// `attested` is `Some((credential_id, cose_public_key))` when the AT flag
+/// must be set (registration), `None` for assertions.
+pub fn build_auth_data(
+    rp_hash: &[u8; 32],
+    flags: u8,
+    sign_count: u32,
+    attested: Option<(&[u8], &[u8])>,
+) -> Vec<u8> {
+    let mut d = Vec::with_capacity(37 + 16 + 2 + CREDENTIAL_ID_LEN + 128);
+    d.extend_from_slice(rp_hash);
+    d.push(flags);
+    d.extend_from_slice(&sign_count.to_be_bytes());
+    if let Some((credential_id, cose)) = attested {
+        d.extend_from_slice(&AAGUID);
+        d.extend_from_slice(&(credential_id.len() as u16).to_be_bytes());
+        d.extend_from_slice(credential_id);
+        d.extend_from_slice(cose);
+    }
+    d
+}
+
+/// Builds clientDataJSON (WebAuthn §5.8.8). Key order is not significant;
+/// serde_json's map ordering (alphabetical) is fine.
+pub fn build_client_data_json(
+    typ: &str,
+    challenge_b64u: &str,
+    origin: &str,
+) -> Result<Vec<u8>, NexxError> {
+    let v = json!({
+        "type": typ,
+        "challenge": challenge_b64u,
+        "origin": origin,
+        "crossOrigin": false,
+    });
+    serde_json::to_vec(&v).map_err(Into::into)
+}
+
+/// SHA-256 over clientDataJSON — the digest ECDSA signs alongside authData.
+pub fn client_data_hash(client_data_json: &[u8]) -> [u8; 32] {
+    Sha256::digest(client_data_json).into()
+}
+
+// ── Attestation & assertion ──────────────────────────────────────────────────
+
+/// Output of a registration (create) ceremony.
+#[derive(Debug, Clone)]
+pub struct RegistrationOutput {
+    pub credential_id: Vec<u8>,
+    /// 32-byte P-256 scalar to store sealed in the record.
+    pub private_key: Vec<u8>,
+    pub public_key_cose: Vec<u8>,
+    pub client_data_json: Vec<u8>,
+    /// CBOR attestation object, format `"none"`.
+    pub attestation_object: Vec<u8>,
+}
+
+/// Output of an authentication (assertion) ceremony.
+#[derive(Debug, Clone)]
+pub struct AssertionOutput {
+    pub client_data_json: Vec<u8>,
+    pub authenticator_data: Vec<u8>,
+    /// ASN.1 DER ECDSA signature over `authData ‖ SHA-256(clientDataJSON)`.
+    pub signature: Vec<u8>,
+    pub sign_count: u32,
+}
+
+/// Attestation object (WebAuthn §6.5.4): `{fmt: "none", attStmt: {}, authData}`.
+fn build_attestation_object(auth_data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(32 + auth_data.len());
+    cbor_map_header(&mut out, 3);
+    cbor_text(&mut out, "fmt");
+    cbor_text(&mut out, "none");
+    cbor_text(&mut out, "attStmt");
+    cbor_map_header(&mut out, 0); // empty statement for fmt "none"
+    cbor_text(&mut out, "authData");
+    cbor_bytes(&mut out, auth_data);
+    out
+}
+
+/// Runs a full registration ceremony: generate the credential, build
+/// clientDataJSON from the caller-computed origin, and produce the `"none"`
+/// attestation object with UP|UV|AT flags and signCount 0.
+pub fn perform_registration(
+    opts: &ParsedCreationOptions,
+    origin: &str,
+) -> Result<RegistrationOutput, NexxError> {
+    let credential = generate_credential()?;
+    let client_data_json =
+        build_client_data_json("webauthn.create", &b64u_encode(&opts.challenge), origin)?;
+    let flags = FLAG_UP | FLAG_UV | FLAG_AT;
+    let rp_hash = rp_id_hash(&opts.rp_id);
+    let auth_data = build_auth_data(
+        &rp_hash,
+        flags,
+        0,
+        Some((&credential.credential_id, &credential.public_key_cose)),
+    );
+    let attestation_object = build_attestation_object(&auth_data);
+    Ok(RegistrationOutput {
+        credential_id: credential.credential_id,
+        private_key: credential.private_key,
+        public_key_cose: credential.public_key_cose,
+        client_data_json,
+        attestation_object,
+    })
+}
+
+/// Runs an assertion ceremony over `authData ‖ SHA-256(clientDataJSON)`,
+/// incrementing the stored signature counter first (clone detection is the
+/// Relying Party's job — it compares the returned count against its own).
+pub fn perform_assertion(
+    private_key: &[u8],
+    rp_id: &str,
+    challenge: &[u8],
+    origin: &str,
+    sign_count: u32,
+) -> Result<AssertionOutput, NexxError> {
+    let client_data_json =
+        build_client_data_json("webauthn.get", &b64u_encode(challenge), origin)?;
+    let digest = client_data_hash(&client_data_json);
+    let flags = FLAG_UP | FLAG_UV;
+    let new_count = sign_count.wrapping_add(1);
+    let rp_hash = rp_id_hash(rp_id);
+    let authenticator_data = build_auth_data(&rp_hash, flags, new_count, None);
+
+    let mut message = authenticator_data.clone();
+    message.extend_from_slice(&digest);
+    let signature = sign_es256(private_key, &message)?;
+
+    Ok(AssertionOutput {
+        client_data_json,
+        authenticator_data,
+        signature,
+        sign_count: new_count,
+    })
+}
+
+/// ES256: ECDSA over SHA-256 (the p256 `Signer` hashes internally), returned
+/// ASN.1 DER as the WebAuthn profile mandates.
+fn sign_es256(private_key: &[u8], message: &[u8]) -> Result<Vec<u8>, NexxError> {
+    let secret = SecretKey::from_slice(private_key)
+        .map_err(|e| NexxError::CryptoError(format!("p256 load: {e}")))?;
+    let signing_key = SigningKey::from(secret);
+    let signature: Signature = signing_key.sign(message);
+    Ok(signature.to_der().as_bytes().to_vec())
+}
+
+// ── Response JSON ────────────────────────────────────────────────────────────
+
+/// Builds the `PublicKeyCredential` JSON for a create response
+/// (Credential Management `CreatePublicKeyCredentialResponse`).
+pub fn registration_response_json(
+    credential_id: &[u8],
+    client_data_json: &[u8],
+    attestation_object: &[u8],
+) -> Result<String, NexxError> {
+    let id = b64u_encode(credential_id);
+    let v = json!({
+        "id": id,
+        "rawId": id,
+        "type": "public-key",
+        "authenticatorAttachment": "platform",
+        "clientExtensionResults": {},
+        "response": {
+            "clientDataJSON": b64u_encode(client_data_json),
+            "attestationObject": b64u_encode(attestation_object),
+            "transports": ["internal"],
+        },
+    });
+    serde_json::to_string(&v).map_err(Into::into)
+}
+
+/// Builds the `PublicKeyCredential` JSON for a get/assertion response
+/// (Credential Management `GetCredentialResponse` payload).
+pub fn assertion_response_json(
+    credential_id: &[u8],
+    client_data_json: &[u8],
+    authenticator_data: &[u8],
+    signature: &[u8],
+    user_handle: Option<&[u8]>,
+) -> Result<String, NexxError> {
+    let id = b64u_encode(credential_id);
+    let mut response = serde_json::Map::new();
+    response.insert(
+        "clientDataJSON".into(),
+        json!(b64u_encode(client_data_json)),
+    );
+    response.insert(
+        "authenticatorData".into(),
+        json!(b64u_encode(authenticator_data)),
+    );
+    response.insert("signature".into(), json!(b64u_encode(signature)));
+    if let Some(handle) = user_handle {
+        response.insert("userHandle".into(), json!(b64u_encode(handle)));
+    }
+    let v = json!({
+        "id": id,
+        "rawId": id,
+        "type": "public-key",
+        "authenticatorAttachment": "platform",
+        "clientExtensionResults": {},
+        "response": response,
+    });
+    serde_json::to_string(&v).map_err(Into::into)
+}

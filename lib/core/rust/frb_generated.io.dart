@@ -74,6 +74,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NewRecord dco_decode_box_autoadd_new_record(dynamic raw);
 
   @protected
+  PasskeyData dco_decode_box_autoadd_passkey_data(dynamic raw);
+
+  @protected
   PassphraseGeneratorOptions
   dco_decode_box_autoadd_passphrase_generator_options(dynamic raw);
 
@@ -179,6 +182,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LinkedRecordRef> dco_decode_list_linked_record_ref(dynamic raw);
 
   @protected
+  List<PasskeyDescriptor> dco_decode_list_passkey_descriptor(dynamic raw);
+
+  @protected
   List<PasswordHealthItem> dco_decode_list_password_health_item(dynamic raw);
 
   @protected
@@ -253,6 +259,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LoginData? dco_decode_opt_box_autoadd_login_data(dynamic raw);
 
   @protected
+  PasskeyData? dco_decode_opt_box_autoadd_passkey_data(dynamic raw);
+
+  @protected
   SecureNoteData? dco_decode_opt_box_autoadd_secure_note_data(dynamic raw);
 
   @protected
@@ -260,6 +269,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WifiData? dco_decode_opt_box_autoadd_wifi_data(dynamic raw);
+
+  @protected
+  PasskeyAssertionOptions dco_decode_passkey_assertion_options(dynamic raw);
+
+  @protected
+  PasskeyAssertionResult dco_decode_passkey_assertion_result(dynamic raw);
+
+  @protected
+  PasskeyCreationOptions dco_decode_passkey_creation_options(dynamic raw);
+
+  @protected
+  PasskeyData dco_decode_passkey_data(dynamic raw);
+
+  @protected
+  PasskeyDescriptor dco_decode_passkey_descriptor(dynamic raw);
+
+  @protected
+  PasskeyRegistrationResult dco_decode_passkey_registration_result(dynamic raw);
 
   @protected
   PassphraseGeneratorOptions dco_decode_passphrase_generator_options(
@@ -397,6 +424,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NewRecord sse_decode_box_autoadd_new_record(SseDeserializer deserializer);
 
   @protected
+  PasskeyData sse_decode_box_autoadd_passkey_data(SseDeserializer deserializer);
+
+  @protected
   PassphraseGeneratorOptions
   sse_decode_box_autoadd_passphrase_generator_options(
     SseDeserializer deserializer,
@@ -522,6 +552,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PasskeyDescriptor> sse_decode_list_passkey_descriptor(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PasswordHealthItem> sse_decode_list_password_health_item(
     SseDeserializer deserializer,
   );
@@ -612,6 +647,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PasskeyData? sse_decode_opt_box_autoadd_passkey_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SecureNoteData? sse_decode_opt_box_autoadd_secure_note_data(
     SseDeserializer deserializer,
   );
@@ -623,6 +663,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WifiData? sse_decode_opt_box_autoadd_wifi_data(SseDeserializer deserializer);
+
+  @protected
+  PasskeyAssertionOptions sse_decode_passkey_assertion_options(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PasskeyAssertionResult sse_decode_passkey_assertion_result(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PasskeyCreationOptions sse_decode_passkey_creation_options(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PasskeyData sse_decode_passkey_data(SseDeserializer deserializer);
+
+  @protected
+  PasskeyDescriptor sse_decode_passkey_descriptor(SseDeserializer deserializer);
+
+  @protected
+  PasskeyRegistrationResult sse_decode_passkey_registration_result(
+    SseDeserializer deserializer,
+  );
 
   @protected
   PassphraseGeneratorOptions sse_decode_passphrase_generator_options(
@@ -795,6 +861,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_passkey_data(
+    PasskeyData self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_passphrase_generator_options(
     PassphraseGeneratorOptions self,
     SseSerializer serializer,
@@ -948,6 +1020,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_passkey_descriptor(
+    List<PasskeyDescriptor> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_password_health_item(
     List<PasswordHealthItem> self,
     SseSerializer serializer,
@@ -1065,6 +1143,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_passkey_data(
+    PasskeyData? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_secure_note_data(
     SecureNoteData? self,
     SseSerializer serializer,
@@ -1079,6 +1163,39 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_wifi_data(
     WifiData? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_passkey_assertion_options(
+    PasskeyAssertionOptions self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_passkey_assertion_result(
+    PasskeyAssertionResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_passkey_creation_options(
+    PasskeyCreationOptions self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_passkey_data(PasskeyData self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_passkey_descriptor(
+    PasskeyDescriptor self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_passkey_registration_result(
+    PasskeyRegistrationResult self,
     SseSerializer serializer,
   );
 

@@ -77,10 +77,17 @@ class FakeVaultService extends VaultService {
   rust.RecordListItem _toListItem(rust.Record r) {
     final isIdentity = r.recordType == rust.RecordType.identity;
     final identity = r.identity;
+    // A passkey's list subtitle is its user name, falling back to the RP id
+    // when the site supplied none — the same projection the Rust list runs.
+    final isPasskey = r.recordType == rust.RecordType.passkey;
     final subtitle = isIdentity
         ? (identity == null
               ? ''
               : (identity.email.isEmpty ? identity.fullName : identity.email))
+        : isPasskey
+        ? ((r.passkey?.userName ?? '').isNotEmpty
+              ? r.passkey!.userName!
+              : (r.passkey?.rpId ?? ''))
         : r.username;
     return rust.RecordListItem(
       uuid: r.uuid,
@@ -92,6 +99,8 @@ class FakeVaultService extends VaultService {
       // Same rule as the Rust projection: a non-empty key means the
       // record carries 2FA, whatever its type.
       hasTotp: (r.totpSecret ?? '').isNotEmpty,
+      favorite: r.favorite,
+      archived: r.archived,
       // Same site/tags/notes projection the real list returns, so a
       // search test tests the real filter rather than a stub.
       url: r.url ?? _firstWebUri(r.uris),
@@ -126,10 +135,13 @@ class FakeVaultService extends VaultService {
     wifi: r.wifi,
     database: r.database,
     apiCredential: r.apiCredential,
+    passkey: r.passkey,
     customFields: r.customFields,
     securityQuestions: r.securityQuestions,
     passwordHistory: r.passwordHistory,
     linkedRecords: r.linkedRecords,
+    favorite: r.favorite,
+    archived: r.archived,
     uris: r.uris,
     folderUuid: _folderByRecord[r.uuid],
     attachments: List<rust.AttachmentInfo>.unmodifiable(
@@ -151,6 +163,7 @@ class FakeVaultService extends VaultService {
     if (type == rust.RecordType.card) return 'card';
     if (type == rust.RecordType.identity) return 'identity';
     if (type == rust.RecordType.authenticator) return 'authenticator';
+    if (type == rust.RecordType.passkey) return 'passkey';
     return 'login';
   }
 
@@ -180,8 +193,10 @@ class FakeVaultService extends VaultService {
 
   @override
   Future<void> lockVault() async {
+    // The real vault keeps records in its encrypted store across a lock;
+    // only the in-memory session goes away. Clearing here would erase a
+    // test's seeded records on every lock/unlock cycle.
     _isUnlocked = false;
-    _records.clear();
   }
 
   @override
@@ -244,6 +259,21 @@ class FakeVaultService extends VaultService {
       _folderByRecord[uuid] = record.folderUuid;
     }
     return uuid;
+  }
+
+  /// Test-only: insert a fully-formed record.
+  ///
+  /// The production add path builds from [rust.NewRecord], which carries no
+  /// `passkey` payload, so seeding a credential for edit/detail tests needs
+  /// the stored shape directly.
+  Future<void> seedRecord(rust.Record record) async {
+    if (record.folderUuid != null) {
+      if (!_folders.any((f) => f.uuid == record.folderUuid)) {
+        throw const FolderNotFoundError();
+      }
+      _folderByRecord[record.uuid] = record.folderUuid;
+    }
+    _records.add(_withOrg(record));
   }
 
   @override
@@ -1062,6 +1092,209 @@ class FakeVaultService extends VaultService {
     }
     out.sort((a, b) => a.daysLeft.compareTo(b.daysLeft));
     return out;
+  }
+
+  // ── Passkeys (WebAuthn/FIDO2) ─────────────────────────────────────────────
+
+  /// Stored passkeys the fake will report from [discoverPasskeys].
+  final List<rust.PasskeyDescriptor> passkeys = [];
+
+  /// When true, [parsePasskeyCreationOptions] / [parsePasskeyAssertionOptions]
+  /// throw (simulating malformed request JSON).
+  bool failParseOptions = false;
+
+  /// When true, [registerPasskey] / [authenticatePasskey] throw.
+  bool failCeremony = false;
+
+  /// The `userVerification` claim reported by [parsePasskeyCreationOptions] /
+  /// [parsePasskeyAssertionOptions]. The Rust core reports what the relying
+  /// party asked for; tests vary it to exercise both the "required" and the
+  /// "preferred" user-verification paths.
+  String creationUserVerification = 'preferred';
+  String assertionUserVerification = 'preferred';
+
+  /// Last registration inputs, for assertions.
+  String? lastRegisteredOrigin;
+  String? lastRegisteredFolderUuid;
+  String? lastRegisteredRecordUuid;
+
+  /// Last assertion inputs, for assertions.
+  String? lastAuthenticatedOrigin;
+  String? lastAuthenticatedCredentialId;
+
+  /// The synthetic response JSON the fake hands back from a ceremony.
+  static const String fakeResponseJson = '{"id":"fake-credential"}';
+
+  @override
+  Future<rust.PasskeyCreationOptions> parsePasskeyCreationOptions(
+    String requestJson,
+  ) async {
+    if (failParseOptions) {
+      throw const InvalidRecordError('Malformed request JSON');
+    }
+    return rust.PasskeyCreationOptions(
+      rpId: 'example.com',
+      rpName: 'Example',
+      userId: 'dXNlcg',
+      userName: 'user@example.com',
+      userDisplayName: 'User',
+      challenge: 'Y2hhbGxlbmdl',
+      excludeCredentialIds: const [],
+      userVerification: creationUserVerification,
+      residentKey: 'preferred',
+    );
+  }
+
+  @override
+  Future<rust.PasskeyAssertionOptions> parsePasskeyAssertionOptions(
+    String requestJson,
+  ) async {
+    if (failParseOptions) {
+      throw const InvalidRecordError('Malformed request JSON');
+    }
+    return rust.PasskeyAssertionOptions(
+      rpId: 'example.com',
+      challenge: 'Y2hhbGxlbmdl',
+      allowCredentialIds: passkeys.map((p) => p.credentialId).toList(),
+      userVerification: assertionUserVerification,
+    );
+  }
+
+  @override
+  Future<List<rust.PasskeyDescriptor>> discoverPasskeys(String rpId) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    return passkeys.where((p) => p.rpId == rpId).toList();
+  }
+
+  @override
+  Future<rust.PasskeyRegistrationResult> registerPasskey({
+    required String origin,
+    required String creationOptionsJson,
+    String? recordUuid,
+    String? folderUuid,
+  }) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    if (failCeremony) throw const CryptoError('Registration failed');
+    lastRegisteredOrigin = origin;
+    lastRegisteredFolderUuid = folderUuid;
+    lastRegisteredRecordUuid = recordUuid;
+
+    final pk = _fakePasskeyData();
+    if (recordUuid != null) {
+      // Mirror the Rust attach rules: the target must exist, must not already
+      // hold a credential, and must be a type allowed to carry one — a fake
+      // that attached anywhere would let a test pass here and fail in Rust.
+      final idx = _records.indexWhere((r) => r.uuid == recordUuid);
+      if (idx < 0) throw const RecordNotFoundError();
+      final target = _records[idx];
+      if (target.passkey != null) {
+        throw const InvalidRecordError('this record already holds a passkey');
+      }
+      if (target.recordType != rust.RecordType.login &&
+          target.recordType != rust.RecordType.passkey) {
+        throw const InvalidRecordError(
+          'passkeys can only be attached to login or passkey records',
+        );
+      }
+      _records[idx] = _withOrg(
+        rust.Record(
+          uuid: target.uuid,
+          title: target.title,
+          username: target.username,
+          password: target.password,
+          url: target.url,
+          totpSecret: target.totpSecret,
+          uris: target.uris,
+          notes: target.notes,
+          tags: target.tags,
+          favorite: target.favorite,
+          archived: target.archived,
+          createdAt: target.createdAt,
+          updatedAt: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+          recordType: target.recordType,
+          login: target.login,
+          secureNote: target.secureNote,
+          card: target.card,
+          identity: target.identity,
+          sshKey: target.sshKey,
+          wifi: target.wifi,
+          database: target.database,
+          apiCredential: target.apiCredential,
+          passkey: pk,
+          customFields: target.customFields,
+          securityQuestions: target.securityQuestions,
+          passwordHistory: target.passwordHistory,
+          linkedRecords: target.linkedRecords,
+          attachments: target.attachments,
+          trashedAt: target.trashedAt,
+        ),
+      );
+      return rust.PasskeyRegistrationResult(
+        recordUuid: recordUuid,
+        responseJson: fakeResponseJson,
+      );
+    }
+
+    // Standalone: a new Passkey-type record, filed like any other record.
+    if (folderUuid != null && !_folders.any((f) => f.uuid == folderUuid)) {
+      throw const FolderNotFoundError();
+    }
+    final uuid = 'passkey-record-${_nextId++}';
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    if (folderUuid != null) _folderByRecord[uuid] = folderUuid;
+    _records.add(
+      _withOrg(
+        rust.Record(
+          uuid: uuid,
+          title: pk.rpName ?? pk.rpId,
+          username: '',
+          password: '',
+          uris: const [],
+          createdAt: now,
+          updatedAt: now,
+          recordType: rust.RecordType.passkey,
+          passkey: pk,
+          attachments: const [],
+        ),
+      ),
+    );
+    return rust.PasskeyRegistrationResult(
+      recordUuid: uuid,
+      responseJson: fakeResponseJson,
+    );
+  }
+
+  /// The credential every ceremony mints. Fixed fields keep assertions
+  /// readable; only the credential id varies so two records never collide.
+  rust.PasskeyData _fakePasskeyData() => rust.PasskeyData(
+    credentialId: 'fake-cred-${_nextId++}',
+    rpId: 'example.com',
+    rpName: 'Example',
+    userId: 'dXNlcg',
+    userName: 'user@example.com',
+    userDisplayName: 'User',
+    privateKey: 'cHJpdmF0ZXNlY3JldA',
+    publicKeyCose: 'cHVibGlja2V5',
+    signCount: 0,
+    discoverable: true,
+    transports: const ['internal'],
+  );
+
+  @override
+  Future<rust.PasskeyAssertionResult> authenticatePasskey({
+    required String origin,
+    required String assertionOptionsJson,
+    required String credentialId,
+  }) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    if (failCeremony) throw const CryptoError('Assertion failed');
+    lastAuthenticatedOrigin = origin;
+    lastAuthenticatedCredentialId = credentialId;
+    return const rust.PasskeyAssertionResult(
+      recordUuid: 'passkey-record-1',
+      responseJson: fakeResponseJson,
+      signCount: 1,
+    );
   }
 
   String _normaliseDomain(String input) {

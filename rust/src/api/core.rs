@@ -82,6 +82,9 @@ pub enum RecordType {
     Wifi,
     Database,
     ApiCredential,
+    /// A passkey (WebAuthn/FIDO2) credential. Appended last so existing
+    /// variant indices stay stable.
+    Passkey,
 }
 
 /// One website/app a record is associated with, plus how to match it.
@@ -241,6 +244,34 @@ pub struct ApiCredentialData {
     pub expires_at: Option<i64>,
 }
 
+/// A passkey (WebAuthn/FIDO2) credential.
+///
+/// The private key is a raw 32-byte P-256 scalar, base64url-encoded, sealed
+/// inside the record envelope by the vault DEK. The public half is a
+/// base64url COSE_Key (CBOR). Never leave the vault except to sign.
+#[derive(Debug, Clone, Default)]
+pub struct PasskeyData {
+    /// base64url credential id (128-bit random).
+    pub credential_id: String,
+    /// Relying Party id (the domain this credential is scoped to).
+    pub rp_id: String,
+    pub rp_name: Option<String>,
+    /// base64url user handle (`user.id` from the creation options).
+    pub user_id: Option<String>,
+    pub user_name: Option<String>,
+    pub user_display_name: Option<String>,
+    /// base64url 32-byte P-256 scalar.
+    pub private_key: String,
+    /// base64url CBOR COSE_Key (EC2/P-256/ES256) of the public half.
+    pub public_key_cose: String,
+    /// WebAuthn signature counter; incremented on every assertion.
+    pub sign_count: i64,
+    /// Whether this is a discoverable (resident) credential.
+    pub discoverable: bool,
+    /// Transports reported to Relying Parties (e.g. `["internal"]`).
+    pub transports: Vec<String>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct LinkedRecordRef {
     pub record_uuid: Option<String>,
@@ -355,6 +386,9 @@ pub struct Record {
     pub wifi: Option<WifiData>,
     pub database: Option<DatabaseData>,
     pub api_credential: Option<ApiCredentialData>,
+    /// A passkey (WebAuthn/FIDO2) credential. May ride alongside a `login`
+    /// payload or stand alone on a `Passkey`-type record.
+    pub passkey: Option<PasskeyData>,
     /// User-defined fields, available on every record type.
     pub custom_fields: Vec<CustomField>,
     /// Security question/answer pairs, available on every record type.
@@ -401,6 +435,9 @@ pub struct NewRecord {
     pub wifi: Option<WifiData>,
     pub database: Option<DatabaseData>,
     pub api_credential: Option<ApiCredentialData>,
+    /// A passkey (WebAuthn/FIDO2) credential. May ride alongside a `login`
+    /// payload or stand alone on a `Passkey`-type record.
+    pub passkey: Option<PasskeyData>,
     /// User-defined fields, available on every record type.
     pub custom_fields: Vec<CustomField>,
     /// Security question/answer pairs, available on every record type.
@@ -434,6 +471,7 @@ impl Default for NewRecord {
             wifi: None,
             database: None,
             api_credential: None,
+            passkey: None,
             custom_fields: Vec::new(),
             security_questions: Vec::new(),
             password_history: Vec::new(),
@@ -895,6 +933,42 @@ fn from_stored_api_credential(
     })
 }
 
+fn to_stored_passkey(data: &Option<PasskeyData>) -> Option<stored::PasskeyData> {
+    data.as_ref().map(|d| stored::PasskeyData {
+        credential_id: d.credential_id.clone(),
+        rp_id: d.rp_id.clone(),
+        rp_name: d.rp_name.clone(),
+        user_id: d.user_id.clone(),
+        user_name: d.user_name.clone(),
+        user_display_name: d.user_display_name.clone(),
+        private_key: d.private_key.clone(),
+        public_key_cose: d.public_key_cose.clone(),
+        sign_count: d.sign_count,
+        discoverable: d.discoverable,
+        transports: if d.transports.is_empty() {
+            vec!["internal".to_string()]
+        } else {
+            d.transports.clone()
+        },
+    })
+}
+
+fn from_stored_passkey(data: &Option<stored::PasskeyData>) -> Option<PasskeyData> {
+    data.as_ref().map(|d| PasskeyData {
+        credential_id: d.credential_id.clone(),
+        rp_id: d.rp_id.clone(),
+        rp_name: d.rp_name.clone(),
+        user_id: d.user_id.clone(),
+        user_name: d.user_name.clone(),
+        user_display_name: d.user_display_name.clone(),
+        private_key: d.private_key.clone(),
+        public_key_cose: d.public_key_cose.clone(),
+        sign_count: d.sign_count,
+        discoverable: d.discoverable,
+        transports: d.transports.clone(),
+    })
+}
+
 fn to_stored_linked_records(items: &[LinkedRecordRef]) -> Vec<stored::LinkedRecordRef> {
     items
         .iter()
@@ -928,6 +1002,7 @@ fn stored_record_type(record_type: RecordType) -> stored::RecordType {
         RecordType::Wifi => stored::RecordType::Wifi,
         RecordType::Database => stored::RecordType::Database,
         RecordType::ApiCredential => stored::RecordType::ApiCredential,
+        RecordType::Passkey => stored::RecordType::Passkey,
     }
 }
 
@@ -970,9 +1045,30 @@ pub(crate) fn validate_record_payload(record: &RecordPlaintext) -> Result<(), Ne
         v
     };
     let payload_count = present.len();
+
+    // A passkey is special: it may ride alongside a `login` payload (a login
+    // that also holds a passkey) or stand alone on a `Passkey`-type record.
+    // It is not one of the mutually-exclusive typed payloads above.
+    let has_passkey = record.passkey.is_some();
+    if has_passkey
+        && !matches!(
+            record.record_type,
+            stored::RecordType::Login | stored::RecordType::Passkey
+        )
+    {
+        return Err(NexxError::InvalidRecord(
+            "passkey payload is only allowed on login or passkey records".into(),
+        ));
+    }
+
     let expected = match record.record_type {
         stored::RecordType::Login | stored::RecordType::Authenticator => {
             record.login.is_some() && payload_count == 1
+        }
+        stored::RecordType::Passkey => {
+            // A standalone passkey record has no login payload — just the
+            // passkey credential itself.
+            record.passkey.is_some() && payload_count == 0
         }
         stored::RecordType::SecureNote => record.secure_note.is_some() && payload_count == 1,
         stored::RecordType::Card => record.card.is_some() && payload_count == 1,
@@ -1271,6 +1367,7 @@ fn record_from_plaintext(pt: &RecordPlaintext) -> Record {
             stored::RecordType::Wifi => RecordType::Wifi,
             stored::RecordType::Database => RecordType::Database,
             stored::RecordType::ApiCredential => RecordType::ApiCredential,
+            stored::RecordType::Passkey => RecordType::Passkey,
         },
         login: from_stored_login(&pt.login),
         secure_note: from_stored_secure_note(&pt.secure_note),
@@ -1280,6 +1377,7 @@ fn record_from_plaintext(pt: &RecordPlaintext) -> Record {
         wifi: from_stored_wifi(&pt.wifi),
         database: from_stored_database(&pt.database),
         api_credential: from_stored_api_credential(&pt.api_credential),
+        passkey: from_stored_passkey(&pt.passkey),
         custom_fields: from_stored_custom_fields(&pt.custom_fields),
         security_questions: from_stored_security_questions(&pt.security_questions),
         password_history: from_stored_password_history(&pt.password_history),
@@ -1671,6 +1769,7 @@ fn record_type_name(rt: stored::RecordType) -> &'static str {
         stored::RecordType::Wifi => "wifi",
         stored::RecordType::Database => "database",
         stored::RecordType::ApiCredential => "api_credential",
+        stored::RecordType::Passkey => "passkey",
     }
 }
 
@@ -1713,6 +1812,7 @@ pub fn list_records() -> Result<Vec<RecordListItem>, NexxError> {
             .map(|s| {
                 let is_identity = s.plaintext.record_type == stored::RecordType::Identity;
                 let is_authenticator = s.plaintext.record_type == stored::RecordType::Authenticator;
+                let is_passkey = s.plaintext.record_type == stored::RecordType::Passkey;
                 let subtitle = if is_identity {
                     s.plaintext
                         .identity
@@ -1729,6 +1829,19 @@ pub fn list_records() -> Result<Vec<RecordListItem>, NexxError> {
                     authenticator_subtitle(
                         s.plaintext.login.as_ref().and_then(|l| l.totp.as_deref()),
                     )
+                } else if is_passkey {
+                    // A passkey's list subtitle is its user name (or the RP
+                    // id when no user name was supplied).
+                    s.plaintext
+                        .passkey
+                        .as_ref()
+                        .map(|p| {
+                            p.user_name
+                                .clone()
+                                .filter(|n| !n.is_empty())
+                                .unwrap_or_else(|| p.rp_id.clone())
+                        })
+                        .unwrap_or_default()
                 } else {
                     s.plaintext
                         .login
@@ -1848,6 +1961,7 @@ pub fn add_record(record: NewRecord) -> Result<String, NexxError> {
             wifi: to_stored_wifi(&record.wifi),
             database: to_stored_database(&record.database),
             api_credential: to_stored_api_credential(&record.api_credential),
+            passkey: to_stored_passkey(&record.passkey),
             custom_fields: to_stored_custom_fields(&record.custom_fields),
             security_questions: to_stored_security_questions(&record.security_questions),
             password_history: to_stored_password_history(&record.password_history),
@@ -1934,6 +2048,7 @@ pub fn update_record(record: Record) -> Result<(), NexxError> {
             wifi: to_stored_wifi(&record.wifi),
             database: to_stored_database(&record.database),
             api_credential: to_stored_api_credential(&record.api_credential),
+            passkey: to_stored_passkey(&record.passkey),
             custom_fields: to_stored_custom_fields(&record.custom_fields),
             security_questions: to_stored_security_questions(&record.security_questions),
             password_history: to_stored_password_history(&record.password_history),
@@ -3362,6 +3477,15 @@ pub fn fill_records_for_domain(
             if pt.record_type == stored::RecordType::Authenticator {
                 continue;
             }
+            // A standalone passkey is likewise never a password fill: it has
+            // no password, and it reaches the user through the credential
+            // provider (beginGetCredential), not this path. Its `https://rp_id`
+            // URI would otherwise score it into the picker as a dead entry
+            // with an empty username. A *login* that also holds a passkey is
+            // untouched — its password is still fillable.
+            if pt.record_type == stored::RecordType::Passkey {
+                continue;
+            }
             if (is_card && !want_cards)
                 || (is_identity && !want_identities)
                 || (!is_card && !is_identity && !want_logins)
@@ -3791,6 +3915,495 @@ fn extract_domain_label(s: &str) -> String {
         return second_last.to_string();
     }
     parts[0].to_string()
+}
+
+// ── Passkeys (WebAuthn/FIDO2) ───────────────────────────────────────────────
+//
+// The engine (vault/fido2.rs) owns all crypto; this layer owns persistence,
+// exclude/allow matching against the stored vault, and the FRB surface. The
+// Kotlin CredentialProviderService is responsible for origin validation and
+// user verification before it ever reaches here.
+
+/// Inserts a new plaintext record (v2 envelope row, or v1 record + manifest
+/// entry). Used by the passkey APIs, which must not re-enter `state` via the
+/// leaf `add_record` — the session mutex is not reentrant.
+fn insert_plaintext_record(
+    conn: &mut rusqlite::Connection,
+    dek: &[u8; 32],
+    header_bytes: &[u8],
+    header: &VaultHeader,
+    pt: &RecordPlaintext,
+) -> Result<(), NexxError> {
+    if header_is_v2(header) {
+        let tx = conn.transaction()?;
+        let rid = database::insert_envelope(&tx, &[])?;
+        rewrite_record_v2(&tx, dek, header_bytes, rid, pt)?;
+        tx.commit()?;
+        return Ok(());
+    }
+
+    let (nonce, ciphertext, ct_hash) = encrypt_record(dek, header_bytes, pt, 1)?;
+    let raw = RawRecord {
+        uuid: pt.uuid.clone(),
+        nonce: nonce.to_vec(),
+        ciphertext,
+        record_version: 1,
+        updated_at: pt.updated_at,
+    };
+    database::upsert_record(conn, &raw)?;
+
+    let uuid = pt.uuid.clone();
+    update_manifest_after_write(conn, dek, header_bytes, |manifest| {
+        manifest.entries.retain(|e| e.uuid != uuid);
+        manifest.entries.push(ManifestEntry {
+            uuid,
+            record_version: 1,
+            ciphertext_hash: ct_hash.to_hex().to_string(),
+        });
+    })
+}
+
+/// Rewrites an existing plaintext record in place (v2 keeps the row id; v1
+/// bumps the record version and manifest entry). Used by the passkey APIs,
+/// which must not re-enter `state` via the leaf `update_record`.
+fn rewrite_plaintext_record(
+    conn: &mut rusqlite::Connection,
+    dek: &[u8; 32],
+    header_bytes: &[u8],
+    header: &VaultHeader,
+    existing_rid: Option<i64>,
+    pt: &RecordPlaintext,
+) -> Result<(), NexxError> {
+    if header_is_v2(header) {
+        let rid = existing_rid.ok_or(NexxError::RecordNotFound)?;
+        let tx = conn.transaction()?;
+        rewrite_record_v2(&tx, dek, header_bytes, rid, pt)?;
+        tx.commit()?;
+        return Ok(());
+    }
+
+    let raw_records = database::load_all_records(conn)?;
+    let existing_raw = raw_records
+        .iter()
+        .find(|r| r.uuid == pt.uuid)
+        .ok_or(NexxError::RecordNotFound)?;
+    let new_version = existing_raw.record_version as u32 + 1;
+
+    let (nonce, ciphertext, ct_hash) = encrypt_record(dek, header_bytes, pt, new_version)?;
+    let raw = RawRecord {
+        uuid: pt.uuid.clone(),
+        nonce: nonce.to_vec(),
+        ciphertext,
+        record_version: new_version as i64,
+        updated_at: pt.updated_at,
+    };
+    database::upsert_record(conn, &raw)?;
+
+    let uuid = pt.uuid.clone();
+    update_manifest_after_write(conn, dek, header_bytes, |manifest| {
+        manifest.entries.retain(|e| e.uuid != uuid);
+        manifest.entries.push(ManifestEntry {
+            uuid,
+            record_version: new_version,
+            ciphertext_hash: ct_hash.to_hex().to_string(),
+        });
+    })
+}
+
+/// Parsed `PublicKeyCredentialCreationOptions`, projected for the bridge.
+#[derive(Debug, Clone, Default)]
+pub struct PasskeyCreationOptions {
+    pub rp_id: String,
+    pub rp_name: Option<String>,
+    /// base64url user handle.
+    pub user_id: String,
+    pub user_name: Option<String>,
+    pub user_display_name: Option<String>,
+    /// base64url challenge.
+    pub challenge: String,
+    /// base64url credential ids the RP does not want duplicated.
+    pub exclude_credential_ids: Vec<String>,
+    pub user_verification: String,
+    pub resident_key: String,
+}
+
+/// Parsed `PublicKeyCredentialRequestOptions`, projected for the bridge.
+#[derive(Debug, Clone, Default)]
+pub struct PasskeyAssertionOptions {
+    pub rp_id: String,
+    pub challenge: String,
+    /// base64url credential ids the RP will accept; empty means any.
+    pub allow_credential_ids: Vec<String>,
+    pub user_verification: String,
+}
+
+/// A stored passkey, projected for the picker without its private key.
+#[derive(Debug, Clone)]
+pub struct PasskeyDescriptor {
+    pub record_uuid: String,
+    pub credential_id: String,
+    pub rp_id: String,
+    pub rp_name: Option<String>,
+    pub user_name: Option<String>,
+    pub user_display_name: Option<String>,
+    pub title: String,
+}
+
+/// Result of a successful registration.
+#[derive(Debug, Clone)]
+pub struct PasskeyRegistrationResult {
+    pub record_uuid: String,
+    /// `PublicKeyCredential` JSON to hand back to the platform.
+    pub response_json: String,
+}
+
+/// Result of a successful authentication (assertion).
+#[derive(Debug, Clone)]
+pub struct PasskeyAssertionResult {
+    pub record_uuid: String,
+    /// `PublicKeyCredential` JSON to hand back to the platform.
+    pub response_json: String,
+    pub sign_count: i64,
+}
+
+/// Parses a `PublicKeyCredentialCreationOptions` request into a bridge
+/// projection. Pure — works while the vault is locked.
+pub fn parse_passkey_creation_options(
+    request_json: String,
+) -> Result<PasskeyCreationOptions, NexxError> {
+    let opts = crate::vault::fido2::parse_creation_options(&request_json)?;
+    Ok(PasskeyCreationOptions {
+        rp_id: opts.rp_id,
+        rp_name: opts.rp_name,
+        user_id: crate::vault::fido2::b64u_encode(&opts.user_id),
+        user_name: opts.user_name,
+        user_display_name: opts.user_display_name,
+        challenge: crate::vault::fido2::b64u_encode(&opts.challenge),
+        exclude_credential_ids: opts
+            .exclude_credential_ids
+            .iter()
+            .map(|id| crate::vault::fido2::b64u_encode(id))
+            .collect(),
+        user_verification: opts.user_verification,
+        resident_key: opts.resident_key,
+    })
+}
+
+/// Parses a `PublicKeyCredentialRequestOptions` request into a bridge
+/// projection. Pure — works while the vault is locked.
+pub fn parse_passkey_assertion_options(
+    request_json: String,
+) -> Result<PasskeyAssertionOptions, NexxError> {
+    let opts = crate::vault::fido2::parse_assertion_options(&request_json)?;
+    Ok(PasskeyAssertionOptions {
+        rp_id: opts.rp_id,
+        challenge: crate::vault::fido2::b64u_encode(&opts.challenge),
+        allow_credential_ids: opts
+            .allow_credential_ids
+            .iter()
+            .map(|id| crate::vault::fido2::b64u_encode(id))
+            .collect(),
+        user_verification: opts.user_verification,
+    })
+}
+
+/// Lists the stored passkeys scoped to `rp_id` (discoverable-credential
+/// discovery for the begin-get flow). Private keys are never included.
+pub fn discover_passkeys(rp_id: String) -> Result<Vec<PasskeyDescriptor>, NexxError> {
+    state::with_session(|session| {
+        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        let mut out = Vec::new();
+        for s in &stored {
+            if s.plaintext.trashed_at.is_some() {
+                continue;
+            }
+            if let Some(pk) = s.plaintext.passkey.as_ref() {
+                if pk.rp_id == rp_id {
+                    out.push(PasskeyDescriptor {
+                        record_uuid: s.plaintext.uuid.clone(),
+                        credential_id: pk.credential_id.clone(),
+                        rp_id: pk.rp_id.clone(),
+                        rp_name: pk.rp_name.clone(),
+                        user_name: pk.user_name.clone(),
+                        user_display_name: pk.user_display_name.clone(),
+                        title: s.plaintext.title.clone(),
+                    });
+                }
+            }
+        }
+        Ok(out)
+    })
+}
+
+/// Runs a registration ceremony and persists the new credential.
+///
+/// `record_uuid` attaches the passkey to an existing record (typically a
+/// `Login`); `None` creates a new standalone `Passkey` record. The caller
+/// (Kotlin) must have already validated origin and performed user
+/// verification; `folder_uuid` must name a real folder (the app-level rule
+/// that nothing lives outside a folder).
+pub fn register_passkey(
+    origin: String,
+    creation_options_json: String,
+    record_uuid: Option<String>,
+    folder_uuid: Option<String>,
+) -> Result<PasskeyRegistrationResult, NexxError> {
+    state::with_session(|session| {
+        let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+
+        let opts = crate::vault::fido2::parse_creation_options(&creation_options_json)?;
+
+        // excludeCredentials: refuse to mint a second credential the RP has
+        // already registered with us. The parser hands us decoded raw bytes;
+        // the stored credential id is base64url, so decode it before compare.
+        for s in &stored {
+            if s.plaintext.trashed_at.is_some() {
+                continue;
+            }
+            if let Some(pk) = s.plaintext.passkey.as_ref() {
+                let pk_raw = crate::vault::fido2::b64u_decode(&pk.credential_id)
+                    .unwrap_or_default();
+                if opts.exclude_credential_ids.iter().any(|ex| ex == &pk_raw) {
+                    return Err(NexxError::InvalidRecord(
+                        "a credential for this relying party already exists".into(),
+                    ));
+                }
+            }
+        }
+
+        // If attaching to an existing record, make sure it does not already
+        // hold a passkey (the UI confirms overwrite by passing a record that
+        // the user chose to replace; a plain create must not silently clobber).
+        if let Some(uuid) = record_uuid.as_deref() {
+            let target = stored
+                .iter()
+                .find(|s| s.plaintext.uuid == uuid)
+                .ok_or(NexxError::RecordNotFound)?;
+            if target.plaintext.trashed_at.is_some() {
+                return Err(NexxError::RecordNotFound);
+            }
+            if target.plaintext.passkey.is_some() {
+                return Err(NexxError::InvalidRecord(
+                    "this record already holds a passkey".into(),
+                ));
+            }
+            if !matches!(
+                target.plaintext.record_type,
+                stored::RecordType::Login | stored::RecordType::Passkey
+            ) {
+                return Err(NexxError::InvalidRecord(
+                    "passkeys can only be attached to login or passkey records".into(),
+                ));
+            }
+        }
+
+        // Folder existence (matches the add_record guard).
+        if let Some(folder_uuid) = folder_uuid.as_deref() {
+            let folders = load_folders_decrypted(&conn, &header_bytes, &session.dek)?;
+            if !folders.iter().any(|(_, f)| f.uuid == folder_uuid) {
+                return Err(NexxError::FolderNotFound);
+            }
+        }
+
+        let out = crate::vault::fido2::perform_registration(&opts, &origin)?;
+        let credential_id_b64u = crate::vault::fido2::b64u_encode(&out.credential_id);
+        let now = now_unix();
+        let discoverable = matches!(opts.resident_key.as_str(), "required" | "preferred");
+
+        let passkey = stored::PasskeyData {
+            credential_id: credential_id_b64u.clone(),
+            rp_id: opts.rp_id.clone(),
+            rp_name: opts.rp_name.clone(),
+            user_id: Some(crate::vault::fido2::b64u_encode(&opts.user_id)),
+            user_name: opts.user_name.clone(),
+            user_display_name: opts.user_display_name.clone(),
+            private_key: crate::vault::fido2::b64u_encode(&out.private_key),
+            public_key_cose: crate::vault::fido2::b64u_encode(&out.public_key_cose),
+            sign_count: 0,
+            discoverable,
+            transports: vec!["internal".to_string()],
+        };
+
+        let response_json = crate::vault::fido2::registration_response_json(
+            &out.credential_id,
+            &out.client_data_json,
+            &out.attestation_object,
+        )?;
+
+        let uuid = match record_uuid {
+            Some(uuid) => {
+                // Attach to the existing record, preserving everything else.
+                let target = stored
+                    .iter()
+                    .find(|s| s.plaintext.uuid == uuid)
+                    .ok_or(NexxError::RecordNotFound)?;
+                let mut pt = target.plaintext.clone();
+                pt.passkey = Some(passkey);
+                pt.updated_at = now;
+                let rid = target.rid;
+                rewrite_plaintext_record(
+                    &mut conn,
+                    &session.dek,
+                    &header_bytes,
+                    &header,
+                    rid,
+                    &pt,
+                )?;
+                uuid
+            }
+            None => {
+                // New standalone passkey record.
+                let new_uuid = uuid::Uuid::new_v4().to_string();
+                let pt = RecordPlaintext {
+                    schema_version: stored::RECORD_SCHEMA_VERSION,
+                    uuid: new_uuid.clone(),
+                    title: opts
+                        .rp_name
+                        .clone()
+                        .or_else(|| opts.user_display_name.clone())
+                        .unwrap_or_else(|| opts.rp_id.clone()),
+                    notes: None,
+                    url: Some(format!("https://{}", opts.rp_id)),
+                    tags: Vec::new(),
+                    favorite: false,
+                    archived: false,
+                    created_at: now,
+                    updated_at: now,
+                    record_type: stored::RecordType::Passkey,
+                    login: None,
+                    uris: vec![stored::RecordUri {
+                        uri: format!("https://{}", opts.rp_id),
+                        match_mode: stored::UriMatchMode::Domain,
+                        pattern: String::new(),
+                    }],
+                    secure_note: None,
+                    card: None,
+                    identity: None,
+                    ssh_key: None,
+                    wifi: None,
+                    database: None,
+                    api_credential: None,
+                    passkey: Some(passkey),
+                    custom_fields: Vec::new(),
+                    security_questions: Vec::new(),
+                    password_history: Vec::new(),
+                    linked_records: Vec::new(),
+                    folder_uuid: folder_uuid.clone(),
+                    attachments: Vec::new(),
+                    trashed_at: None,
+                };
+                validate_record_payload(&pt)?;
+                insert_plaintext_record(&mut conn, &session.dek, &header_bytes, &header, &pt)?;
+                new_uuid
+            }
+        };
+
+        Ok(PasskeyRegistrationResult {
+            record_uuid: uuid,
+            response_json,
+        })
+    })
+}
+
+/// Runs an assertion ceremony for `credential_id` and bumps the stored
+/// signature counter. The caller must have validated origin and performed
+/// user verification first.
+pub fn authenticate_passkey(
+    origin: String,
+    assertion_options_json: String,
+    credential_id: String,
+) -> Result<PasskeyAssertionResult, NexxError> {
+    state::with_session(|session| {
+        let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+
+        let opts = crate::vault::fido2::parse_assertion_options(&assertion_options_json)?;
+
+        // Locate the passkey by credential id, honouring allowCredentials
+        // when the RP supplied one.
+        let target = stored
+            .iter()
+            .find(|s| {
+                if s.plaintext.trashed_at.is_some() {
+                    return false;
+                }
+                s.plaintext
+                    .passkey
+                    .as_ref()
+                    .map(|pk| pk.credential_id == credential_id && pk.rp_id == opts.rp_id)
+                    .unwrap_or(false)
+            })
+            .ok_or(NexxError::RecordNotFound)?;
+
+        // The parser hands decoded raw bytes; the caller's credential id is
+        // base64url, so decode it before comparing against allowCredentials.
+        let credential_id_raw = crate::vault::fido2::b64u_decode(&credential_id)?;
+        if !opts.allow_credential_ids.is_empty()
+            && !opts
+                .allow_credential_ids
+                .iter()
+                .any(|id| id == &credential_id_raw)
+        {
+            return Err(NexxError::RecordNotFound);
+        }
+
+        let pk = target
+            .plaintext
+            .passkey
+            .clone()
+            .ok_or(NexxError::RecordNotFound)?;
+        let private_key = crate::vault::fido2::b64u_decode(&pk.private_key)?;
+        // `opts.challenge` is already the raw decoded bytes from the parser.
+        let challenge = opts.challenge;
+
+        let out = crate::vault::fido2::perform_assertion(
+            &private_key,
+            &opts.rp_id,
+            &challenge,
+            &origin,
+            pk.sign_count as u32,
+        )?;
+
+        let user_handle = pk.user_id.as_deref().and_then(|id| {
+            crate::vault::fido2::b64u_decode(id).ok()
+        });
+        let response_json = crate::vault::fido2::assertion_response_json(
+            &credential_id_raw,
+            &out.client_data_json,
+            &out.authenticator_data,
+            &out.signature,
+            user_handle.as_deref(),
+        )?;
+
+        // Persist the incremented counter (clone detection is the RP's job).
+        let mut pt = target.plaintext.clone();
+        if let Some(pk_mut) = pt.passkey.as_mut() {
+            pk_mut.sign_count = out.sign_count as i64;
+        }
+        pt.updated_at = now_unix();
+        rewrite_plaintext_record(
+            &mut conn,
+            &session.dek,
+            &header_bytes,
+            &header,
+            target.rid,
+            &pt,
+        )?;
+
+        Ok(PasskeyAssertionResult {
+            record_uuid: target.plaintext.uuid.clone(),
+            response_json,
+            sign_count: out.sign_count as i64,
+        })
+    })
 }
 
 // ── Match ranks ─────────────────────────────────────────────────────────────
@@ -5193,6 +5806,7 @@ pub fn apply_import(
                     wifi: rec.wifi.clone(),
                     database: rec.database.clone(),
                     api_credential: rec.api_credential.clone(),
+                    passkey: rec.passkey.clone(),
                     custom_fields: rec.custom_fields.clone(),
                     security_questions: rec.security_questions.clone(),
                     password_history: rec.password_history.clone(),
@@ -5324,6 +5938,7 @@ pub fn apply_import(
                     wifi: rec.wifi.clone(),
                     database: rec.database.clone(),
                     api_credential: rec.api_credential.clone(),
+                    passkey: rec.passkey.clone(),
                     custom_fields: rec.custom_fields.clone(),
                     security_questions: rec.security_questions.clone(),
                     password_history: rec.password_history.clone(),
@@ -5536,6 +6151,7 @@ mod tests {
                 wifi: rec.wifi.clone(),
                 database: rec.database.clone(),
                 api_credential: rec.api_credential.clone(),
+                passkey: rec.passkey.clone(),
                 custom_fields: rec.custom_fields.clone(),
                 security_questions: rec.security_questions.clone(),
                 password_history: rec.password_history.clone(),
@@ -5635,6 +6251,7 @@ mod tests {
             wifi: None,
             database: None,
             api_credential: None,
+            passkey: None,
             custom_fields: Vec::new(),
             security_questions: Vec::new(),
             password_history: Vec::new(),

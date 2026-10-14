@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -822132329;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 2068515706;
 
 // Section: executor
 
@@ -567,6 +567,41 @@ fn wire__crate__api__core__database_data_default_impl(
         },
     )
 }
+fn wire__crate__api__core__decrypt_nxp_export_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "decrypt_nxp_export",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_payload = <Vec<u8>>::sse_decode(&mut deserializer);
+            let api_export_password = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::errors::NexxError>((move || {
+                    let output_ok =
+                        crate::api::core::decrypt_nxp_export(api_payload, api_export_password)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__core__delete_attachment_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -793,6 +828,71 @@ fn wire__crate__api__core__expiring_records_impl(
             move |context| {
                 transform_result_sse::<_, crate::errors::NexxError>((move || {
                     let output_ok = crate::api::core::expiring_records(api_days_ahead)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__core__export_vault_encrypted_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "export_vault_encrypted",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_export_password = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::errors::NexxError>((move || {
+                    let output_ok = crate::api::core::export_vault_encrypted(api_export_password)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__core__export_vault_json_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "export_vault_json",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::errors::NexxError>((move || {
+                    let output_ok = crate::api::core::export_vault_json()?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -2835,6 +2935,39 @@ fn wire__crate__api__core__vault_exists_impl(
         },
     )
 }
+fn wire__crate__api__core__verify_master_password_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "verify_master_password",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_password = <Vec<u8>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::errors::NexxError>((move || {
+                    let output_ok = crate::api::core::verify_master_password(api_password)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__core__wifi_data_default_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -3312,6 +3445,7 @@ impl SseDecode for crate::api::core::ImportFormat {
             2 => crate::api::core::ImportFormat::ChromeCsv,
             3 => crate::api::core::ImportFormat::OnePassword1Pux,
             4 => crate::api::core::ImportFormat::OnePasswordJson,
+            5 => crate::api::core::ImportFormat::NexxPassJson,
             _ => unreachable!("Invalid variant for ImportFormat: {}", inner),
         };
     }
@@ -4507,140 +4641,148 @@ fn pde_ffi_dispatcher_primary_impl(
         13 => wire__crate__api__core__create_vault_impl(port, ptr, rust_vec_len, data_len),
         14 => wire__crate__api__core__custom_field_default_impl(port, ptr, rust_vec_len, data_len),
         15 => wire__crate__api__core__database_data_default_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__core__delete_attachment_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__core__delete_folder_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__core__delete_record_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__core__discover_passkeys_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__core__enroll_biometric_slot_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__core__estimate_strength_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__core__expiring_records_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__core__fill_record_card_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__core__fill_record_identity_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__core__fill_record_password_impl(port, ptr, rust_vec_len, data_len),
-        26 => {
+        16 => wire__crate__api__core__decrypt_nxp_export_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__core__delete_attachment_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__core__delete_folder_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__core__delete_record_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__core__discover_passkeys_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__core__enroll_biometric_slot_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__core__estimate_strength_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__core__expiring_records_impl(port, ptr, rust_vec_len, data_len),
+        24 => {
+            wire__crate__api__core__export_vault_encrypted_impl(port, ptr, rust_vec_len, data_len)
+        }
+        25 => wire__crate__api__core__export_vault_json_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__core__fill_record_card_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__core__fill_record_identity_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__core__fill_record_password_impl(port, ptr, rust_vec_len, data_len),
+        29 => {
             wire__crate__api__core__fill_records_for_domain_impl(port, ptr, rust_vec_len, data_len)
         }
-        27 => wire__crate__api__core__generate_passphrase_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__core__generate_password_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__totp__generate_totp_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__core__get_record_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__core__identity_data_default_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__core__import_result_default_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__core__import_vault_records_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__core__init_app_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__core__is_favorite_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__core__is_unlocked_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__core__last_master_unlock_timestamp_impl(
+        30 => wire__crate__api__core__generate_passphrase_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__core__generate_password_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__totp__generate_totp_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__core__get_record_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__core__identity_data_default_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__core__import_result_default_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__core__import_vault_records_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__core__init_app_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__core__is_favorite_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__core__is_unlocked_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__core__last_master_unlock_timestamp_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        38 => wire__crate__api__core__linked_record_ref_default_impl(
+        41 => wire__crate__api__core__linked_record_ref_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        39 => wire__crate__api__core__list_attachments_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__core__list_folders_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__core__list_records_impl(port, ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__core__list_trashed_records_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__core__load_biometric_meta_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__core__lock_vault_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__core__login_data_default_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__core__migrate_vault_to_v2_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__core__new_record_default_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__core__parse_passkey_assertion_options_impl(
+        42 => wire__crate__api__core__list_attachments_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__core__list_folders_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__core__list_records_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__core__list_trashed_records_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__core__load_biometric_meta_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__core__lock_vault_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__core__login_data_default_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__core__migrate_vault_to_v2_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__core__new_record_default_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__core__parse_passkey_assertion_options_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        49 => wire__crate__api__core__parse_passkey_creation_options_impl(
+        52 => wire__crate__api__core__parse_passkey_creation_options_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        50 => wire__crate__api__totp__parse_totp_setup_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__core__passkey_assertion_options_default_impl(
+        53 => wire__crate__api__totp__parse_totp_setup_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__core__passkey_assertion_options_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        52 => wire__crate__api__core__passkey_creation_options_default_impl(
+        55 => wire__crate__api__core__passkey_creation_options_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        53 => wire__crate__api__core__passkey_data_default_impl(port, ptr, rust_vec_len, data_len),
-        54 => {
+        56 => wire__crate__api__core__passkey_data_default_impl(port, ptr, rust_vec_len, data_len),
+        57 => {
             wire__crate__api__core__passphrase_entropy_bits_impl(port, ptr, rust_vec_len, data_len)
         }
-        55 => wire__crate__api__core__password_health_impl(port, ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__core__password_history_entry_default_impl(
+        58 => wire__crate__api__core__password_health_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__core__password_history_entry_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        57 => wire__crate__api__core__pin_fallback_enabled_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__core__purge_expired_trash_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__core__purge_record_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__core__read_attachment_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__core__record_type_default_impl(port, ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__core__register_passkey_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__core__remove_biometric_slot_impl(port, ptr, rust_vec_len, data_len),
-        64 => {
+        60 => wire__crate__api__core__pin_fallback_enabled_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__core__purge_expired_trash_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__core__purge_record_impl(port, ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__core__read_attachment_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__core__record_type_default_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__core__register_passkey_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__core__remove_biometric_slot_impl(port, ptr, rust_vec_len, data_len),
+        67 => {
             wire__crate__api__core__requires_master_password_impl(port, ptr, rust_vec_len, data_len)
         }
-        65 => wire__crate__api__core__restore_record_impl(port, ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__core__reverification_interval_days_impl(
+        68 => wire__crate__api__core__restore_record_impl(port, ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__core__reverification_interval_days_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        67 => wire__crate__api__core__save_biometric_meta_impl(port, ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__core__scan_import_impl(port, ptr, rust_vec_len, data_len),
-        69 => {
+        70 => wire__crate__api__core__save_biometric_meta_impl(port, ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__core__scan_import_impl(port, ptr, rust_vec_len, data_len),
+        72 => {
             wire__crate__api__core__secure_note_data_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        70 => wire__crate__api__core__security_question_default_impl(
+        73 => wire__crate__api__core__security_question_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        71 => wire__crate__api__core__set_db_path_impl(port, ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__core__set_folder_favorite_impl(port, ptr, rust_vec_len, data_len),
-        73 => {
+        74 => wire__crate__api__core__set_db_path_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__core__set_folder_favorite_impl(port, ptr, rust_vec_len, data_len),
+        76 => {
             wire__crate__api__core__set_pin_fallback_enabled_impl(port, ptr, rust_vec_len, data_len)
         }
-        74 => wire__crate__api__core__set_reverification_interval_days_impl(
+        77 => wire__crate__api__core__set_reverification_interval_days_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        75 => wire__crate__api__core__ssh_key_data_default_impl(port, ptr, rust_vec_len, data_len),
-        76 => wire__crate__api__totp__totp_code_default_impl(port, ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__totp__totp_setup_default_impl(port, ptr, rust_vec_len, data_len),
-        78 => wire__crate__api__core__trash_record_impl(port, ptr, rust_vec_len, data_len),
-        79 => wire__crate__api__core__unlock_vault_impl(port, ptr, rust_vec_len, data_len),
-        80 => wire__crate__api__core__unlock_with_biometric_secret_impl(
+        78 => wire__crate__api__core__ssh_key_data_default_impl(port, ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__totp__totp_code_default_impl(port, ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__totp__totp_setup_default_impl(port, ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__core__trash_record_impl(port, ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__core__unlock_vault_impl(port, ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__core__unlock_with_biometric_secret_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        81 => wire__crate__api__core__update_folder_impl(port, ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__core__update_record_impl(port, ptr, rust_vec_len, data_len),
-        83 => wire__crate__api__core__vault_exists_impl(port, ptr, rust_vec_len, data_len),
-        84 => wire__crate__api__core__wifi_data_default_impl(port, ptr, rust_vec_len, data_len),
+        84 => wire__crate__api__core__update_folder_impl(port, ptr, rust_vec_len, data_len),
+        85 => wire__crate__api__core__update_record_impl(port, ptr, rust_vec_len, data_len),
+        86 => wire__crate__api__core__vault_exists_impl(port, ptr, rust_vec_len, data_len),
+        87 => {
+            wire__crate__api__core__verify_master_password_impl(port, ptr, rust_vec_len, data_len)
+        }
+        88 => wire__crate__api__core__wifi_data_default_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -5058,6 +5200,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::core::ImportFormat {
             Self::ChromeCsv => 2.into_dart(),
             Self::OnePassword1Pux => 3.into_dart(),
             Self::OnePasswordJson => 4.into_dart(),
+            Self::NexxPassJson => 5.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -6147,6 +6290,7 @@ impl SseEncode for crate::api::core::ImportFormat {
                 crate::api::core::ImportFormat::ChromeCsv => 2,
                 crate::api::core::ImportFormat::OnePassword1Pux => 3,
                 crate::api::core::ImportFormat::OnePasswordJson => 4,
+                crate::api::core::ImportFormat::NexxPassJson => 5,
                 _ => {
                     unimplemented!("");
                 }

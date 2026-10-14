@@ -46,7 +46,7 @@ void main() {
     await tester.scrollUntilVisible(importTile, 100);
     expect(importTile, findsOneWidget);
     expect(
-      find.text('Bitwarden, Chrome/Browser CSV, 1Password (.1pux)'),
+      find.text('Bitwarden, Chrome/Browser CSV, 1Password (.1pux), NexxPass'),
       findsOneWidget,
     );
 

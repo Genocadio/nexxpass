@@ -275,6 +275,26 @@ abstract class VaultService {
     required String assertionOptionsJson,
     required String credentialId,
   });
+
+  // ── Vault Export & Decryption ──────────────────────────────────────────────
+
+  /// Verifies that the provided master password correctly unwraps the current vault DEK.
+  /// Throws [VaultLockedError] if locked, or [InvalidMasterPasswordError] if incorrect.
+  Future<void> verifyMasterPassword(List<int> password);
+
+  /// Exports the unlocked vault as a formatted JSON string.
+  /// Includes all active folders and records (trashed records are excluded).
+  Future<String> exportVaultJson();
+
+  /// Exports the unlocked vault as an encrypted `.nxp` binary backup.
+  /// Protected by Argon2id + XChaCha20-Poly1305 with the specified export password.
+  Future<Uint8List> exportVaultEncrypted({required String exportPassword});
+
+  /// Decrypts an encrypted `.nxp` backup file into its JSON plaintext string.
+  Future<String> decryptNxpExport({
+    required List<int> payload,
+    required String exportPassword,
+  });
 }
 
 // ── Production implementation ───────────────────────────────────────────────
@@ -951,6 +971,52 @@ class RustVaultService extends VaultService {
         origin: origin,
         assertionOptionsJson: assertionOptionsJson,
         credentialId: credentialId,
+      );
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  // ── Vault Export & Decryption ──────────────────────────────────────────────
+
+  @override
+  Future<void> verifyMasterPassword(List<int> password) async {
+    try {
+      await rust.verifyMasterPassword(password: password);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<String> exportVaultJson() async {
+    try {
+      return await rust.exportVaultJson();
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<Uint8List> exportVaultEncrypted({
+    required String exportPassword,
+  }) async {
+    try {
+      return await rust.exportVaultEncrypted(exportPassword: exportPassword);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<String> decryptNxpExport({
+    required List<int> payload,
+    required String exportPassword,
+  }) async {
+    try {
+      return await rust.decryptNxpExport(
+        payload: payload,
+        exportPassword: exportPassword,
       );
     } catch (e) {
       throw _mapError(e);

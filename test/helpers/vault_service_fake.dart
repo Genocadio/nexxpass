@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:nexxpass/core/errors/vault_errors.dart';
@@ -1295,6 +1296,90 @@ class FakeVaultService extends VaultService {
       responseJson: fakeResponseJson,
       signCount: 1,
     );
+  }
+
+  // ── Vault Export & Decryption ──────────────────────────────────────────────
+
+  /// Allows tests to simulate incorrect password on verification.
+  bool failMasterPasswordVerification = false;
+
+  /// Hook for tests to override exportVaultJson.
+  String Function()? onExportVaultJson;
+
+  @override
+  Future<void> verifyMasterPassword(List<int> password) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    if (failMasterPasswordVerification) {
+      throw const InvalidMasterPasswordError();
+    }
+    final entered = utf8.decode(password);
+    if (entered != _masterPassword) {
+      throw const InvalidMasterPasswordError();
+    }
+  }
+
+  @override
+  Future<String> exportVaultJson() async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    if (onExportVaultJson != null) {
+      return onExportVaultJson!();
+    }
+    final activeRecords = _records.where((r) => !_trashedAtByRecord.containsKey(r.uuid)).toList();
+    final data = {
+      'format': 'nexxpass_json',
+      'version': 1,
+      'exported_at': DateTime.now().toUtc().toIso8601String(),
+      'folders': _folders.map((f) => {
+        'uuid': f.uuid,
+        'name': f.name,
+        'parent_uuid': f.parentUuid,
+        'created_at': f.createdAt.toInt(),
+        'updated_at': f.updatedAt.toInt(),
+        'favorite': f.favorite,
+      }).toList(),
+      'records': activeRecords.map((r) => {
+        'uuid': r.uuid,
+        'record_type': r.recordType.name,
+        'title': r.title,
+        'username': r.username,
+        'password': r.password,
+        'folder_uuid': r.folderUuid,
+        'created_at': r.createdAt.toInt(),
+        'updated_at': r.updatedAt.toInt(),
+      }).toList(),
+    };
+    return const JsonEncoder.withIndent('  ').convert(data);
+  }
+
+  @override
+  Future<Uint8List> exportVaultEncrypted({
+    required String exportPassword,
+  }) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    final jsonStr = await exportVaultJson();
+    // In fake, prepend 'NEXP' magic header and raw bytes for test inspection
+    final jsonBytes = utf8.encode(jsonStr);
+    final header = utf8.encode('NEXP');
+    final combined = Uint8List(header.length + jsonBytes.length);
+    combined.setRange(0, header.length, header);
+    combined.setRange(header.length, combined.length, jsonBytes);
+    return combined;
+  }
+
+  @override
+  Future<String> decryptNxpExport({
+    required List<int> payload,
+    required String exportPassword,
+  }) async {
+    if (payload.length < 4) {
+      throw const CryptoError('Invalid NXP export file: payload too short');
+    }
+    final magic = String.fromCharCodes(payload.sublist(0, 4));
+    if (magic != 'NEXP') {
+      throw const CryptoError('Invalid NXP export file: magic mismatch');
+    }
+    // Fake decryption returns remainder as utf8
+    return utf8.decode(payload.sublist(4));
   }
 
   String _normaliseDomain(String input) {

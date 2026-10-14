@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -38,12 +39,20 @@ String formatImportDate(int? unixSeconds) {
 
 /// A comprehensive modal dialog for importing vault records.
 class ImportDataDialog extends ConsumerStatefulWidget {
-  const ImportDataDialog({super.key, this.initialPayloadBytes});
+  const ImportDataDialog({
+    super.key,
+    this.initialPayloadBytes,
+    this.initialExportPassword,
+  });
 
   /// Export bytes already in memory, so widget tests can drive the whole
   /// scan → review → apply flow without the platform file picker.
   @visibleForTesting
   final List<int>? initialPayloadBytes;
+
+  /// Optional password to auto-decrypt encrypted .nxp payloads during testing.
+  @visibleForTesting
+  final String? initialExportPassword;
 
   @override
   ConsumerState<ImportDataDialog> createState() => _ImportDataDialogState();
@@ -55,7 +64,12 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
     super.initState();
     final preset = widget.initialPayloadBytes;
     if (preset != null && preset.isNotEmpty) {
-      _selectedFileName = 'test-export.1pux';
+      final isNxp = preset.length >= 4 &&
+          preset[0] == 0x4E &&
+          preset[1] == 0x45 &&
+          preset[2] == 0x58 &&
+          preset[3] == 0x50;
+      _selectedFileName = isNxp ? 'test-export.nxp' : 'test-export.1pux';
       _selectedFileBytes = Uint8List.fromList(preset);
     }
     // Load the folder tree first: an import needs somewhere to land, and a
@@ -227,7 +241,125 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
       return;
     }
 
+    if (_isNxpExport(bytes, _selectedFileName)) {
+      final exportPass =
+          widget.initialExportPassword ?? await _promptNxpPassword();
+      if (exportPass == null) {
+        return;
+      }
+      setState(() => _loading = true);
+      try {
+        final decryptedJson = await VaultService.instance.decryptNxpExport(
+          payload: bytes,
+          exportPassword: exportPass,
+        );
+        bytes = Uint8List.fromList(utf8.encode(decryptedJson));
+      } catch (e) {
+        if (mounted) {
+          setState(() {
+            _loading = false;
+            _errorMessage = e is VaultError
+                ? (e is CryptoError
+                    ? 'Incorrect export password or corrupted .nxp file.'
+                    : e.userMessage)
+                : 'Failed to decrypt .nxp export: $e';
+          });
+        }
+        return;
+      }
+    }
+
     await _scanAndReviewOrApply(payloadBytes: bytes);
+  }
+
+  bool _isNxpExport(Uint8List bytes, String? filename) {
+    if (filename != null && filename.toLowerCase().endsWith('.nxp')) {
+      return true;
+    }
+    if (bytes.length >= 4 &&
+        bytes[0] == 0x4E &&
+        bytes[1] == 0x45 &&
+        bytes[2] == 0x58 &&
+        bytes[3] == 0x50) {
+      return true;
+    }
+    return false;
+  }
+
+  Future<String?> _promptNxpPassword() async {
+    final controller = TextEditingController();
+    bool obscure = true;
+    String? localError;
+
+    return showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) {
+          return AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.lock_outline),
+                SizedBox(width: 8),
+                Text('Encrypted Backup (.nxp)'),
+              ],
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'This backup is encrypted. Enter the password set when exporting this file.',
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  key: const Key('nxp_decrypt_password_field'),
+                  controller: controller,
+                  obscureText: obscure,
+                  autofocus: true,
+                  decoration: InputDecoration(
+                    labelText: 'Export Password',
+                    errorText: localError,
+                    suffixIcon: IconButton(
+                      icon: Icon(
+                        obscure
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                      ),
+                      onPressed: () => setDlgState(() => obscure = !obscure),
+                    ),
+                  ),
+                  onSubmitted: (val) {
+                    if (val.isEmpty) {
+                      setDlgState(() => localError = 'Password cannot be empty');
+                    } else {
+                      Navigator.of(ctx).pop(val);
+                    }
+                  },
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(null),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                key: const Key('nxp_decrypt_submit_button'),
+                onPressed: () {
+                  if (controller.text.isEmpty) {
+                    setDlgState(() => localError = 'Password cannot be empty');
+                  } else {
+                    Navigator.of(ctx).pop(controller.text);
+                  }
+                },
+                child: const Text('Unlock & Scan'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
   }
 
   /// Reads the export without writing, then either asks about duplicates or —
@@ -1272,6 +1404,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
           ),
           const SizedBox(height: 12),
           Text(
+            '• NexxPass: Encrypted backup (.nxp) or JSON export (.json).\n'
             '• Bitwarden: Export JSON from Bitwarden Vault settings.\n'
             '• Google Chrome / Edge: Export passwords as CSV from Password Manager.\n'
             '• 1Password: Export a vault as .1pux archive or supported JSON.\n'

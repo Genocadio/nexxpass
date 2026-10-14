@@ -16,6 +16,7 @@ import '../../biometric/providers/biometric_providers.dart';
 import '../providers/settings_provider.dart';
 import '../../vault/providers/vault_provider.dart';
 import '../widgets/import_data_dialog.dart';
+import '../widgets/export_vault_dialog.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   final bool showAppBar;
@@ -364,10 +365,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
               title: const Text('Import data'),
               subtitle: const Text(
-                'Bitwarden, Chrome/Browser CSV, 1Password (.1pux)',
+                'Bitwarden, Chrome/Browser CSV, 1Password (.1pux), NexxPass',
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => _showImportDialog(context),
+            ),
+            ListTile(
+              leading: _TonedIcon(
+                icon: Icons.file_upload_outlined,
+                tone: scheme.secondary,
+              ),
+              title: const Text('Export vault'),
+              subtitle: const Text(
+                'Encrypted backup (.nxp) or unencrypted JSON',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _showExportDialog(context),
             ),
           ],
         ),
@@ -450,6 +463,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   void _showImportDialog(BuildContext context) {
     showDialog(context: context, builder: (ctx) => const ImportDataDialog());
+  }
+
+  void _showExportDialog(BuildContext context) {
+    showDialog(context: context, builder: (ctx) => const ExportVaultDialog());
   }
 
   void _showChangePasswordDialog(BuildContext context) {

@@ -54,6 +54,7 @@ pub enum ImportFormat {
     ChromeCsv,
     OnePassword1Pux,
     OnePasswordJson,
+    NexxPassJson,
 }
 
 /// Result summary of an import operation.
@@ -5288,6 +5289,7 @@ fn to_stored_format(format: ImportFormat) -> crate::vault::importers::ImportForm
         ImportFormat::ChromeCsv => StoredImportFormat::ChromeCsv,
         ImportFormat::OnePassword1Pux => StoredImportFormat::OnePassword1Pux,
         ImportFormat::OnePasswordJson => StoredImportFormat::OnePasswordJson,
+        ImportFormat::NexxPassJson => StoredImportFormat::NexxPassJson,
     }
 }
 
@@ -5689,7 +5691,12 @@ pub fn apply_import(
                 let personal_uuid = uuid::Uuid::new_v4().to_string();
                 folder_map.insert("Personal".to_string(), personal_uuid.clone());
                 folders_to_create.push("Personal".to_string());
-                destination = Some(personal_uuid);
+                if group_by_export_folder {
+                    use_export_folders = true;
+                    fallback = Some(personal_uuid);
+                } else {
+                    destination = Some(personal_uuid);
+                }
             } else if group_by_export_folder {
                 // "Create folders to match the export": names are honoured,
                 // `asked` is the home for whatever the export left unfoldered.
@@ -6050,6 +6057,211 @@ pub fn apply_import(
             errors,
         })
     })
+}
+
+// ── Vault Export & Encrypted Backup (.nxp) ───────────────────────────────────
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct NexxPassExportPayload {
+    pub format: String,
+    pub version: u32,
+    pub exported_at: i64,
+    pub folders: Vec<stored::FolderPlaintext>,
+    pub records: Vec<stored::RecordPlaintext>,
+}
+
+/// Verifies that the provided master password correctly unwraps the current vault DEK.
+pub fn verify_master_password(password: Vec<u8>) -> Result<(), NexxError> {
+    state::with_session(|session| {
+        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+
+        let kek = derive_kek(&password, &header)?;
+        let slot_idx = header
+            .slots
+            .iter()
+            .position(|s| s.slot_type == SLOT_TYPE_MASTER_PASSWORD)
+            .ok_or(NexxError::InvalidMasterPassword)?;
+        let aad = header_aad_for_slot(&header, slot_idx);
+        let _dek = unwrap_dek(&kek, &header.slots[slot_idx], &aad)?;
+        Ok(())
+    })
+}
+
+/// Exports the unlocked vault as a formatted JSON string.
+/// Includes all active folders and records (trashed records are excluded).
+pub fn export_vault_json() -> Result<String, NexxError> {
+    state::with_session(|session| {
+        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+
+        let folders_decrypted = if header_is_v2(&header) {
+            load_folders_decrypted(&conn, &header_bytes, &session.dek)?
+                .into_iter()
+                .map(|(_, f)| f)
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let mut stored_records = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        stored_records.retain(|r| r.plaintext.trashed_at.is_none());
+        let records: Vec<stored::RecordPlaintext> = stored_records
+            .into_iter()
+            .map(|r| r.plaintext)
+            .collect();
+
+        let payload = NexxPassExportPayload {
+            format: "nexxpass".to_string(),
+            version: 1,
+            exported_at: now_unix(),
+            folders: folders_decrypted,
+            records,
+        };
+
+        serde_json::to_string_pretty(&payload)
+            .map_err(|e| NexxError::CryptoError(format!("JSON serialization error: {e}")))
+    })
+}
+
+/// Exports the unlocked vault as an encrypted `.nxp` binary backup.
+/// Protected by Argon2id + XChaCha20-Poly1305 with the specified export password.
+pub fn export_vault_encrypted(export_password: String) -> Result<Vec<u8>, NexxError> {
+    use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+    use chacha20poly1305::XChaCha20Poly1305;
+
+    if export_password.trim().is_empty() {
+        return Err(NexxError::CryptoError(
+            "Export password cannot be empty".to_string(),
+        ));
+    }
+    let json_str = export_vault_json()?;
+
+    let mut salt = [0u8; 32];
+    OsRng.fill_bytes(&mut salt);
+
+    let kdf_memory_kib: u32 = 65_536;
+    let kdf_iterations: u32 = 3;
+    let kdf_parallelism: u32 = 4;
+
+    let params = argon2::Params::new(
+        kdf_memory_kib,
+        kdf_iterations,
+        kdf_parallelism,
+        Some(32),
+    )
+    .map_err(|e| NexxError::CryptoError(format!("Argon2 param error: {e}")))?;
+
+    let argon2 = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
+    let mut kek = Zeroizing::new([0u8; 32]);
+    argon2
+        .hash_password_into(export_password.as_bytes(), &salt, kek.as_mut())
+        .map_err(|e| NexxError::CryptoError(format!("Argon2 error: {e}")))?;
+
+    let mut nonce = [0u8; 24];
+    OsRng.fill_bytes(&mut nonce);
+
+    // Build 50-byte header:
+    // 0..4: b"NEXP"
+    // 4..6: version (u16 BE = 1)
+    // 6..10: memory_kib (u32 BE = 65536)
+    // 10..14: iterations (u32 BE = 3)
+    // 14..18: parallelism (u32 BE = 4)
+    // 18..50: salt (32 bytes)
+    let mut header_bytes = Vec::with_capacity(50);
+    header_bytes.extend_from_slice(b"NEXP");
+    header_bytes.extend_from_slice(&1u16.to_be_bytes());
+    header_bytes.extend_from_slice(&kdf_memory_kib.to_be_bytes());
+    header_bytes.extend_from_slice(&kdf_iterations.to_be_bytes());
+    header_bytes.extend_from_slice(&kdf_parallelism.to_be_bytes());
+    header_bytes.extend_from_slice(&salt);
+
+    let cipher = XChaCha20Poly1305::new_from_slice(kek.as_ref())
+        .map_err(|e| NexxError::CryptoError(format!("Cipher init error: {e}")))?;
+
+    let ciphertext = cipher
+        .encrypt(
+            (&nonce).into(),
+            Payload {
+                msg: json_str.as_bytes(),
+                aad: &header_bytes,
+            },
+        )
+        .map_err(|_| NexxError::CryptoError("Encryption failed".to_string()))?;
+
+    let mut result = Vec::with_capacity(header_bytes.len() + nonce.len() + ciphertext.len());
+    result.extend_from_slice(&header_bytes);
+    result.extend_from_slice(&nonce);
+    result.extend_from_slice(&ciphertext);
+
+    Ok(result)
+}
+
+/// Decrypts an encrypted `.nxp` backup file into its JSON plaintext string.
+pub fn decrypt_nxp_export(payload: Vec<u8>, export_password: String) -> Result<String, NexxError> {
+    use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+    use chacha20poly1305::XChaCha20Poly1305;
+
+    if payload.len() < 50 + 24 + 16 {
+        return Err(NexxError::CryptoError(
+            "File is too small to be a valid NexxPass encrypted export (.nxp)".to_string(),
+        ));
+    }
+    if &payload[0..4] != b"NEXP" {
+        return Err(NexxError::CryptoError(
+            "Invalid file format: missing NEXP header magic".to_string(),
+        ));
+    }
+
+    let version = u16::from_be_bytes([payload[4], payload[5]]);
+    if version != 1 {
+        return Err(NexxError::CryptoError(format!(
+            "Unsupported .nxp version: {version}"
+        )));
+    }
+
+    let kdf_memory_kib = u32::from_be_bytes([payload[6], payload[7], payload[8], payload[9]]);
+    let kdf_iterations = u32::from_be_bytes([payload[10], payload[11], payload[12], payload[13]]);
+    let kdf_parallelism = u32::from_be_bytes([payload[14], payload[15], payload[16], payload[17]]);
+    let salt = &payload[18..50];
+
+    let header_bytes = &payload[0..50];
+    let nonce: [u8; 24] = payload[50..74]
+        .try_into()
+        .map_err(|_| NexxError::CryptoError("Invalid nonce".to_string()))?;
+    let ciphertext = &payload[74..];
+
+    let params = argon2::Params::new(
+        kdf_memory_kib,
+        kdf_iterations,
+        kdf_parallelism,
+        Some(32),
+    )
+    .map_err(|e| NexxError::CryptoError(format!("Argon2 param error: {e}")))?;
+
+    let argon2 = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
+    let mut kek = Zeroizing::new([0u8; 32]);
+    argon2
+        .hash_password_into(export_password.as_bytes(), salt, kek.as_mut())
+        .map_err(|e| NexxError::CryptoError(format!("Argon2 error: {e}")))?;
+
+    let cipher = XChaCha20Poly1305::new_from_slice(kek.as_ref())
+        .map_err(|_| NexxError::InvalidMasterPassword)?;
+
+    let plaintext_bytes = cipher
+        .decrypt(
+            (&nonce).into(),
+            Payload {
+                msg: ciphertext,
+                aad: header_bytes,
+            },
+        )
+        .map_err(|_| NexxError::InvalidMasterPassword)?;
+
+    String::from_utf8(plaintext_bytes)
+        .map_err(|e| NexxError::CryptoError(format!("Decrypted data is not valid UTF-8: {e}")))
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────

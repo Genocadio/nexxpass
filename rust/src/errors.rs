@@ -1,4 +1,4 @@
-//! NexxPass error types.
+ //! NexxPass error types.
 //!
 //! All errors that cross the Rust API boundary are variants of [`NexxError`].
 //! Sensitive information (keys, plaintext, passwords) MUST NEVER appear in

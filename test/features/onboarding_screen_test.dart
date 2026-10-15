@@ -1,0 +1,73 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nexxpass/features/onboarding/screens/onboarding_screen.dart';
+import 'package:nexxpass/services/vault_service.dart';
+
+import '../helpers/vault_service_fake.dart';
+
+void main() {
+  setUp(() {
+    VaultService.instance = FakeVaultService();
+  });
+
+  tearDown(() {
+    VaultService.instance = RustVaultService();
+  });
+
+  testWidgets('onboarding does not overflow a short window', (tester) async {
+    // A window this small is what the device log showed: the RenderFlex got
+    // 0<=w<=320, 0<=h<=331.5 — a `Column` with fixed children and no way to
+    // scroll, so it painted stripes over the content that did not fit.
+    await tester.binding.setSurfaceSize(const Size(384, 430));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(const MaterialApp(home: OnboardingScreen()));
+    // The screen resolves its vault asynchronously before drawing.
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(tester.takeException(), isNull);
+
+    // Content too tall for the window is fine only if it is reachable: the
+    // CTA must still be scrollable to and tappable.
+    final cta = find.text('Get Started');
+    expect(cta, findsOneWidget);
+    expect(
+      tester.getBottomRight(cta).dy,
+      greaterThan(430),
+      reason: 'expecting the CTA to sit below the fold in a 430-tall window',
+    );
+    await tester.scrollUntilVisible(cta, 200);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('onboarding does not overflow a landscape window', (tester) async {
+    // Landscape is the everyday case for the same bug: plenty of width, very
+    // little height.
+    await tester.binding.setSurfaceSize(const Size(890, 380));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(const MaterialApp(home: OnboardingScreen()));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Get Started'), findsOneWidget);
+  });
+
+  testWidgets('onboarding still lays out on a normal phone', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(411, 890));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(const MaterialApp(home: OnboardingScreen()));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('NexxPass'), findsOneWidget);
+    expect(find.text('Get Started'), findsOneWidget);
+    // Room to spare means the button is held near the bottom, not floated up
+    // against the copy it used to sit under.
+    expect(
+      tester.getCenter(find.text('Get Started')).dy,
+      greaterThan(890 / 2),
+    );
+  });
+}

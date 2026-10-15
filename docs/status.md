@@ -219,11 +219,14 @@ payload (`InvalidRecord` otherwise), so a record cannot be half-typed:
   (Rust-side, boolean only — no secret material), the Logins filter includes
   standalone authenticators alongside linked logins (2FA and logins are
   listed together now — there is no separate 2FA filter any more), and every
-  code-carrying row wears a **clock-ring copy button**: a self-animating
-  ring that depletes with the current TOTP step, never the code itself.
-  Tapping it fetches the record's key, generates the live code, copies it
-  through the auto-clearing clipboard, morphs the clock into a checkmark and
-  confirms with a snackbar
+  code-carrying row shows its **live code inline**: the digits in monospace
+  beside a small ring that depletes with the current TOTP step — red as the
+  step runs out, a checkmark while a copy is confirmed. The list answers
+  "what's the code?" without the entry being opened at all; tapping the code
+  copies it through the auto-clearing clipboard and confirms with a snackbar.
+  The secret stays out of the list projection, so a row fetches its own key
+  once and caches it in `totpSecretsProvider`, which a lock empties along
+  with the record list
 - **No format migration** — reuses the reserved `totp_secret` field; purely
   additive (`docs/vault-format.md` §8.5 note)
 

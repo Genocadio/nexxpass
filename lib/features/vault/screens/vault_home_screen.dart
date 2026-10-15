@@ -7,12 +7,10 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/errors/vault_errors.dart';
 import '../../../core/rust/api/core.dart' as rust;
-import '../../../services/clipboard_service.dart';
 import '../../../services/favicon_cache.dart';
-import '../../../services/totp_service.dart';
 import '../../../services/vault_service.dart';
 import '../../../widgets/new_folder_dialog.dart';
-import '../../../widgets/totp_ticker.dart';
+import '../../../widgets/totp_list_code.dart';
 import '../../../app/auto_lock_guard.dart';
 import '../../../app/tokens.dart';
 import '../../../widgets/vault_favicon.dart';
@@ -2662,6 +2660,14 @@ class _VaultRecordCard extends StatelessWidget {
                             ?.copyWith(color: scheme.outline),
                       ),
                     ],
+                    // The live 2FA code lives in the row itself: reaching it
+                    // through the detail screen is exactly the friction this
+                    // list should not have. Tap copies; the ring counts the
+                    // current step down.
+                    if (hasTwoFactor(record)) ...[
+                      const SizedBox(height: 6),
+                      TotpListCode(uuid: record.uuid),
+                    ],
                   ],
                 ),
               ),
@@ -2671,7 +2677,6 @@ class _VaultRecordCard extends StatelessWidget {
                 children: [
                   if (hasFavorite(record))
                     const Icon(Icons.star, size: 18, color: AppColors.favorite),
-                  if (hasTwoFactor(record)) _TotpClockButton(uuid: record.uuid),
                   const Icon(Icons.chevron_right),
                 ],
               ),
@@ -2740,114 +2745,6 @@ class _TypeCountCard extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _TotpClockButton extends StatefulWidget {
-  final String uuid;
-  const _TotpClockButton({required this.uuid});
-
-  @override
-  State<_TotpClockButton> createState() => _TotpClockButtonState();
-}
-
-class _TotpClockButtonState extends State<_TotpClockButton> {
-  Timer? _confirmTimer;
-  int _step = 30;
-  bool _copied = false;
-  double _progress = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _progress = _progressNow();
-    TotpTicker.instance.addListener(_onTick);
-  }
-
-  @override
-  void dispose() {
-    TotpTicker.instance.removeListener(_onTick);
-    _confirmTimer?.cancel();
-    super.dispose();
-  }
-
-  void _onTick() {
-    if (!mounted) return;
-    final p = _progressNow();
-    if ((p - _progress).abs() > 0.0005) {
-      setState(() => _progress = p);
-    }
-  }
-
-  double _progressNow() {
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
-    final stepMs = _step * 1000;
-    final elapsedMs = nowMs % stepMs;
-    return (stepMs - elapsedMs) / stepMs;
-  }
-
-  Future<void> _copyLiveCode() async {
-    try {
-      final rec = await VaultService.instance.getRecord(widget.uuid);
-      final key = rec.totpSecret;
-      if (key == null || key.isEmpty) return;
-      final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-      final generated = await TotpService.instance.generate(key, nowSec);
-      if (!generated.valid) return;
-      final code = generated.code;
-      // A failed generation defaults the period to 0; feeding that into the
-      // ticker's modulo would throw on every tick, so only accept a real one.
-      final step = generated.period <= 0 ? 30 : generated.period;
-      if (step != _step && mounted) {
-        setState(() => _step = step);
-      }
-      ClipboardService.instance.copyWithAutoClear(code);
-      if (!mounted) return;
-      setState(() => _copied = true);
-      _confirmTimer?.cancel();
-      _confirmTimer = Timer(const Duration(milliseconds: 1400), () {
-        if (mounted) setState(() => _copied = false);
-      });
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          const SnackBar(
-            content: Text('2FA code copied.'),
-            duration: Duration(seconds: 2),
-          ),
-        );
-    } catch (_) {}
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final ringColor = _progress < 0.2 ? scheme.error : scheme.primary;
-
-    return IconButton(
-      icon: SizedBox(
-        width: 28,
-        height: 28,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            CircularProgressIndicator(
-              value: _progress.clamp(0.0, 1.0),
-              strokeWidth: 2.5,
-              backgroundColor: scheme.surfaceContainerHighest,
-              valueColor: AlwaysStoppedAnimation<Color>(ringColor),
-            ),
-            Icon(
-              _copied ? Icons.check : Icons.schedule,
-              size: 14,
-              color: _copied ? AppColors.success : scheme.onSurfaceVariant,
-            ),
-          ],
-        ),
-      ),
-      tooltip: 'Copy 2FA code',
-      onPressed: _copyLiveCode,
     );
   }
 }

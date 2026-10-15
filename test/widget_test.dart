@@ -10,6 +10,7 @@ import 'package:nexxpass/features/onboarding/screens/onboarding_screen.dart';
 import 'package:nexxpass/features/password_generator/screens/password_generator_screen.dart';
 import 'package:nexxpass/features/settings/screens/settings_screen.dart';
 import 'package:nexxpass/features/settings/providers/settings_provider.dart';
+import 'package:nexxpass/features/vault/providers/vault_provider.dart';
 import 'package:nexxpass/features/vault/screens/vault_home_screen.dart';
 import 'package:nexxpass/features/autofill/autofill_platform_service.dart';
 
@@ -368,6 +369,16 @@ void main() {
       // centered "Add your first item" action.
       expect(find.textContaining('Personal'), findsOneWidget);
 
+      // A row that showed a code holds a decrypted secret for as long as the
+      // list is on screen; the lock must take that back with everything else
+      // the session cached.
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(NexxPassApp)),
+      );
+      container.read(totpSecretsProvider.notifier).state = {
+        'some-uuid': 'JBSWY3DPEHPK3PXP',
+      };
+
       // Background the app. Use the explicit state chain the framework expects;
 // the observer locks and redirects to /unlock.
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -377,6 +388,7 @@ void main() {
 
       // Locked immediately even though the widget tree updates on resume.
       expect(VaultService.instance.isUnlocked(), isFalse);
+      expect(container.read(totpSecretsProvider), isEmpty);
 
       // Foreground — the redirect target (/unlock) is now rendered.
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/rust/api/core.dart' as rust;
+import '../../../services/vault_service.dart';
 
 /// All decrypted record summaries in memory. Cleared on lock.
 final recordsProvider = StateProvider<List<rust.RecordListItem>>((ref) => []);
@@ -30,6 +31,41 @@ bool hasFavorite(rust.RecordListItem r) => r.tags.contains(favoriteTag);
 /// record with a linked key.
 bool hasTwoFactor(rust.RecordListItem r) =>
     r.recordType == 'authenticator' || r.hasTotp;
+
+/// Authenticator secrets for the rows currently showing a code, keyed by
+/// record uuid.
+///
+/// The list projection carries `hasTotp` but deliberately *not* the secret: a
+/// read that decrypts every record's authenticator key to render a summary is
+/// a poor trade when only the rows on screen need one. So a row that shows a
+/// code fetches its own secret once through [ensureTotpSecret], and
+/// [finishVaultLock] empties the map so nothing outlives the session.
+///
+/// The value is the *stored* form (a bare base32 key or an `otpauth://` URI),
+/// which is what [TotpService.generate] takes — the same thing the detail
+/// screen already hands its code tile. An empty string is a cached "this row
+/// has no usable secret" so such a row does not refetch on every rebuild.
+final totpSecretsProvider = StateProvider<Map<String, String>>((_) => {});
+
+/// Loads [uuid]'s authenticator secret into [totpSecretsProvider] if it is
+/// not cached yet, so the row can generate its code without a second call.
+///
+/// Takes the ref's `read` (a `WidgetRef` and a `Ref` tear off to the same
+/// shape) for the same reason [finishVaultLock] does: the caller keeps its own
+/// concerns. Idempotent, and safe for several rows to call at once — each uuid
+/// is fetched at most once, and a row that is unmounted mid-fetch simply
+/// leaves its entry behind for the next one.
+Future<void> ensureTotpSecret(
+  T Function<T>(ProviderListenable<T>) read,
+  String uuid,
+) async {
+  if (read(totpSecretsProvider).containsKey(uuid)) return;
+  final record = await VaultService.instance.getRecord(uuid);
+  final secret = record.totpSecret ?? '';
+  final current = read(totpSecretsProvider);
+  if (current.containsKey(uuid)) return;
+  read(totpSecretsProvider.notifier).state = {...current, uuid: secret};
+}
 
 /// Whether a row belongs to a given dashboard card / list scope.
 ///

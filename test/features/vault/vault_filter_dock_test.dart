@@ -7,9 +7,11 @@ import 'package:nexxpass/core/rust/api/core.dart' as rust;
 import 'package:nexxpass/features/autofill/autofill_platform_service.dart';
 import 'package:nexxpass/features/vault/providers/vault_provider.dart';
 import 'package:nexxpass/features/vault/screens/vault_home_screen.dart';
+import 'package:nexxpass/services/totp_service.dart';
 import 'package:nexxpass/services/vault_service.dart';
 
 import '../../helpers/autofill_platform_service_fake.dart';
+import '../../helpers/totp_service_fake.dart';
 import '../../helpers/vault_service_fake.dart';
 
 void main() {
@@ -79,11 +81,16 @@ void main() {
 
     VaultService.instance = fakeVault;
     AutofillPlatformService.instance = FakeAutofillPlatformService();
+    // Rows with 2FA now generate their code as they render, not on tap, so
+    // anything that pumps the list needs the TOTP fake the way it needs the
+    // vault fake — the host test VM cannot load the native library.
+    TotpService.instance = FakeTotpService();
   });
 
   tearDown(() {
     VaultService.instance = RustVaultService();
     AutofillPlatformService.instance = const ChannelAutofillPlatformService();
+    TotpService.instance = RustTotpService();
   });
 
   /// The dashboard is a tall grid: give it a phone-shaped canvas so the

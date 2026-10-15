@@ -37,6 +37,9 @@ void finishVaultLock(T Function<T>(ProviderListenable<T>) read) {
   unawaited(ClipboardService.instance.clearNow());
   read(isUnlockedProvider.notifier).state = false;
   read(recordsProvider.notifier).state = [];
+  // Rows hold fetched authenticator secrets to draw their live code; a lock
+  // drops them along with the record list, so no key outlives the session.
+  read(totpSecretsProvider.notifier).state = {};
   read(searchQueryProvider.notifier).state = '';
   read(recordTypeFilterProvider.notifier).state = null;
   try {

@@ -98,15 +98,17 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('the list shows a live clock ring and never the code', (
+  testWidgets('the list shows the live code beside its countdown ring', (
     tester,
   ) async {
     await pumpHome(tester);
     await openAllList(tester);
 
+    // The row answers "what's the code?" on its own — no detail screen.
     expect(find.byTooltip('Copy 2FA code'), findsOneWidget);
-    // The code itself is nowhere in the tree.
-    expect(find.text('123456'), findsNothing);
+    expect(find.text('123 456'), findsOneWidget);
+    // Generated for the row on mount, once, rather than waiting on a tap.
+    expect(fakeTotp.generatedFor, ['JBSWY3DPEHPK3PXP']);
 
     // The ring counts the current step down off the wall clock.
     final before = tester
@@ -124,7 +126,7 @@ void main() {
     expect(after, isNot(before));
   });
 
-  testWidgets('tapping the clock copies the live code without rendering it', (
+  testWidgets('tapping the code copies it without opening the record', (
     tester,
   ) async {
     await pumpHome(tester);
@@ -135,11 +137,12 @@ void main() {
     await tester.tap(find.byTooltip('Copy 2FA code'));
     await tester.pumpAndSettle();
 
+    // The code was already in hand, so copying does not hit the bridge again.
     expect(fakeTotp.generatedFor, ['JBSWY3DPEHPK3PXP']);
     expect(clipboardText, '123456');
     expect(find.text('2FA code copied.'), findsOneWidget);
-    // Never rendered as text — only copied.
-    expect(find.text('123456'), findsNothing);
+    // Copying is not a navigation: the code stays on the row.
+    expect(find.text('123 456'), findsOneWidget);
 
     // The clock morphed into a checkmark while the copy is confirmed.
     expect(find.byIcon(Icons.check), findsOneWidget);

@@ -28,6 +28,18 @@
         android:textColor="?android:attr/textColorSecondary"
         android:textSize="13sp" />
 
+    <!-- Which app the suggestions are being matched against. Sits above the
+         filter and the list because that match is the answer to "why am I
+         being shown these?" — and for a native capture it is the only thing
+         on screen that names the app at all. -->
+    <include
+        layout="@layout/autofill_app_identity"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="20dp"
+        android:layout_marginEnd="20dp"
+        android:layout_marginTop="12dp" />
+
     <EditText
         android:id="@+id/autofill_search_filter"
         android:layout_width="match_parent"

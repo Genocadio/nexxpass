@@ -153,6 +153,77 @@ void main() {
       expect(saved.url, 'https://google.com');
     });
 
+    test('capturing an update keeps the login\'s passkey and its history',
+        () async {
+      await unlock();
+
+      final uuid = await fakeVault.addRecord(
+        rust.NewRecord(
+          title: 'example.com',
+          username: 'ada@example.com',
+          password: 'old-password-123',
+          url: 'https://example.com',
+          tags: ['web'],
+          recordType: rust.RecordType.login,
+          uris: const <rust.RecordUri>[],
+          login: rust.LoginData(
+            username: 'ada@example.com',
+            password: 'old-password-123',
+            secondPassword: 'second-secret',
+            totp: null,
+            uris: const [],
+          ),
+          passkey: rust.PasskeyData(
+            credentialId: 'Y3JlZGVudGlhbC1pZA',
+            rpId: 'example.com',
+            privateKey: 'cHJpdmF0ZS1rZXktaGVyZQ',
+            publicKeyCose: 'oQFB',
+            signCount: 3,
+            discoverable: true,
+            transports: const ['internal'],
+          ),
+          customFields: [
+            rust.CustomField(
+              name: 'recovery code',
+              value: 'RC-1234-5678',
+              fieldType: 'secret',
+              sortOrder: 0,
+            ),
+          ],
+          securityQuestions: [
+            rust.SecurityQuestion(question: "First pet's name?", answer: 'Rex'),
+          ],
+          passwordHistory: [
+            rust.PasswordHistoryEntry(
+                password: 'older-still', changedAt: 1700000000),
+          ],
+        ),
+      );
+
+      final updated = await sendSave({
+        'title': 'example.com',
+        'username': 'ada@example.com',
+        'password': 'new-updated-password-999',
+        'url': 'https://example.com',
+        'package': 'com.android.chrome',
+        'action': 'update',
+      });
+      expect(updated['success'], isTrue);
+
+      final saved = await fakeVault.getRecord(uuid);
+      expect(saved.password, 'new-updated-password-999');
+      expect(saved.passkey?.privateKey, 'cHJpdmF0ZS1rZXktaGVyZQ',
+          reason: 'the update rewrite used to drop the credential entirely, '
+              'so a saved password cost the site its passkey');
+      expect(saved.passkey?.signCount, 3);
+      expect(saved.login?.secondPassword, 'second-secret');
+      expect(saved.customFields.single.value, 'RC-1234-5678');
+      expect(saved.securityQuestions.single.answer, 'Rex');
+      expect(saved.passwordHistory.single.password, 'older-still');
+      expect(saved.favorite, isFalse);
+      expect(saved.tags, ['web']);
+    });
+
     test('"save as new" keeps both the original and the captured record',
         () async {
       await unlock();

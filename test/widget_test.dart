@@ -652,6 +652,25 @@ void main() {
       expect(SettingsStore.websiteIcons, isFalse);
     });
 
+    testWidgets('website favicons are off until the user opts in',
+        (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await SettingsStore.init();
+
+      // The default comes from the store rather than a hardcoded `true`: the
+      // fetch goes to Google's public favicon service, so a fresh install
+      // must not phone home just because a record list rendered.
+      expect(SettingsStore.websiteIcons, isFalse);
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      expect(container.read(websiteIconsEnabledProvider), isFalse);
+
+      container.read(websiteIconsEnabledProvider.notifier).state = true;
+      expect(container.read(websiteIconsEnabledProvider), isTrue,
+          reason: 'off by default must still mean the toggle works');
+    });
+
     testWidgets('store writes are persisted to SharedPreferences',
         (WidgetTester tester) async {
       SharedPreferences.setMockInitialValues({});

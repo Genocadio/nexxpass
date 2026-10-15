@@ -8,7 +8,9 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.View
 import android.view.WindowManager
+import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
 import com.nexxserve.nexxpass.R
@@ -164,9 +166,19 @@ class SaveConfirmActivity : Activity() {
                     "Update it with the newly captured password?"
             }
 
+        // The content leads with the app that captured the credential: a
+        // conflict that names only the site cannot tell a browser apart from
+        // the app it opened, and "which app is this about?" is the question
+        // the user is actually answering before Update / Save as new.
+        val content = layoutInflater.inflate(R.layout.autofill_save_confirm_content, null)
+        content.findViewById<TextView>(R.id.autofill_confirm_message).text = message
+        content.findViewById<View>(R.id.autofill_app_identity).bindAppIdentity(
+            AppIdentity.resolve(this, item.optString(AppIdentity.ARG_SOURCE_PACKAGE))
+        )
+
         dialog = AlertDialog.Builder(this, R.style.Theme_NexxPass_AutofillDialog)
             .setTitle("Update saved login?")
-            .setMessage(message)
+            .setView(content)
             .setCancelable(false)
             .setNegativeButton("Discard") { _, _ -> decide(item, "discard") }
             .setNeutralButton("Save as new") { _, _ -> decide(item, "new") }

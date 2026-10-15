@@ -592,6 +592,11 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
     }
 
     final existing = await VaultService.instance.getRecord(match.uuid);
+    final newRecordType = isCard
+        ? rust.RecordType.card
+        : (identity != null
+            ? rust.RecordType.identity
+            : existing.recordType);
     // Keep the existing record's identity unless this capture adds to it: a
     // second capture of the same site should not drop a URI it already had.
     final mergedUris = existing.uris.isEmpty ? uris : existing.uris;
@@ -660,6 +665,16 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
                 identity.linkedCardUuid ?? existing.identity!.linkedCardUuid,
           )
         : identity;
+    // A capture only ever rewrites the fields it models — and `updateRecord`
+    // stores exactly what it is handed, with no merge against the stored row.
+    // This rebuild used to list just those fields, which meant capturing an
+    // updated password silently destroyed the login's passkey credential (its
+    // private key included), second password, custom fields, security
+    // questions, password history and linked records. Everything the merge
+    // above did not touch now rides across verbatim; only when the record
+    // *type* changes does a typed payload get dropped, because the new type
+    // cannot hold it and the core would refuse the write.
+    final sameType = newRecordType == existing.recordType;
     final updated = rust.Record(
       uuid: existing.uuid,
       title: existing.title,
@@ -671,12 +686,23 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
       tags: existing.tags,
       createdAt: existing.createdAt,
       updatedAt: existing.updatedAt,
-      recordType: isCard
-          ? rust.RecordType.card
-          : (identity != null ? rust.RecordType.identity : existing.recordType),
+      recordType: newRecordType,
       card: isCard ? cardData : existing.card,
       identity: mergedIdentity,
       uris: mergedUris,
+      login: sameType ? existing.login : null,
+      secureNote: sameType ? existing.secureNote : null,
+      sshKey: sameType ? existing.sshKey : null,
+      wifi: sameType ? existing.wifi : null,
+      database: sameType ? existing.database : null,
+      apiCredential: sameType ? existing.apiCredential : null,
+      passkey: sameType ? existing.passkey : null,
+      customFields: existing.customFields,
+      securityQuestions: existing.securityQuestions,
+      passwordHistory: existing.passwordHistory,
+      linkedRecords: existing.linkedRecords,
+      favorite: existing.favorite,
+      archived: existing.archived,
       // Capturing an update must not disturb the record's attachments or the
       // folder it was filed under.
       attachments: existing.attachments,

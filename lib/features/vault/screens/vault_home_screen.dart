@@ -13,6 +13,7 @@ import '../../../services/totp_service.dart';
 import '../../../services/vault_service.dart';
 import '../../../widgets/new_folder_dialog.dart';
 import '../../../widgets/totp_ticker.dart';
+import '../../../app/auto_lock_guard.dart';
 import '../../../app/tokens.dart';
 import '../../../widgets/vault_favicon.dart';
 import '../../autofill/autofill_bridge.dart';
@@ -1172,7 +1173,12 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     final scheme = Theme.of(context).colorScheme;
     return TextField(
       controller: _searchController,
-      onChanged: (q) => ref.read(searchQueryProvider.notifier).state = q,
+      // Typing is activity: keystrokes arrive from the IME's own window and
+      // never reach the root pointer listener that arms auto-lock.
+      onChanged: (q) {
+        noteUserInteraction?.call();
+        ref.read(searchQueryProvider.notifier).state = q;
+      },
       decoration: InputDecoration(
         hintText: 'Search your vault…',
         prefixIcon: const Icon(Icons.search),

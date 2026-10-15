@@ -139,6 +139,19 @@ class AutofillSearchActivity : Activity() {
             else -> "Pick a saved login"
         }
 
+        // Which app these suggestions are being matched against. The subtitle
+        // above can only ever answer "where on the web?" — for a native form
+        // it says nothing at all — so the source app is named separately, and
+        // with its own package rather than a label guessed from it.
+        val sourcePackage = if (accessibilityPick) {
+            intent.getStringExtra(EXTRA_ACCESSIBILITY_PACKAGE).orEmpty()
+        } else {
+            intent.getStringExtra(NexxPassAutofillService.EXTRA_SEARCH_PACKAGE).orEmpty()
+        }
+        findViewById<View>(R.id.autofill_app_identity).bindAppIdentity(
+            AppIdentity.resolve(this, sourcePackage)
+        )
+
         if (accessibilityPick) {
             // The fields come from the service's last detection, not from an
             // AssistStructure, so there is nothing to parse here. A form that

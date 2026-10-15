@@ -56,7 +56,8 @@ final unlockFreeAttemptsProvider = StateProvider<int>((ref) => 3);
 /// Default 300 (5 minutes). Mirror semantics as above.
 final unlockMaxDelaySecsProvider = StateProvider<int>((ref) => 300);
 
-/// Whether to fetch and display website favicons for vault entries. Default: ON.
+/// Whether to fetch and display website favicons for vault entries. Default:
+/// OFF — the fetch goes to Google's public favicon service, so it is opt-in.
 /// Persisted to SharedPreferences.
 final websiteIconsEnabledProvider =
     StateNotifierProvider<PersistedNotifier<bool>, bool>(

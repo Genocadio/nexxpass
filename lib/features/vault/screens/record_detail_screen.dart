@@ -806,14 +806,21 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
     });
   }
 
-  /// Stars or unstars the record: adds/removes the reserved `fav` tag and
-  /// writes the whole record back.
+  /// Stars or unstars the record: adds/removes the reserved `fav` tag.
+  ///
+  /// The write goes through [VaultService.updateRecordTags], which sends only
+  /// the uuid and the new tags — Rust reloads the stored record and replaces
+  /// the tags in place. It deliberately does *not* rebuild the record and hand
+  /// it to `updateRecord`: that write stores exactly what it is given, so a
+  /// rebuild that forgot a field destroyed that field, which is how starring
+  /// once deleted passkeys, custom fields and password history.
   ///
   /// Optimistic — the star flips immediately and reverts only if the write
   /// fails — because a failed star is recoverable (tap again), while a
   /// blocked UI on every keystroke of network-free local I/O would feel
-  /// worse. The list provider is refreshed afterwards so the vault list
-  /// re-orders around the new star.
+  /// worse. The screen's record is then re-read from the vault so what is on
+  /// screen can never be a stale rebuild, and the list provider is refreshed
+  /// so the vault list re-orders around the new star.
   Future<void> _toggleFavorite() async {
     final rec = _record;
     if (rec == null || _favoriteSaving) return;
@@ -822,35 +829,18 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
       ...rec.tags.where((t) => t != favoriteTag),
       if (nowFavorite) favoriteTag,
     ];
-    final updated = rust.Record(
-      uuid: rec.uuid,
-      title: rec.title,
-      username: rec.username,
-      password: rec.password,
-      url: rec.url,
-      notes: rec.notes,
-      totpSecret: rec.totpSecret,
-      tags: newTags,
-      createdAt: rec.createdAt,
-      updatedAt: rec.updatedAt,
-      recordType: rec.recordType,
-      card: rec.card,
-      identity: rec.identity,
-      uris: rec.uris,
-      // A star is a tag change: whatever is attached to the record, and
-      // wherever it is filed, must survive the round-trip.
-      attachments: rec.attachments,
-      folderUuid: rec.folderUuid,
-      trashedAt: rec.trashedAt,
-    );
     setState(() {
-      _record = updated;
+      _record = withTags(rec, newTags);
       _favoriteSaving = true;
     });
     try {
-      await VaultService.instance.updateRecord(updated);
+      await VaultService.instance.updateRecordTags(rec.uuid, newTags);
+      // Re-read rather than trusting the optimistic copy: the vault's version
+      // is the only one that matters, and this costs one envelope decrypt.
+      final stored = await VaultService.instance.getRecord(rec.uuid);
       final records = await VaultService.instance.listRecords();
       if (mounted) {
+        setState(() => _record = stored);
         ref.read(recordsProvider.notifier).state = records;
       }
     } catch (e) {

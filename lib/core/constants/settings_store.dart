@@ -11,7 +11,10 @@ class SettingsStore {
   static int get clipboardTimeout => _prefs?.getInt('clipboard_timeout') ?? 30;
   static int get autoLockTimeout => _prefs?.getInt('auto_lock_timeout') ?? 120;
   static bool get flagSecure => _prefs?.getBool('flag_secure') ?? true;
-  static bool get websiteIcons => _prefs?.getBool('website_icons') ?? true;
+  // Opt-in: favicons are fetched from Google's public s2 endpoint, so
+  // defaulting on would make a vault that promises "no tracking" phone home
+  // the moment a record list renders.
+  static bool get websiteIcons => _prefs?.getBool('website_icons') ?? false;
 
   static set clipboardTimeout(int v) => _prefs?.setInt('clipboard_timeout', v);
   static set autoLockTimeout(int v) => _prefs?.setInt('auto_lock_timeout', v);

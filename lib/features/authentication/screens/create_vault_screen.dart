@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../../../services/vault_service.dart';
 import '../../../app/tokens.dart';
 import '../../../core/errors/vault_errors.dart';
+import '../../../widgets/filled_button_spinner.dart';
 import '../../vault/providers/vault_provider.dart';
 import '../providers/auth_provider.dart';
 
@@ -314,10 +315,13 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
                 minimumSize: const Size(double.infinity, 52),
               ),
               child: isLoading
-                  ? const SizedBox(
-                      height: 20,
-                      width: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+                  ? const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        FilledButtonSpinner(),
+                        SizedBox(width: 12),
+                        Text('Creating vault…'),
+                      ],
                     )
                   : const Text('Create Vault'),
             ),

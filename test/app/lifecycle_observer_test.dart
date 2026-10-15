@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexxpass/app/app.dart';
+import 'package:nexxpass/app/auto_lock_guard.dart';
 import 'package:nexxpass/app/router.dart';
 import 'package:nexxpass/features/autofill/autofill_platform_service.dart';
 import 'package:nexxpass/features/settings/providers/settings_provider.dart';
+import 'package:nexxpass/features/vault/screens/record_edit_screen.dart';
 import 'package:nexxpass/features/vault/screens/vault_home_screen.dart';
 import 'package:nexxpass/services/vault_service.dart';
 
@@ -19,7 +21,9 @@ import '../helpers/vault_service_fake.dart';
 ///  * interaction restarts the window, and an expiry mid-touch never locks;
 ///  * backgrounding locks after the configured delay — immediately at 0;
 ///  * a background longer than the window ends in a lock that survives
-///    resume (the timer fires during the background period).
+///    resume (the timer fires during the background period);
+///  * an editor holding unsaved work is never auto-locked out from under
+///    its author, but closing it hands locking straight back.
 ///
 /// Note: auto-lock duration is measured with Dart timers, which the test
 /// binding advances with `tester.pump`, so every wait here is a pump.
@@ -37,6 +41,10 @@ void main() {
   tearDown(() {
     VaultService.instance = RustVaultService();
     AutofillPlatformService.instance = const ChannelAutofillPlatformService();
+    // Handshake state is app-global; never let one test's registration be
+    // read by the next one as if the screen behind it were still mounted.
+    unsavedEditsQuery = null;
+    noteUserInteraction = null;
   });
 
   Future<void> pumpApp(WidgetTester tester, int timeoutSec) async {
@@ -230,5 +238,97 @@ void main() {
     await tester.pumpAndSettle();
     // Drain the window armed on resume so no timer outlives the test.
     await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets(
+      'an editor with unsaved work is never auto-locked out of its form',
+      (tester) async {
+    await pumpApp(tester, 2);
+    final container =
+        ProviderScope.containerOf(tester.element(find.byType(NexxPassApp)));
+
+    // Count what the soft keyboard reports to auto-lock. The IME runs in its
+    // own window, so a keystroke produces no pointer event in this process —
+    // without this hook, typing would leave the inactivity clock running.
+    expect(noteUserInteraction, isNotNull,
+        reason: 'the observer must publish its hook for keystrokes to reach it');
+    var keystrokes = 0;
+    final reportActivity = noteUserInteraction;
+    noteUserInteraction = () {
+      keystrokes++;
+      reportActivity?.call();
+    };
+
+    container.read(appRouterProvider).go('/vault/new?type=login');
+    await tester.pumpAndSettle();
+    expect(find.byType(RecordEditScreen), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).first, 'half-written');
+    await tester.pump();
+
+    expect(unsavedEditsQuery, isNotNull,
+        reason: 'a mounted editor must publish that it has something to lose');
+    expect(unsavedEditsQuery!(), isTrue);
+    expect(keystrokes, greaterThan(0),
+        reason: 'typing must count as user activity');
+
+    // Two full timeout windows on the go: the redirect this lock performs is
+    // precisely what used to discard the entry.
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(seconds: 3));
+    expect(fakeVault.isUnlocked(), isTrue);
+    expect(find.byType(RecordEditScreen), findsOneWidget);
+    expect(find.text('half-written'), findsOneWidget,
+        reason: 'the typed text must still be there');
+
+    // Leaving the editor gives the claim back…
+    container.read(appRouterProvider).go('/vault');
+    await tester.pumpAndSettle();
+    expect(unsavedEditsQuery, isNull,
+        reason: 'a screen that is gone may not keep suspending auto-lock');
+
+    // …so an untouched window locks normally again.
+    await tester.pump(const Duration(seconds: 3));
+    expect(fakeVault.isUnlocked(), isFalse);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets('a reported keystroke restarts the inactivity window',
+      (tester) async {
+    await pumpApp(tester, 2);
+
+    // Halfway to the deadline…
+    await tester.pump(const Duration(milliseconds: 1500));
+    expect(fakeVault.isUnlocked(), isTrue);
+
+    // …the soft keyboard reports a keystroke through the hook the observer
+    // registered at startup.
+    expect(noteUserInteraction, isNotNull);
+    noteUserInteraction!();
+
+    // Well past the original expiry: the window restarted, so nothing locked.
+    await tester.pump(const Duration(milliseconds: 1500));
+    expect(fakeVault.isUnlocked(), isTrue);
+
+    // And it still runs its full course once the typing stops.
+    await tester.pump(const Duration(seconds: 1));
+    expect(fakeVault.isUnlocked(), isFalse);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets('the observer takes its keystroke hook back when it is torn down',
+      (tester) async {
+    await pumpApp(tester, 2);
+    expect(noteUserInteraction, isNotNull);
+
+    // Unmount the whole app. The hook is a closure over the observer, which
+    // holds the app's `WidgetRef`: left registered it would keep every element
+    // the app ever built reachable and keep reporting keystrokes into an
+    // observer whose timers are already cancelled.
+    await tester.pumpWidget(const SizedBox());
+    expect(noteUserInteraction, isNull,
+        reason: 'a disposed observer must stop being reachable from screens');
   });
 }

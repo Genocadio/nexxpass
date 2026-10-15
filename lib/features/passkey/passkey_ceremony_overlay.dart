@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../biometric/providers/biometric_providers.dart';
+import '../../widgets/filled_button_spinner.dart';
 import 'passkey_ceremony.dart';
 
 /// Full-screen overlay that renders the in-flight passkey ceremony.
@@ -207,11 +208,7 @@ class _UnlockCardState extends ConsumerState<_UnlockCard> {
         FilledButton(
           onPressed: _submitting ? null : _submit,
           child: _submitting
-              ? const SizedBox(
-                  height: 20,
-                  width: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
+              ? const FilledButtonSpinner()
               : const Text('Unlock'),
         ),
         if (canBiometric) ...[

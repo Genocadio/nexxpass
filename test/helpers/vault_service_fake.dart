@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:nexxpass/core/errors/vault_errors.dart';
 import 'package:nexxpass/core/rust/api/core.dart' as rust;
+import 'package:nexxpass/features/vault/providers/vault_provider.dart';
 import 'package:nexxpass/services/vault_service.dart';
 
 /// A fake vault service for widget and unit tests.
@@ -141,7 +142,10 @@ class FakeVaultService extends VaultService {
     securityQuestions: r.securityQuestions,
     passwordHistory: r.passwordHistory,
     linkedRecords: r.linkedRecords,
-    favorite: r.favorite,
+    // Rust derives the flag on every write (`favorite || tags.contains("fav")`),
+    // so the fake derives it here too — the stored value and the list
+    // projection can never disagree with the tags the UI actually reads.
+    favorite: r.favorite || r.tags.contains(_favoriteTag),
     archived: r.archived,
     uris: r.uris,
     folderUuid: _folderByRecord[r.uuid],
@@ -150,6 +154,74 @@ class FakeVaultService extends VaultService {
     ),
     trashedAt: _trashedAtByRecord[r.uuid],
   );
+
+  /// The reserved star tag, mirroring Rust's `FAVORITE_TAG`.
+  static const String _favoriteTag = 'fav';
+
+  /// Mirrors Rust's `validate_record_payload`: a typed payload must match the
+  /// record type *exactly*, so a write whose payload went missing is refused
+  /// here for the same reason — and with the same message shape — the real
+  /// vault refuses it.
+  ///
+  /// This is what makes the fake faithful rather than forgiving. Without it a
+  /// test could "successfully" save a record the Rust core would reject, so a
+  /// payload-dropping bug (starring used to wipe passkeys and Wi-Fi details)
+  /// would look like a green test instead of a loud failure.
+  void _validateLikeRust(rust.Record r) {
+    // A login-shaped record always carries a login payload — Rust defaults an
+    // absent one rather than rejecting the write, so the presence rule here
+    // is just "is this record login-shaped".
+    final hasLogin =
+        r.recordType == rust.RecordType.login ||
+        r.recordType == rust.RecordType.authenticator;
+
+    final present = <String>[
+      if (hasLogin) 'login',
+      if (r.secureNote != null) 'secure_note',
+      if (r.card != null) 'card',
+      if (r.identity != null) 'identity',
+      if (r.sshKey != null) 'ssh_key',
+      if (r.wifi != null) 'wifi',
+      if (r.database != null) 'database',
+      if (r.apiCredential != null) 'api_credential',
+    ];
+    final payloadCount = present.length;
+
+    // A passkey may ride alongside a login or stand alone on a passkey record
+    // — nowhere else.
+    if (r.passkey != null &&
+        r.recordType != rust.RecordType.login &&
+        r.recordType != rust.RecordType.passkey) {
+      throw InvalidRecordError(
+        'passkey payload is only allowed on login or passkey records '
+        '(type=${r.recordType}, title=${r.title})',
+      );
+    }
+
+    final expected = switch (r.recordType) {
+      rust.RecordType.login ||
+      rust.RecordType.authenticator =>
+        hasLogin && payloadCount == 1,
+      rust.RecordType.passkey => r.passkey != null && payloadCount == 0,
+      rust.RecordType.secureNote => r.secureNote != null && payloadCount == 1,
+      rust.RecordType.card => r.card != null && payloadCount == 1,
+      rust.RecordType.identity =>
+        r.identity != null &&
+            (payloadCount == 1 ||
+                (r.card != null && payloadCount == 2)),
+      rust.RecordType.sshKey => r.sshKey != null && payloadCount == 1,
+      rust.RecordType.wifi => r.wifi != null && payloadCount == 1,
+      rust.RecordType.database => r.database != null && payloadCount == 1,
+      rust.RecordType.apiCredential =>
+        r.apiCredential != null && payloadCount == 1,
+    };
+    if (expected) return;
+    throw InvalidRecordError(
+      'record type must have exactly its matching typed payload '
+      '(type=${r.recordType}, payload_count=$payloadCount, '
+      'present=[${present.join(',')}], title=${r.title})',
+    );
+  }
 
   /// The first non-`androidapp://` URI — the Rust projection's fallback when
   /// a record has no primary URL.
@@ -227,41 +299,47 @@ class FakeVaultService extends VaultService {
     }
     final uuid = 'fake-uuid-${_nextId++}';
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    _records.add(
-      rust.Record(
-        uuid: uuid,
-        title: record.title,
-        username: record.username,
-        password: record.password,
-        url: record.url,
-        notes: record.notes,
-        totpSecret: record.totpSecret,
-        tags: record.tags,
-        createdAt: now,
-        updatedAt: now,
-        // A card or identity capture stored through the fake must keep its
-        // type and its typed payload, or a test cannot tell "no duplicate
-        // written" from "the collision was never recognised because the record
-        // lost its type on the way in".
-        recordType: record.recordType,
-        login: record.login,
-        secureNote: record.secureNote,
-        card: record.card,
-        identity: record.identity,
-        sshKey: record.sshKey,
-        wifi: record.wifi,
-        database: record.database,
-        apiCredential: record.apiCredential,
-        customFields: record.customFields,
-        securityQuestions: record.securityQuestions,
-        passwordHistory: record.passwordHistory,
-        linkedRecords: record.linkedRecords,
-        uris: record.uris,
-        folderUuid: record.folderUuid,
-        attachments: const [],
-        trashedAt: null,
-      ),
+    final stored = rust.Record(
+      uuid: uuid,
+      title: record.title,
+      username: record.username,
+      password: record.password,
+      url: record.url,
+      notes: record.notes,
+      totpSecret: record.totpSecret,
+      tags: record.tags,
+      createdAt: now,
+      updatedAt: now,
+      // A card or identity capture stored through the fake must keep its
+      // type and its typed payload, or a test cannot tell "no duplicate
+      // written" from "the collision was never recognised because the record
+      // lost its type on the way in".
+      recordType: record.recordType,
+      login: record.login,
+      secureNote: record.secureNote,
+      card: record.card,
+      identity: record.identity,
+      sshKey: record.sshKey,
+      wifi: record.wifi,
+      database: record.database,
+      apiCredential: record.apiCredential,
+      passkey: record.passkey,
+      customFields: record.customFields,
+      securityQuestions: record.securityQuestions,
+      passwordHistory: record.passwordHistory,
+      linkedRecords: record.linkedRecords,
+      uris: record.uris,
+      folderUuid: record.folderUuid,
+      attachments: const [],
+      trashedAt: null,
+      // Rust derives the flag on every write rather than trusting it:
+      // `favorite || tags.contains("fav")`, so the flag and the tag the UI
+      // reads cannot drift apart.
+      favorite: record.favorite || record.tags.contains(_favoriteTag),
+      archived: record.archived,
     );
+    _validateLikeRust(stored);
+    _records.add(stored);
     if (record.folderUuid != null) {
       _folderByRecord[uuid] = record.folderUuid;
     }
@@ -287,6 +365,9 @@ class FakeVaultService extends VaultService {
   Future<void> updateRecord(rust.Record record) async {
     final idx = _records.indexWhere((r) => r.uuid == record.uuid);
     if (idx < 0) throw const RecordNotFoundError();
+    // Rust validates before it writes, so a payload the real core would
+    // refuse never reaches the store here either.
+    _validateLikeRust(record);
     // Same rule as addRecord: a folder the vault does not hold cannot take
     // the record (Rust returns FolderNotFound).
     if (record.folderUuid != null &&
@@ -304,7 +385,25 @@ class FakeVaultService extends VaultService {
     if (record.attachments.isNotEmpty) {
       _attachmentsByRecord[record.uuid] = List.of(record.attachments);
     }
+    // Rust writes *exactly* what it is handed and never merges with the
+    // stored row, so `record` replaces the stored one wholesale — a caller
+    // that rebuilt a record and forgot a field has that field destroyed here
+    // exactly as it would be in the real vault. The fake must be equally
+    // unforgiving, or a payload-dropping bug tests green.
     _records[idx] = _withOrg(record);
+  }
+
+  @override
+  Future<void> updateRecordTags(String uuid, List<String> tags) async {
+    final idx = _records.indexWhere((r) => r.uuid == uuid);
+    if (idx < 0) throw const RecordNotFoundError();
+    // The narrow write Rust exposes for a star: reload, replace the tags,
+    // re-derive `favorite`, carry everything else over verbatim. It goes
+    // through the same [withTags] helper the screen paints with, so the
+    // helper's completeness is exercised by every starring test.
+    final updated = withTags(_records[idx], tags);
+    _validateLikeRust(updated);
+    _records[idx] = updated;
   }
 
   @override

@@ -143,9 +143,16 @@ payload (`InvalidRecord` otherwise), so a record cannot be half-typed:
 ### Favourites & Default Folder
 - **Star a record** — the detail screen's star adds or removes the reserved
   `fav` tag that `Record.favorite` is derived from, optimistically, reverting if
-  the write fails. The star is an app concept rather than a user tag: it is not
-  searchable, never renders as a chip, and cannot surface a record the query did
-  not otherwise match
+  the write fails. The write is deliberately narrow: it goes through
+  `update_record_tags(uuid, tags)`, which reloads the stored record and replaces
+  the tags in place, so a star cannot rewrite the payload. (It used to rebuild
+  the whole `Record` and hand it to `update_record`, which stores exactly what
+  it is given — that silently destroyed passkeys, custom fields, security
+  questions and password history, and failed validation outright on the typed
+  record types. `update_record_tags_tests.rs`, `vault_star_payload_test.dart`.)
+  The star is an app concept rather than a user tag: it is not searchable, never
+  renders as a chip, and cannot surface a record the query did not otherwise
+  match
 - **Starred-first** — starred records sort to the top of the list, and the star
   is the autofill ranking tie-break when two candidates score alike
   (`autofill_tests.rs`)
@@ -229,6 +236,19 @@ payload (`InvalidRecord` otherwise), so a record cannot be half-typed:
   check on resume covers the race where the resumed lifecycle event runs
   first). *Never* disables it entirely; the observer also clears the
   clipboard and resets the type filter on lock
+- **Auto-lock never destroys an editor mid-edit** — the foreground expiry's
+  redirect to `/unlock` unmounts the editor and discards every keystroke without
+  a word, so the timer now asks the mounted editor whether it holds unsaved work
+  and re-arms instead of locking: a half-written entry is worth more than a few
+  extra unlocked seconds while its author is still at the screen. It is a
+  *query* rather than a flag a screen updates on each edit, so picking a folder,
+  adding a URI row or switching kind counts without every setter having to report
+  in (`auto_lock_guard.dart`). The background lock deliberately ignores it —
+  leaving the app is an explicit act, and holding the vault decrypted behind
+  another app is worse than losing the entry. Keystrokes feed the same hook,
+  because the IME is its own window and typing alone never reset the clock.
+  Verified on a Pixel emulator at a 1-minute timeout: a typed draft survives 78s
+  idle, the unsaved-changes dialog still guards Back, and a clean screen locks
 - **Resilient startup** — `main()` renders a frame immediately and runs the
   settings + Rust-bridge initialization behind a bounded-timeout gate
   (`NexxPassBootstrap`); a slow or wedged init shows a spinner and then a
@@ -329,7 +349,12 @@ payload (`InvalidRecord` otherwise), so a record cannot be half-typed:
   that matches an existing record (same username, same site) is never written
   silently — the bridge answers `needsConfirmation` and the user chooses
   **Update / Save as new / Discard** first (`SaveConfirmActivity` over the
-  calling app at capture time, in-app dialog when drained later)
+  calling app at capture time, in-app dialog when drained later). **Update**
+  rewrites the record the editor-like way: the fields the capture models are
+  replaced, everything else (passkey credential, second password, custom
+  fields, security questions, password history, linked records, the
+  favourite/archived flags) rides across verbatim, so saving a new password
+  can never cost a site its passkey
 - **Capture routing into folders** — every record lives in a folder, so a
   capture has to land somewhere. The save carries an explicit `folderUuid` when
   the picker supplied one; otherwise it uses the **starred folder**, or the only
@@ -340,6 +365,22 @@ payload (`InvalidRecord` otherwise), so a record cannot be half-typed:
   password. Cancelling requeues the capture into the encrypted pending queue so
   the next vault visit can ask again instead of losing it; the vault tab drains
   both the conflict and the folder-choice queues
+- **App identity in the popups** — every confirmation is really a statement about
+  the relationship between the *calling app* and a saved credential, but neither
+  popup said which app that was: a native capture (no web domain) named nothing
+  at all, and a browser capture named only the domain, so opening a bank through
+  a browser indirection looks exactly like being in the bank's own app. Both now
+  lead with the source app — icon, label and exact package — resolved by
+  `AppIdentity.resolve` from `PackageManager` and never guessed out of a label
+  fragment (P1-4 above is about *matching* guessing; the display must not repeat
+  the guess it exists to clarify). It travels the capture as the display-only
+  `uiSourcePackage` argument: the raw calling package, where the capture's own
+  `package` is `AutofillMatchTarget`'s answer and is deliberately empty for a web
+  form — `_saveCredential` reads its arguments by name and ignores the rest. The
+  save confirmation renders the row above the message
+  (`autofill_save_confirm_content.xml`), the suggestion picker above the filter
+  (`autofill_app_identity.xml`), and the row collapses rather than showing an
+  empty one when the package cannot be resolved
 - **Rust API** — `fill_records_for_domain`, `fill_record_password`,
   `fill_record_card` and `fill_record_identity` implemented and tested
   (passwords fetched per-record, zeroed after use)
@@ -520,7 +561,18 @@ payload (`InvalidRecord` otherwise), so a record cannot be half-typed:
   no refresh needed for an icon to appear. Failures keep the monogram
   without retrying until the next list load; honour the Website icons
   toggle (no download at all when off); domain-hashed file names so the
-  cache never spells out which sites the vault holds
+  cache never spells out which sites the vault holds. The toggle is **off by
+  default**: the endpoint is Google's public `s2`, and a vault that promises no
+  tracking would otherwise phone home the moment a record list rendered
+- **Busy buttons** — a `FilledButton` that is working shows an arc in
+  `colorScheme.primary`. That is *not* what a `CircularProgressIndicator` gets
+  for free here: Material 3 disables a busy filled button, painting its
+  background `onSurface` at 12% — a pale grey — so the arc has to contrast with
+  that, not with `primary` (about 4.8:1). The obvious `onPrimary`, which is what
+  a filled button's contents use when it is enabled and indigo, becomes white on
+  that grey at about 1.3:1 and disappears. `filled_button_spinner.dart` holds
+  the invariant — and the disabled button that goes with it — in one place
+  instead of seven (contrast asserted in `filled_button_spinner_test.dart`)
 
 ---
 
@@ -626,7 +678,7 @@ These features are designed but not yet built.
 
 ## 🧪 Test Coverage
 
-### Rust (208 tests)
+### Rust (215 tests)
 | Category | Tests | Status |
 |---|---|---|
 | Vault create/unlock + record CRUD (`vault_roundtrip.rs`) | 7 | ✅ All pass |
@@ -646,28 +698,31 @@ These features are designed but not yet built.
 | Importer units (`vault/importers.rs`) | 11 | ✅ All pass |
 | Password health — weak/reuse/2FA, no secret crosses the bridge (`health_tests.rs`) | 3 | ✅ All pass |
 | Public API units (`api/core.rs`) | 8 | ✅ All pass |
+| Star writes — narrow `update_record_tags` keeps every other field (`update_record_tags_tests.rs`) | 7 | ✅ All pass |
 
 Counts are per test file (`grep -c '#\[test\]'`), plus the in-module tests at the
 bottom of `api/core.rs` and `vault/importers.rs`; they total exactly what
 `cargo test` reports.
 
-### Flutter (255 tests)
+### Flutter (273 tests)
 | Category | Tests | Status |
 |---|---|---|
-| UI, navigation, vault flow, clipboard, settings persistence (`widget_test.dart`) | 19 | ✅ All pass |
-| Auto-lock lifecycle — open/interact/mid-touch/background/suspend/autofill retry | 7 | ✅ All pass |
+| UI, navigation, vault flow, clipboard, settings persistence (`widget_test.dart`) | 20 | ✅ All pass |
+| Auto-lock lifecycle — open/interact/mid-touch/background/suspend/autofill retry | 10 | ✅ All pass |
 | Unlock-attempt throttling — lockout message, settings policy | 8 | ✅ All pass |
 | Biometric unlock — enrol, invalidation, settings | 5 | ✅ All pass |
 | Vault list — search, favourites (starred-first), dashboard scopes + recent strip, organization | 37 | ✅ All pass |
 | Record editor — card, identity, authenticator + QR/link flow, URI rows, move to folder | 31 | ✅ All pass |
 | Authenticator display — detail code tile, list clock-ring copy, code widget countdown | 17 | ✅ All pass |
 | Passkeys — ceremony engine, overlay, flow, vault scope, detail, editor | 46 | ✅ All pass |
-| Autofill — save, identity save, card conflict, conflict dialog, generate-password, settings | 40 | ✅ All pass |
+| Autofill — save, identity save, card conflict, conflict dialog, generate-password, settings | 41 | ✅ All pass |
 | Settings — export dialog and import (dialog + pasted text) | 20 | ✅ All pass |
 | Password health screen — weak/reuse/2FA + empty states | 4 | ✅ All pass |
 | Password generator screen — copy + failure path | 2 | ✅ All pass |
 | Favicon / record-list widgets | 13 | ✅ All pass |
 | Record detail — non-login read views: secure note, Wi-Fi, SSH key, database, API, custom fields | 6 | ✅ All pass |
+| Filled-button busy spinner — arc colour, contrast on the disabled surface, size | 4 | ✅ All pass |
+| Record helpers and the star's tag payload — narrow `update_record_tags` write | 9 | ✅ All pass |
 
 ### Android unit tests (188 tests)
 | Category | Tests | Status |

@@ -13,6 +13,7 @@ import '../../biometric/biometric_unlock_service.dart';
 import '../../biometric/providers/biometric_providers.dart';
 import '../../autofill/autofill_bridge.dart';
 import '../../autofill/autofill_platform_service.dart';
+import '../../../widgets/filled_button_spinner.dart';
 
 class UnlockScreen extends ConsumerStatefulWidget {
   const UnlockScreen({super.key});
@@ -380,11 +381,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                     minimumSize: const Size(double.infinity, 52),
                   ),
                   child: isLoading
-                      ? const SizedBox(
-                          height: 20,
-                          width: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
+                      ? const FilledButtonSpinner()
                       : const Text('Unlock'),
                 ),
               ],

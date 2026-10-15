@@ -527,7 +527,13 @@ fn effective_login(record: &NewRecord) -> Option<LoginData> {
         }
         login = Some(value);
     }
-    login
+    // A login-shaped record always carries a login payload, even an empty
+    // one. `NewRecord::default()` already spells it that way and
+    // `validate_record_payload` requires it, so a caller that builds the
+    // struct field by field must not have to know it — the editor emits
+    // `NewRecord(...)` with no `login:` argument, which the bridge defaults
+    // to `null`, and without this a title-only login failed to save at all.
+    Some(login.unwrap_or_default())
 }
 
 fn effective_login_from_record(record: &Record) -> Option<LoginData> {
@@ -581,11 +587,8 @@ fn effective_login_from_record(record: &Record) -> Option<LoginData> {
         }
     }
 
-    if has_flat || record.login.is_some() {
-        Some(value)
-    } else {
-        None
-    }
+    // Same rule as `effective_login`: login-shaped means payload present.
+    Some(value)
 }
 
 /// Summary used for the list view (no sensitive fields).
@@ -1074,7 +1077,14 @@ pub(crate) fn validate_record_payload(record: &RecordPlaintext) -> Result<(), Ne
         }
         stored::RecordType::SecureNote => record.secure_note.is_some() && payload_count == 1,
         stored::RecordType::Card => record.card.is_some() && payload_count == 1,
-        stored::RecordType::Identity => record.identity.is_some() && payload_count == 1,
+        stored::RecordType::Identity => {
+            // An identity may carry the payment card the editor lets you fill
+            // in beside it — "Add new card" on the identity screen writes the
+            // card onto the identity record rather than creating a second one.
+            // Nothing else may join it.
+            record.identity.is_some()
+                && (payload_count == 1 || (record.card.is_some() && payload_count == 2))
+        }
         stored::RecordType::SshKey => record.ssh_key.is_some() && payload_count == 1,
         stored::RecordType::Wifi => record.wifi.is_some() && payload_count == 1,
         stored::RecordType::Database => record.database.is_some() && payload_count == 1,
@@ -2148,45 +2158,128 @@ pub fn update_record(record: Record) -> Result<(), NexxError> {
             }
         }
 
-        if header_is_v2(&header) {
-            let rid = v2_rid.ok_or(NexxError::RecordNotFound)?;
-            let tx = conn.transaction()?;
-            rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
-            tx.commit()?;
-            return Ok(());
-        }
-
-        let raw_records = database::load_all_records(&conn)?;
-        let existing_raw = raw_records
-            .iter()
-            .find(|r| r.uuid == record.uuid)
-            .ok_or(NexxError::RecordNotFound)?;
-        let new_version = existing_raw.record_version as u32 + 1;
-
-        let (nonce, ciphertext, ct_hash) =
-            encrypt_record(&session.dek, &header_bytes, &pt, new_version)?;
-
-        let raw = RawRecord {
-            uuid: record.uuid.clone(),
-            nonce: nonce.to_vec(),
-            ciphertext,
-            record_version: new_version as i64,
-            updated_at: now,
-        };
-        database::upsert_record(&conn, &raw)?;
-
-        let uuid = record.uuid.clone();
-        update_manifest_after_write(&conn, &session.dek, &header_bytes, |manifest| {
-            manifest.entries.retain(|e| e.uuid != uuid);
-            manifest.entries.push(ManifestEntry {
-                uuid: uuid.clone(),
-                record_version: new_version,
-                ciphertext_hash: ct_hash.to_hex().to_string(),
-            });
-        })?;
-
-        Ok(())
+        persist_record_plaintext(
+            &mut conn,
+            &session.dek,
+            &header,
+            &header_bytes,
+            v2_rid,
+            &record.uuid,
+            &pt,
+        )
     })
+}
+
+/// Replace a record's tags — and nothing else.
+///
+/// [`update_record`] writes *exactly* the [`Record`] it is handed: it does not
+/// merge with the stored row, so a caller that rebuilds a record from scratch
+/// to flip one tag and forgets a field silently destroys that field. Starring
+/// used to do precisely that from the detail screen, wiping passkeys, custom
+/// fields, security questions and password history (and, for the typed record
+/// types, failing validation outright because the payload went missing too).
+///
+/// This entry point closes that hole **by construction**: the stored plaintext
+/// is loaded, `tags` are replaced, `favorite` is re-derived from the reserved
+/// `fav` tag, and every other field is carried over verbatim before the row is
+/// written back through the same path a full edit takes. There is no `Record`
+/// on this API to get wrong.
+///
+/// `favorite` is derived rather than preserved so the flag and the tag the UI
+/// actually reads can never drift apart — unstarring clears both, which is what
+/// keeps the autofill tie-break (sorted on `favorite`, not on tags) honest.
+pub fn update_record_tags(uuid: String, tags: Vec<String>) -> Result<(), NexxError> {
+    state::with_session(|session| {
+        let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+
+        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        let existing = stored
+            .iter()
+            .find(|s| s.plaintext.uuid == uuid)
+            .ok_or(NexxError::RecordNotFound)?;
+        let v2_rid = existing.rid;
+
+        let now = now_unix();
+        let mut pt = existing.plaintext.clone();
+        pt.tags = tags;
+        pt.favorite = pt.tags.iter().any(|tag| tag == FAVORITE_TAG);
+        // A tag change bumps recency exactly as a full edit does, so the star
+        // keeps re-ordering the list the way it always has.
+        pt.updated_at = now;
+        validate_record_payload(&pt)?;
+
+        persist_record_plaintext(
+            &mut conn,
+            &session.dek,
+            &header,
+            &header_bytes,
+            v2_rid,
+            &uuid,
+            &pt,
+        )
+    })
+}
+
+/// Write a fully-built record plaintext back under the header's format
+/// version: a v2 envelope rewrite inside one transaction, or the v1
+/// ciphertext upsert followed by its manifest update.
+///
+/// Shared by [`update_record`] (which rebuilds `pt` from a caller-supplied
+/// [`Record`]) and [`update_record_tags`] (which mutates the stored plaintext
+/// in place) so a narrow tag write and a full edit are indistinguishable once
+/// they reach the database — including *when* the manifest learns about them.
+///
+/// The row's `updated_at` is taken from `pt` rather than passed in: the
+/// record's own timestamp *is* the write time, and threading a second copy
+/// through would only be a way for the two to disagree.
+fn persist_record_plaintext(
+    conn: &mut rusqlite::Connection,
+    dek: &[u8; 32],
+    header: &VaultHeader,
+    header_bytes: &[u8],
+    v2_rid: Option<i64>,
+    uuid: &str,
+    pt: &RecordPlaintext,
+) -> Result<(), NexxError> {
+    if header_is_v2(header) {
+        let rid = v2_rid.ok_or(NexxError::RecordNotFound)?;
+        let tx = conn.transaction()?;
+        rewrite_record_v2(&tx, dek, header_bytes, rid, pt)?;
+        tx.commit()?;
+        return Ok(());
+    }
+
+    let raw_records = database::load_all_records(conn)?;
+    let existing_raw = raw_records
+        .iter()
+        .find(|r| r.uuid == uuid)
+        .ok_or(NexxError::RecordNotFound)?;
+    let new_version = existing_raw.record_version as u32 + 1;
+
+    let (nonce, ciphertext, ct_hash) = encrypt_record(dek, header_bytes, pt, new_version)?;
+
+    let raw = RawRecord {
+        uuid: uuid.to_string(),
+        nonce: nonce.to_vec(),
+        ciphertext,
+        record_version: new_version as i64,
+        updated_at: pt.updated_at,
+    };
+    database::upsert_record(conn, &raw)?;
+
+    let uuid_owned = uuid.to_string();
+    update_manifest_after_write(conn, dek, header_bytes, |manifest| {
+        manifest.entries.retain(|e| e.uuid != uuid_owned);
+        manifest.entries.push(ManifestEntry {
+            uuid: uuid_owned.clone(),
+            record_version: new_version,
+            ciphertext_hash: ct_hash.to_hex().to_string(),
+        });
+    })?;
+
+    Ok(())
 }
 
 /// Delete a record by UUID.

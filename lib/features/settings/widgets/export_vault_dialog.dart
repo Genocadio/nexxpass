@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/errors/vault_errors.dart';
 import '../../../services/vault_service.dart';
+import '../../../widgets/filled_button_spinner.dart';
 
 enum ExportVaultType {
   encryptedNxp,
@@ -415,11 +416,7 @@ class _ExportVaultDialogState extends State<ExportVaultDialog> {
           key: const Key('export_submit_button'),
           onPressed: _canSubmit ? _performExport : null,
           icon: _loading
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
+              ? const FilledButtonSpinner(size: 18)
               : const Icon(Icons.file_upload, size: 18),
           label: Text(_loading ? 'Exporting…' : 'Export'),
         ),

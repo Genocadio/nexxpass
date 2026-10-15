@@ -170,6 +170,48 @@ rust.Record withoutPasskey(rust.Record record) => rust.Record(
   trashedAt: record.trashedAt,
 );
 
+/// The same record with a different tag list — used only for the *optimistic*
+/// copy a star paints before the vault confirms.
+///
+/// The durable write goes through `VaultService.updateRecordTags`, which
+/// rewrites tags and nothing else inside Rust, so this helper can never be the
+/// thing that loses data: at worst it makes the screen show a stale record for
+/// one round-trip, and the caller re-reads the record to correct it. It still
+/// carries every field because a helper that quietly dropped one would teach
+/// the next caller that omitting fields is safe.
+rust.Record withTags(rust.Record record, List<String> tags) => rust.Record(
+  uuid: record.uuid,
+  title: record.title,
+  username: record.username,
+  password: record.password,
+  url: record.url,
+  totpSecret: record.totpSecret,
+  uris: record.uris,
+  notes: record.notes,
+  tags: tags,
+  favorite: tags.contains(favoriteTag),
+  archived: record.archived,
+  createdAt: record.createdAt,
+  updatedAt: record.updatedAt,
+  recordType: record.recordType,
+  login: record.login,
+  secureNote: record.secureNote,
+  card: record.card,
+  identity: record.identity,
+  sshKey: record.sshKey,
+  wifi: record.wifi,
+  database: record.database,
+  apiCredential: record.apiCredential,
+  passkey: record.passkey,
+  customFields: record.customFields,
+  securityQuestions: record.securityQuestions,
+  passwordHistory: record.passwordHistory,
+  linkedRecords: record.linkedRecords,
+  folderUuid: record.folderUuid,
+  attachments: record.attachments,
+  trashedAt: record.trashedAt,
+);
+
 /// Where new records and restored/migrated ones land by default: the starred
 /// folder if there is one, otherwise the oldest folder (the one the vault
 /// was created with). `null` only when the vault has no folders at all.

@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../app/auto_lock_guard.dart';
 import '../../../app/tokens.dart';
 import '../../../core/rust/api/core.dart' as rust;
 import '../../../core/rust/api/totp.dart' as rust_totp;
@@ -230,6 +231,17 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   String _initialSignature = '';
   bool _wasDirty = false;
 
+  /// The live "this form is dirty" query this screen publishes to
+  /// [unsavedEditsQuery] for as long as it is mounted.
+  ///
+  /// A live query rather than a flag: [build] already answers "has anything
+  /// changed?" for the discard guard, so the auto-lock observer gets that same
+  /// answer for free — including the edits that never route through a
+  /// keystroke listener, such as picking a folder or adding a URI row. Held as
+  /// a field so `dispose` can hand the slot back only to its own query and
+  /// never to a successor's.
+  bool Function()? _unsavedEditsQuery;
+
   /// Every controller the dirty check compares.
   Iterable<TextEditingController> get _allControllers => [
     _titleCtrl,
@@ -339,6 +351,10 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   /// Rebuilds only when the dirty flag actually flips, so typing does not
   /// rebuild the whole form on every keystroke.
   void _touch() {
+    // Every keystroke counts as activity even when the flag does not move:
+    // the soft keyboard is a separate window, so nothing else in this
+    // process ever sees the user is mid-word.
+    noteUserInteraction?.call();
     final dirty = _isDirty;
     if (dirty == _wasDirty) return;
     _wasDirty = dirty;
@@ -428,6 +444,11 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   @override
   void initState() {
     super.initState();
+    // Published before `_markClean` baselines the form; a plain assignment,
+    // because writing a provider from `initState` marks the ProviderScope
+    // dirty while it is still building the app.
+    _unsavedEditsQuery = () => _isDirty;
+    unsavedEditsQuery = _unsavedEditsQuery;
     if (_emailControllers.isEmpty) {
       _emailControllers.add(TextEditingController()..addListener(_touch));
     }
@@ -487,6 +508,15 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
 
   @override
   void dispose() {
+    // Hand the slot back before anything else: a query that outlived its
+    // screen would keep reporting edits nobody can save and suspend
+    // foreground auto-lock for the rest of the session. `identical` so a
+    // successor editor mounted during this one's exit is never clobbered.
+    final query = _unsavedEditsQuery;
+    if (query != null && identical(unsavedEditsQuery, query)) {
+      unsavedEditsQuery = null;
+    }
+    _unsavedEditsQuery = null;
     for (final controller in _allControllers) {
       controller.removeListener(_touch);
     }

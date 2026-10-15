@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../features/settings/providers/settings_provider.dart';
+import 'auto_lock_guard.dart';
 import 'vault_lock.dart';
 import '../services/clipboard_service.dart';
 import '../services/vault_service.dart';
@@ -20,7 +21,10 @@ import '../features/autofill/autofill_platform_service.dart';
 /// Opening or returning to the app is never itself a reason to lock: every
 /// resume grants a full, fresh inactivity window. While a pointer is down
 /// (tap, scroll, long press) the timer will not lock — an expiry mid-touch
-/// re-arms instead, and lifting the pointer restarts the window.
+/// re-arms instead, and lifting the pointer restarts the window. The same
+/// goes while a screen holds unsaved edits (see [unsavedEditsQuery]), and
+/// text input counts as interaction through [noteUserInteraction] because the
+/// soft keyboard lives in a window of its own.
 ///
 /// The background window is a timer, not a wall-clock comparison, so it also
 /// survives a suspended process: an expired Dart timer fires as soon as the
@@ -68,12 +72,24 @@ class AppLifecycleObserver with WidgetsBindingObserver {
 
   AppLifecycleObserver(this.ref) {
     WidgetsBinding.instance.addObserver(this);
+    // Text input has no pointer event in this process (the IME is its own
+    // window), so screens report keystrokes through this hook instead.
+    noteUserInteraction = noteInteraction;
     // A fresh window from app start: opening never locks by itself.
     resetInactivityTimer();
   }
 
   void dispose() {
     _disposed = true;
+    // Take the hook back rather than leave it pointing at a dead observer
+    // (the closure keeps `ref`, and with it the whole app element, alive).
+    // `==`, not `identical`: Dart does not canonicalise instance-method
+    // tear-offs — `identical(a.go, a.go)` is false — but `==` is true for the
+    // same method on the same receiver and false for anyone else's, which is
+    // exactly the "is this still mine to clear?" test.
+    if (noteUserInteraction == noteInteraction) {
+      noteUserInteraction = null;
+    }
     WidgetsBinding.instance.removeObserver(this);
     _inactivityTimer?.cancel();
     _bgTimer?.cancel();
@@ -96,7 +112,12 @@ class AppLifecycleObserver with WidgetsBindingObserver {
   void noteInteraction() => resetInactivityTimer();
 
   /// Restarts the foreground inactivity window with a full timeout.
+  ///
+  /// A no-op after [dispose]: the interaction hook registered in the
+  /// constructor outlives the observer, so a screen reporting a keystroke
+  /// during teardown must not re-arm a timer nobody will ever cancel.
   void resetInactivityTimer() {
+    if (_disposed) return;
     _inactivityTimer?.cancel();
     final timeoutSec = ref.read(autoLockTimeoutProvider);
     // 0 means "background only" (no foreground countdown at all), <0 means
@@ -109,6 +130,14 @@ class AppLifecycleObserver with WidgetsBindingObserver {
     if (_activePointers > 0) {
       // The window expired mid-touch: the user IS interacting, so never
       // lock. Re-arm; releasing the pointer restarts the window anyway.
+      resetInactivityTimer();
+      return;
+    }
+    if (unsavedEditsQuery?.call() ?? false) {
+      // Same reasoning for an editor mid-edit: the redirect this lock
+      // performs would dispose the form and silently drop the user's work.
+      // Re-arming keeps the window honest — it expires again a full timeout
+      // later, by which point a saved form locks normally.
       resetInactivityTimer();
       return;
     }

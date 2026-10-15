@@ -63,6 +63,15 @@ class NexxPassAutofillService : AutofillService() {
         const val EXTRA_SEARCH_DOMAIN = "com.nexxserve.nexxpass.EXTRA_SEARCH_DOMAIN"
 
         /**
+         * The package of the app the fill request came from, so the picker can
+         * name it. Separate from the domain (which says *where on the web*)
+         * and from the capture's `package` (which is `AutofillMatchTarget`'s
+         * answer and is empty for a web form) — this is the raw calling
+         * package, always.
+         */
+        const val EXTRA_SEARCH_PACKAGE = "com.nexxserve.nexxpass.EXTRA_SEARCH_PACKAGE"
+
+        /**
          * Which kind of record the search screen may list: `"login"` or
          * `"card"`. A payment form's search screen shows cards only, so a
          * username is never displayed next to a card number field.
@@ -483,7 +492,9 @@ class NexxPassAutofillService : AutofillService() {
             }
 
             val searchSpec = if (!specs.isNullOrEmpty()) specs.last() else null
-            buildSearchDataset(context, searchSpec, domain, fillableIds)?.let {
+            buildSearchDataset(
+                context, searchSpec, domain, fillableIds, sourcePackage = packageName
+            )?.let {
                 responseBuilder.addDataset(it)
             }
             Log.i(TAG, "buildFillResponseForStructure: inlineSpecs=${specs?.size ?: 0}, searchInline=${searchSpec != null}")
@@ -655,7 +666,9 @@ class NexxPassAutofillService : AutofillService() {
                 }
             }
 
-            buildSearchDataset(context, searchSpec, domain, fillableIds, "card")?.let {
+            buildSearchDataset(
+                context, searchSpec, domain, fillableIds, "card", sourcePackage = packageName
+            )?.let {
                 responseBuilder.addDataset(it)
             }
 
@@ -740,7 +753,10 @@ class NexxPassAutofillService : AutofillService() {
                 }
             }
 
-            buildSearchDataset(context, searchSpec, domain, fillableIds, IDENTITY_RECORD_TYPE)
+            buildSearchDataset(
+                context, searchSpec, domain, fillableIds,
+                IDENTITY_RECORD_TYPE, sourcePackage = packageName
+            )
                 ?.let { responseBuilder.addDataset(it) }
 
             if (identity.ignoredIds.isNotEmpty()) {
@@ -1019,7 +1035,8 @@ class NexxPassAutofillService : AutofillService() {
             inlineSpec: InlinePresentationSpec?,
             domain: String,
             fillableIds: List<AutofillId>,
-            formKind: String = "login"
+            formKind: String = "login",
+            sourcePackage: String = ""
         ): Dataset? {
             if (fillableIds.isEmpty()) return null
             val noun = if (formKind == "card") "card" else "login"
@@ -1036,7 +1053,7 @@ class NexxPassAutofillService : AutofillService() {
             val dropdownSender = PendingIntent.getActivity(
                 context,
                 dropdownToken.hashCode(),
-                searchIntent(context, dropdownToken, domain, formKind),
+                searchIntent(context, dropdownToken, domain, formKind, sourcePackage),
                 authenticatingPendingIntentFlags()
             ).intentSender
 
@@ -1047,7 +1064,7 @@ class NexxPassAutofillService : AutofillService() {
                 val inlineSender = PendingIntent.getActivity(
                     context,
                     inlineToken.hashCode() + 1,
-                    searchIntent(context, inlineToken, domain, formKind),
+                    searchIntent(context, inlineToken, domain, formKind, sourcePackage),
                     authenticatingPendingIntentFlags()
                 )
                 // Deliberately shorter than the dropdown subtitle: a chip with
@@ -1073,13 +1090,15 @@ class NexxPassAutofillService : AutofillService() {
             context: Context,
             token: String,
             domain: String,
-            formKind: String = "login"
+            formKind: String = "login",
+            sourcePackage: String = ""
         ): Intent =
             Intent(context, AutofillSearchActivity::class.java).apply {
                 action = ACTION_SEARCH_AND_FILL
                 putExtra(AutofillLaunchGuard.EXTRA_TOKEN, token)
                 putExtra(EXTRA_SEARCH_DOMAIN, domain)
                 putExtra(EXTRA_SEARCH_FORM_KIND, formKind)
+                putExtra(EXTRA_SEARCH_PACKAGE, sourcePackage)
             }
 
         /**
@@ -2263,11 +2282,17 @@ class NexxPassAutofillService : AutofillService() {
             }
         }
 
+        // `AppIdentity.ARG_SOURCE_PACKAGE` travels alongside these purely so
+        // the save confirmation can name the app the capture came from: it is
+        // the raw calling package, where `captureTarget` above is
+        // `AutofillMatchTarget`'s answer and is deliberately empty for a web
+        // capture. The bridge reads its arguments by name and ignores it.
         val captureArgs: Map<String, Any?> = if (isCardSave) {
             mapOf(
                 "title" to title,
                 "url" to url,
                 "package" to captureTarget,
+                AppIdentity.ARG_SOURCE_PACKAGE to packageName,
                 "card" to true,
                 "cardNumber" to cardValues["number"].orEmpty(),
                 "cardholderName" to cardValues["cardholderName"].orEmpty(),
@@ -2281,6 +2306,7 @@ class NexxPassAutofillService : AutofillService() {
                 "title" to title,
                 "url" to url,
                 "package" to captureTarget,
+                AppIdentity.ARG_SOURCE_PACKAGE to packageName,
                 "identity" to true,
                 "identityFullName" to identityValues["full_name"].orEmpty(),
                 "identityEmail" to identityValues["email"].orEmpty(),
@@ -2307,6 +2333,7 @@ class NexxPassAutofillService : AutofillService() {
                 "password" to password,
                 "url" to url,
                 "package" to captureTarget,
+                AppIdentity.ARG_SOURCE_PACKAGE to packageName,
             )
         }
 

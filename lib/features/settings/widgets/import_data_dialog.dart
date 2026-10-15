@@ -10,6 +10,7 @@ import '../../../core/rust/api/core.dart' as rust;
 import '../../../../app/tokens.dart';
 import '../../../core/errors/vault_errors.dart';
 import '../../../services/vault_service.dart';
+import '../../../widgets/filled_button_spinner.dart';
 import '../../../widgets/new_folder_dialog.dart';
 import '../../vault/providers/vault_provider.dart';
 
@@ -783,11 +784,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                     if (bytes != null) _applyPlan(bytes, const []);
                   },
             icon: _loading
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
+                ? const FilledButtonSpinner(size: 16)
                 : const Icon(Icons.file_download, size: 18),
             label: Text(
               _loading
@@ -815,7 +812,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                     height: 16,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: colorScheme.onPrimary,
+                      color: colorScheme.primary,
                     ),
                   )
                 : const Icon(Icons.file_download, size: 18),
@@ -1331,11 +1328,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
           FilledButton.icon(
             onPressed: _loading || _pickerOpening ? null : _pickFile,
             icon: _pickerOpening
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
+                ? const FilledButtonSpinner(size: 18)
                 : const Icon(Icons.file_open_outlined, size: 20),
             label: Text(
               _pickerOpening ? 'Opening picker…' : 'Choose Export File',

@@ -51,6 +51,20 @@ abstract class VaultService {
   Future<rust.Record> getRecord(String uuid);
   Future<String> addRecord(rust.NewRecord record);
   Future<void> updateRecord(rust.Record record);
+
+  /// Replace a record's tags — and nothing else.
+  ///
+  /// A star is a tag change, but it must not be a *record* change:
+  /// [updateRecord] writes exactly the [rust.Record] it is handed and never
+  /// merges with the stored row, so a caller that rebuilds a record to flip
+  /// one tag and forgets a field destroys that field. Starring once wiped
+  /// passkeys, custom fields and password history that way.
+  ///
+  /// Everything except `tags` — including the `favorite` flag, which the core
+  /// re-derives from the reserved `fav` tag — is carried over by Rust from the
+  /// stored plaintext, so no field can be forgotten here by construction.
+  Future<void> updateRecordTags(String uuid, List<String> tags);
+
   Future<void> deleteRecord(String uuid);
   Future<String> generatePassword(rust.PasswordGeneratorOptions opts);
   Future<rust.PasswordStrengthReport> estimateStrength(String password);
@@ -486,6 +500,15 @@ class RustVaultService extends VaultService {
   Future<void> updateRecord(rust.Record record) async {
     try {
       await rust.updateRecord(record: record);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<void> updateRecordTags(String uuid, List<String> tags) async {
+    try {
+      await rust.updateRecordTags(uuid: uuid, tags: tags);
     } catch (e) {
       throw _mapError(e);
     }

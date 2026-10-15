@@ -18,6 +18,7 @@ import '../providers/settings_provider.dart';
 import '../../vault/providers/vault_provider.dart';
 import '../widgets/import_data_dialog.dart';
 import '../widgets/export_vault_dialog.dart';
+import '../../../widgets/filled_button_spinner.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   final bool showAppBar;
@@ -402,7 +403,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 tone: scheme.primary,
               ),
               title: const Text('Show website icons'),
-              subtitle: const Text('Fetch favicons for saved website entries'),
+              subtitle: const Text(
+                'Downloads icons from Google’s favicon service',
+              ),
               value: websiteIcons,
               onChanged: (val) {
                 ref.read(websiteIconsEnabledProvider.notifier).state = val;
@@ -847,11 +850,7 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
         FilledButton(
           onPressed: _loading ? null : _submit,
           child: _loading
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
+              ? const FilledButtonSpinner(size: 18)
               : const Text('Update'),
         ),
       ],

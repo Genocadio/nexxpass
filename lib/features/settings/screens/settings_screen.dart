@@ -10,6 +10,7 @@ import '../../../app/tokens.dart';
 import '../../../services/platform_service.dart';
 import '../../../services/vault_service.dart';
 import '../../../core/errors/vault_errors.dart';
+import '../../../core/rust/api/core.dart' as rust;
 import '../../authentication/providers/auth_provider.dart';
 import '../../biometric/biometric_unlock_service.dart';
 import '../../biometric/providers/biometric_providers.dart';
@@ -35,6 +36,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   void initState() {
     super.initState();
     _loadCoreVersion();
+    unawaited(_loadUnlockPolicy());
   }
 
   Future<void> _loadCoreVersion() async {
@@ -44,6 +46,65 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     } catch (_) {
       if (mounted) setState(() => _coreVer = 'NexxPass Rust Core');
     }
+  }
+
+  /// Pull the stored unlock-throttling policy out of the vault. If no vault is
+  /// registered yet the provider defaults (which match the Rust defaults) stay
+  /// on screen.
+  Future<void> _loadUnlockPolicy() async {
+    try {
+      final policy = await VaultService.instance.unlockPolicy();
+      if (!mounted) return;
+      ref.read(unlockFreeAttemptsProvider.notifier).state = policy.freeAttempts;
+      ref.read(unlockMaxDelaySecsProvider.notifier).state =
+          policy.maxDelaySecs;
+    } catch (_) {
+      // Locked, or no vault: leave the defaults displayed.
+    }
+  }
+
+  /// Update one knob of the unlock policy, preserving the others.
+  ///
+  /// The base delay is not exposed in the UI, so it must be carried over from
+  /// the stored policy rather than re-sent as a constant — otherwise opening
+  /// Settings and changing the cap would silently reset a base delay that was
+  /// set through the API.
+  Future<void> _updateUnlockPolicy({int? freeAttempts, int? maxDelaySecs}) async {
+    try {
+      final current = await VaultService.instance.unlockPolicy();
+      await VaultService.instance.setUnlockPolicy(
+        rust.UnlockPolicyConfig(
+          freeAttempts: freeAttempts ?? current.freeAttempts,
+          baseDelaySecs: current.baseDelaySecs,
+          maxDelaySecs: maxDelaySecs ?? current.maxDelaySecs,
+        ),
+      );
+      // Read back: Rust clamps, so what is stored may differ from what was sent.
+      await _loadUnlockPolicy();
+    } on UnlockThrottledError catch (e) {
+      if (mounted) _showSnack(e.userMessage);
+    } on VaultError catch (e) {
+      if (mounted) _showSnack(e.userMessage);
+    } catch (_) {
+      if (mounted) {
+        _showSnack('Could not save the lockout setting.');
+      }
+    }
+  }
+
+  void _showSnack(String message) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// Compact rendering of a lockout cap in seconds.
+  static String _formatLockout(int seconds) {
+    if (seconds < 60) return '${seconds}s';
+    final minutes = seconds ~/ 60;
+    if (minutes < 60) return '$minutes min';
+    final hours = minutes ~/ 60;
+    return hours == 1 ? '1 hour' : '$hours hours';
   }
 
   Future<void> _setBiometricEnabled(bool enabled) async {
@@ -166,6 +227,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final quickUnlock = ref.watch(biometricEnrolledProvider);
     final reverifyDays = ref.watch(reverifyIntervalDaysProvider);
     final pinFallback = ref.watch(pinFallbackEnabledProvider);
+    final unlockFreeAttempts = ref.watch(unlockFreeAttemptsProvider);
+    final unlockMaxDelaySecs = ref.watch(unlockMaxDelaySecsProvider);
 
     final list = ListView(
       padding:
@@ -188,6 +251,67 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => _showChangePasswordDialog(context),
+            ),
+            ListTile(
+              leading: _TonedIcon(
+                icon: Icons.password_outlined,
+                tone: scheme.secondary,
+              ),
+              title: const Text('Tries before a lockout'),
+              subtitle: const Text(
+                'Failed unlock attempts before a wait is imposed',
+              ),
+              trailing: DropdownButton<int>(
+                value: unlockFreeAttempts,
+                underline: const SizedBox(),
+                items: [
+                  if (![1, 3, 5, 10].contains(unlockFreeAttempts))
+                    DropdownMenuItem(
+                      value: unlockFreeAttempts,
+                      child: Text('$unlockFreeAttempts'),
+                    ),
+                  const DropdownMenuItem(value: 1, child: Text('1')),
+                  const DropdownMenuItem(value: 3, child: Text('3')),
+                  const DropdownMenuItem(value: 5, child: Text('5')),
+                  const DropdownMenuItem(value: 10, child: Text('10')),
+                ],
+                onChanged: (val) {
+                  if (val == null) return;
+                  ref.read(unlockFreeAttemptsProvider.notifier).state = val;
+                  unawaited(_updateUnlockPolicy(freeAttempts: val));
+                },
+              ),
+            ),
+            ListTile(
+              leading: _TonedIcon(
+                icon: Icons.hourglass_bottom_outlined,
+                tone: scheme.secondary,
+              ),
+              title: const Text('Longest lockout wait'),
+              subtitle: Text(
+                'Each further failure doubles the wait, up to '
+                '${_formatLockout(unlockMaxDelaySecs)}',
+              ),
+              trailing: DropdownButton<int>(
+                value: unlockMaxDelaySecs,
+                underline: const SizedBox(),
+                items: [
+                  if (![60, 300, 900, 3600].contains(unlockMaxDelaySecs))
+                    DropdownMenuItem(
+                      value: unlockMaxDelaySecs,
+                      child: Text(_formatLockout(unlockMaxDelaySecs)),
+                    ),
+                  const DropdownMenuItem(value: 60, child: Text('1 min')),
+                  const DropdownMenuItem(value: 300, child: Text('5 min')),
+                  const DropdownMenuItem(value: 900, child: Text('15 min')),
+                  const DropdownMenuItem(value: 3600, child: Text('1 hour')),
+                ],
+                onChanged: (val) {
+                  if (val == null) return;
+                  ref.read(unlockMaxDelaySecsProvider.notifier).state = val;
+                  unawaited(_updateUnlockPolicy(maxDelaySecs: val));
+                },
+              ),
             ),
             ListTile(
               leading: _TonedIcon(

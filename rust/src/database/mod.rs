@@ -3,7 +3,8 @@
 //! Schema (shared across formats):
 //!   vault_meta      — stores the single encrypted vault header
 //!   app_meta        — single non-secret settings row (re-verification
-//!                     interval, device-PIN fallback flag, last master unlock)
+//!                     interval, device-PIN fallback flag, last master unlock,
+//!                     and the unlock-attempt throttle state + policy)
 //!   biometric_meta  — single row holding the non-secret Keystore-wrapped
 //!                     biometric secret blob (useless without the Keystore key)
 //!
@@ -23,6 +24,7 @@
 //! at a time. Migration rebuilds the tables in a single transaction.
 
 use crate::errors::NexxError;
+use crate::vault::throttle::{self, UnlockPolicy};
 use rusqlite::{params, Connection};
 
 /// Schema version stored in `PRAGMA user_version` for v2 vaults.
@@ -59,7 +61,8 @@ pub struct RawAttachmentRecord {
     pub envelope: Vec<u8>,
 }
 
-/// Non-secret application settings for master-password re-verification.
+/// Non-secret application settings for master-password re-verification and
+/// unlock-attempt throttling.
 #[derive(Debug, Clone)]
 pub struct AppMeta {
     /// Unix seconds of the last successful master-password unlock. 0 = never.
@@ -68,6 +71,17 @@ pub struct AppMeta {
     pub reverify_interval_days: i64,
     /// Whether the device credential (PIN/pattern) may gate the Keystore key.
     pub pin_fallback_enabled: i64,
+    /// Consecutive failed master-password verifications. Reset on success.
+    pub unlock_fail_count: i64,
+    /// Unix seconds before which master-password attempts are refused.
+    /// 0 means "not throttled".
+    pub unlock_locked_until: i64,
+    /// Throttling policy override: see [`crate::vault::throttle`].
+    pub throttle_free_attempts: i64,
+    /// Throttling policy override: delay after the grace window, in seconds.
+    pub throttle_base_delay_secs: i64,
+    /// Throttling policy override: ceiling for the backoff delay, in seconds.
+    pub throttle_max_delay_secs: i64,
 }
 
 impl Default for AppMeta {
@@ -76,7 +90,39 @@ impl Default for AppMeta {
             last_master_unlock_at: 0,
             reverify_interval_days: 14,
             pin_fallback_enabled: 0,
+            unlock_fail_count: 0,
+            unlock_locked_until: 0,
+            throttle_free_attempts: i64::from(throttle::DEFAULT_FREE_ATTEMPTS),
+            throttle_base_delay_secs: throttle::DEFAULT_BASE_DELAY_SECS as i64,
+            throttle_max_delay_secs: throttle::DEFAULT_MAX_DELAY_SECS as i64,
         }
+    }
+}
+
+impl AppMeta {
+    /// The unlock policy this row configures, clamped into a valid range.
+    pub fn unlock_policy(&self) -> UnlockPolicy {
+        UnlockPolicy {
+            free_attempts: self.throttle_free_attempts.max(0) as u32,
+            base_delay_secs: self.throttle_base_delay_secs.max(0) as u64,
+            max_delay_secs: self.throttle_max_delay_secs.max(0) as u64,
+        }
+        .normalized()
+    }
+
+    /// Overwrite the policy override fields from a validated policy.
+    pub fn set_unlock_policy(&mut self, policy: UnlockPolicy) {
+        let policy = policy.normalized();
+        self.throttle_free_attempts = i64::from(policy.free_attempts);
+        self.throttle_base_delay_secs = policy.base_delay_secs as i64;
+        self.throttle_max_delay_secs = policy.max_delay_secs as i64;
+    }
+
+    /// Record a successful master-password verification: the grace window
+    /// restarts and any open backoff window is cleared.
+    pub fn clear_unlock_failures(&mut self) {
+        self.unlock_fail_count = 0;
+        self.unlock_locked_until = 0;
     }
 }
 
@@ -122,7 +168,7 @@ pub fn open_db_v2(path: &str) -> Result<Connection, NexxError> {
 }
 
 fn create_shared_schema(conn: &Connection) -> Result<(), NexxError> {
-    conn.execute_batch(
+    conn.execute_batch(&format!(
         "
         CREATE TABLE IF NOT EXISTS vault_meta (
             id      INTEGER PRIMARY KEY CHECK (id = 1),
@@ -130,10 +176,15 @@ fn create_shared_schema(conn: &Connection) -> Result<(), NexxError> {
         );
 
         CREATE TABLE IF NOT EXISTS app_meta (
-            id                      INTEGER PRIMARY KEY CHECK (id = 1),
-            last_master_unlock_at   INTEGER NOT NULL DEFAULT 0,
-            reverify_interval_days  INTEGER NOT NULL DEFAULT 14,
-            pin_fallback_enabled    INTEGER NOT NULL DEFAULT 0
+            id                       INTEGER PRIMARY KEY CHECK (id = 1),
+            last_master_unlock_at    INTEGER NOT NULL DEFAULT 0,
+            reverify_interval_days   INTEGER NOT NULL DEFAULT 14,
+            pin_fallback_enabled     INTEGER NOT NULL DEFAULT 0,
+            unlock_fail_count        INTEGER NOT NULL DEFAULT 0,
+            unlock_locked_until      INTEGER NOT NULL DEFAULT 0,
+            throttle_free_attempts   INTEGER NOT NULL DEFAULT {free},
+            throttle_base_delay_secs INTEGER NOT NULL DEFAULT {base},
+            throttle_max_delay_secs  INTEGER NOT NULL DEFAULT {max}
         );
 
         CREATE TABLE IF NOT EXISTS biometric_meta (
@@ -145,7 +196,75 @@ fn create_shared_schema(conn: &Connection) -> Result<(), NexxError> {
             backing        TEXT NOT NULL
         );
         ",
+        free = throttle::DEFAULT_FREE_ATTEMPTS,
+        base = throttle::DEFAULT_BASE_DELAY_SECS,
+        max = throttle::DEFAULT_MAX_DELAY_SECS,
+    ))?;
+
+    // `CREATE TABLE IF NOT EXISTS` never alters a table that already exists, so
+    // a vault created by a build that predates the throttle columns needs an
+    // explicit `ALTER TABLE`. The default on each column back-fills the row the
+    // vault already has, so an upgraded vault starts with the default policy
+    // and a clean counter.
+    add_missing_columns(
+        conn,
+        "app_meta",
+        &[
+            (
+                "unlock_fail_count",
+                "INTEGER NOT NULL DEFAULT 0".to_string(),
+            ),
+            (
+                "unlock_locked_until",
+                "INTEGER NOT NULL DEFAULT 0".to_string(),
+            ),
+            (
+                "throttle_free_attempts",
+                int_default(throttle::DEFAULT_FREE_ATTEMPTS),
+            ),
+            (
+                "throttle_base_delay_secs",
+                int_default(throttle::DEFAULT_BASE_DELAY_SECS),
+            ),
+            (
+                "throttle_max_delay_secs",
+                int_default(throttle::DEFAULT_MAX_DELAY_SECS),
+            ),
+        ],
     )?;
+    Ok(())
+}
+
+/// `INTEGER NOT NULL DEFAULT <n>`, the column declaration shape
+/// [`add_missing_columns`] expects.
+fn int_default(default: impl std::fmt::Display) -> String {
+    format!("INTEGER NOT NULL DEFAULT {}", default)
+}
+
+/// Add each `(name, declaration)` column to `table` when it is missing.
+///
+/// Idempotent: the existing columns are read from `PRAGMA table_info` first, so
+/// this is safe to run on every open. Table and column names are compile-time
+/// constants (a `PRAGMA` cannot take bound parameters), and only the bound
+/// values would ever be user-supplied.
+fn add_missing_columns(
+    conn: &Connection,
+    table: &str,
+    columns: &[(&str, String)],
+) -> Result<(), NexxError> {
+    let existing: Vec<String> = {
+        let mut stmt = conn.prepare(&format!("PRAGMA table_info({});", table))?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    for (name, declaration) in columns {
+        if !existing.iter().any(|column| column == name) {
+            conn.execute_batch(&format!(
+                "ALTER TABLE {} ADD COLUMN {} {};",
+                table, name, declaration
+            ))?;
+        }
+    }
     Ok(())
 }
 
@@ -522,7 +641,9 @@ pub fn ensure_app_meta(conn: &Connection) -> Result<(), NexxError> {
 pub fn load_app_meta(conn: &Connection) -> Result<AppMeta, NexxError> {
     ensure_app_meta(conn)?;
     let meta = conn.query_row(
-        "SELECT last_master_unlock_at, reverify_interval_days, pin_fallback_enabled
+        "SELECT last_master_unlock_at, reverify_interval_days, pin_fallback_enabled,
+                unlock_fail_count, unlock_locked_until,
+                throttle_free_attempts, throttle_base_delay_secs, throttle_max_delay_secs
          FROM app_meta WHERE id = 1",
         [],
         |row| {
@@ -530,6 +651,11 @@ pub fn load_app_meta(conn: &Connection) -> Result<AppMeta, NexxError> {
                 last_master_unlock_at: row.get(0)?,
                 reverify_interval_days: row.get(1)?,
                 pin_fallback_enabled: row.get(2)?,
+                unlock_fail_count: row.get(3)?,
+                unlock_locked_until: row.get(4)?,
+                throttle_free_attempts: row.get(5)?,
+                throttle_base_delay_secs: row.get(6)?,
+                throttle_max_delay_secs: row.get(7)?,
             })
         },
     )?;
@@ -540,12 +666,19 @@ pub fn load_app_meta(conn: &Connection) -> Result<AppMeta, NexxError> {
 pub fn save_app_meta(conn: &Connection, meta: &AppMeta) -> Result<(), NexxError> {
     conn.execute(
         "INSERT OR REPLACE INTO app_meta
-            (id, last_master_unlock_at, reverify_interval_days, pin_fallback_enabled)
-         VALUES (1, ?1, ?2, ?3)",
+            (id, last_master_unlock_at, reverify_interval_days, pin_fallback_enabled,
+             unlock_fail_count, unlock_locked_until,
+             throttle_free_attempts, throttle_base_delay_secs, throttle_max_delay_secs)
+         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             meta.last_master_unlock_at,
             meta.reverify_interval_days,
             meta.pin_fallback_enabled,
+            meta.unlock_fail_count,
+            meta.unlock_locked_until,
+            meta.throttle_free_attempts,
+            meta.throttle_base_delay_secs,
+            meta.throttle_max_delay_secs,
         ],
     )?;
     Ok(())

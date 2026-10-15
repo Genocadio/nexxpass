@@ -186,9 +186,15 @@ class FakeVaultService extends VaultService {
 
   @override
   Future<void> unlockVault(Uint8List password) async {
+    // Ordering matters and is asserted in tests: an open backoff window refuses
+    // the attempt before the password is even looked at.
+    if (throttleRetryAfterSecs > 0) {
+      throw UnlockThrottledError(retryAfterSecs: throttleRetryAfterSecs);
+    }
     final input = String.fromCharCodes(password);
     if (input != _masterPassword) throw const InvalidMasterPasswordError();
     _isUnlocked = true;
+    throttleFailedAttempts = 0;
     _masterUnlockAt = DateTime.now().millisecondsSinceEpoch ~/ 1000;
   }
 
@@ -487,6 +493,57 @@ class FakeVaultService extends VaultService {
   Future<void> setPinFallbackEnabled(bool enabled) async {
     _pinFallback = enabled;
   }
+
+  // ── Unlock-attempt throttling ─────────────────────────────────────────────
+
+  /// Mirrors the Rust defaults (`vault::throttle`).
+  int _throttleFreeAttempts = 3;
+  int _throttleBaseDelaySecs = 1;
+  int _throttleMaxDelaySecs = 300;
+
+  /// Consecutive failures the fake reports from [unlockThrottleState].
+  int throttleFailedAttempts = 0;
+
+  /// Remaining lockout, in seconds. When > 0, [unlockVault] throws
+  /// [UnlockThrottledError] *before* checking the password — the same ordering
+  /// as the Rust core, so a test cannot accidentally assert the wrong one.
+  int throttleRetryAfterSecs = 0;
+
+  /// The last policy passed to [setUnlockPolicy], for assertions.
+  rust.UnlockPolicyConfig? lastSetUnlockPolicy;
+
+  @override
+  Future<rust.UnlockPolicyConfig> unlockPolicy() async =>
+      rust.UnlockPolicyConfig(
+        freeAttempts: _throttleFreeAttempts,
+        baseDelaySecs: _throttleBaseDelaySecs,
+        maxDelaySecs: _throttleMaxDelaySecs,
+      );
+
+  @override
+  Future<void> setUnlockPolicy(rust.UnlockPolicyConfig policy) async {
+    // Mirrors the Rust gate: weakening the throttle requires an unlocked vault.
+    if (!_isUnlocked) throw const VaultLockedError();
+    lastSetUnlockPolicy = policy;
+    _throttleFreeAttempts = policy.freeAttempts.clamp(0, 64);
+    _throttleMaxDelaySecs = policy.maxDelaySecs.clamp(1, 86400);
+    _throttleBaseDelaySecs = policy.baseDelaySecs < 1
+        ? 1
+        : (policy.baseDelaySecs > _throttleMaxDelaySecs
+              ? _throttleMaxDelaySecs
+              : policy.baseDelaySecs);
+  }
+
+  @override
+  Future<rust.UnlockThrottleState> unlockThrottleState() async =>
+      rust.UnlockThrottleState(
+        failedAttempts: throttleFailedAttempts,
+        lockedUntil: throttleRetryAfterSecs > 0 ? 1 : 0,
+        retryAfterSecs: throttleRetryAfterSecs,
+        freeAttemptsRemaining: (_throttleFreeAttempts - throttleFailedAttempts)
+            .clamp(0, 64),
+        policy: await unlockPolicy(),
+      );
 
   // ── Autofill (Task 4) ─────────────────────────────────────────────────────
 

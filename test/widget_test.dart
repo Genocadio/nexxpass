@@ -120,11 +120,18 @@ void main() {
       expect(find.text('Auto-lock inactivity'), findsOneWidget);
       expect(find.text('Screen capture protection'), findsOneWidget);
 
+      // `scrollUntilVisible` ends on an animated `ensureVisible` that it does
+      // not settle, and this list builds lazily, so its `maxScrollExtent` is
+      // only an estimate until the surrounding children have been laid out.
+      // Settling between steps is what lets that estimate converge; without it
+      // the next search can start from a position past the real content and
+      // never find its section.
       await tester.scrollUntilVisible(
         find.text('Fill saved credentials in other apps and browsers'),
         100.0,
         scrollable: find.byType(Scrollable).first,
       );
+      await tester.pumpAndSettle();
       // Section header + list tile.
       expect(find.text('Autofill'), findsNWidgets(2));
       expect(
@@ -137,6 +144,7 @@ void main() {
         100.0,
         scrollable: find.byType(Scrollable).first,
       );
+      await tester.pumpAndSettle();
       expect(find.text('About'), findsOneWidget);
 
       await tester.scrollUntilVisible(
@@ -144,6 +152,7 @@ void main() {
         100.0,
         scrollable: find.byType(Scrollable).first,
       );
+      await tester.pumpAndSettle();
       expect(find.text('About'), findsOneWidget);
       expect(find.text('NexxPass'), findsOneWidget);
 
@@ -152,6 +161,7 @@ void main() {
         100.0,
         scrollable: find.byType(Scrollable).first,
       );
+      await tester.pumpAndSettle();
       expect(find.text('Lock Vault Now'), findsOneWidget);
     });
   });

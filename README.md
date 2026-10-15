@@ -40,8 +40,10 @@ what's supported, and what's not yet implemented.
 | Vault unlock with master password                                                                                   | ✅ Working                                                                                                                                        |
 | Record CRUD (add/edit/delete)                                                                                       | ✅ Working                                                                                                                                        |
 | Card & identity records (PIN, valid-from, type, billing address; DOB, passport, licence, tax ID, emergency contact) | ✅ Working                                                                                                                                        |
+| Additional record types (secure note, Wi-Fi, SSH key, database, API credential)                                     | ✅ Working (each with its own detail read view; secrets masked)                                                                                   |
 | Encrypted attachments (photos, keys, PDFs ≤ 10 MiB)                                                                 | ✅ Working (v2 vaults)                                                                                                                            |
 | Folders / categories (hierarchical)                                                                                 | ✅ Working                                                                                                                                        |
+| Favourites (starred records; the starred folder is the capture default)                                             | ✅ Working                                                                                                                                        |
 | Trash / recently deleted (30-day retention)                                                                         | ✅ Working                                                                                                                                        |
 | Expiry reminders (card / passport / licence, 30 days)                                                               | ✅ Working                                                                                                                                        |
 | Password generator                                                                                                  | ✅ Working                                                                                                                                        |
@@ -53,6 +55,12 @@ what's supported, and what's not yet implemented.
 | Master password re-verification                                                                                     | ✅ Working                                                                                                                                        |
 | Change master password                                                                                              | ✅ Working                                                                                                                                        |
 | Android Autofill Service                                                                                            | ✅ Fills real credentials (native apps + Chrome); no-match responses offer "Search NexxPass" + "Generate password"; autosave verified on emulator |
+| Accessibility fill fallback (apps with no virtual views)                                                            | ✅ Working (off by default; user always picks from the vault)                                                                                     |
+| Passkeys (WebAuthn / FIDO2)                                                                                         | ✅ Working on Android 14+ (software ES256 authenticator)                                                                                          |
+| Unlock-attempt throttling                                                                                           | ✅ Working (exponential backoff before any KDF)                                                                                                   |
+| Import (Bitwarden, 1Password, CSV, NexxPass)                                                                        | ✅ Working (two-phase plan → apply, merges twins)                                                                                                 |
+| Export (encrypted `.nxp` + unencrypted JSON)                                                                        | ✅ Working (master password re-required)                                                                                                          |
+| Password health (weak / reused / no-2FA)                                                                            | ✅ Working (the audit never returns a password)                                                                                                   |
 | Vault sync                                                                                                          | ❌ Not implemented                                                                                                                                |
 | Recovery codes                                                                                                      | ❌ Not implemented                                                                                                                                |
 | iOS / Desktop                                                                                                       | ❌ Not implemented                                                                                                                                |
@@ -109,10 +117,13 @@ lib/
 │   └── rust/                          # FRB-generated bridge
 ├── features/
 │   ├── authentication/                # Create vault + unlock screens
+│   ├── autofill/                      # Autofill bridge, settings, conflict dialogs
 │   ├── biometric/                     # Biometric unlock service + providers
 │   ├── onboarding/                    # Welcome screen
+│   ├── passkey/                       # WebAuthn ceremony engine + overlay
 │   ├── password_generator/            # Password generator screen
-│   ├── settings/                      # Settings screen
+│   ├── password_health/               # Weak / reused / no-2FA analytics screen
+│   ├── settings/                      # Settings, import + export dialogs
 │   └── vault/                         # Vault home, record detail/edit
 ├── services/
 │   ├── vault_service.dart             # Abstract vault service (Rust bridge)
@@ -122,19 +133,28 @@ lib/
 
 rust/src/
 ├── api/core.rs                        # Public API (FFI boundary)
-├── vault/                             # Header, crypto, records, manifest
-├── database/                          # SQLite storage layer
+├── vault/                             # Header, crypto, records, manifest,
+│                                      #   throttle (unlock backoff), fido2 (passkeys)
+├── database/                          # SQLite storage layer (records, folders,
+│                                      #   attachments, app_meta)
 ├── generator/                         # Password generation + strength
 ├── errors.rs                          # Error types
-└── tests/                             # 87 tests (crypto KATs, tamper, biometric, autofill, v2 format, migration)
+└── tests/                             # 208 tests (crypto KATs, tamper, biometric,
+                                       #   throttle, autofill, passkeys, importers,
+                                       #   v2 format, migration)
 
 android/app/src/main/kotlin/.../
 ├── MainActivity.kt                    # Platform channels + BiometricPrompt
-└── autofill/
-    ├── NexxPassAutofillService.kt     # Android AutofillService (fill, save, unlock row)
-    ├── AutofillSearchActivity.kt      # "Search NexxPass" vault picker from the fill popup
-    ├── AutofillAuthActivity.kt        # Unlock → rebuild the fill response
-    └── LoginFormParser.kt             # Form-scoped username/password field selection
+├── autofill/
+│   ├── NexxPassAutofillService.kt     # Android AutofillService (fill, save, unlock row)
+│   ├── AutofillSearchActivity.kt      # "Search NexxPass" vault picker from the fill popup
+│   ├── AutofillAuthActivity.kt        # Unlock → rebuild the fill response
+│   ├── AccessibilityAutofillService.kt # Opt-in fallback for apps exposing no virtual views
+│   └── LoginFormParser.kt             # Form-scoped username/password field selection
+└── passkey/
+    ├── NexxPassCredentialProviderService.kt # Passkeys (Android 14+ credential provider)
+    ├── PasskeyOrigin.kt               # Origin computed once, from CallingAppInfo
+    └── PasskeyTrampolineActivity.kt   # Framework pick → MainActivity → Flutter
 ```
 
 ## Security
@@ -160,15 +180,21 @@ See [`docs/security.md`](docs/security.md) for full security principles.
 
 | Layer                   | Count | Command                                          |
 |-------------------------|-------|--------------------------------------------------|
-| Rust unit + integration | 150   | `cd rust && cargo test`                          |
-| Flutter widget          | 154   | `flutter test`                                   |
-| Android unit            | 70    | `cd android && ./gradlew :app:testDebugUnitTest` |
+| Rust unit + integration | 208   | `cd rust && cargo test`                          |
+| Flutter widget          | 255   | `flutter test`                                   |
+| Android unit            | 188   | `cd android && ./gradlew :app:testDebugUnitTest` |
 | Integration (device)    | 3     | `flutter test integration_test -d <device>`      |
 
 Run all:
 ```bash
 flutter test && cd rust && cargo test
 ```
+
+> ⚠️ `cargo fmt --check` (17 diffs) and
+> `cargo clippy --all-targets --all-features -- -D warnings` (5 lints) do **not**
+> currently pass on `main`. `flutter analyze`, `flutter test`, `cargo test` and
+> the Android unit tests do. Per-gate detail lives in
+> [`docs/status.md`](docs/status.md).
 
 ## Documentation
 
@@ -178,7 +204,7 @@ flutter test && cd rust && cargo test
 | [`docs/security.md`](docs/security.md)                                   | Security principles and implementation    |
 | [`docs/vault-format.md`](docs/vault-format.md)                           | Vault binary format specification         |
 | [`docs/threat-model.md`](docs/threat-model.md)                           | Threat model and mitigations              |
-| [`docs/vault-architecture-design.md`](docs/vault-architecture-design.md) | Future v2 format design                   |
+| [`docs/vault-architecture-design.md`](docs/vault-architecture-design.md) | Vault format v2 design (v2 is implemented) |
 | [`docs/status.md`](docs/status.md)                                       | Current feature status matrix             |
 | `AGENTS.md`                                                              | Task 1: Architecture setup                |
 | `AGENTS2.md`                                                             | Task 2: Vault format + cryptographic core |

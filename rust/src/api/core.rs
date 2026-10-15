@@ -43,6 +43,7 @@ use crate::vault::records::{
     decrypt_record, decrypt_record_v2, encrypt_record, encrypt_record_v2, RecordPlaintext,
 };
 use crate::vault::state::{self, SessionOrigin, VaultSession};
+use crate::vault::throttle;
 
 // ── Shared data types exposed to Dart ────────────────────────────────────────
 
@@ -1441,6 +1442,87 @@ fn header_is_v2(header: &VaultHeader) -> bool {
     header.format_version == FORMAT_VERSION_V2
 }
 
+// ── Unlock-attempt throttling ────────────────────────────────────────────────
+//
+// Every code path that verifies the master password funnels through
+// [`verify_master_password_throttled`]. A second entry point that skipped the
+// accounting would silently make the throttle bypassable, so none exists:
+// `unlock_vault`, `verify_master_password`, `change_master_password`,
+// `enroll_biometric_slot` and `migrate_vault_to_v2` all call it.
+
+/// The effective unlock policy for an already-open vault connection.
+fn unlock_policy_for(conn: &rusqlite::Connection) -> Result<throttle::UnlockPolicy, NexxError> {
+    Ok(database::load_app_meta(conn)?.unlock_policy())
+}
+
+/// Refuse the attempt outright while a backoff window is open.
+///
+/// Runs *before* any Argon2id work. A throttled caller must not be able to make
+/// the app spend 64 MiB and a full KDF round per request, which would turn the
+/// throttle into a denial-of-service amplifier instead of a defence.
+fn enforce_unlock_throttle(conn: &rusqlite::Connection) -> Result<(), NexxError> {
+    let meta = database::load_app_meta(conn)?;
+    let retry_after_secs = meta
+        .unlock_policy()
+        .retry_after_secs(now_unix(), meta.unlock_locked_until);
+    if retry_after_secs > 0 {
+        return Err(NexxError::UnlockThrottled { retry_after_secs });
+    }
+    Ok(())
+}
+
+/// Widen the backoff window after a failed master-password verification.
+///
+/// The clock is read *here*, when the failure is finalised, rather than reusing
+/// a timestamp sampled before the Argon2id derivation. Otherwise the window
+/// would start one KDF-duration early and every configured delay would be
+/// silently shortened by roughly a second (more on a slow device).
+///
+/// A failure to persist this is reported rather than swallowed: swallowing it
+/// would leave the throttle switched off exactly when the app is under stress.
+fn record_unlock_failure(conn: &rusqlite::Connection) -> Result<(), NexxError> {
+    let mut meta = database::load_app_meta(conn)?;
+    let failures = meta.unlock_fail_count.max(0) as u32 + 1;
+    meta.unlock_fail_count = i64::from(failures);
+    meta.unlock_locked_until = meta.unlock_policy().locked_until(now_unix(), failures);
+    database::save_app_meta(conn, &meta)
+}
+
+/// Verify `password` against `header`'s master-password slot, throttled.
+///
+/// On success the failure counter is cleared and the unwrapped DEK returned. On
+/// a wrong password the backoff window widens and the caller sees
+/// [`NexxError::InvalidMasterPassword`] — indistinguishable, as everywhere else
+/// in this codebase, from an AEAD failure.
+fn verify_master_password_throttled(
+    conn: &rusqlite::Connection,
+    password: &[u8],
+    header: &VaultHeader,
+) -> Result<Zeroizing<[u8; 32]>, NexxError> {
+    enforce_unlock_throttle(conn)?;
+
+    let kek: Zeroizing<[u8; 32]> = derive_kek(password, header)?;
+    let slot_idx = header
+        .slots
+        .iter()
+        .position(|s| s.slot_type == SLOT_TYPE_MASTER_PASSWORD)
+        .ok_or(NexxError::InvalidMasterPassword)?;
+    let aad = slot_aad(header, slot_idx);
+
+    match unwrap_dek(&kek, &header.slots[slot_idx], &aad) {
+        Ok(dek) => {
+            let mut meta = database::load_app_meta(conn)?;
+            meta.clear_unlock_failures();
+            database::save_app_meta(conn, &meta)?;
+            Ok(dek)
+        }
+        Err(_) => {
+            record_unlock_failure(conn)?;
+            Err(NexxError::InvalidMasterPassword)
+        }
+    }
+}
+
 /// Number of milliseconds the OS has been booted, or 0 when unavailable.
 ///
 /// On Linux/Android this is read from the `btime` line of `/proc/stat` (kernel
@@ -1571,35 +1653,32 @@ pub fn create_vault(db_path: String, master_password: Vec<u8>) -> Result<(), Nex
 /// On success, the DEK is stored in `VAULT_STATE` and the master-password
 /// unlock timestamp is recorded for the re-verification policy. The caller
 /// MUST zero `master_password` after this call returns.
+/// Unlock the vault at `db_path` with `master_password`.
+///
+/// On success, the DEK is stored in `VAULT_STATE` and the master-password
+/// unlock timestamp is recorded for the re-verification policy. The caller
+/// MUST zero `master_password` after this call returns.
+///
+/// Throttled: while a backoff window is open this returns
+/// [`NexxError::UnlockThrottled`] *without* deriving a key, and a wrong
+/// password widens that window. See `crate::vault::throttle`.
 pub fn unlock_vault(db_path: String, master_password: Vec<u8>) -> Result<(), NexxError> {
     let conn = database::open_db(&vault_db_path(&db_path))?;
+    let now = now_unix();
+
     let header_bytes = database::load_header(&conn)?;
     let header = VaultHeader::from_bytes(&header_bytes)?;
     verify_schema_consistency(&conn, &header)?;
 
-    // Derive KEK.
-    let kek: Zeroizing<[u8; 32]> = derive_kek(&master_password, &header)?;
-
-    // Find the master-password slot (slot_type == 1).
-    let slot_idx = header
-        .slots
-        .iter()
-        .position(|s| s.slot_type == SLOT_TYPE_MASTER_PASSWORD)
-        .ok_or(NexxError::InvalidMasterPassword)?;
-
-    // Stable slot AAD for this header format.
-    let aad_bytes = slot_aad(&header, slot_idx);
-
-    // Unwrap DEK. Errors are InvalidMasterPassword — indistinguishable from wrong password.
-    let dek = unwrap_dek(&kek, &header.slots[slot_idx], &aad_bytes)?;
-    // KEK zeroized on drop.
+    let dek = verify_master_password_throttled(&conn, &master_password, &header)?;
 
     // Decrypt and verify the manifest + records for this format.
     verify_vault_integrity(&conn, &header, &header_bytes, &dek)?;
 
-    // Record the master-password unlock time (re-verification policy).
+    // Record the master-password unlock time (re-verification policy). The
+    // failure counter was already cleared by the verification above.
     let mut meta = database::load_app_meta(&conn)?;
-    meta.last_master_unlock_at = now_unix();
+    meta.last_master_unlock_at = now;
     database::save_app_meta(&conn, &meta)?;
 
     // Store session.
@@ -1645,15 +1724,13 @@ pub fn migrate_vault_to_v2(db_path: String, master_password: Vec<u8>) -> Result<
     verify_schema_consistency(&conn, &header)?;
 
     // Verify the master password and unwrap the DEK under the v1 AAD.
-    let kek: Zeroizing<[u8; 32]> = derive_kek(&master_password, &header)?;
+    // Throttled like every other master-password verification path.
     let slot0_idx = header
         .slots
         .iter()
         .position(|s| s.slot_type == SLOT_TYPE_MASTER_PASSWORD)
         .ok_or(NexxError::InvalidMasterPassword)?;
-    let old_aad = slot_aad(&header, slot0_idx);
-    let dek = unwrap_dek(&kek, &header.slots[slot0_idx], &old_aad)?;
-    // kek zeroized on drop.
+    let dek = verify_master_password_throttled(&conn, &master_password, &header)?;
 
     // Decrypt and integrity-verify the v1 manifest and every record.
     let (_, m_nonce_bytes, m_ct) = database::load_manifest(&conn)?;
@@ -2809,21 +2886,16 @@ pub fn change_master_password(
     // against the header config bytes, which are unchanged by this operation,
     // so records are not rewritten.
     let mut conn = database::open_db(&vault_db_path(&db_path))?;
-    let tx = conn.transaction()?;
 
-    let header_bytes = database::load_header(&tx)?;
+    // Verify the old password *outside* the rotation transaction. The throttle
+    // accounting writes `app_meta`; run inside the transaction, a wrong password
+    // would roll that write back as the transaction unwinds — leaving this path
+    // usable as an unthrottled guessing oracle.
+    let header_bytes = database::load_header(&conn)?;
     let old_header = VaultHeader::from_bytes(&header_bytes)?;
+    let dek = verify_master_password_throttled(&conn, &old_password, &old_header)?;
 
-    // Verify old password and unwrap the DEK.
-    let old_kek = derive_kek(&old_password, &old_header)?;
-    let old_slot_idx = old_header
-        .slots
-        .iter()
-        .position(|s| s.slot_type == SLOT_TYPE_MASTER_PASSWORD)
-        .ok_or(NexxError::InvalidMasterPassword)?;
-    let old_aad = slot_aad(&old_header, old_slot_idx);
-    let dek = unwrap_dek(&old_kek, &old_header.slots[old_slot_idx], &old_aad)?;
-    // old_kek zeroized on drop.
+    let tx = conn.transaction()?;
 
     // Build the new header: the master slot is re-wrapped with a fresh nonce.
     // v1 also drops any biometric slot (AAD coupling); v2 keeps it.
@@ -2921,16 +2993,10 @@ pub fn enroll_biometric_slot(master_password: Vec<u8>) -> Result<Vec<u8>, NexxEr
     let original_header_bytes = database::load_header(&conn)?;
     let header = VaultHeader::from_bytes(&original_header_bytes)?;
 
-    // Verify the master password and unwrap the DEK.
-    let kek: Zeroizing<[u8; 32]> = derive_kek(&master_password, &header)?;
-    let slot0_idx = header
-        .slots
-        .iter()
-        .position(|s| s.slot_type == SLOT_TYPE_MASTER_PASSWORD)
-        .ok_or(NexxError::InvalidMasterPassword)?;
-    let aad0 = header_aad_for_slot(&header, slot0_idx);
-    let dek = unwrap_dek(&kek, &header.slots[slot0_idx], &aad0)?;
-    // kek zeroized on drop.
+    // Verify the master password and unwrap the DEK. Enrolment is a
+    // master-password verification like any other, so it shares the throttle —
+    // otherwise it would be the way around it.
+    let dek = verify_master_password_throttled(&conn, &master_password, &header)?;
 
     // Generate the biometric secret.
     let secret = BiometricSecret::generate();
@@ -2989,6 +3055,13 @@ pub fn enroll_biometric_slot(master_password: Vec<u8>) -> Result<Vec<u8>, NexxEr
 ///
 /// Auth failures — wrong S, or no slot 2 present — surface as
 /// `InvalidMasterPassword`, indistinguishable from the master-password path.
+///
+/// Deliberately **not** throttled. S is 32 bytes drawn from `OsRng` on this
+/// device, so there is no guessing space for a backoff to slow down; obtaining
+/// S at all requires a live biometric prompt gated in the Keystore, which the
+/// platform throttles on its own. The two counters stay independent: a vault
+/// throttled against master-password guessing still opens by biometric, and a
+/// wrong S never advances the master-password counter.
 pub fn unlock_with_biometric_secret(secret: Vec<u8>) -> Result<(), NexxError> {
     let path = db_path()?;
     let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
@@ -3188,6 +3261,107 @@ pub fn set_pin_fallback_enabled(enabled: bool) -> Result<(), NexxError> {
     meta.pin_fallback_enabled = i64::from(enabled);
     database::save_app_meta(&conn, &meta)?;
     Ok(())
+}
+
+// ── Unlock-attempt throttling ────────────────────────────────────────────────
+
+/// The tunable unlock-attempt throttling policy. See `crate::vault::throttle`.
+///
+/// Values are clamped by Rust on the way in, so an out-of-range setting can
+/// never disable the throttle; read the policy back after setting it to see
+/// what was actually stored.
+#[derive(Debug, Clone, Copy)]
+pub struct UnlockPolicyConfig {
+    /// Consecutive failed attempts allowed with no delay at all.
+    pub free_attempts: i32,
+    /// Delay after the first failure past the grace window, in seconds.
+    pub base_delay_secs: i64,
+    /// Ceiling for the backoff delay, in seconds.
+    pub max_delay_secs: i64,
+}
+
+impl From<throttle::UnlockPolicy> for UnlockPolicyConfig {
+    fn from(policy: throttle::UnlockPolicy) -> Self {
+        Self {
+            free_attempts: policy.free_attempts as i32,
+            base_delay_secs: policy.base_delay_secs as i64,
+            max_delay_secs: policy.max_delay_secs as i64,
+        }
+    }
+}
+
+impl From<UnlockPolicyConfig> for throttle::UnlockPolicy {
+    fn from(config: UnlockPolicyConfig) -> Self {
+        throttle::UnlockPolicy {
+            free_attempts: config.free_attempts.max(0) as u32,
+            base_delay_secs: config.base_delay_secs.max(0) as u64,
+            max_delay_secs: config.max_delay_secs.max(0) as u64,
+        }
+        .normalized()
+    }
+}
+
+/// The current lockout state, for display on the unlock screen.
+#[derive(Debug, Clone, Copy)]
+pub struct UnlockThrottleState {
+    /// Consecutive failed verifications so far.
+    pub failed_attempts: i32,
+    /// Unix seconds before which attempts are refused; 0 = not throttled.
+    pub locked_until: i64,
+    /// Seconds remaining before the next attempt is accepted (0 = now).
+    pub retry_after_secs: i64,
+    /// Attempts left before a delay begins.
+    pub free_attempts_remaining: i32,
+    /// The policy in force.
+    pub policy: UnlockPolicyConfig,
+}
+
+/// The unlock-throttling policy in force for the registered vault.
+///
+/// Readable while locked: it holds no secrets, and the unlock screen needs it
+/// to explain the countdown.
+pub fn unlock_policy() -> Result<UnlockPolicyConfig, NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    Ok(unlock_policy_for(&conn)?.into())
+}
+
+/// Replace the unlock-throttling policy.
+///
+/// **Requires an unlocked session.** The policy lives in the plaintext
+/// `app_meta` row, so without this gate anyone able to drive the UI at a locked
+/// vault could raise `free_attempts` and switch the throttle off — defeating
+/// precisely what it exists to protect. Requiring the master password to weaken
+/// the master-password throttle costs nothing legitimate: the only caller is the
+/// settings screen, and a user there is unlocked by definition.
+pub fn set_unlock_policy(policy: UnlockPolicyConfig) -> Result<(), NexxError> {
+    let policy: throttle::UnlockPolicy = policy.into();
+    state::with_session(|session| {
+        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let mut meta = database::load_app_meta(&conn)?;
+        meta.set_unlock_policy(policy);
+        database::save_app_meta(&conn, &meta)?;
+        Ok(())
+    })
+}
+
+/// Current lockout state for the registered vault.
+///
+/// Readable while locked, so the unlock screen can say "try again in N s"
+/// instead of reporting a wrong password for an attempt that never ran.
+pub fn unlock_throttle_state() -> Result<UnlockThrottleState, NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    let meta = database::load_app_meta(&conn)?;
+    let policy = meta.unlock_policy();
+    let failures = meta.unlock_fail_count.max(0) as u32;
+    Ok(UnlockThrottleState {
+        failed_attempts: failures as i32,
+        locked_until: meta.unlock_locked_until,
+        retry_after_secs: policy.retry_after_secs(now_unix(), meta.unlock_locked_until) as i64,
+        free_attempts_remaining: policy.free_attempts_remaining(failures) as i32,
+        policy: policy.into(),
+    })
 }
 
 // ── Password generation ───────────────────────────────────────────────────────
@@ -3471,22 +3645,31 @@ pub fn fill_records_for_domain(
 
             let is_card = pt.record_type == stored::RecordType::Card;
             let is_identity = pt.record_type == stored::RecordType::Identity;
-            // An authenticator record holds a code to *read*, never a
-            // credential to fill, so it is offered on no form kind. Without
-            // this it would fall through the card/identity tests below and be
-            // treated as a login (it has no card and no identity payload).
-            if pt.record_type == stored::RecordType::Authenticator {
+            let is_login = pt.record_type == stored::RecordType::Login;
+
+            // Only the three kinds that can actually be *filled* are offered,
+            // and it has to be an allow-list rather than a list of exclusions.
+            //
+            // Every other kind reaches this branch looking like a login: it has
+            // no card payload and no identity payload, so the form-kind gate
+            // below cannot tell it apart, and either a `url` or a title naming
+            // the requested site is enough to score it into the picker. Three
+            // separate failures hide behind that. An authenticator holds a code
+            // to *read*, never a credential to fill. A standalone passkey
+            // arrives through the credential provider (`beginGetCredential`),
+            // not this path, and its `https://rp_id` URI would offer a dead
+            // entry with an empty username. And the typed non-login kinds — a
+            // Wi-Fi PSK, an SSH private key, a database password, an API token,
+            // a note body — hold a secret to read that `fill_record_password`
+            // will never hand back, so picking one cannot fill at all.
+            //
+            // A *login* that also holds a passkey is untouched: its password is
+            // still fillable, which is why this keys on the record type and not
+            // on the presence of any payload.
+            if !is_login && !is_card && !is_identity {
                 continue;
             }
-            // A standalone passkey is likewise never a password fill: it has
-            // no password, and it reaches the user through the credential
-            // provider (beginGetCredential), not this path. Its `https://rp_id`
-            // URI would otherwise score it into the picker as a dead entry
-            // with an empty username. A *login* that also holds a passkey is
-            // untouched — its password is still fillable.
-            if pt.record_type == stored::RecordType::Passkey {
-                continue;
-            }
+
             if (is_card && !want_cards)
                 || (is_identity && !want_identities)
                 || (!is_card && !is_identity && !want_logins)
@@ -6077,14 +6260,10 @@ pub fn verify_master_password(password: Vec<u8>) -> Result<(), NexxError> {
         let header_bytes = database::load_header(&conn)?;
         let header = VaultHeader::from_bytes(&header_bytes)?;
 
-        let kek = derive_kek(&password, &header)?;
-        let slot_idx = header
-            .slots
-            .iter()
-            .position(|s| s.slot_type == SLOT_TYPE_MASTER_PASSWORD)
-            .ok_or(NexxError::InvalidMasterPassword)?;
-        let aad = header_aad_for_slot(&header, slot_idx);
-        let _dek = unwrap_dek(&kek, &header.slots[slot_idx], &aad)?;
+        // Re-verification is a real password check, so it shares the throttle.
+        // If it did not, a re-verification prompt would become the unlimited
+        // guessing oracle the throttle exists to close.
+        let _dek = verify_master_password_throttled(&conn, &password, &header)?;
         Ok(())
     })
 }

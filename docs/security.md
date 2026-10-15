@@ -102,3 +102,50 @@
      vault header), and informs the user clearly. It never silently
      re-enrolls.
    - This does not change any of the "not audited" statements above.
+
+9. **Unlock-Attempt Throttling (Online Guessing)**:
+   - **Scope, stated plainly**: this defends the *online* path — guesses
+     submitted through the app's own verification API while the vault is locked.
+     It does **not** defend an attacker who copies the vault file and guesses
+     offline; that case rests on Argon2id cost and master-password entropy
+     (see §2 and `threat-model.md`).
+   - **One counter, every path**: `unlock_vault`, `verify_master_password`,
+     `change_master_password`, `enroll_biometric_slot` and
+     `migrate_vault_to_v2` all verify the master password, so all five go
+     through a single throttled helper. A path that skipped it would be the way
+     around the whole control.
+   - **Backoff shape**: after `free_attempts` consecutive failures (default 3)
+     the wait is `base × 2^(n-1)` seconds, saturating at `max_delay_secs`
+     (default 1 s doubling to a 300 s ceiling). A successful verification clears
+     both the counter and any open window.
+   - **Ordered before the KDF**: the gate runs *before* `derive_kek`, so a
+     throttled caller cannot make the app spend 64 MiB and a full Argon2id round
+     per request. Without that ordering the throttle would be a denial-of-service
+     amplifier rather than a defence.
+   - **Fail closed**: if the failure/backoff state cannot be persisted, the error
+     is surfaced rather than swallowed — silently dropping it would leave the
+     throttle switched off exactly when the app is under stress.
+   - **Tunable, but not by an attacker**: the policy is stored per-vault in
+     `app_meta` and can only be changed from an unlocked session
+     (`set_unlock_policy`); otherwise anyone able to drive the UI at a locked
+     vault could raise `free_attempts` and switch the control off. Values are
+     clamped in Rust (`UnlockPolicy::normalized`) — a zero delay is not
+     representable and the ceiling is capped at 24 h. `unlock_policy()` and
+     `unlock_throttle_state()` *are* readable while locked (they hold no secrets)
+     so the unlock screen can show an honest countdown instead of reporting a
+     wrong password for an attempt that never ran.
+   - **Biometric unlock is intentionally exempt**: `S` is 32 `OsRng` bytes, so
+     there is no guessing space for a backoff to slow down, and obtaining `S`
+     already requires a Keystore-gated biometric prompt that the platform
+     throttles itself. The two counters are independent in both directions — a
+     vault throttled against password guessing still opens by biometric, and a
+     wrong `S` never advances the master-password counter.
+   - **Known limitation**: the counter cannot live inside the encrypted manifest
+     (reading it requires the DEK that an unlock attempt is trying to obtain), so
+     it sits in the plaintext `app_meta` row and is not covered by manifest
+     tamper detection. An attacker able to *write* the vault file can zero it;
+     such an attacker can equally copy the file and guess offline, where this
+     control is irrelevant by construction. See `vault::throttle` module docs.
+   - A vault created before this control existed gains its columns through an
+     idempotent `ALTER TABLE` on first open and starts with the default policy
+     and a clean counter.

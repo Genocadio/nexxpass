@@ -29,6 +29,34 @@ final class InvalidMasterPasswordError extends VaultError {
   String get userMessage => 'Incorrect password. Please try again.';
 }
 
+/// Too many consecutive failed master-password verifications: the attempt was
+/// refused *before* any key derivation ran, so this is not a wrong-password
+/// error and must never be reported as one.
+///
+/// See `docs/security.md` §9 and the Rust `vault::throttle` module.
+final class UnlockThrottledError extends VaultError {
+  /// Seconds remaining before another attempt will be accepted.
+  final int retryAfterSecs;
+
+  const UnlockThrottledError({required this.retryAfterSecs});
+
+  @override
+  String get userMessage =>
+      'Too many failed attempts. Try again in ${_formatWait(retryAfterSecs)}.';
+
+  /// A human-friendly wait: seconds under a minute, otherwise rounded up to
+  /// whole minutes and hours. Rounds up so a still-open window is never
+  /// reported as "0 seconds".
+  static String _formatWait(int seconds) {
+    if (seconds <= 1) return 'a moment';
+    if (seconds < 60) return '$seconds seconds';
+    final minutes = (seconds / 60).ceil();
+    if (minutes < 60) return minutes == 1 ? '1 minute' : '$minutes minutes';
+    final hours = (minutes / 60).ceil();
+    return hours == 1 ? '1 hour' : '$hours hours';
+  }
+}
+
 final class VaultLockedError extends VaultError {
   const VaultLockedError();
   @override

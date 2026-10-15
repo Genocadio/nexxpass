@@ -117,6 +117,129 @@ mod tests {
         lock_vault().expect("lock");
     }
 
+    /// Every record type that holds a secret to *read* rather than a credential
+    /// to *fill* must stay out of the picker.
+    ///
+    /// The typed non-login kinds are neither cards nor identities, so they reach
+    /// the same branch as a login: a title or URL naming the requested site is
+    /// enough for one to score, and the user is then shown a row that cannot
+    /// fill, because `fill_record_password` answers `RecordNotFound` for every
+    /// type other than `Login`.
+    #[test]
+    fn test_fill_records_for_domain_skips_non_fillable_record_types() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(&path);
+        create_vault(path.clone(), b"testpass".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock");
+
+        // The control: a real login for the site, which must still be offered.
+        add_record(NewRecord {
+            title: "GitHub".to_string(),
+            username: "user@example.com".to_string(),
+            password: "secret123".to_string(),
+            url: Some("https://github.com/login".to_string()),
+            notes: None,
+            tags: vec![],
+            ..Default::default()
+        })
+        .expect("add login");
+
+        // One of every non-fillable typed kind, each aimed at the same site the
+        // way a real stored record would be — a matching URL, or, for the Wi-Fi
+        // entry, a matching title alone, which is the weaker path the matcher
+        // falls back to when a record declares no identity at all.
+        let note_uuid = add_record(NewRecord {
+            title: "GitHub recovery codes".to_string(),
+            url: Some("https://github.com/settings".to_string()),
+            record_type: RecordType::SecureNote,
+            secure_note: Some(SecureNoteData {
+                body: "backup codes".to_string(),
+                format: "plaintext".to_string(),
+            }),
+            ..Default::default()
+        })
+        .expect("add secure note");
+
+        add_record(NewRecord {
+            title: "GitHub deploy key".to_string(),
+            url: Some("https://github.com/keys".to_string()),
+            record_type: RecordType::SshKey,
+            ssh_key: Some(SshKeyData {
+                private_key: "-----BEGIN OPENSSH PRIVATE KEY-----".to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .expect("add ssh key");
+
+        add_record(NewRecord {
+            title: "GitHub".to_string(),
+            url: None,
+            record_type: RecordType::Wifi,
+            wifi: Some(WifiData {
+                ssid: "GitHub Guest".to_string(),
+                security: "wpa2".to_string(),
+                password: Some("hunter2".to_string()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .expect("add wifi");
+
+        add_record(NewRecord {
+            title: "GitHub analytics".to_string(),
+            url: Some("https://github.com/".to_string()),
+            record_type: RecordType::Database,
+            database: Some(DatabaseData {
+                engine: "postgres".to_string(),
+                password: Some("db-secret".to_string()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .expect("add database");
+
+        add_record(NewRecord {
+            title: "GitHub bot".to_string(),
+            url: Some("https://github.com/".to_string()),
+            record_type: RecordType::ApiCredential,
+            api_credential: Some(ApiCredentialData {
+                auth_type: "bearer".to_string(),
+                token: Some("ghp_secret".to_string()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .expect("add api credential");
+
+        // Both form kinds that would otherwise treat these as logins.
+        for form_kind in ["login", "any"] {
+            let matches = fill_records_for_domain(
+                "github.com".to_string(),
+                String::new(),
+                form_kind.to_string(),
+            )
+            .expect("fill");
+
+            let titles: Vec<&str> = matches.iter().map(|m| m.title.as_str()).collect();
+            assert_eq!(
+                matches.len(),
+                1,
+                "form_kind={form_kind}: only the login may be offered, got {titles:?}"
+            );
+            assert_eq!(matches[0].title, "GitHub");
+            assert_eq!(matches[0].username, "user@example.com");
+        }
+
+        // Why they must stay out: selecting one could never fill.
+        assert!(
+            fill_record_password(note_uuid).is_err(),
+            "a secure note has no password to hand back"
+        );
+
+        lock_vault().expect("lock");
+    }
+
     /// Regression (found on-device): a credential captured from a browser for
     /// one site was suggested on a *different* site in that browser, because
     /// the fill request still carried the browser package (browser detection

@@ -82,4 +82,10 @@ sealed class NexxError with _$NexxError implements FrbException {
   /// The vault header names a crypto profile this build does not recognise.
   const factory NexxError.unsupportedCryptoProfile({required int found}) =
       NexxError_UnsupportedCryptoProfile;
+
+  /// Too many consecutive failed master-password verifications. The attempt
+  /// was refused before any key derivation ran; `retry_after_secs` is the
+  /// remaining backoff window in seconds. See `crate::vault::throttle`.
+  const factory NexxError.unlockThrottled({required BigInt retryAfterSecs}) =
+      NexxError_UnlockThrottled;
 }

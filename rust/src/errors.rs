@@ -40,6 +40,10 @@ pub enum NexxError {
     UnsupportedFormatVersion { found: u16, supported: u16 },
     /// The vault header names a crypto profile this build does not recognise.
     UnsupportedCryptoProfile { found: u8 },
+    /// Too many consecutive failed master-password verifications. The attempt
+    /// was refused before any key derivation ran; `retry_after_secs` is the
+    /// remaining backoff window in seconds. See `crate::vault::throttle`.
+    UnlockThrottled { retry_after_secs: u64 },
 }
 
 /// Describes the specific class of integrity failure.
@@ -83,6 +87,11 @@ impl fmt::Display for NexxError {
             NexxError::UnsupportedCryptoProfile { found } => {
                 write!(f, "Unsupported crypto profile {}", found)
             }
+            NexxError::UnlockThrottled { retry_after_secs } => write!(
+                f,
+                "Too many failed unlock attempts; retry in {} s",
+                retry_after_secs
+            ),
         }
     }
 }

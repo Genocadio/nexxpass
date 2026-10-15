@@ -1,6 +1,6 @@
 # NexxPass — Feature Status
 
-> Last updated: October 4, 2026
+> Last updated: October 14, 2026
 > Build: Flutter 3.47.4, Rust stable, Android API 37
 
 This document tracks what is implemented, what works, what is partially done,
@@ -16,13 +16,50 @@ successfully on Android.
 ### Vault Core (Task 2)
 - **Vault creation** with master password
 - **Vault unlock** with master password (Argon2id KDF, 64 MiB, 3 iterations)
+- **Unlock-attempt throttling** — exponential backoff (3 free attempts, then
+  1 s doubling to a 300 s cap) gated *before* any Argon2id work, so a refused
+  attempt costs no KDF. One persisted counter covers every master-password
+  verification path (unlock, re-verification, password change, biometric
+  enrolment, v1→v2 migration) and a success clears it. The policy is per-vault,
+  clamped in Rust, changeable only from an unlocked session, and readable while
+  locked so the unlock screen can show a countdown. Deliberately online-only: it
+  makes no claim against offline guessing, which rests on KDF cost and password
+  entropy (`security.md` §9, `threat-model.md`)
 - **Record CRUD** — add, read, update, delete password records
 - **All record fields encrypted** — title, username, password, URL, notes, tags
 - **Manifest integrity** — detects deletion, rollback, bit-flip, and tampering
 - **Header AAD binding** — prevents parameter downgrade attacks
 - **Change master password** — re-wraps DEK, re-encrypts all records atomically
 - **Password generator** — 8–128 chars, configurable character classes, uniform distribution
+- **Passphrase generator — core only, no UI yet** — `generatePassphrase` draws
+  uniformly from the vendored EFF Large wordlist (7,776 entries, integrity-checked
+  at load), 4–24 words with a configurable separator plus optional capitalisation
+  and an appended number, and `passphraseEntropyBits` reports words × log₂(7776)
+  bits. Ten tests in `generator_tests.rs` cover the wordlist checksum, clamping,
+  separators and every option. The bridge exposes both functions, but **no screen
+  calls them** — a tested core capability rather than a reachable feature
 - **Password strength estimation** — zxcvbn-based, advisory only
+
+### Vault Format v2 (current on-disk format)
+- **Metadata reduction** — padded record envelopes (256 B buckets, 512 B floor)
+  and a padded manifest with the rollback counter moved inside the encrypted
+  payload, so ciphertext length and record count leak far less than v1
+- **Fixed slot AAD** (`config_prefix || slot_index`) — re-wrapping the master
+  slot no longer invalidates biometric slot 2, fixing a v1 bug where changing
+  the master password silently killed biometric enrolment
+- **Explicit, safe migration** — `migrate_vault_to_v2(db_path, master_password)`
+  takes a pre-migration backup (`VACUUM INTO`), verifies the v1 manifest and
+  every record *before* rewriting, rewrites in a single transaction, rolls back
+  on failure leaving the original v1 vault and the backup intact, and `VACUUM`s
+  after commit so freed v1 pages are not left recoverable. Idempotent; drops
+  biometric slots because re-wrapping slot 2 needs the Keystore secret Rust
+  never sees (re-enrolment required)
+- **v1 stays readable** — a vault still on v1 reports a clear "unlock once to
+  upgrade" error until migrated
+- Byte-level spec: `vault-format.md` §8; design: `vault-architecture-design.md` §6
+- **Residual gap** — a whole-file rollback (an older manifest *together with*
+  matching records) still needs an external last-seen pointer; deferred to the
+  sync phase (`vault-format.md` §8.6)
 
 ### Vault Organization & System Metadata
 - **Encrypted attachments** — files up to 10 MiB (bridge-enforced limit; the
@@ -62,6 +99,66 @@ successfully on Android.
   `#[serde(default)]`; folders/attachments are additive v2 tables
   (`vault-format.md` §9). Vaults still on the v1 format report a clear "unlock
   once to upgrade" error until migrated
+
+### Additional Record Types
+Beyond login / card / identity / authenticator / passkey, the editor creates and
+persists five more kinds. Each has its own field set, its own dashboard card and
+its own colour tone, and the Rust validator requires exactly its matching typed
+payload (`InvalidRecord` otherwise), so a record cannot be half-typed:
+- **Secure note** — body plus a format marker (`plaintext` / `markdown`)
+- **Wi-Fi** — SSID, security, password, hidden-network flag, and the full EAP
+  shape (method, phase-2 method, identity, anonymous identity, plus CA / client
+  certificate / private-key attachments referenced by attachment id)
+- **SSH key** — private key, public key, fingerprint, key type, comment and an
+  optional key passphrase
+- **Database** — engine, host, port, database, username, password, socket path,
+  SSL mode, connection string and free-form options
+- **API credential** — auth type, base URL, header name and scheme, key name and
+  value, username/password, token, client id and secret, refresh token, scopes,
+  audience, token URL and expiry
+- **Cross-cutting fields** — custom fields (typed: text, secret, boolean, url,
+  email, date, phone, number), security question/answer pairs and password
+  history all round-trip through the editor untouched and are populated by the
+  importers. The detail screen reads them back, masking a `secret` custom field,
+  a security answer and every previous password; the `archived` flag and
+  `linkedRecords` are carried but still have no UI at all
+- **Never offered as a fill** — `fill_records_for_domain` offers only the three
+  fillable kinds (login, card, identity) and skips everything else *before*
+  matching, so an authenticator, a standalone passkey, a secure note, a Wi-Fi,
+  SSH, database or API record can never appear in the picker however well its
+  title or URL matches. It has to be an allow-list rather than a list of
+  exclusions: every other kind reaches that branch looking like a login, and
+  `fill_record_password` would refuse each one of them anyway
+  (`autofill_tests.rs` pins it for all five kinds)
+- **Documented by design?** — no. `record-schema-v3-plan.md` still reads as a
+  plan, but the types, validation, editor fields, dashboard cards and importer
+  support are all in the tree
+- **Read views** — every one of them has its own detail layout now, with the
+  secrets masked and revealed per field: a Wi-Fi PSK, an SSH private key and
+  passphrase, a database password and connection string, an API key value,
+  token, client secret and refresh token. The login layout — which used to show
+  an empty Username / Password pair for these kinds — is no longer reachable for
+  any of them
+
+### Favourites & Default Folder
+- **Star a record** — the detail screen's star adds or removes the reserved
+  `fav` tag that `Record.favorite` is derived from, optimistically, reverting if
+  the write fails. The star is an app concept rather than a user tag: it is not
+  searchable, never renders as a chip, and cannot surface a record the query did
+  not otherwise match
+- **Starred-first** — starred records sort to the top of the list, and the star
+  is the autofill ranking tie-break when two candidates score alike
+  (`autofill_tests.rs`)
+- **Star a folder — at most one** — starring a folder retires the star on every
+  other folder, so "the starred folder" is always unambiguous, and unstarring
+  touches only the folder that held it
+- **The starred folder is the default destination** — autofill captures and
+  imports file into the starred folder; with no star a single-folder vault uses
+  its only folder, and anything else asks first (see capture routing below)
+- **Favorites card** — the dashboard's `Favorites` scope counts and lists the
+  starred records inside the folder being browsed
+- **Import never drops a star** — merging an import into an existing record
+  unions the `favorite` flag, so folding records together cannot un-star one
 
 ### Authenticator (2FA)
 - **RFC 6238 TOTP engine (Rust)** — HMAC-SHA1/256/512 (`hmac`/`sha1`/`sha2`),
@@ -233,8 +330,148 @@ successfully on Android.
   silently — the bridge answers `needsConfirmation` and the user chooses
   **Update / Save as new / Discard** first (`SaveConfirmActivity` over the
   calling app at capture time, in-app dialog when drained later)
-- **Rust API** — `fill_records_for_domain`, `fill_record_password` implemented
-  and tested (passwords fetched per-record, zeroed after use)
+- **Capture routing into folders** — every record lives in a folder, so a
+  capture has to land somewhere. The save carries an explicit `folderUuid` when
+  the picker supplied one; otherwise it uses the **starred folder**, or the only
+  folder when the vault holds exactly one. Anything else answers
+  `needsFolder: true` with the folder list and an echo of the capture, and
+  `SaveFolderActivity` asks **over the app the user is currently in** — mirroring
+  the conflict prompt, and launch-guarded because its intent carries a captured
+  password. Cancelling requeues the capture into the encrypted pending queue so
+  the next vault visit can ask again instead of losing it; the vault tab drains
+  both the conflict and the folder-choice queues
+- **Rust API** — `fill_records_for_domain`, `fill_record_password`,
+  `fill_record_card` and `fill_record_identity` implemented and tested
+  (passwords fetched per-record, zeroed after use)
+
+### Accessibility Fill Fallback (opt-in)
+- **Why it exists** — `AutofillService` only sees what an app exposes as virtual
+  views. An app that draws its own form (canvas, Compose/WebView hybrid) offers
+  the framework nothing, so the user gets no dropdown at all. The accessibility
+  tree does describe those fields, so `AccessibilityAutofillService` watches for
+  a form, records where its fields are, and offers the same record picker the
+  autofill path uses
+- **Off by default, user-granted only** — `canRetrieveWindowContent` is what
+  lets the service read a window's node tree, and it also lets it read *any*
+  screen, so it is never enabled automatically. The service config narrows
+  delivery to window-state and focus events only (no text-change or content
+  events), and the service ignores its own package so it can never observe the
+  vault screens that list every record
+- **Never reads or decides** — it never reads a field's contents, never
+  screenshots, and never picks a record on its own. The offer is a notification
+  ("NexxPass can fill this login/card") that opens the same
+  `AutofillSearchActivity` picker; only an explicit pick writes a value. One
+  offer per form, so it cannot vibrate continuously while the user types
+- **Forged-launch guard** — the picker activity is exported (the framework's
+  `PendingIntent` must reach it) and is therefore launchable by any app, so the
+  pick carries a per-process nonce that a forged launch cannot produce
+- **Detection** — `AccessibilityFormParser` / `AccessibilitySnapshotReader`
+  parse the node tree into the same login/card form shape the autofill path
+  uses, so field selection, dataset limits and conflict handling are shared
+
+### Passkeys (WebAuthn / FIDO2)
+- **A software authenticator, not a hardware one** — ES256 (P-256) key
+  generation and ECDSA signing in Rust (`vault/fido2.rs`), with the COSE public
+  key, authenticator data, `clientDataJSON` and CBOR attestation object encoded
+  by hand for deterministic output. The AAGUID is all zeros, the convention for
+  a non-attested software authenticator: NexxPass does not claim hardware
+  attestation it cannot provide
+- **Android 14+ credential provider** — `NexxPassCredentialProviderService`
+  registers the app as a system passkey source (capability XML is public-key
+  only, and the service is reachable only through
+  `BIND_CREDENTIAL_PROVIDER_SERVICE`). The service is a thin shell: the
+  framework calls in, NexxPass answers with entries, an unlock action, or a
+  create entry, and the user's pick fires a `PendingIntent` back through
+  `PasskeyTrampolineActivity` (not exported) into Flutter
+- **Origin is computed exactly once, in Kotlin** — from `CallingAppInfo` via
+  `PasskeyOrigin`, then carried through the `PendingIntent` to Flutter and into
+  the Rust core, which never derives an origin itself. A ceremony whose origin
+  does not resolve is refused before signing
+- **Full ceremony surface** — `parsePasskeyCreationOptions` /
+  `parsePasskeyAssertionOptions` (both accept the bare options object or one
+  nested under `"publicKey"`), `registerPasskey` (new standalone
+  `RecordType::Passkey` record or attached to an existing login),
+  `discoverPasskeys(rpId)` for the sign-in picker, and `authenticatePasskey`,
+  which bumps the stored signature counter
+- **Vault-resident keys** — credential id (128-bit, the WebAuthn minimum),
+  rpId, rpName, username, sign count and the private scalar all live inside the
+  record's encrypted payload, so passkeys inherit the vault's at-rest
+  protection and its manifest tamper detection. Records are listed, searched and
+  filtered like any other; `vault_passkey_scope` covers where they may appear
+- **Imported passkeys keep working** — `import_p256_scalar` accepts the three
+  shapes other managers export (raw 32-byte scalar, SEC1 `04 20 ‖ scalar`,
+  PKCS8 DER `ECPrivateKey` — what Bitwarden's plaintext export carries), in
+  base64url or standard base64 with or without padding, so a passkey moved in
+  from another manager signs with the same public half its relying party
+  already knows
+- **Locked vault** — the service never unlocks on its own. It returns an
+  `AuthenticationAction` that brings `MainActivity` up, lets Flutter run its
+  normal unlock UI, and answers the begin-get with credential entries once the
+  vault is open
+
+### Export & Import
+- **Encrypted backup (`.nxp`)** — `exportVaultEncrypted` writes a 50-byte
+  header (`NEXP` magic, version, KDF params, salt) plus an XChaCha20-Poly1305
+  ciphertext of the whole vault JSON, keyed by Argon2id (64 MiB, t=3, p=4) over
+  the export password. The header is the AEAD associated data, so a tampered
+  KDF parameter or salt fails decryption. `decryptNxpExport` reverses it
+- **Unencrypted JSON export** — `exportVaultJson` for migration and inspection
+  (folders + active records; trashed records excluded), gated behind a mandatory
+  warning acknowledgment
+- **Both require the master password** — the export dialog re-verifies the
+  master password through the same throttled check the unlock screen uses
+  before producing either file, so an unattended unlocked session is not enough
+  to walk off with the vault
+- **Import formats** — Bitwarden JSON, Chrome/browser universal CSV,
+  1Password `.1pux`, 1Password JSON, and NexxPass JSON, with auto-detect. The
+  importer is two-phase: `scanImport` returns a plan (each entry with what it
+  will become and any per-item error) for review, and `applyImport` commits it
+- **Merge, not duplicate** — a record that matches an existing twin is folded
+  into it rather than inserted (reported as `merged_count`), and the result
+  summarises found / imported / merged / skipped plus per-item errors
+- **Robust to hostile files** — the import payload is size-capped (100 MB)
+  before any parsing, CSV handling is quoted-field correct, and a failure is
+  reported per record rather than aborting the whole import. Failures surface in
+  the dialog's warnings list and are never logged. Import runs inside the
+  vault's encrypted-record path, so imported items are indistinguishable from
+  native ones afterwards
+
+### Password Health (analytics)
+- **The audit never returns a password** — `password_health()` returns
+  identification (uuid, title, username) plus a verdict; nothing that could
+  leak a secret crosses the bridge, which is what makes the screen safe to
+  render and to log without secret-handling discipline
+- **What it reports** — a strength histogram over all login records
+  (`score_counts[0..=4]`), the weak entries (score ≤ 1) weakest-first with the
+  generator's own crack-time wording, reuse groups (two or more records sharing
+  a password, largest group first) with the total they cover, entries with no
+  authenticator key, and the empty/total denominators behind them
+- **Reuse without retaining plaintext** — passwords are compared by BLAKE3
+  digest, used only as a local map key inside the call; no plaintext is ever
+  stored in the grouping structure
+- **Consistent with the rest of the app** — strength comes from the same
+  estimator as the create-vault meter and the generator, and trashed records are
+  excluded so problems the user already dismissed do not come back
+- **Surfacing points** — the Monitor tab (below) and the dedicated
+  `/password-health` screen, both driven by the same Rust call
+
+### Security Monitor (home tab)
+- **A score, not a bare list** — the Monitor tab reduces the whole audit to one
+  number: the average strength score (weighted per record) minus penalties for
+  reuse (≤25), weak entries (≤30), stale logins (≤15), expiring items — card,
+  passport or licence — (≤10) and missing 2FA (≤15), floored at 10 so a bad vault
+  still reads as a score rather than zero
+- **What it lists** — weak passwords, every reuse group, **Long Time No Change**
+  (logins whose record has not been updated in 90+ days), cards / passports /
+  licences expiring within 30 days, and accounts with no 2FA — each row naming
+  the record and where to fix it, with "No active security vulnerabilities
+  detected." when all five are empty
+- **Staleness is a UI judgement** — the 90-day age check is computed in Dart from
+  the list projection's `updatedAt`; the Rust audit itself reports strength,
+  reuse and 2FA only. Expiry comes from a second Rust call (`expiringRecords`),
+  since the dates live inside the encrypted payloads
+- **Waits for the vault** — the audit needs an unlocked session, and a record
+  change during a running audit queues exactly one re-run rather than dropping it
 
 ### Navigation & UI
 - **GoRouter** — onboarding → create vault → unlock → vault home → record
@@ -243,28 +480,37 @@ successfully on Android.
 - **Riverpod** — feature-scoped providers, no god-provider
 - **Material 3** — clean password-manager theme (indigo seed)
 - **Responsive** — works on phone and tablet layouts
-- **Main screen (modernised)** — no AppBar: just the search pill up top, so
-  the list gets the full height
-- **Floating action dock** — a wide, bottom-anchored bar (nearly full width,
-  capped on tablets, no separator) made of three separate floating pieces:
-  the round shield on the left, a Logins / Cards / Identities filter pill
-  centred (all glyphs the same 22px), and the round add button on the right.
-  **Tap the shield** for a themed popup (Settings, Lock vault) anchored on
-  the shield itself, opening *above* the button rather than above the dock —
-  a custom card in the app's own surface/elevation styling, not the stock
-  Material menu, so the shield's own icon never looks buried or foreign;
-  **hold it** to detach the centre — only the filter pill slides away, while
-  the shield and add keep floating in place (hold again to bring it back).
-  **The add button opens its own themed popup of record kinds** (Login, Card,
-  Identity, Authenticator) and routes to `/vault/new?type=…`, so the editor
-  opens already shaped for that kind instead of one generic form. Identity is
-  listed but still opens the login form — its dedicated field set is pending,
-  and the editor's kind switcher stays available to change your mind. Filters are single-select (tap the active one
-  to clear; no 2FA tab — codes live on their rows now), the Logins filter
-  includes 2FA entries (a standalone authenticator is still something you sign
-  in to), filters combine AND-style with search, say "No results found." when a
-  filter empties the list, and reset on lock. Failed list loads say so with
-  a pull-to-retry snackbar instead of failing silently
+- **Single dock** — one floating rounded bar anchored to the bottom holding the
+  four home surfaces plus the primary action: **Vault**, **Monitor**, a labelled
+  centre **Add** FAB, **Generator** and **Settings**. Switching tabs swaps the
+  body in place; the dock never scrolls away
+- **Vault tab — a dashboard, then a list** — the tab opens on a dashboard, not a
+  list: a search pill (hidden while the vault is empty), the active-folder pill,
+  an expiry banner when anything falls due within 30 days (tapping it jumps to
+  Monitor), a **Recent** strip of the five most recently updated records, and a
+  responsive count grid (2 / 3 / 4 columns by available width) with one card per
+  record type. Empty scopes are hidden rather than shown as zeroes, the counts
+  follow the folder being browsed, and Trash keeps its own door whenever it holds
+  anything. An empty vault instead shows a few zero cards plus the single action
+  that fills them
+- **Scoped list pages** — tapping a card opens that scope's list page, where the
+  type filter is ANDed with search, "No results found." appears when a filter
+  empties the list, filters reset on lock, and a failed load offers pull-to-retry
+  instead of failing silently. Back always returns to the dashboard
+- **Scopes overlap on purpose** — *Logins* counts logins **and** standalone
+  authenticators, and *2FA* counts every record carrying a 2FA key (so a login
+  with a linked authenticator appears under both). A standalone authenticator is
+  still something you sign in to, so hiding it from Logins would lose it
+- **Add sheet** — the add button opens a three-column grid of every record kind
+  (Login, Payment Card, Identity, Authenticator, Wi-Fi, SSH key, API, Secure note,
+  Database); each routes to `/vault/new?type=…`, so the editor opens already
+  shaped for that kind, and the editor's own kind switcher stays available to
+  change your mind
+- **Settings tab** — the same Settings screen as `/settings` (Security: master
+  password change, lockout policy, clipboard auto-clear, auto-lock inactivity,
+  screen-capture protection; plus biometrics, autofill, export/import and the
+  manual **Lock vault** action, which no longer lives behind the dock's old
+  shield popup)
 - **Search** — the query matches title, username, card brand, site (URL),
   notes and tags; notes/tags ride the list projection, so a search never
   needs a second per-row read, and the type filter is ANDed on top
@@ -363,96 +609,102 @@ These features are designed but not yet built.
 - **Chrome 149 verified on the emulator**: the third-party opt-in
   (*Chrome → Settings → Passwords and Autofill → Autofill settings →
   Autofill using another service*, which restarts Chrome) was enabled by hand
-  and fill / save were then driven end-to-end. **Still missing:** the in-app
-  onboarding card that walks the user through that toggle and the Bitwarden-
-  style health check (`AutofillSettingsScreen`, review P1-3 / P1-7)
+  and fill / save were then driven end-to-end
+- **`/autofill` settings screen exists** — it reports the OS-level provider
+  status with a jump into Android's own autofill settings, the in-app "suggest
+  credentials in other apps" toggle, the Keyboard / Below-field suggestion-style
+  switcher, and a "how matching works" explainer (**Still missing:** the
+  onboarding card that walks the user through Chrome's third-party toggle, and
+  the Bitwarden-style health check — review P1-3 / P1-7)
 
 ### iOS / Desktop
 - Android only
 - Flutter code is structured for future platform additions
 - BiometricUnlockService has an abstract interface for future iOS implementation
 
-### Vault Format v2 — Implemented
-- Metadata reduction: padded record envelopes (256 B buckets, 512 B floor) and a
-  padded manifest with the rollback counter moved inside the encrypted payload
-- Fixed slot AAD (`config_prefix || slot_index`), so re-wrapping the master slot
-  no longer invalidates biometric slot 2
-- Explicit `migrate_vault_to_v2(db_path, master_password)` with pre-migration
-  backup, single transaction, rollback on failure, and `VACUUM` after commit
-- v1 remains readable; migration is idempotent and drops biometric slots
-  (re-enrollment required)
-- Byte-level spec: `vault-format.md` §8 (implemented); design:
-  `vault-architecture-design.md` §6
-- Residual gap: whole-file rollback still needs an external last-seen pointer;
-  deferred to the sync phase (documented in `vault-format.md` §8.6)
-
 ---
 
 ## 🧪 Test Coverage
 
-### Rust (150 tests)
+### Rust (208 tests)
 | Category | Tests | Status |
 |---|---|---|
-| Vault create/unlock + record CRUD | 7 | ✅ All pass |
-| Tamper detection | 7 | ✅ All pass |
-| Biometric unlock | 11 | ✅ All pass |
-| Autofill matching & ranking (incl. favourite tie-break) | 44 | ✅ All pass |
-| Password health (weak/reuse/2FA; no secret crosses the bridge) | 3 | ✅ All pass |
-| Crypto known-answer (KAT) | 6 | ✅ All pass |
-| Password generator | 20 | ✅ All pass |
-| Format v2 (header/padding/envelope) | 7 | ✅ All pass |
-| v1 → v2 migration | 6 | ✅ All pass |
-| Authenticator TOTP (RFC 4226/6238/4648 vectors) | 21 | ✅ All pass |
-| Organization (folders, attachments, trash, expiry) | 12 | ✅ All pass |
-| Importers (1PUX, Bitwarden JSON, universal CSV, 1Password JSON) | 4 | ✅ All pass |
-| Core version | 2 | ✅ All pass |
+| Vault create/unlock + record CRUD (`vault_roundtrip.rs`) | 7 | ✅ All pass |
+| Tamper detection (`tamper_tests.rs`) | 7 | ✅ All pass |
+| Biometric unlock (`biometric_tests.rs`) | 11 | ✅ All pass |
+| Unlock-attempt throttling (`throttle_tests.rs`) | 18 | ✅ All pass |
+| Autofill matching & ranking — favourite tie-break, record-type allow-list (`autofill_tests.rs`) | 47 | ✅ All pass |
+| Passkeys / WebAuthn (`fido2_tests.rs`) | 15 | ✅ All pass |
+| Crypto known-answer (KAT) (`crypto_kats.rs`) | 6 | ✅ All pass |
+| Password generator (`generator_tests.rs`) | 20 | ✅ All pass |
+| Format v2 — header/padding/envelope (`v2_format_tests.rs`) | 7 | ✅ All pass |
+| v1 → v2 migration (`migration_tests.rs`) | 6 | ✅ All pass |
+| Authenticator TOTP — RFC 4226/6238/4648 vectors (`totp_tests.rs`) | 21 | ✅ All pass |
+| Organization — folders, attachments, trash, expiry (`organization_tests.rs`) | 14 | ✅ All pass |
+| Export / `.nxp` round-trip (`export_tests.rs`) | 3 | ✅ All pass |
+| Import fixtures — 1PUX, Bitwarden JSON, CSV, 1Password JSON (`import_fixture_tests.rs`) | 4 | ✅ All pass |
+| Importer units (`vault/importers.rs`) | 11 | ✅ All pass |
+| Password health — weak/reuse/2FA, no secret crosses the bridge (`health_tests.rs`) | 3 | ✅ All pass |
+| Public API units (`api/core.rs`) | 8 | ✅ All pass |
 
-### Flutter (154 tests)
-| Category | Tests | Status |
-|---|---|---|
-| UI, vault flow, clipboard, settings persistence | 18 | ✅ All pass |
-| Vault favicon / record list widgets | 13 | ✅ All pass |
-| Autofill save (capture, update, new, discard) | 6 | ✅ All pass |
-| Autofill identity save | 14 | ✅ All pass |
-| Autofill generate-password bridge | 4 | ✅ All pass |
-| Biometric unlock (enroll, invalidation, settings) | 5 | ✅ All pass |
-| Autofill settings screen (incl. suggestion style) | 5 | ✅ All pass |
-| Autofill conflict dialog | 3 | ✅ All pass |
-| Autofill card conflict | 2 | ✅ All pass |
-| Record editor (card form) | 6 | ✅ All pass |
-| Record editor (authenticator + QR/link flow) | 16 | ✅ All pass |
-| Record editor (identity fields survive an edit) | 4 | ✅ All pass |
-| Record editor (URI rows stay in sync when one is deleted) | 1 | ✅ All pass |
-| Record detail (authenticator code tile + Add 2FA) | 7 | ✅ All pass |
-| Authenticator code widget (countdown/rollover/copy) | 8 | ✅ All pass |
-| Floating dock: filters, shield/add popups, hold-to-hide, header | 12 | ✅ All pass |
-| List clock-ring copy button (code never rendered, tap copies) | 2 | ✅ All pass |
-| Auto-lock lifecycle (open/interact/mid-touch/background/suspend/autofill retry) | 7 | ✅ All pass |
-| Password generator screen (copy + failure path) | 2 | ✅ All pass |
-| Record list search (site/notes/tags + AND filter) | 2 | ✅ All pass |
-| Favorites (starred-first ordering, star tag not searchable, star toggle) | 6 | ✅ All pass |
-| Password health screen (weak/reuse/2FA + empty states) | 4 | ✅ All pass |
-| Settings import (dialog + pasted-text apply) | 4 | ✅ All pass |
-| Vault organization (folder chips, expiry banner, trash) | 3 | ✅ All pass |
+Counts are per test file (`grep -c '#\[test\]'`), plus the in-module tests at the
+bottom of `api/core.rs` and `vault/importers.rs`; they total exactly what
+`cargo test` reports.
 
-### Android unit tests (70 tests)
+### Flutter (255 tests)
 | Category | Tests | Status |
 |---|---|---|
-| Login form parsing (form scoping, focus, web domain, fallbacks) | 24 | ✅ All pass |
-| Autofill field classification | 23 | ✅ All pass |
-| Autofill launch guard (token issue/consume) | 8 | ✅ All pass |
-| Autofill save plan | 6 | ✅ All pass |
-| Autofill match target (app vs. browser package) | 5 | ✅ All pass |
-| Autofill skip list (device-credential screens) | 4 | ✅ All pass |
+| UI, navigation, vault flow, clipboard, settings persistence (`widget_test.dart`) | 19 | ✅ All pass |
+| Auto-lock lifecycle — open/interact/mid-touch/background/suspend/autofill retry | 7 | ✅ All pass |
+| Unlock-attempt throttling — lockout message, settings policy | 8 | ✅ All pass |
+| Biometric unlock — enrol, invalidation, settings | 5 | ✅ All pass |
+| Vault list — search, favourites (starred-first), dashboard scopes + recent strip, organization | 37 | ✅ All pass |
+| Record editor — card, identity, authenticator + QR/link flow, URI rows, move to folder | 31 | ✅ All pass |
+| Authenticator display — detail code tile, list clock-ring copy, code widget countdown | 17 | ✅ All pass |
+| Passkeys — ceremony engine, overlay, flow, vault scope, detail, editor | 46 | ✅ All pass |
+| Autofill — save, identity save, card conflict, conflict dialog, generate-password, settings | 40 | ✅ All pass |
+| Settings — export dialog and import (dialog + pasted text) | 20 | ✅ All pass |
+| Password health screen — weak/reuse/2FA + empty states | 4 | ✅ All pass |
+| Password generator screen — copy + failure path | 2 | ✅ All pass |
+| Favicon / record-list widgets | 13 | ✅ All pass |
+| Record detail — non-login read views: secure note, Wi-Fi, SSH key, database, API, custom fields | 6 | ✅ All pass |
+
+### Android unit tests (188 tests)
+| Category | Tests | Status |
+|---|---|---|
+| Login form parsing — form scoping, focus, web domain, fallbacks (`LoginFormParserTest`) | 33 | ✅ All pass |
+| Autofill field classification (`AutofillFieldClassifierTest`) | 23 | ✅ All pass |
+| Card field classification (`CardFieldClassifierTest`) | 35 | ✅ All pass |
+| Card form parsing (`CardFormParserTest`) | 12 | ✅ All pass |
+| Identity form parsing (`IdentityFormParserTest`) | 14 | ✅ All pass |
+| Accessibility form parsing (`AccessibilityFormParserTest`) | 13 | ✅ All pass |
+| Form scoping / partitioning (`FormPartitionSelectorTest`, `FormContainersTest`) | 25 | ✅ All pass |
+| Dataset limits (`AutofillDatasetLimitsTest`) | 10 | ✅ All pass |
+| Launch guard — one-time nonce issue/consume (`AutofillLaunchGuardTest`) | 8 | ✅ All pass |
+| Autofill save plan (`AutofillSavePlanTest`) | 6 | ✅ All pass |
+| Autofill match target — app vs. browser package (`AutofillMatchTargetTest`) | 5 | ✅ All pass |
+| Autofill skip list — device-credential screens (`AutofillSkipListTest`) | 4 | ✅ All pass |
 
 Run: `cd android && ./gradlew :app:testDebugUnitTest`
 
-### Integration (3 tests, on-device)
+> The results land in the **repo-root** `build/app/test-results/` — Flutter
+> remaps Gradle's build directory — and that tree also collects the results of
+> Flutter's own plugin test classes, so a naive count over
+> `build/**/test-results/**` reads 229 rather than 188. Filter to
+> `com.nexxserve.nexxpass.*` for the app's own suite.
+
+### Integration (5 tests, on-device)
 | Category | Tests | Status |
 |---|---|---|
-| On-device UI flow: onboarding → create vault → vault home (real Rust KDF) | 1 | ✅ Pass |
-| Rust bridge end-to-end round-trip + branding | 1 | ✅ Pass |
-| Autofill seed: creates the vault and seeds 4 logins for manual fill testing | 1 | ✅ Pass |
+| On-device UI flow: onboarding → create vault → vault home, real Rust KDF (`app_flow_test.dart`) | 1 | ✅ Pass |
+| Rust bridge end-to-end round-trip + branding (`app_test.dart`) | 1 | ✅ Pass |
+| Autofill seed: creates the vault and seeds 4 logins for manual fill testing (`autofill_seed_test.dart`) | 1 | ✅ Pass |
+| Folder flow — create folders and file records through the folder pill (`folder_flow_test.dart`) | 1 | ⚠️ Not re-run |
+| Passkey ceremony end-to-end through the ceremony engine (`passkey_flow_test.dart`) | 1 | ⚠️ Not re-run |
+
+The last two require a connected device and have not been re-verified; they are
+listed because they exist in `integration_test/`, not because this pass saw them
+pass.
 
 Run on a connected device/emulator:
 
@@ -476,18 +728,37 @@ flutter test integration_test -d <device-id> --no-uninstall
 ```bash
 # Flutter
 flutter analyze          # 0 issues
-flutter test             # 154 pass
+flutter test             # 255 pass
 flutter build apk --debug
 flutter build apk --release
 
 # Android unit tests
-cd android && ./gradlew :app:testDebugUnitTest   # 70 pass
+cd android && ./gradlew :app:testDebugUnitTest   # 188 pass
 
 # Rust
-cd rust && cargo fmt --check
-cd rust && cargo clippy --all-targets --all-features -- -D warnings  # clean
-cd rust && cargo test    # 150 pass
+cd rust && cargo test    # 208 pass
 ```
+
+> ⚠️ **Two Rust gates do not currently pass on `main`.** They are listed here
+> rather than quietly dropped, because a green line that is not green is worse
+> than no line at all:
+>
+> ```bash
+> cd rust && cargo fmt --check                                        # 17 diffs, exit 1
+> cd rust && cargo clippy --all-targets --all-features -- -D warnings  # 5 lints, exit 101
+> ```
+>
+> `cargo fmt --check` reports 17 hunks: `api/core.rs` 6, `tests/fido2_tests.rs` 5,
+> `vault/fido2.rs` 2, `tests/organization_tests.rs` 2, `vault/importers.rs` 1,
+> `tests/export_tests.rs` 1. `clippy` reports five lints: unnecessary `i64 → i64`
+> casts (`api/core.rs:1881`, `api/core.rs:1999`), an OR pattern that could be a
+> range (`vault/importers.rs:813`), and two in one assertion at
+> `tests/fido2_tests.rs:391` (`assert_eq!` with a literal `bool`, and a length
+> comparison to zero).
+>
+> Both gates must be made green as their own change *before* they are wired into
+> CI — a gate that is red from its first day gets ignored, and then it protects
+> nothing.
 
 ---
 
@@ -502,6 +773,13 @@ cd rust && cargo test    # 150 pass
 | Auto-lock | ✅ Implemented | Background + inactivity timer |
 | Clipboard protection | ✅ Implemented | Auto-clear + sensitive marking |
 | FLAG_SECURE | ✅ Implemented | Screenshot + recents blocking |
+| Unlock throttling | ✅ Implemented | Exponential backoff before any KDF; one counter across every verification path |
+| Passkeys (WebAuthn) | ✅ Implemented | Software ES256 authenticator via the Android 14+ credential provider |
+| Accessibility fill fallback | ✅ Implemented (opt-in) | Off by default; user always picks from the vault, never auto-fills |
+| Wi-Fi / SSH / database / API records | ✅ Implemented | Same encrypted envelope as every other record; each has its own detail read view |
+| Record detail read view | ✅ Implemented | Every record kind has its own layout; secrets are masked with a per-field reveal |
+| Autofill type gating | ✅ Implemented | An allow-list: only login / card / identity reach a form; every other kind is skipped before matching |
+| Encrypted export | ✅ Implemented | `.nxp` backups: Argon2id + XChaCha20-Poly1305, master password re-required |
 | No recovery | ⚠️ By design | Forgotten password = data loss |
 | No sync | ❌ Not yet | No network code |
 | No audit | ❌ Not yet | Third-party audit required |

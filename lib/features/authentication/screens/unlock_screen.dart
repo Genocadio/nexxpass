@@ -274,6 +274,12 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
       if (mounted) {
         setState(() => _errorMessage = 'Incorrect password. Please try again.');
       }
+    } on UnlockThrottledError catch (e) {
+      // Deliberately not merged with the wrong-password branch above: the
+      // attempt was refused *before* any key derivation ran, so telling the
+      // user to check their typing would be a lie. `userMessage` carries the
+      // remaining wait.
+      if (mounted) setState(() => _errorMessage = e.userMessage);
     } on VaultIntegrityError catch (e) {
       if (mounted) setState(() => _errorMessage = e.userMessage);
     } on VaultError catch (e) {

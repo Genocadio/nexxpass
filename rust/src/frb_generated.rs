@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 2068515706;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1508184597;
 
 // Section: executor
 
@@ -2636,6 +2636,39 @@ fn wire__crate__api__core__set_reverification_interval_days_impl(
         },
     )
 }
+fn wire__crate__api__core__set_unlock_policy_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "set_unlock_policy",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_policy = <crate::api::core::UnlockPolicyConfig>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::errors::NexxError>((move || {
+                    let output_ok = crate::api::core::set_unlock_policy(api_policy)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__core__ssh_key_data_default_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2759,6 +2792,70 @@ fn wire__crate__api__core__trash_record_impl(
             move |context| {
                 transform_result_sse::<_, crate::errors::NexxError>((move || {
                     let output_ok = crate::api::core::trash_record(api_uuid)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__core__unlock_policy_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "unlock_policy",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::errors::NexxError>((move || {
+                    let output_ok = crate::api::core::unlock_policy()?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__core__unlock_throttle_state_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "unlock_throttle_state",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::errors::NexxError>((move || {
+                    let output_ok = crate::api::core::unlock_throttle_state()?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -3917,6 +4014,12 @@ impl SseDecode for crate::errors::NexxError {
                 let mut var_found = <u8>::sse_decode(deserializer);
                 return crate::errors::NexxError::UnsupportedCryptoProfile { found: var_found };
             }
+            15 => {
+                let mut var_retryAfterSecs = <u64>::sse_decode(deserializer);
+                return crate::errors::NexxError::UnlockThrottled {
+                    retry_after_secs: var_retryAfterSecs,
+                };
+            }
             _ => {
                 unimplemented!("");
             }
@@ -4578,6 +4681,38 @@ impl SseDecode for () {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {}
 }
 
+impl SseDecode for crate::api::core::UnlockPolicyConfig {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_freeAttempts = <i32>::sse_decode(deserializer);
+        let mut var_baseDelaySecs = <i64>::sse_decode(deserializer);
+        let mut var_maxDelaySecs = <i64>::sse_decode(deserializer);
+        return crate::api::core::UnlockPolicyConfig {
+            free_attempts: var_freeAttempts,
+            base_delay_secs: var_baseDelaySecs,
+            max_delay_secs: var_maxDelaySecs,
+        };
+    }
+}
+
+impl SseDecode for crate::api::core::UnlockThrottleState {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_failedAttempts = <i32>::sse_decode(deserializer);
+        let mut var_lockedUntil = <i64>::sse_decode(deserializer);
+        let mut var_retryAfterSecs = <i64>::sse_decode(deserializer);
+        let mut var_freeAttemptsRemaining = <i32>::sse_decode(deserializer);
+        let mut var_policy = <crate::api::core::UnlockPolicyConfig>::sse_decode(deserializer);
+        return crate::api::core::UnlockThrottleState {
+            failed_attempts: var_failedAttempts,
+            locked_until: var_lockedUntil,
+            retry_after_secs: var_retryAfterSecs,
+            free_attempts_remaining: var_freeAttemptsRemaining,
+            policy: var_policy,
+        };
+    }
+}
+
 impl SseDecode for crate::api::core::WifiData {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4765,24 +4900,27 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        78 => wire__crate__api__core__ssh_key_data_default_impl(port, ptr, rust_vec_len, data_len),
-        79 => wire__crate__api__totp__totp_code_default_impl(port, ptr, rust_vec_len, data_len),
-        80 => wire__crate__api__totp__totp_setup_default_impl(port, ptr, rust_vec_len, data_len),
-        81 => wire__crate__api__core__trash_record_impl(port, ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__core__unlock_vault_impl(port, ptr, rust_vec_len, data_len),
-        83 => wire__crate__api__core__unlock_with_biometric_secret_impl(
+        78 => wire__crate__api__core__set_unlock_policy_impl(port, ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__core__ssh_key_data_default_impl(port, ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__totp__totp_code_default_impl(port, ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__totp__totp_setup_default_impl(port, ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__core__trash_record_impl(port, ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__core__unlock_policy_impl(port, ptr, rust_vec_len, data_len),
+        84 => wire__crate__api__core__unlock_throttle_state_impl(port, ptr, rust_vec_len, data_len),
+        85 => wire__crate__api__core__unlock_vault_impl(port, ptr, rust_vec_len, data_len),
+        86 => wire__crate__api__core__unlock_with_biometric_secret_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        84 => wire__crate__api__core__update_folder_impl(port, ptr, rust_vec_len, data_len),
-        85 => wire__crate__api__core__update_record_impl(port, ptr, rust_vec_len, data_len),
-        86 => wire__crate__api__core__vault_exists_impl(port, ptr, rust_vec_len, data_len),
-        87 => {
+        87 => wire__crate__api__core__update_folder_impl(port, ptr, rust_vec_len, data_len),
+        88 => wire__crate__api__core__update_record_impl(port, ptr, rust_vec_len, data_len),
+        89 => wire__crate__api__core__vault_exists_impl(port, ptr, rust_vec_len, data_len),
+        90 => {
             wire__crate__api__core__verify_master_password_impl(port, ptr, rust_vec_len, data_len)
         }
-        88 => wire__crate__api__core__wifi_data_default_impl(port, ptr, rust_vec_len, data_len),
+        91 => wire__crate__api__core__wifi_data_default_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -5427,6 +5565,11 @@ impl flutter_rust_bridge::IntoDart for crate::errors::NexxError {
             crate::errors::NexxError::UnsupportedCryptoProfile { found } => {
                 [14.into_dart(), found.into_into_dart().into_dart()].into_dart()
             }
+            crate::errors::NexxError::UnlockThrottled { retry_after_secs } => [
+                15.into_dart(),
+                retry_after_secs.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
             _ => {
                 unimplemented!("");
             }
@@ -5973,6 +6116,52 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::totp::TotpSetup>
     for crate::api::totp::TotpSetup
 {
     fn into_into_dart(self) -> crate::api::totp::TotpSetup {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::core::UnlockPolicyConfig {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.free_attempts.into_into_dart().into_dart(),
+            self.base_delay_secs.into_into_dart().into_dart(),
+            self.max_delay_secs.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::core::UnlockPolicyConfig
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::core::UnlockPolicyConfig>
+    for crate::api::core::UnlockPolicyConfig
+{
+    fn into_into_dart(self) -> crate::api::core::UnlockPolicyConfig {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::core::UnlockThrottleState {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.failed_attempts.into_into_dart().into_dart(),
+            self.locked_until.into_into_dart().into_dart(),
+            self.retry_after_secs.into_into_dart().into_dart(),
+            self.free_attempts_remaining.into_into_dart().into_dart(),
+            self.policy.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::core::UnlockThrottleState
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::core::UnlockThrottleState>
+    for crate::api::core::UnlockThrottleState
+{
+    fn into_into_dart(self) -> crate::api::core::UnlockThrottleState {
         self
     }
 }
@@ -6651,6 +6840,10 @@ impl SseEncode for crate::errors::NexxError {
                 <i32>::sse_encode(14, serializer);
                 <u8>::sse_encode(found, serializer);
             }
+            crate::errors::NexxError::UnlockThrottled { retry_after_secs } => {
+                <i32>::sse_encode(15, serializer);
+                <u64>::sse_encode(retry_after_secs, serializer);
+            }
             _ => {
                 unimplemented!("");
             }
@@ -7117,6 +7310,26 @@ impl SseEncode for u8 {
 impl SseEncode for () {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {}
+}
+
+impl SseEncode for crate::api::core::UnlockPolicyConfig {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.free_attempts, serializer);
+        <i64>::sse_encode(self.base_delay_secs, serializer);
+        <i64>::sse_encode(self.max_delay_secs, serializer);
+    }
+}
+
+impl SseEncode for crate::api::core::UnlockThrottleState {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.failed_attempts, serializer);
+        <i64>::sse_encode(self.locked_until, serializer);
+        <i64>::sse_encode(self.retry_after_secs, serializer);
+        <i32>::sse_encode(self.free_attempts_remaining, serializer);
+        <crate::api::core::UnlockPolicyConfig>::sse_encode(self.policy, serializer);
+    }
 }
 
 impl SseEncode for crate::api::core::WifiData {

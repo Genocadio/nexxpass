@@ -312,6 +312,321 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
     ];
   }
 
+  // ── Read views for the non-login record kinds ─────────────────────────────
+  //
+  // These kinds used to fall through to the login layout, so a Wi-Fi PSK or an
+  // SSH private key was editable but never *readable*: the screen showed an
+  // empty Username and Password pair instead. Each builder below shows what the
+  // record actually holds, masked where the value is a secret.
+
+  /// Read view for a secure note.
+  List<Widget> _secureNoteTiles(rust.Record rec) {
+    final note = rec.secureNote;
+    final body = note?.body ?? '';
+    if (body.trim().isEmpty) return const [];
+    return [
+      Card(
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Note', style: AppText.caption(context)),
+              const SizedBox(height: 6),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: Text(body)),
+                  IconButton(
+                    icon: const Icon(Icons.copy_outlined),
+                    tooltip: 'Copy note',
+                    onPressed: () => _copyToClipboard('Note', body),
+                  ),
+                ],
+              ),
+              if ((note?.format ?? '') == 'markdown')
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    'Markdown source',
+                    style: AppText.caption(context),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    ];
+  }
+
+  /// Read view for a Wi-Fi credential.
+  ///
+  /// The three certificate slots are shown as a single "attached" line rather
+  /// than by their stored id: nothing in the app resolves that id (the editor
+  /// does not offer the fields either), so printing it would be noise.
+  List<Widget> _wifiTiles(rust.Record rec) {
+    final wifi = rec.wifi;
+    if (wifi == null) return const [];
+    final tiles = <Widget>[];
+    void plain(String label, String? value) {
+      final v = value?.trim() ?? '';
+      if (v.isEmpty) return;
+      tiles.add(
+        _FieldTile(
+          label: label,
+          value: v,
+          onCopy: () => _copyToClipboard(label, v),
+        ),
+      );
+    }
+
+    void secret(String label, String? value) {
+      final v = value ?? '';
+      if (v.isEmpty) return;
+      tiles.add(
+        _SecretTile(
+          label: label,
+          value: v,
+          onCopy: () => _copyToClipboard(label, v),
+        ),
+      );
+    }
+
+    plain('Network name (SSID)', wifi.ssid);
+    plain('Security', wifi.security);
+    secret('Wi-Fi password', wifi.password);
+    plain('Hidden network', wifi.hidden ? 'Yes' : 'No');
+    plain('EAP method', wifi.eapMethod);
+    plain('Phase-2 method', wifi.phase2Method);
+    plain('Identity', wifi.identity);
+    plain('Anonymous identity', wifi.anonymousIdentity);
+    final hasCertificates = [
+      wifi.caCertificateAttachmentUuid,
+      wifi.clientCertificateAttachmentUuid,
+      wifi.privateKeyAttachmentUuid,
+    ].any((id) => (id ?? '').trim().isNotEmpty);
+    if (hasCertificates) plain('Certificates', 'Attached');
+    return tiles;
+  }
+
+  /// Read view for an SSH key.
+  List<Widget> _sshKeyTiles(rust.Record rec) {
+    final key = rec.sshKey;
+    if (key == null) return const [];
+    final tiles = <Widget>[];
+    void plain(String label, String? value) {
+      final v = value?.trim() ?? '';
+      if (v.isEmpty) return;
+      tiles.add(
+        _FieldTile(
+          label: label,
+          value: v,
+          onCopy: () => _copyToClipboard(label, v),
+        ),
+      );
+    }
+
+    void secret(String label, String? value) {
+      final v = value ?? '';
+      if (v.isEmpty) return;
+      tiles.add(
+        _SecretTile(
+          label: label,
+          value: v,
+          multiline: true,
+          onCopy: () => _copyToClipboard(label, v),
+        ),
+      );
+    }
+
+    secret('Private key', key.privateKey);
+    plain('Key type', key.keyType);
+    plain('Fingerprint', key.fingerprint);
+    plain('Public key', key.publicKey);
+    plain('Comment', key.comment);
+    secret('Key passphrase', key.passphrase);
+    return tiles;
+  }
+
+  /// Read view for a database credential.
+  List<Widget> _databaseTiles(rust.Record rec) {
+    final db = rec.database;
+    if (db == null) return const [];
+    final tiles = <Widget>[];
+    void plain(String label, String? value) {
+      final v = value?.trim() ?? '';
+      if (v.isEmpty) return;
+      tiles.add(
+        _FieldTile(
+          label: label,
+          value: v,
+          onCopy: () => _copyToClipboard(label, v),
+        ),
+      );
+    }
+
+    void secret(String label, String? value, {bool multiline = false}) {
+      final v = value ?? '';
+      if (v.isEmpty) return;
+      tiles.add(
+        _SecretTile(
+          label: label,
+          value: v,
+          multiline: multiline,
+          onCopy: () => _copyToClipboard(label, v),
+        ),
+      );
+    }
+
+    plain('Engine', db.engine);
+    plain('Host', db.host);
+    if (db.port != null && db.port! > 0) plain('Port', '${db.port}');
+    plain('Database', db.database);
+    plain('Username', db.username);
+    secret('Password', db.password);
+    plain('Socket path', db.socketPath);
+    plain('SSL mode', db.sslMode);
+    // A connection string usually embeds the password, so it is masked even
+    // though the field itself is not labelled a secret.
+    secret('Connection string', db.connectionString, multiline: true);
+    for (final option in db.options) {
+      final label = (option.section ?? '').trim().isEmpty
+          ? (option.name.trim().isEmpty ? 'Option' : option.name)
+          : '${option.section} · ${option.name}';
+      if (option.fieldType == 'secret') {
+        secret(label, option.value);
+      } else {
+        plain(label, option.value);
+      }
+    }
+    return tiles;
+  }
+
+  /// Read view for an API credential.
+  List<Widget> _apiCredentialTiles(rust.Record rec) {
+    final api = rec.apiCredential;
+    if (api == null) return const [];
+    final tiles = <Widget>[];
+    void plain(String label, String? value) {
+      final v = value?.trim() ?? '';
+      if (v.isEmpty) return;
+      tiles.add(
+        _FieldTile(
+          label: label,
+          value: v,
+          onCopy: () => _copyToClipboard(label, v),
+        ),
+      );
+    }
+
+    void secret(String label, String? value) {
+      final v = value ?? '';
+      if (v.isEmpty) return;
+      tiles.add(
+        _SecretTile(
+          label: label,
+          value: v,
+          onCopy: () => _copyToClipboard(label, v),
+        ),
+      );
+    }
+
+    plain('Auth type', api.authType);
+    plain('Base URL', api.baseUrl);
+    plain('Header name', api.headerName);
+    plain('Scheme', api.scheme);
+    plain('Key name', api.keyName);
+    secret('Key value', api.keyValue);
+    plain('Username', api.username);
+    secret('Password', api.password);
+    secret('Token', api.token);
+    plain('Client ID', api.clientId);
+    secret('Client secret', api.clientSecret);
+    secret('Refresh token', api.refreshToken);
+    if (api.scopes.isNotEmpty) plain('Scopes', api.scopes.join(', '));
+    plain('Audience', api.audience);
+    plain('Token URL', api.tokenUrl);
+    final expires = api.expiresAt;
+    if (expires != null && expires > 0) {
+      plain('Expires', _formatDay(expires.toInt()));
+    }
+    return tiles;
+  }
+
+  /// Fields that ride on **every** record type rather than on the payload:
+  /// custom fields, security questions and password history.
+  ///
+  /// They were stored, imported and carried through the editor without ever
+  /// being shown anywhere, which made a secret custom field invisible and a
+  /// password history unreadable.
+  List<Widget> _extraFieldTiles(rust.Record rec) {
+    final tiles = <Widget>[];
+    for (final field in rec.customFields) {
+      final name = field.name.trim().isEmpty ? 'Field' : field.name;
+      final label = (field.section ?? '').trim().isEmpty
+          ? name
+          : '${field.section} · $name';
+      if (field.value.isEmpty) continue;
+      if (field.fieldType == 'secret') {
+        tiles.add(
+          _SecretTile(
+            label: label,
+            value: field.value,
+            onCopy: () => _copyToClipboard(label, field.value),
+          ),
+        );
+      } else {
+        tiles.add(
+          _FieldTile(
+            label: label,
+            value: field.value,
+            onCopy: () => _copyToClipboard(label, field.value),
+          ),
+        );
+      }
+    }
+    for (final question in rec.securityQuestions) {
+      if (question.question.trim().isEmpty && question.answer.isEmpty) continue;
+      // An answer is a credential in everything but name: it resets the
+      // password it belongs to.
+      tiles.add(
+        _SecretTile(
+          label: question.question.trim().isEmpty
+              ? 'Security answer'
+              : question.question,
+          value: question.answer,
+          onCopy: () => _copyToClipboard('Security answer', question.answer),
+        ),
+      );
+    }
+    for (final old in rec.passwordHistory) {
+      if (old.password.isEmpty) continue;
+      final label = 'Previous password · ${_formatDay(old.changedAt.toInt())}';
+      tiles.add(
+        _SecretTile(
+          label: label,
+          value: old.password,
+          onCopy: () => _copyToClipboard('Previous password', old.password),
+        ),
+      );
+    }
+    return tiles;
+  }
+
+  /// `Jan 4, 2030` for a unix timestamp, matching the import dialog's wording.
+  ///
+  /// Hand-rolled for the same reason it is there: the app does not depend on
+  /// `intl`.
+  static String _formatDay(int unixSeconds) {
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    final d = DateTime.fromMillisecondsSinceEpoch(unixSeconds * 1000).toLocal();
+    return '${months[d.month - 1]} ${d.day}, ${d.year}';
+  }
+
   /// Detaches the passkey from a login after an explicit confirmation. The
   /// write carries every other field over verbatim — only the credential
   /// goes.
@@ -833,6 +1148,19 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
             // A standalone passkey: the credential facts *are* the content —
             // there is no username or password to show.
             ..._passkeyTiles(rec),
+          ] else if (rec.recordType == rust.RecordType.secureNote) ...[
+            // The body *is* the content: there is no username or password to
+            // show, and rendering the login layout would offer two empty
+            // fields that look like lost data.
+            ..._secureNoteTiles(rec),
+          ] else if (rec.recordType == rust.RecordType.wifi) ...[
+            ..._wifiTiles(rec),
+          ] else if (rec.recordType == rust.RecordType.sshKey) ...[
+            ..._sshKeyTiles(rec),
+          ] else if (rec.recordType == rust.RecordType.database) ...[
+            ..._databaseTiles(rec),
+          ] else if (rec.recordType == rust.RecordType.apiCredential) ...[
+            ..._apiCredentialTiles(rec),
           ] else ...[
             _FieldTile(
               label: 'Username',
@@ -867,6 +1195,7 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
             // (and the detach action) right after the fillable fields.
             if (rec.passkey != null) ..._passkeyTiles(rec),
           ],
+          ..._extraFieldTiles(rec),
           if (rec.notes != null && rec.notes!.isNotEmpty)
             _FieldTile(label: 'Notes', value: rec.notes!),
           if (rec.tags.where((t) => t != favoriteTag).isNotEmpty)
@@ -1168,6 +1497,65 @@ class _FieldTile extends StatelessWidget {
                 onPressed: onCopy,
               )
             : null,
+      ),
+    );
+  }
+}
+
+/// A masked secret that owns its own reveal state.
+///
+/// [_PasswordTile] takes visibility from the screen because a login has a
+/// single password, so one toggle is the right model there. A record like an
+/// SSH key or an API credential carries several secrets, and revealing one
+/// must not reveal the rest — so each tile remembers its own state.
+class _SecretTile extends StatefulWidget {
+  final String label;
+  final String value;
+  final VoidCallback onCopy;
+
+  /// Private keys and connection strings need more than one clamped line.
+  final bool multiline;
+
+  const _SecretTile({
+    required this.label,
+    required this.value,
+    required this.onCopy,
+    this.multiline = false,
+  });
+
+  @override
+  State<_SecretTile> createState() => _SecretTileState();
+}
+
+class _SecretTileState extends State<_SecretTile> {
+  bool _visible = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      child: ListTile(
+        title: Text(widget.label, style: AppText.caption(context)),
+        subtitle: Text(
+          _visible ? widget.value : '••••••••••••',
+          maxLines: _visible && widget.multiline ? 12 : 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              icon: Icon(_visible ? Icons.visibility_off : Icons.visibility),
+              tooltip: _visible ? 'Hide' : 'Show',
+              onPressed: () => setState(() => _visible = !_visible),
+            ),
+            IconButton(
+              icon: const Icon(Icons.copy_outlined),
+              tooltip: 'Copy',
+              onPressed: widget.onCopy,
+            ),
+          ],
+        ),
       ),
     );
   }

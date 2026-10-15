@@ -153,6 +153,9 @@ void main() {
         100,
         scrollable: find.byType(Scrollable).first,
       );
+      // `scrollUntilVisible` leaves its final `ensureVisible` animation running;
+      // settle it or the tap below can land before the switch is on screen.
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Use biometrics to unlock'));
       await tester.pumpAndSettle();
 
@@ -207,6 +210,8 @@ void main() {
         100,
         scrollable: find.byType(Scrollable).first,
       );
+      // As above: settle the scroll before tapping.
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Use biometrics to unlock'));
       await tester.pumpAndSettle();
 

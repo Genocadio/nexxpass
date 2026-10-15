@@ -8,9 +8,9 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `as_bytes`, `attachment_info`, `attachment_manifest_entries`, `authenticator_subtitle`, `boot_time_ms`, `build_import_login`, `canonical_username`, `civil_from_days`, `clean_folder_name`, `contains_word`, `days_from_civil`, `days_until`, `db_path`, `delete_record_attachments`, `display_username`, `domain_match_score`, `effective_login_from_record`, `effective_login`, `existing_key`, `expiry_month_end_days`, `extract_domain_label`, `extract_package_label`, `folder_from_plaintext`, `from_stored_api_credential`, `from_stored_attachments`, `from_stored_card`, `from_stored_custom_fields`, `from_stored_database`, `from_stored_identity`, `from_stored_linked_records`, `from_stored_login`, `from_stored_passkey`, `from_stored_password_history`, `from_stored_secure_note`, `from_stored_security_questions`, `from_stored_ssh_key`, `from_stored_uris`, `from_stored_wifi`, `generate`, `header_is_v2`, `import_dedupe_key`, `incoming_key`, `incoming_url`, `incoming_username`, `insert_plaintext_record`, `is_android_uri`, `is_generic_package_label`, `iso_date`, `join_address`, `json_is_empty`, `load_all_decrypted`, `load_folders_decrypted`, `looks_like_package`, `merge_fields`, `merge_plaintext`, `non_empty`, `normalise_domain`, `normalize_url`, `notes_match_score`, `now_unix`, `package_match_score`, `parse_imported_records`, `parse_iso_date`, `parse_uri_match_mode`, `primary_uri`, `record_expiries`, `record_from_plaintext`, `record_type_name`, `record_url`, `registrable_domain`, `require_v2`, `rewrite_plaintext_record`, `rewrite_record_v2`, `sanitize_filename`, `set_record_trashed`, `slot_aad`, `stored_record_type`, `strip_scheme`, `title_match_score`, `to_stored_api_credential`, `to_stored_attachments`, `to_stored_card`, `to_stored_custom_fields`, `to_stored_database`, `to_stored_format`, `to_stored_identity`, `to_stored_linked_records`, `to_stored_login`, `to_stored_passkey`, `to_stored_password_history`, `to_stored_secure_note`, `to_stored_security_questions`, `to_stored_ssh_key`, `to_stored_uris`, `to_stored_wifi`, `union_json_lists`, `update_folder_inner`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `uri_entry_score`, `uri_match_mode_name`, `validate_record_payload`, `vault_db_path`, `verify_schema_consistency`, `verify_vault_integrity`
+// These functions are ignored because they are not marked as `pub`: `as_bytes`, `attachment_info`, `attachment_manifest_entries`, `authenticator_subtitle`, `boot_time_ms`, `build_import_login`, `canonical_username`, `civil_from_days`, `clean_folder_name`, `contains_word`, `days_from_civil`, `days_until`, `db_path`, `delete_record_attachments`, `display_username`, `domain_match_score`, `effective_login_from_record`, `effective_login`, `enforce_unlock_throttle`, `existing_key`, `expiry_month_end_days`, `extract_domain_label`, `extract_package_label`, `folder_from_plaintext`, `from_stored_api_credential`, `from_stored_attachments`, `from_stored_card`, `from_stored_custom_fields`, `from_stored_database`, `from_stored_identity`, `from_stored_linked_records`, `from_stored_login`, `from_stored_passkey`, `from_stored_password_history`, `from_stored_secure_note`, `from_stored_security_questions`, `from_stored_ssh_key`, `from_stored_uris`, `from_stored_wifi`, `generate`, `header_is_v2`, `import_dedupe_key`, `incoming_key`, `incoming_url`, `incoming_username`, `insert_plaintext_record`, `is_android_uri`, `is_generic_package_label`, `iso_date`, `join_address`, `json_is_empty`, `load_all_decrypted`, `load_folders_decrypted`, `looks_like_package`, `merge_fields`, `merge_plaintext`, `non_empty`, `normalise_domain`, `normalize_url`, `notes_match_score`, `now_unix`, `package_match_score`, `parse_imported_records`, `parse_iso_date`, `parse_uri_match_mode`, `primary_uri`, `record_expiries`, `record_from_plaintext`, `record_type_name`, `record_unlock_failure`, `record_url`, `registrable_domain`, `require_v2`, `rewrite_plaintext_record`, `rewrite_record_v2`, `sanitize_filename`, `set_record_trashed`, `slot_aad`, `stored_record_type`, `strip_scheme`, `title_match_score`, `to_stored_api_credential`, `to_stored_attachments`, `to_stored_card`, `to_stored_custom_fields`, `to_stored_database`, `to_stored_format`, `to_stored_identity`, `to_stored_linked_records`, `to_stored_login`, `to_stored_passkey`, `to_stored_password_history`, `to_stored_secure_note`, `to_stored_security_questions`, `to_stored_ssh_key`, `to_stored_uris`, `to_stored_wifi`, `union_json_lists`, `unlock_policy_for`, `update_folder_inner`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `uri_entry_score`, `uri_match_mode_name`, `validate_record_payload`, `vault_db_path`, `verify_master_password_throttled`, `verify_schema_consistency`, `verify_vault_integrity`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BiometricSecret`, `NexxPassExportPayload`, `StoredRecord`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// Register (or update) the vault database path.
 Future<void> setDbPath({required String path}) =>
@@ -46,6 +46,15 @@ Future<void> createVault({
 /// On success, the DEK is stored in `VAULT_STATE` and the master-password
 /// unlock timestamp is recorded for the re-verification policy. The caller
 /// MUST zero `master_password` after this call returns.
+/// Unlock the vault at `db_path` with `master_password`.
+///
+/// On success, the DEK is stored in `VAULT_STATE` and the master-password
+/// unlock timestamp is recorded for the re-verification policy. The caller
+/// MUST zero `master_password` after this call returns.
+///
+/// Throttled: while a backoff window is open this returns
+/// [`NexxError::UnlockThrottled`] *without* deriving a key, and a wrong
+/// password widens that window. See `crate::vault::throttle`.
 Future<void> unlockVault({
   required String dbPath,
   required List<int> masterPassword,
@@ -299,6 +308,13 @@ Future<Uint8List> enrollBiometricSlot({required List<int> masterPassword}) =>
 ///
 /// Auth failures — wrong S, or no slot 2 present — surface as
 /// `InvalidMasterPassword`, indistinguishable from the master-password path.
+///
+/// Deliberately **not** throttled. S is 32 bytes drawn from `OsRng` on this
+/// device, so there is no guessing space for a backoff to slow down; obtaining
+/// S at all requires a live biometric prompt gated in the Keystore, which the
+/// platform throttles on its own. The two counters stay independent: a vault
+/// throttled against master-password guessing still opens by biometric, and a
+/// wrong S never advances the master-password counter.
 Future<void> unlockWithBiometricSecret({required List<int> secret}) =>
     RustLib.instance.api.crateApiCoreUnlockWithBiometricSecret(secret: secret);
 
@@ -373,6 +389,31 @@ Future<bool> pinFallbackEnabled() =>
 /// Enable or disable device-PIN fallback for future biometric enrolments.
 Future<void> setPinFallbackEnabled({required bool enabled}) =>
     RustLib.instance.api.crateApiCoreSetPinFallbackEnabled(enabled: enabled);
+
+/// The unlock-throttling policy in force for the registered vault.
+///
+/// Readable while locked: it holds no secrets, and the unlock screen needs it
+/// to explain the countdown.
+Future<UnlockPolicyConfig> unlockPolicy() =>
+    RustLib.instance.api.crateApiCoreUnlockPolicy();
+
+/// Replace the unlock-throttling policy.
+///
+/// **Requires an unlocked session.** The policy lives in the plaintext
+/// `app_meta` row, so without this gate anyone able to drive the UI at a locked
+/// vault could raise `free_attempts` and switch the throttle off — defeating
+/// precisely what it exists to protect. Requiring the master password to weaken
+/// the master-password throttle costs nothing legitimate: the only caller is the
+/// settings screen, and a user there is unlocked by definition.
+Future<void> setUnlockPolicy({required UnlockPolicyConfig policy}) =>
+    RustLib.instance.api.crateApiCoreSetUnlockPolicy(policy: policy);
+
+/// Current lockout state for the registered vault.
+///
+/// Readable while locked, so the unlock screen can say "try again in N s"
+/// instead of reporting a wrong password for an attempt that never ran.
+Future<UnlockThrottleState> unlockThrottleState() =>
+    RustLib.instance.api.crateApiCoreUnlockThrottleState();
 
 /// Generate a random password.
 Future<String> generatePassword({required PasswordGeneratorOptions opts}) =>
@@ -2720,6 +2761,86 @@ class SshKeyData {
           keyType == other.keyType &&
           comment == other.comment &&
           passphrase == other.passphrase;
+}
+
+/// The tunable unlock-attempt throttling policy. See `crate::vault::throttle`.
+///
+/// Values are clamped by Rust on the way in, so an out-of-range setting can
+/// never disable the throttle; read the policy back after setting it to see
+/// what was actually stored.
+class UnlockPolicyConfig {
+  /// Consecutive failed attempts allowed with no delay at all.
+  final int freeAttempts;
+
+  /// Delay after the first failure past the grace window, in seconds.
+  final PlatformInt64 baseDelaySecs;
+
+  /// Ceiling for the backoff delay, in seconds.
+  final PlatformInt64 maxDelaySecs;
+
+  const UnlockPolicyConfig({
+    required this.freeAttempts,
+    required this.baseDelaySecs,
+    required this.maxDelaySecs,
+  });
+
+  @override
+  int get hashCode =>
+      freeAttempts.hashCode ^ baseDelaySecs.hashCode ^ maxDelaySecs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UnlockPolicyConfig &&
+          runtimeType == other.runtimeType &&
+          freeAttempts == other.freeAttempts &&
+          baseDelaySecs == other.baseDelaySecs &&
+          maxDelaySecs == other.maxDelaySecs;
+}
+
+/// The current lockout state, for display on the unlock screen.
+class UnlockThrottleState {
+  /// Consecutive failed verifications so far.
+  final int failedAttempts;
+
+  /// Unix seconds before which attempts are refused; 0 = not throttled.
+  final PlatformInt64 lockedUntil;
+
+  /// Seconds remaining before the next attempt is accepted (0 = now).
+  final PlatformInt64 retryAfterSecs;
+
+  /// Attempts left before a delay begins.
+  final int freeAttemptsRemaining;
+
+  /// The policy in force.
+  final UnlockPolicyConfig policy;
+
+  const UnlockThrottleState({
+    required this.failedAttempts,
+    required this.lockedUntil,
+    required this.retryAfterSecs,
+    required this.freeAttemptsRemaining,
+    required this.policy,
+  });
+
+  @override
+  int get hashCode =>
+      failedAttempts.hashCode ^
+      lockedUntil.hashCode ^
+      retryAfterSecs.hashCode ^
+      freeAttemptsRemaining.hashCode ^
+      policy.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UnlockThrottleState &&
+          runtimeType == other.runtimeType &&
+          failedAttempts == other.failedAttempts &&
+          lockedUntil == other.lockedUntil &&
+          retryAfterSecs == other.retryAfterSecs &&
+          freeAttemptsRemaining == other.freeAttemptsRemaining &&
+          policy == other.policy;
 }
 
 class WifiData {

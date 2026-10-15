@@ -279,8 +279,22 @@ abstract class VaultService {
   // ── Vault Export & Decryption ──────────────────────────────────────────────
 
   /// Verifies that the provided master password correctly unwraps the current vault DEK.
-  /// Throws [VaultLockedError] if locked, or [InvalidMasterPasswordError] if incorrect.
+  /// Throws [VaultLockedError] if locked; [InvalidMasterPasswordError] if
+  /// incorrect; [UnlockThrottledError] if the attempt was refused by the
+  /// unlock-attempt throttle before any key derivation ran.
   Future<void> verifyMasterPassword(List<int> password);
+
+  // ── Unlock-attempt throttling ──────────────────────────────────────────────
+
+  /// The unlock-attempt throttling policy in force. Readable while locked.
+  Future<rust.UnlockPolicyConfig> unlockPolicy();
+
+  /// Replaces the policy. Only valid while unlocked — see `docs/security.md` §9.
+  Future<void> setUnlockPolicy(rust.UnlockPolicyConfig policy);
+
+  /// Current lockout state (failed attempts, remaining wait). Readable while
+  /// locked, so the unlock screen can show a countdown.
+  Future<rust.UnlockThrottleState> unlockThrottleState();
 
   /// Exports the unlocked vault as a formatted JSON string.
   /// Includes all active folders and records (trashed records are excluded).
@@ -988,6 +1002,37 @@ class RustVaultService extends VaultService {
     }
   }
 
+  // ── Unlock-attempt throttling ──────────────────────────────────────────────
+
+  @override
+  Future<rust.UnlockPolicyConfig> unlockPolicy() async {
+    await registerDbPath();
+    try {
+      return await rust.unlockPolicy();
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<void> setUnlockPolicy(rust.UnlockPolicyConfig policy) async {
+    try {
+      await rust.setUnlockPolicy(policy: policy);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<rust.UnlockThrottleState> unlockThrottleState() async {
+    await registerDbPath();
+    try {
+      return await rust.unlockThrottleState();
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
   @override
   Future<String> exportVaultJson() async {
     try {
@@ -1056,6 +1101,8 @@ class RustVaultService extends VaultService {
           UnsupportedFormatVersionError(found: found, supported: supported),
         frb.NexxError_UnsupportedCryptoProfile(:final found) =>
           UnsupportedCryptoProfileError(found: found),
+        frb.NexxError_UnlockThrottled(:final retryAfterSecs) =>
+          UnlockThrottledError(retryAfterSecs: retryAfterSecs.toInt()),
       };
     }
 
@@ -1091,6 +1138,11 @@ class RustVaultService extends VaultService {
     }
     if (combined.contains('unsupportedcryptoprofile')) {
       return const UnsupportedCryptoProfileError(found: 0);
+    }
+    if (combined.contains('unlockthrottled')) {
+      // A test double or platform exception cannot carry the real window; the
+      // message stays honest about the lockout without inventing a duration.
+      return const UnlockThrottledError(retryAfterSecs: 0);
     }
     if (combined.contains('storageerror')) return StorageError(e.toString());
     if (combined.contains('cryptoerror')) return CryptoError(e.toString());

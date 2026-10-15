@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 2068515706;
+  int get rustContentHash => -1508184597;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -324,6 +324,10 @@ abstract class RustLibApi extends BaseApi {
 
   Future<void> crateApiCoreSetReverificationIntervalDays({required int days});
 
+  Future<void> crateApiCoreSetUnlockPolicy({
+    required UnlockPolicyConfig policy,
+  });
+
   Future<SshKeyData> crateApiCoreSshKeyDataDefault();
 
   Future<TotpCode> crateApiTotpTotpCodeDefault();
@@ -331,6 +335,10 @@ abstract class RustLibApi extends BaseApi {
   Future<TotpSetup> crateApiTotpTotpSetupDefault();
 
   Future<void> crateApiCoreTrashRecord({required String uuid});
+
+  Future<UnlockPolicyConfig> crateApiCoreUnlockPolicy();
+
+  Future<UnlockThrottleState> crateApiCoreUnlockThrottleState();
 
   Future<void> crateApiCoreUnlockVault({
     required String dbPath,
@@ -2713,6 +2721,36 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateApiCoreSetUnlockPolicy({
+    required UnlockPolicyConfig policy,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_box_autoadd_unlock_policy_config(policy, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 78,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreSetUnlockPolicyConstMeta,
+        argValues: [policy],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreSetUnlockPolicyConstMeta =>
+      const TaskConstMeta(debugName: "set_unlock_policy", argNames: ["policy"]);
+
+  @override
   Future<SshKeyData> crateApiCoreSshKeyDataDefault() {
     return handler.executeNormal(
       NormalTask(
@@ -2721,7 +2759,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 78,
+            funcId: 79,
             port: port_,
           );
         },
@@ -2748,7 +2786,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 79,
+            funcId: 80,
             port: port_,
           );
         },
@@ -2775,7 +2813,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 80,
+            funcId: 81,
             port: port_,
           );
         },
@@ -2803,7 +2841,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 81,
+            funcId: 82,
             port: port_,
           );
         },
@@ -2822,6 +2860,60 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "trash_record", argNames: ["uuid"]);
 
   @override
+  Future<UnlockPolicyConfig> crateApiCoreUnlockPolicy() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 83,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unlock_policy_config,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreUnlockPolicyConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreUnlockPolicyConstMeta =>
+      const TaskConstMeta(debugName: "unlock_policy", argNames: []);
+
+  @override
+  Future<UnlockThrottleState> crateApiCoreUnlockThrottleState() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 84,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unlock_throttle_state,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreUnlockThrottleStateConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreUnlockThrottleStateConstMeta =>
+      const TaskConstMeta(debugName: "unlock_throttle_state", argNames: []);
+
+  @override
   Future<void> crateApiCoreUnlockVault({
     required String dbPath,
     required List<int> masterPassword,
@@ -2835,7 +2927,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 82,
+            funcId: 85,
             port: port_,
           );
         },
@@ -2867,7 +2959,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 83,
+            funcId: 86,
             port: port_,
           );
         },
@@ -2904,7 +2996,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 84,
+            funcId: 87,
             port: port_,
           );
         },
@@ -2934,7 +3026,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 85,
+            funcId: 88,
             port: port_,
           );
         },
@@ -2962,7 +3054,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 86,
+            funcId: 89,
             port: port_,
           );
         },
@@ -2990,7 +3082,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 87,
+            funcId: 90,
             port: port_,
           );
         },
@@ -3020,7 +3112,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 88,
+            funcId: 91,
             port: port_,
           );
         },
@@ -3228,6 +3320,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SshKeyData dco_decode_box_autoadd_ssh_key_data(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_ssh_key_data(raw);
+  }
+
+  @protected
+  UnlockPolicyConfig dco_decode_box_autoadd_unlock_policy_config(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_unlock_policy_config(raw);
   }
 
   @protected
@@ -3739,6 +3837,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return NexxError_UnsupportedCryptoProfile(
           found: dco_decode_u_8(raw[1]),
         );
+      case 15:
+        return NexxError_UnlockThrottled(
+          retryAfterSecs: dco_decode_u_64(raw[1]),
+        );
       default:
         throw Exception("unreachable");
     }
@@ -4228,6 +4330,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  UnlockPolicyConfig dco_decode_unlock_policy_config(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return UnlockPolicyConfig(
+      freeAttempts: dco_decode_i_32(arr[0]),
+      baseDelaySecs: dco_decode_i_64(arr[1]),
+      maxDelaySecs: dco_decode_i_64(arr[2]),
+    );
+  }
+
+  @protected
+  UnlockThrottleState dco_decode_unlock_throttle_state(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return UnlockThrottleState(
+      failedAttempts: dco_decode_i_32(arr[0]),
+      lockedUntil: dco_decode_i_64(arr[1]),
+      retryAfterSecs: dco_decode_i_64(arr[2]),
+      freeAttemptsRemaining: dco_decode_i_32(arr[3]),
+      policy: dco_decode_unlock_policy_config(arr[4]),
+    );
+  }
+
+  @protected
   WifiData dco_decode_wifi_data(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -4477,6 +4607,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SshKeyData sse_decode_box_autoadd_ssh_key_data(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_ssh_key_data(deserializer));
+  }
+
+  @protected
+  UnlockPolicyConfig sse_decode_box_autoadd_unlock_policy_config(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_unlock_policy_config(deserializer));
   }
 
   @protected
@@ -5235,6 +5373,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 14:
         var var_found = sse_decode_u_8(deserializer);
         return NexxError_UnsupportedCryptoProfile(found: var_found);
+      case 15:
+        var var_retryAfterSecs = sse_decode_u_64(deserializer);
+        return NexxError_UnlockThrottled(retryAfterSecs: var_retryAfterSecs);
       default:
         throw UnimplementedError('');
     }
@@ -5889,6 +6030,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  UnlockPolicyConfig sse_decode_unlock_policy_config(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_freeAttempts = sse_decode_i_32(deserializer);
+    var var_baseDelaySecs = sse_decode_i_64(deserializer);
+    var var_maxDelaySecs = sse_decode_i_64(deserializer);
+    return UnlockPolicyConfig(
+      freeAttempts: var_freeAttempts,
+      baseDelaySecs: var_baseDelaySecs,
+      maxDelaySecs: var_maxDelaySecs,
+    );
+  }
+
+  @protected
+  UnlockThrottleState sse_decode_unlock_throttle_state(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_failedAttempts = sse_decode_i_32(deserializer);
+    var var_lockedUntil = sse_decode_i_64(deserializer);
+    var var_retryAfterSecs = sse_decode_i_64(deserializer);
+    var var_freeAttemptsRemaining = sse_decode_i_32(deserializer);
+    var var_policy = sse_decode_unlock_policy_config(deserializer);
+    return UnlockThrottleState(
+      failedAttempts: var_failedAttempts,
+      lockedUntil: var_lockedUntil,
+      retryAfterSecs: var_retryAfterSecs,
+      freeAttemptsRemaining: var_freeAttemptsRemaining,
+      policy: var_policy,
+    );
+  }
+
+  @protected
   WifiData sse_decode_wifi_data(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_ssid = sse_decode_String(deserializer);
@@ -6136,6 +6311,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_ssh_key_data(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_unlock_policy_config(
+    UnlockPolicyConfig self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_unlock_policy_config(self, serializer);
   }
 
   @protected
@@ -6699,6 +6883,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case NexxError_UnsupportedCryptoProfile(found: final found):
         sse_encode_i_32(14, serializer);
         sse_encode_u_8(found, serializer);
+      case NexxError_UnlockThrottled(retryAfterSecs: final retryAfterSecs):
+        sse_encode_i_32(15, serializer);
+        sse_encode_u_64(retryAfterSecs, serializer);
     }
   }
 
@@ -7201,6 +7388,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_unit(void self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+  }
+
+  @protected
+  void sse_encode_unlock_policy_config(
+    UnlockPolicyConfig self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.freeAttempts, serializer);
+    sse_encode_i_64(self.baseDelaySecs, serializer);
+    sse_encode_i_64(self.maxDelaySecs, serializer);
+  }
+
+  @protected
+  void sse_encode_unlock_throttle_state(
+    UnlockThrottleState self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.failedAttempts, serializer);
+    sse_encode_i_64(self.lockedUntil, serializer);
+    sse_encode_i_64(self.retryAfterSecs, serializer);
+    sse_encode_i_32(self.freeAttemptsRemaining, serializer);
+    sse_encode_unlock_policy_config(self.policy, serializer);
   }
 
   @protected

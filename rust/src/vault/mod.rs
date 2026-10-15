@@ -8,4 +8,5 @@ pub mod importers;
 pub mod manifest;
 pub mod records;
 pub mod state;
+pub mod throttle;
 pub mod totp;

@@ -47,6 +47,15 @@ final flagSecureEnabledProvider =
       ),
     );
 
+/// Unlock throttling: consecutive failed unlock attempts allowed before a delay
+/// begins. Rust owns this value (`vault::throttle`); the setting screen mirrors
+/// it for display and re-reads it after every write, because Rust clamps.
+final unlockFreeAttemptsProvider = StateProvider<int>((ref) => 3);
+
+/// Unlock throttling: ceiling for the exponential backoff, in seconds.
+/// Default 300 (5 minutes). Mirror semantics as above.
+final unlockMaxDelaySecsProvider = StateProvider<int>((ref) => 300);
+
 /// Whether to fetch and display website favicons for vault entries. Default: ON.
 /// Persisted to SharedPreferences.
 final websiteIconsEnabledProvider =

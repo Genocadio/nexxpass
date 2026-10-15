@@ -97,6 +97,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SshKeyData dco_decode_box_autoadd_ssh_key_data(dynamic raw);
 
   @protected
+  UnlockPolicyConfig dco_decode_box_autoadd_unlock_policy_config(dynamic raw);
+
+  @protected
   WifiData dco_decode_box_autoadd_wifi_data(dynamic raw);
 
   @protected
@@ -361,6 +364,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void dco_decode_unit(dynamic raw);
 
   @protected
+  UnlockPolicyConfig dco_decode_unlock_policy_config(dynamic raw);
+
+  @protected
+  UnlockThrottleState dco_decode_unlock_throttle_state(dynamic raw);
+
+  @protected
   WifiData dco_decode_wifi_data(dynamic raw);
 
   @protected
@@ -449,6 +458,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SshKeyData sse_decode_box_autoadd_ssh_key_data(SseDeserializer deserializer);
+
+  @protected
+  UnlockPolicyConfig sse_decode_box_autoadd_unlock_policy_config(
+    SseDeserializer deserializer,
+  );
 
   @protected
   WifiData sse_decode_box_autoadd_wifi_data(SseDeserializer deserializer);
@@ -773,6 +787,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_decode_unit(SseDeserializer deserializer);
 
   @protected
+  UnlockPolicyConfig sse_decode_unlock_policy_config(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  UnlockThrottleState sse_decode_unlock_throttle_state(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   WifiData sse_decode_wifi_data(SseDeserializer deserializer);
 
   @protected
@@ -892,6 +916,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_ssh_key_data(
     SshKeyData self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_unlock_policy_config(
+    UnlockPolicyConfig self,
     SseSerializer serializer,
   );
 
@@ -1299,6 +1329,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_unlock_policy_config(
+    UnlockPolicyConfig self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_unlock_throttle_state(
+    UnlockThrottleState self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_wifi_data(WifiData self, SseSerializer serializer);

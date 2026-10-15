@@ -35,6 +35,7 @@ mixin _$NexxError {
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
+    required TResult Function(BigInt retryAfterSecs) unlockThrottled,
   }) => throw _privateConstructorUsedError;
   @optionalTypeArgs
   TResult? whenOrNull<TResult extends Object?>({
@@ -53,6 +54,7 @@ mixin _$NexxError {
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
+    TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
   }) => throw _privateConstructorUsedError;
   @optionalTypeArgs
   TResult maybeWhen<TResult extends Object?>({
@@ -71,6 +73,7 @@ mixin _$NexxError {
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
+    TResult Function(BigInt retryAfterSecs)? unlockThrottled,
     required TResult orElse(),
   }) => throw _privateConstructorUsedError;
   @optionalTypeArgs
@@ -97,6 +100,7 @@ mixin _$NexxError {
     unsupportedFormatVersion,
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
+    required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
   }) => throw _privateConstructorUsedError;
   @optionalTypeArgs
   TResult? mapOrNull<TResult extends Object?>({
@@ -118,6 +122,7 @@ mixin _$NexxError {
     unsupportedFormatVersion,
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
   }) => throw _privateConstructorUsedError;
   @optionalTypeArgs
   TResult maybeMap<TResult extends Object?>({
@@ -139,6 +144,7 @@ mixin _$NexxError {
     unsupportedFormatVersion,
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
     required TResult orElse(),
   }) => throw _privateConstructorUsedError;
 }
@@ -223,6 +229,7 @@ class _$NexxError_VaultNotFoundImpl extends NexxError_VaultNotFound {
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
+    required TResult Function(BigInt retryAfterSecs) unlockThrottled,
   }) {
     return vaultNotFound();
   }
@@ -245,6 +252,7 @@ class _$NexxError_VaultNotFoundImpl extends NexxError_VaultNotFound {
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
+    TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
   }) {
     return vaultNotFound?.call();
   }
@@ -267,6 +275,7 @@ class _$NexxError_VaultNotFoundImpl extends NexxError_VaultNotFound {
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
+    TResult Function(BigInt retryAfterSecs)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (vaultNotFound != null) {
@@ -300,6 +309,7 @@ class _$NexxError_VaultNotFoundImpl extends NexxError_VaultNotFound {
     unsupportedFormatVersion,
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
+    required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
   }) {
     return vaultNotFound(this);
   }
@@ -325,6 +335,7 @@ class _$NexxError_VaultNotFoundImpl extends NexxError_VaultNotFound {
     unsupportedFormatVersion,
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
   }) {
     return vaultNotFound?.call(this);
   }
@@ -350,6 +361,7 @@ class _$NexxError_VaultNotFoundImpl extends NexxError_VaultNotFound {
     unsupportedFormatVersion,
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (vaultNotFound != null) {
@@ -424,6 +436,7 @@ class _$NexxError_VaultAlreadyExistsImpl extends NexxError_VaultAlreadyExists {
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
+    required TResult Function(BigInt retryAfterSecs) unlockThrottled,
   }) {
     return vaultAlreadyExists();
   }
@@ -446,6 +459,7 @@ class _$NexxError_VaultAlreadyExistsImpl extends NexxError_VaultAlreadyExists {
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
+    TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
   }) {
     return vaultAlreadyExists?.call();
   }
@@ -468,6 +482,7 @@ class _$NexxError_VaultAlreadyExistsImpl extends NexxError_VaultAlreadyExists {
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
+    TResult Function(BigInt retryAfterSecs)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (vaultAlreadyExists != null) {
@@ -501,6 +516,7 @@ class _$NexxError_VaultAlreadyExistsImpl extends NexxError_VaultAlreadyExists {
     unsupportedFormatVersion,
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
+    required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
   }) {
     return vaultAlreadyExists(this);
   }
@@ -526,6 +542,7 @@ class _$NexxError_VaultAlreadyExistsImpl extends NexxError_VaultAlreadyExists {
     unsupportedFormatVersion,
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
   }) {
     return vaultAlreadyExists?.call(this);
   }
@@ -551,6 +568,7 @@ class _$NexxError_VaultAlreadyExistsImpl extends NexxError_VaultAlreadyExists {
     unsupportedFormatVersion,
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (vaultAlreadyExists != null) {
@@ -627,6 +645,7 @@ class _$NexxError_InvalidMasterPasswordImpl
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
+    required TResult Function(BigInt retryAfterSecs) unlockThrottled,
   }) {
     return invalidMasterPassword();
   }
@@ -649,6 +668,7 @@ class _$NexxError_InvalidMasterPasswordImpl
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
+    TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
   }) {
     return invalidMasterPassword?.call();
   }
@@ -671,6 +691,7 @@ class _$NexxError_InvalidMasterPasswordImpl
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
+    TResult Function(BigInt retryAfterSecs)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (invalidMasterPassword != null) {
@@ -704,6 +725,7 @@ class _$NexxError_InvalidMasterPasswordImpl
     unsupportedFormatVersion,
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
+    required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
   }) {
     return invalidMasterPassword(this);
   }
@@ -729,6 +751,7 @@ class _$NexxError_InvalidMasterPasswordImpl
     unsupportedFormatVersion,
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
   }) {
     return invalidMasterPassword?.call(this);
   }
@@ -754,6 +777,7 @@ class _$NexxError_InvalidMasterPasswordImpl
     unsupportedFormatVersion,
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (invalidMasterPassword != null) {
@@ -829,6 +853,7 @@ class _$NexxError_VaultLockedImpl extends NexxError_VaultLocked {
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
+    required TResult Function(BigInt retryAfterSecs) unlockThrottled,
   }) {
     return vaultLocked();
   }
@@ -851,6 +876,7 @@ class _$NexxError_VaultLockedImpl extends NexxError_VaultLocked {
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
+    TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
   }) {
     return vaultLocked?.call();
   }
@@ -873,6 +899,7 @@ class _$NexxError_VaultLockedImpl extends NexxError_VaultLocked {
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
+    TResult Function(BigInt retryAfterSecs)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (vaultLocked != null) {
@@ -906,6 +933,7 @@ class _$NexxError_VaultLockedImpl extends NexxError_VaultLocked {
     unsupportedFormatVersion,
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
+    required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
   }) {
     return vaultLocked(this);
   }
@@ -931,6 +959,7 @@ class _$NexxError_VaultLockedImpl extends NexxError_VaultLocked {
     unsupportedFormatVersion,
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
   }) {
     return vaultLocked?.call(this);
   }
@@ -956,6 +985,7 @@ class _$NexxError_VaultLockedImpl extends NexxError_VaultLocked {
     unsupportedFormatVersion,
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (vaultLocked != null) {
@@ -1062,6 +1092,7 @@ class _$NexxError_VaultIntegrityErrorImpl
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
+    required TResult Function(BigInt retryAfterSecs) unlockThrottled,
   }) {
     return vaultIntegrityError(kind);
   }
@@ -1084,6 +1115,7 @@ class _$NexxError_VaultIntegrityErrorImpl
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
+    TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
   }) {
     return vaultIntegrityError?.call(kind);
   }
@@ -1106,6 +1138,7 @@ class _$NexxError_VaultIntegrityErrorImpl
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
+    TResult Function(BigInt retryAfterSecs)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (vaultIntegrityError != null) {
@@ -1139,6 +1172,7 @@ class _$NexxError_VaultIntegrityErrorImpl
     unsupportedFormatVersion,
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
+    required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
   }) {
     return vaultIntegrityError(this);
   }
@@ -1164,6 +1198,7 @@ class _$NexxError_VaultIntegrityErrorImpl
     unsupportedFormatVersion,
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
   }) {
     return vaultIntegrityError?.call(this);
   }
@@ -1189,6 +1224,7 @@ class _$NexxError_VaultIntegrityErrorImpl
     unsupportedFormatVersion,
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (vaultIntegrityError != null) {
@@ -1275,6 +1311,7 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
+    required TResult Function(BigInt retryAfterSecs) unlockThrottled,
   }) {
     return recordNotFound();
   }
@@ -1297,6 +1334,7 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
+    TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
   }) {
     return recordNotFound?.call();
   }
@@ -1319,6 +1357,7 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
+    TResult Function(BigInt retryAfterSecs)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (recordNotFound != null) {
@@ -1352,6 +1391,7 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
     unsupportedFormatVersion,
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
+    required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
   }) {
     return recordNotFound(this);
   }
@@ -1377,6 +1417,7 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
     unsupportedFormatVersion,
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
   }) {
     return recordNotFound?.call(this);
   }
@@ -1402,6 +1443,7 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
     unsupportedFormatVersion,
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (recordNotFound != null) {
@@ -1476,6 +1518,7 @@ class _$NexxError_FolderNotFoundImpl extends NexxError_FolderNotFound {
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
+    required TResult Function(BigInt retryAfterSecs) unlockThrottled,
   }) {
     return folderNotFound();
   }
@@ -1498,6 +1541,7 @@ class _$NexxError_FolderNotFoundImpl extends NexxError_FolderNotFound {
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
+    TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
   }) {
     return folderNotFound?.call();
   }
@@ -1520,6 +1564,7 @@ class _$NexxError_FolderNotFoundImpl extends NexxError_FolderNotFound {
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
+    TResult Function(BigInt retryAfterSecs)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (folderNotFound != null) {
@@ -1553,6 +1598,7 @@ class _$NexxError_FolderNotFoundImpl extends NexxError_FolderNotFound {
     unsupportedFormatVersion,
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
+    required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
   }) {
     return folderNotFound(this);
   }
@@ -1578,6 +1624,7 @@ class _$NexxError_FolderNotFoundImpl extends NexxError_FolderNotFound {
     unsupportedFormatVersion,
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
   }) {
     return folderNotFound?.call(this);
   }
@@ -1603,6 +1650,7 @@ class _$NexxError_FolderNotFoundImpl extends NexxError_FolderNotFound {
     unsupportedFormatVersion,
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (folderNotFound != null) {
@@ -1677,6 +1725,7 @@ class _$NexxError_AttachmentNotFoundImpl extends NexxError_AttachmentNotFound {
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
+    required TResult Function(BigInt retryAfterSecs) unlockThrottled,
   }) {
     return attachmentNotFound();
   }
@@ -1699,6 +1748,7 @@ class _$NexxError_AttachmentNotFoundImpl extends NexxError_AttachmentNotFound {
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
+    TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
   }) {
     return attachmentNotFound?.call();
   }
@@ -1721,6 +1771,7 @@ class _$NexxError_AttachmentNotFoundImpl extends NexxError_AttachmentNotFound {
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
+    TResult Function(BigInt retryAfterSecs)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (attachmentNotFound != null) {
@@ -1754,6 +1805,7 @@ class _$NexxError_AttachmentNotFoundImpl extends NexxError_AttachmentNotFound {
     unsupportedFormatVersion,
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
+    required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
   }) {
     return attachmentNotFound(this);
   }
@@ -1779,6 +1831,7 @@ class _$NexxError_AttachmentNotFoundImpl extends NexxError_AttachmentNotFound {
     unsupportedFormatVersion,
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
   }) {
     return attachmentNotFound?.call(this);
   }
@@ -1804,6 +1857,7 @@ class _$NexxError_AttachmentNotFoundImpl extends NexxError_AttachmentNotFound {
     unsupportedFormatVersion,
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (attachmentNotFound != null) {
@@ -1908,6 +1962,7 @@ class _$NexxError_InvalidRecordImpl extends NexxError_InvalidRecord {
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
+    required TResult Function(BigInt retryAfterSecs) unlockThrottled,
   }) {
     return invalidRecord(field0);
   }
@@ -1930,6 +1985,7 @@ class _$NexxError_InvalidRecordImpl extends NexxError_InvalidRecord {
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
+    TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
   }) {
     return invalidRecord?.call(field0);
   }
@@ -1952,6 +2008,7 @@ class _$NexxError_InvalidRecordImpl extends NexxError_InvalidRecord {
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
+    TResult Function(BigInt retryAfterSecs)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (invalidRecord != null) {
@@ -1985,6 +2042,7 @@ class _$NexxError_InvalidRecordImpl extends NexxError_InvalidRecord {
     unsupportedFormatVersion,
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
+    required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
   }) {
     return invalidRecord(this);
   }
@@ -2010,6 +2068,7 @@ class _$NexxError_InvalidRecordImpl extends NexxError_InvalidRecord {
     unsupportedFormatVersion,
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
   }) {
     return invalidRecord?.call(this);
   }
@@ -2035,6 +2094,7 @@ class _$NexxError_InvalidRecordImpl extends NexxError_InvalidRecord {
     unsupportedFormatVersion,
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (invalidRecord != null) {
@@ -2149,6 +2209,7 @@ class _$NexxError_AttachmentTooLargeImpl extends NexxError_AttachmentTooLarge {
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
+    required TResult Function(BigInt retryAfterSecs) unlockThrottled,
   }) {
     return attachmentTooLarge(limit);
   }
@@ -2171,6 +2232,7 @@ class _$NexxError_AttachmentTooLargeImpl extends NexxError_AttachmentTooLarge {
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
+    TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
   }) {
     return attachmentTooLarge?.call(limit);
   }
@@ -2193,6 +2255,7 @@ class _$NexxError_AttachmentTooLargeImpl extends NexxError_AttachmentTooLarge {
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
+    TResult Function(BigInt retryAfterSecs)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (attachmentTooLarge != null) {
@@ -2226,6 +2289,7 @@ class _$NexxError_AttachmentTooLargeImpl extends NexxError_AttachmentTooLarge {
     unsupportedFormatVersion,
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
+    required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
   }) {
     return attachmentTooLarge(this);
   }
@@ -2251,6 +2315,7 @@ class _$NexxError_AttachmentTooLargeImpl extends NexxError_AttachmentTooLarge {
     unsupportedFormatVersion,
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
   }) {
     return attachmentTooLarge?.call(this);
   }
@@ -2276,6 +2341,7 @@ class _$NexxError_AttachmentTooLargeImpl extends NexxError_AttachmentTooLarge {
     unsupportedFormatVersion,
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (attachmentTooLarge != null) {
@@ -2361,6 +2427,7 @@ class _$NexxError_FolderCycleImpl extends NexxError_FolderCycle {
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
+    required TResult Function(BigInt retryAfterSecs) unlockThrottled,
   }) {
     return folderCycle();
   }
@@ -2383,6 +2450,7 @@ class _$NexxError_FolderCycleImpl extends NexxError_FolderCycle {
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
+    TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
   }) {
     return folderCycle?.call();
   }
@@ -2405,6 +2473,7 @@ class _$NexxError_FolderCycleImpl extends NexxError_FolderCycle {
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
+    TResult Function(BigInt retryAfterSecs)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (folderCycle != null) {
@@ -2438,6 +2507,7 @@ class _$NexxError_FolderCycleImpl extends NexxError_FolderCycle {
     unsupportedFormatVersion,
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
+    required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
   }) {
     return folderCycle(this);
   }
@@ -2463,6 +2533,7 @@ class _$NexxError_FolderCycleImpl extends NexxError_FolderCycle {
     unsupportedFormatVersion,
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
   }) {
     return folderCycle?.call(this);
   }
@@ -2488,6 +2559,7 @@ class _$NexxError_FolderCycleImpl extends NexxError_FolderCycle {
     unsupportedFormatVersion,
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (folderCycle != null) {
@@ -2592,6 +2664,7 @@ class _$NexxError_StorageErrorImpl extends NexxError_StorageError {
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
+    required TResult Function(BigInt retryAfterSecs) unlockThrottled,
   }) {
     return storageError(field0);
   }
@@ -2614,6 +2687,7 @@ class _$NexxError_StorageErrorImpl extends NexxError_StorageError {
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
+    TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
   }) {
     return storageError?.call(field0);
   }
@@ -2636,6 +2710,7 @@ class _$NexxError_StorageErrorImpl extends NexxError_StorageError {
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
+    TResult Function(BigInt retryAfterSecs)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (storageError != null) {
@@ -2669,6 +2744,7 @@ class _$NexxError_StorageErrorImpl extends NexxError_StorageError {
     unsupportedFormatVersion,
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
+    required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
   }) {
     return storageError(this);
   }
@@ -2694,6 +2770,7 @@ class _$NexxError_StorageErrorImpl extends NexxError_StorageError {
     unsupportedFormatVersion,
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
   }) {
     return storageError?.call(this);
   }
@@ -2719,6 +2796,7 @@ class _$NexxError_StorageErrorImpl extends NexxError_StorageError {
     unsupportedFormatVersion,
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (storageError != null) {
@@ -2832,6 +2910,7 @@ class _$NexxError_CryptoErrorImpl extends NexxError_CryptoError {
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
+    required TResult Function(BigInt retryAfterSecs) unlockThrottled,
   }) {
     return cryptoError(field0);
   }
@@ -2854,6 +2933,7 @@ class _$NexxError_CryptoErrorImpl extends NexxError_CryptoError {
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
+    TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
   }) {
     return cryptoError?.call(field0);
   }
@@ -2876,6 +2956,7 @@ class _$NexxError_CryptoErrorImpl extends NexxError_CryptoError {
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
+    TResult Function(BigInt retryAfterSecs)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (cryptoError != null) {
@@ -2909,6 +2990,7 @@ class _$NexxError_CryptoErrorImpl extends NexxError_CryptoError {
     unsupportedFormatVersion,
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
+    required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
   }) {
     return cryptoError(this);
   }
@@ -2934,6 +3016,7 @@ class _$NexxError_CryptoErrorImpl extends NexxError_CryptoError {
     unsupportedFormatVersion,
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
   }) {
     return cryptoError?.call(this);
   }
@@ -2959,6 +3042,7 @@ class _$NexxError_CryptoErrorImpl extends NexxError_CryptoError {
     unsupportedFormatVersion,
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (cryptoError != null) {
@@ -3086,6 +3170,7 @@ class _$NexxError_UnsupportedFormatVersionImpl
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
+    required TResult Function(BigInt retryAfterSecs) unlockThrottled,
   }) {
     return unsupportedFormatVersion(found, supported);
   }
@@ -3108,6 +3193,7 @@ class _$NexxError_UnsupportedFormatVersionImpl
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
+    TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
   }) {
     return unsupportedFormatVersion?.call(found, supported);
   }
@@ -3130,6 +3216,7 @@ class _$NexxError_UnsupportedFormatVersionImpl
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
+    TResult Function(BigInt retryAfterSecs)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (unsupportedFormatVersion != null) {
@@ -3163,6 +3250,7 @@ class _$NexxError_UnsupportedFormatVersionImpl
     unsupportedFormatVersion,
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
+    required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
   }) {
     return unsupportedFormatVersion(this);
   }
@@ -3188,6 +3276,7 @@ class _$NexxError_UnsupportedFormatVersionImpl
     unsupportedFormatVersion,
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
   }) {
     return unsupportedFormatVersion?.call(this);
   }
@@ -3213,6 +3302,7 @@ class _$NexxError_UnsupportedFormatVersionImpl
     unsupportedFormatVersion,
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (unsupportedFormatVersion != null) {
@@ -3335,6 +3425,7 @@ class _$NexxError_UnsupportedCryptoProfileImpl
     required TResult Function(int found, int supported)
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
+    required TResult Function(BigInt retryAfterSecs) unlockThrottled,
   }) {
     return unsupportedCryptoProfile(found);
   }
@@ -3357,6 +3448,7 @@ class _$NexxError_UnsupportedCryptoProfileImpl
     TResult? Function(String field0)? cryptoError,
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
+    TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
   }) {
     return unsupportedCryptoProfile?.call(found);
   }
@@ -3379,6 +3471,7 @@ class _$NexxError_UnsupportedCryptoProfileImpl
     TResult Function(String field0)? cryptoError,
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
+    TResult Function(BigInt retryAfterSecs)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (unsupportedCryptoProfile != null) {
@@ -3412,6 +3505,7 @@ class _$NexxError_UnsupportedCryptoProfileImpl
     unsupportedFormatVersion,
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
+    required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
   }) {
     return unsupportedCryptoProfile(this);
   }
@@ -3437,6 +3531,7 @@ class _$NexxError_UnsupportedCryptoProfileImpl
     unsupportedFormatVersion,
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
   }) {
     return unsupportedCryptoProfile?.call(this);
   }
@@ -3462,6 +3557,7 @@ class _$NexxError_UnsupportedCryptoProfileImpl
     unsupportedFormatVersion,
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
+    TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
     required TResult orElse(),
   }) {
     if (unsupportedCryptoProfile != null) {
@@ -3484,5 +3580,252 @@ abstract class NexxError_UnsupportedCryptoProfile extends NexxError {
   _$$NexxError_UnsupportedCryptoProfileImplCopyWith<
     _$NexxError_UnsupportedCryptoProfileImpl
   >
+  get copyWith => throw _privateConstructorUsedError;
+}
+
+/// @nodoc
+abstract class _$$NexxError_UnlockThrottledImplCopyWith<$Res> {
+  factory _$$NexxError_UnlockThrottledImplCopyWith(
+    _$NexxError_UnlockThrottledImpl value,
+    $Res Function(_$NexxError_UnlockThrottledImpl) then,
+  ) = __$$NexxError_UnlockThrottledImplCopyWithImpl<$Res>;
+  @useResult
+  $Res call({BigInt retryAfterSecs});
+}
+
+/// @nodoc
+class __$$NexxError_UnlockThrottledImplCopyWithImpl<$Res>
+    extends _$NexxErrorCopyWithImpl<$Res, _$NexxError_UnlockThrottledImpl>
+    implements _$$NexxError_UnlockThrottledImplCopyWith<$Res> {
+  __$$NexxError_UnlockThrottledImplCopyWithImpl(
+    _$NexxError_UnlockThrottledImpl _value,
+    $Res Function(_$NexxError_UnlockThrottledImpl) _then,
+  ) : super(_value, _then);
+
+  /// Create a copy of NexxError
+  /// with the given fields replaced by the non-null parameter values.
+  @pragma('vm:prefer-inline')
+  @override
+  $Res call({Object? retryAfterSecs = null}) {
+    return _then(
+      _$NexxError_UnlockThrottledImpl(
+        retryAfterSecs: null == retryAfterSecs
+            ? _value.retryAfterSecs
+            : retryAfterSecs // ignore: cast_nullable_to_non_nullable
+                  as BigInt,
+      ),
+    );
+  }
+}
+
+/// @nodoc
+
+class _$NexxError_UnlockThrottledImpl extends NexxError_UnlockThrottled {
+  const _$NexxError_UnlockThrottledImpl({required this.retryAfterSecs})
+    : super._();
+
+  @override
+  final BigInt retryAfterSecs;
+
+  @override
+  String toString() {
+    return 'NexxError.unlockThrottled(retryAfterSecs: $retryAfterSecs)';
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other.runtimeType == runtimeType &&
+            other is _$NexxError_UnlockThrottledImpl &&
+            (identical(other.retryAfterSecs, retryAfterSecs) ||
+                other.retryAfterSecs == retryAfterSecs));
+  }
+
+  @override
+  int get hashCode => Object.hash(runtimeType, retryAfterSecs);
+
+  /// Create a copy of NexxError
+  /// with the given fields replaced by the non-null parameter values.
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  @override
+  @pragma('vm:prefer-inline')
+  _$$NexxError_UnlockThrottledImplCopyWith<_$NexxError_UnlockThrottledImpl>
+  get copyWith =>
+      __$$NexxError_UnlockThrottledImplCopyWithImpl<
+        _$NexxError_UnlockThrottledImpl
+      >(this, _$identity);
+
+  @override
+  @optionalTypeArgs
+  TResult when<TResult extends Object?>({
+    required TResult Function() vaultNotFound,
+    required TResult Function() vaultAlreadyExists,
+    required TResult Function() invalidMasterPassword,
+    required TResult Function() vaultLocked,
+    required TResult Function(IntegrityFailureKind kind) vaultIntegrityError,
+    required TResult Function() recordNotFound,
+    required TResult Function() folderNotFound,
+    required TResult Function() attachmentNotFound,
+    required TResult Function(String field0) invalidRecord,
+    required TResult Function(BigInt limit) attachmentTooLarge,
+    required TResult Function() folderCycle,
+    required TResult Function(String field0) storageError,
+    required TResult Function(String field0) cryptoError,
+    required TResult Function(int found, int supported)
+    unsupportedFormatVersion,
+    required TResult Function(int found) unsupportedCryptoProfile,
+    required TResult Function(BigInt retryAfterSecs) unlockThrottled,
+  }) {
+    return unlockThrottled(retryAfterSecs);
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult? whenOrNull<TResult extends Object?>({
+    TResult? Function()? vaultNotFound,
+    TResult? Function()? vaultAlreadyExists,
+    TResult? Function()? invalidMasterPassword,
+    TResult? Function()? vaultLocked,
+    TResult? Function(IntegrityFailureKind kind)? vaultIntegrityError,
+    TResult? Function()? recordNotFound,
+    TResult? Function()? folderNotFound,
+    TResult? Function()? attachmentNotFound,
+    TResult? Function(String field0)? invalidRecord,
+    TResult? Function(BigInt limit)? attachmentTooLarge,
+    TResult? Function()? folderCycle,
+    TResult? Function(String field0)? storageError,
+    TResult? Function(String field0)? cryptoError,
+    TResult? Function(int found, int supported)? unsupportedFormatVersion,
+    TResult? Function(int found)? unsupportedCryptoProfile,
+    TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
+  }) {
+    return unlockThrottled?.call(retryAfterSecs);
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult maybeWhen<TResult extends Object?>({
+    TResult Function()? vaultNotFound,
+    TResult Function()? vaultAlreadyExists,
+    TResult Function()? invalidMasterPassword,
+    TResult Function()? vaultLocked,
+    TResult Function(IntegrityFailureKind kind)? vaultIntegrityError,
+    TResult Function()? recordNotFound,
+    TResult Function()? folderNotFound,
+    TResult Function()? attachmentNotFound,
+    TResult Function(String field0)? invalidRecord,
+    TResult Function(BigInt limit)? attachmentTooLarge,
+    TResult Function()? folderCycle,
+    TResult Function(String field0)? storageError,
+    TResult Function(String field0)? cryptoError,
+    TResult Function(int found, int supported)? unsupportedFormatVersion,
+    TResult Function(int found)? unsupportedCryptoProfile,
+    TResult Function(BigInt retryAfterSecs)? unlockThrottled,
+    required TResult orElse(),
+  }) {
+    if (unlockThrottled != null) {
+      return unlockThrottled(retryAfterSecs);
+    }
+    return orElse();
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult map<TResult extends Object?>({
+    required TResult Function(NexxError_VaultNotFound value) vaultNotFound,
+    required TResult Function(NexxError_VaultAlreadyExists value)
+    vaultAlreadyExists,
+    required TResult Function(NexxError_InvalidMasterPassword value)
+    invalidMasterPassword,
+    required TResult Function(NexxError_VaultLocked value) vaultLocked,
+    required TResult Function(NexxError_VaultIntegrityError value)
+    vaultIntegrityError,
+    required TResult Function(NexxError_RecordNotFound value) recordNotFound,
+    required TResult Function(NexxError_FolderNotFound value) folderNotFound,
+    required TResult Function(NexxError_AttachmentNotFound value)
+    attachmentNotFound,
+    required TResult Function(NexxError_InvalidRecord value) invalidRecord,
+    required TResult Function(NexxError_AttachmentTooLarge value)
+    attachmentTooLarge,
+    required TResult Function(NexxError_FolderCycle value) folderCycle,
+    required TResult Function(NexxError_StorageError value) storageError,
+    required TResult Function(NexxError_CryptoError value) cryptoError,
+    required TResult Function(NexxError_UnsupportedFormatVersion value)
+    unsupportedFormatVersion,
+    required TResult Function(NexxError_UnsupportedCryptoProfile value)
+    unsupportedCryptoProfile,
+    required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
+  }) {
+    return unlockThrottled(this);
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult? mapOrNull<TResult extends Object?>({
+    TResult? Function(NexxError_VaultNotFound value)? vaultNotFound,
+    TResult? Function(NexxError_VaultAlreadyExists value)? vaultAlreadyExists,
+    TResult? Function(NexxError_InvalidMasterPassword value)?
+    invalidMasterPassword,
+    TResult? Function(NexxError_VaultLocked value)? vaultLocked,
+    TResult? Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
+    TResult? Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult? Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult? Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult? Function(NexxError_InvalidRecord value)? invalidRecord,
+    TResult? Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult? Function(NexxError_FolderCycle value)? folderCycle,
+    TResult? Function(NexxError_StorageError value)? storageError,
+    TResult? Function(NexxError_CryptoError value)? cryptoError,
+    TResult? Function(NexxError_UnsupportedFormatVersion value)?
+    unsupportedFormatVersion,
+    TResult? Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
+    TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
+  }) {
+    return unlockThrottled?.call(this);
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult maybeMap<TResult extends Object?>({
+    TResult Function(NexxError_VaultNotFound value)? vaultNotFound,
+    TResult Function(NexxError_VaultAlreadyExists value)? vaultAlreadyExists,
+    TResult Function(NexxError_InvalidMasterPassword value)?
+    invalidMasterPassword,
+    TResult Function(NexxError_VaultLocked value)? vaultLocked,
+    TResult Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
+    TResult Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult Function(NexxError_InvalidRecord value)? invalidRecord,
+    TResult Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult Function(NexxError_FolderCycle value)? folderCycle,
+    TResult Function(NexxError_StorageError value)? storageError,
+    TResult Function(NexxError_CryptoError value)? cryptoError,
+    TResult Function(NexxError_UnsupportedFormatVersion value)?
+    unsupportedFormatVersion,
+    TResult Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
+    TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    required TResult orElse(),
+  }) {
+    if (unlockThrottled != null) {
+      return unlockThrottled(this);
+    }
+    return orElse();
+  }
+}
+
+abstract class NexxError_UnlockThrottled extends NexxError {
+  const factory NexxError_UnlockThrottled({required BigInt retryAfterSecs}) =
+      _$NexxError_UnlockThrottledImpl;
+  const NexxError_UnlockThrottled._() : super._();
+
+  BigInt get retryAfterSecs;
+
+  /// Create a copy of NexxError
+  /// with the given fields replaced by the non-null parameter values.
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  _$$NexxError_UnlockThrottledImplCopyWith<_$NexxError_UnlockThrottledImpl>
   get copyWith => throw _privateConstructorUsedError;
 }

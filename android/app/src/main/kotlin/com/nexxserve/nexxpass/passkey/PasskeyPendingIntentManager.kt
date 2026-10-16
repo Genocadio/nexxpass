@@ -3,6 +3,7 @@ package com.nexxserve.nexxpass.passkey
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.credentials.provider.BeginGetCredentialRequest
 import kotlin.random.Random
 
@@ -24,6 +25,8 @@ import kotlin.random.Random
  */
 object PasskeyPendingIntentManager {
 
+    private const val TAG = "PasskeyPendingIntentManager"
+
     const val ACTION_PASSKEY = "com.nexxserve.nexxpass.passkey.ACTION_PASSKEY"
     const val EXTRA_FLOW = "com.nexxserve.nexxpass.passkey.EXTRA_FLOW"
     const val EXTRA_CREDENTIAL_ID = "com.nexxserve.nexxpass.passkey.EXTRA_CREDENTIAL_ID"
@@ -32,6 +35,7 @@ object PasskeyPendingIntentManager {
     const val EXTRA_RP_ID = "com.nexxserve.nexxpass.passkey.EXTRA_RP_ID"
     const val EXTRA_CALLING_PACKAGE = "com.nexxserve.nexxpass.passkey.EXTRA_CALLING_PACKAGE"
     const val EXTRA_BEGIN_GET_REQUEST = "com.nexxserve.nexxpass.passkey.EXTRA_BEGIN_GET_REQUEST"
+    const val EXTRA_CLIENT_DATA_HASH = "com.nexxserve.nexxpass.passkey.EXTRA_CLIENT_DATA_HASH"
 
     /** Assertion for one specific credential (system picked an entry). */
     fun forGetAssertion(
@@ -41,6 +45,7 @@ object PasskeyPendingIntentManager {
         origin: String,
         rpId: String,
         callingPackage: String,
+        clientDataHash: ByteArray? = null,
     ): PendingIntent =
         pendingIntent(
             context,
@@ -51,6 +56,10 @@ object PasskeyPendingIntentManager {
                 putExtra(EXTRA_ORIGIN, origin)
                 putExtra(EXTRA_RP_ID, rpId)
                 putExtra(EXTRA_CALLING_PACKAGE, callingPackage)
+                if (clientDataHash != null) {
+                    putExtra(EXTRA_CLIENT_DATA_HASH, clientDataHash)
+                    Log.d(TAG, "get_assertion PendingIntent: clientDataHash=${clientDataHash.joinToString("") { "%02x".format(it) }}")
+                }
             },
         )
 
@@ -67,6 +76,7 @@ object PasskeyPendingIntentManager {
         rpId: String,
         callingPackage: String,
         beginGetRequest: BeginGetCredentialRequest,
+        clientDataHash: ByteArray? = null,
     ): PendingIntent =
         pendingIntent(
             context,
@@ -77,6 +87,9 @@ object PasskeyPendingIntentManager {
                 putExtra(EXTRA_RP_ID, rpId)
                 putExtra(EXTRA_CALLING_PACKAGE, callingPackage)
                 putExtra(EXTRA_BEGIN_GET_REQUEST, BeginGetCredentialRequest.asBundle(beginGetRequest))
+                if (clientDataHash != null) {
+                    putExtra(EXTRA_CLIENT_DATA_HASH, clientDataHash)
+                }
             },
         )
 
@@ -87,6 +100,7 @@ object PasskeyPendingIntentManager {
         origin: String,
         rpId: String,
         callingPackage: String,
+        clientDataHash: ByteArray? = null,
     ): PendingIntent =
         pendingIntent(
             context,
@@ -96,6 +110,9 @@ object PasskeyPendingIntentManager {
                 putExtra(EXTRA_ORIGIN, origin)
                 putExtra(EXTRA_RP_ID, rpId)
                 putExtra(EXTRA_CALLING_PACKAGE, callingPackage)
+                if (clientDataHash != null) {
+                    putExtra(EXTRA_CLIENT_DATA_HASH, clientDataHash)
+                }
             },
         )
 

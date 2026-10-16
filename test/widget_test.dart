@@ -103,7 +103,7 @@ void main() {
     });
 
     testWidgets(
-        'SettingsScreen displays security settings, auto-lock and about info',
+        'SettingsScreen displays categories and navigates to dedicated screens',
         (WidgetTester tester) async {
       await tester.pumpWidget(
         const ProviderScope(
@@ -116,46 +116,10 @@ void main() {
 
       expect(find.text('Settings'), findsOneWidget);
       expect(find.text('Security'), findsOneWidget);
-      expect(find.text('Change master password'), findsOneWidget);
-      expect(find.text('Clipboard auto-clear'), findsOneWidget);
-      expect(find.text('Auto-lock inactivity'), findsOneWidget);
-      expect(find.text('Screen capture protection'), findsOneWidget);
-
-      // `scrollUntilVisible` ends on an animated `ensureVisible` that it does
-      // not settle, and this list builds lazily, so its `maxScrollExtent` is
-      // only an estimate until the surrounding children have been laid out.
-      // Settling between steps is what lets that estimate converge; without it
-      // the next search can start from a position past the real content and
-      // never find its section.
-      await tester.scrollUntilVisible(
-        find.text('Fill saved credentials in other apps and browsers'),
-        100.0,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.pumpAndSettle();
-      // Section header + list tile.
-      expect(find.text('Autofill'), findsNWidgets(2));
-      expect(
-        find.text('Fill saved credentials in other apps and browsers'),
-        findsOneWidget,
-      );
-
-      await tester.scrollUntilVisible(
-        find.text('About'),
-        100.0,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.pumpAndSettle();
+      expect(find.text('Import & Export'), findsOneWidget);
+      expect(find.text('Autofill'), findsOneWidget);
+      expect(find.text('Preferences'), findsOneWidget);
       expect(find.text('About'), findsOneWidget);
-
-      await tester.scrollUntilVisible(
-        find.text('NexxPass'),
-        100.0,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('About'), findsOneWidget);
-      expect(find.text('NexxPass'), findsOneWidget);
 
       await tester.scrollUntilVisible(
         find.text('Lock Vault Now'),
@@ -164,6 +128,40 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Lock Vault Now'), findsOneWidget);
+
+      // Navigate to Security dedicated screen
+      await tester.scrollUntilVisible(
+        find.text('Security'),
+        -100.0,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Security'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Change master password'), findsOneWidget);
+      expect(find.text('Auto-lock inactivity'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Use biometrics to unlock'),
+        100.0,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Use biometrics to unlock'), findsOneWidget);
+
+      // Pop back to Settings Hub
+      final backButton = find.byTooltip('Back');
+      expect(backButton, findsOneWidget);
+      await tester.tap(backButton);
+      await tester.pumpAndSettle();
+
+      // Navigate to About dedicated screen
+      await tester.tap(find.text('About'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('NexxPass'), findsOneWidget);
+      expect(find.text('Version 0.1.0'), findsOneWidget);
+      expect(find.text('Rust Core'), findsOneWidget);
     });
   });
 
@@ -205,7 +203,7 @@ void main() {
 
       // Landed on the vault home screen, empty vault. The new Single Dock
       // provides Vault, Monitor, Add and Settings.
-      expect(find.text('Vault'), findsOneWidget);
+      expect(find.byTooltip('Vault'), findsOneWidget);
       // The empty dashboard is the folder pill ('Personal · 0') plus the
       // centered "Add your first item" action.
       expect(find.textContaining('Personal'), findsOneWidget);
@@ -406,7 +404,7 @@ void main() {
 
       expect(VaultService.instance.isUnlocked(), isTrue);
       // The single dock proves we are back on the vault home.
-      expect(find.text('Vault'), findsOneWidget);
+      expect(find.byTooltip('Vault'), findsOneWidget);
       // The empty dashboard is the folder pill ('Personal · 0') plus the
       // centered "Add your first item" action.
       expect(find.textContaining('Personal'), findsOneWidget);
@@ -439,6 +437,8 @@ void main() {
         (call) async {
           if (call.method == 'setSensitiveClip') {
             clipboardText = (call.arguments as Map)['text'] as String?;
+          } else if (call.method == 'clearSensitiveClip') {
+            clipboardText = '';
           }
           return null;
         },
@@ -604,6 +604,8 @@ void main() {
         (call) async {
           if (call.method == 'setSensitiveClip') {
             clipboardText = (call.arguments as Map)['text'] as String?;
+          } else if (call.method == 'clearSensitiveClip') {
+            clipboardText = '';
           }
           return null;
         },

@@ -288,6 +288,7 @@ abstract class VaultService {
     required String origin,
     required String assertionOptionsJson,
     required String credentialId,
+    Uint8List? clientDataHash,
   });
 
   // ── Vault Export & Decryption ──────────────────────────────────────────────
@@ -1002,12 +1003,14 @@ class RustVaultService extends VaultService {
     required String origin,
     required String assertionOptionsJson,
     required String credentialId,
+    Uint8List? clientDataHash,
   }) async {
     try {
       return await rust.authenticatePasskey(
         origin: origin,
         assertionOptionsJson: assertionOptionsJson,
         credentialId: credentialId,
+        clientDataHash: clientDataHash,
       );
     } catch (e) {
       throw _mapError(e);

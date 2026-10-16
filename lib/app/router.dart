@@ -103,6 +103,28 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/settings',
         builder: (context, state) => const SettingsScreen(),
+        routes: [
+          GoRoute(
+            path: 'security',
+            builder: (context, state) => const SecuritySettingsScreen(),
+          ),
+          GoRoute(
+            path: 'data',
+            builder: (context, state) => const ImportExportSettingsScreen(),
+          ),
+          GoRoute(
+            path: 'import-export',
+            builder: (context, state) => const ImportExportSettingsScreen(),
+          ),
+          GoRoute(
+            path: 'preferences',
+            builder: (context, state) => const PreferencesSettingsScreen(),
+          ),
+          GoRoute(
+            path: 'about',
+            builder: (context, state) => const AboutSettingsScreen(),
+          ),
+        ],
       ),
       GoRoute(
         path: '/autofill',

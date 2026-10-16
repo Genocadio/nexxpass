@@ -458,6 +458,8 @@ void main() {
         .map((f) => f.uuid)
         .toList();
     expect(starredAgain, [work]);
+    expect(find.byIcon(Icons.star), findsOneWidget);
+    expect(find.byIcon(Icons.star_outline), findsOneWidget);
 
     // Unstarring the current default leaves no star at all.
     await tester.tap(find.byTooltip('Unset default folder').first);
@@ -466,6 +468,8 @@ void main() {
       (await fakeVault.listFolders()).where((f) => f.favorite),
       isEmpty,
     );
+    expect(find.byIcon(Icons.star), findsNothing);
+    expect(find.byIcon(Icons.star_outline), findsNWidgets(2));
   });
 
   testWidgets('root records are filed into the default folder on load', (

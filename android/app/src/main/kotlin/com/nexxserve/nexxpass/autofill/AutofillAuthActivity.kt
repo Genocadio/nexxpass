@@ -135,7 +135,7 @@ class AutofillAuthActivity : FragmentActivity() {
 
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
-                val allowDeviceCredential = backing == "device_credential"
+                val allowDeviceCredential = isDeviceCredentialAllowed(key, backing)
                 runOnUiThread {
                     showBiometricPrompt(cipher, wrappedSecret, allowDeviceCredential)
                 }
@@ -144,6 +144,20 @@ class AutofillAuthActivity : FragmentActivity() {
                 runOnUiThread { showPasswordDialog(null) }
             }
         }
+    }
+
+    private fun isDeviceCredentialAllowed(key: SecretKey, backing: String?): Boolean {
+        if (backing == "device_credential") return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val factory = java.security.KeyFactory.getInstance(key.algorithm, KEYSTORE_PROVIDER)
+                val info = factory.getKeySpec(key, android.security.keystore.KeyInfo::class.java)
+                if ((info.userAuthenticationType and android.security.keystore.KeyProperties.AUTH_DEVICE_CREDENTIAL) != 0) {
+                    return true
+                }
+            } catch (_: Exception) {}
+        }
+        return false
     }
 
     private fun showBiometricPrompt(
@@ -158,10 +172,15 @@ class AutofillAuthActivity : FragmentActivity() {
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     super.onAuthenticationError(errorCode, errString)
-                    if (errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON) {
-                        showPasswordDialog(null)
-                    } else {
+                    if (errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+                        errorCode == BiometricPrompt.ERROR_CANCELED
+                    ) {
                         finishCanceled()
+                    } else {
+                        // Negative button ("Use Master Password"), lockout, timeout,
+                        // or hardware unavailable: fall back to the floating master
+                        // password dialog over the calling app.
+                        showPasswordDialog(null)
                     }
                 }
 
@@ -307,24 +326,39 @@ class AutofillAuthActivity : FragmentActivity() {
         }
     }
 
+    private data class DrainOutcome(
+        val conflicts: List<JSONObject>,
+        val folderPrompts: List<Pair<JSONArray, JSONObject>>
+    )
+
     private fun completeAfterUnlock() {
         AutofillLaunchGuard.consume(intent.getStringExtra(AutofillLaunchGuard.EXTRA_TOKEN))
         if (isSaveAction) {
-            val conflicts = drainPendingSaves()
+            val outcome = drainPendingSaves()
             runOnUiThread {
-                if (conflicts.isNotEmpty()) {
+                if (outcome.conflicts.isNotEmpty()) {
                     // A capture collides with an already-saved login: show the
                     // confirmation dialog before handing control back, so
                     // nothing is written without the user's say-so.
                     try {
                         startActivity(
-                            SaveConfirmActivity.newIntent(this, JSONArray(conflicts))
+                            SaveConfirmActivity.newIntent(this, JSONArray(outcome.conflicts))
                         )
                     } catch (e: Exception) {
                         Log.e(TAG, "save confirm launch failed: ${e.javaClass.simpleName}")
-                        conflicts.forEach {
+                        outcome.conflicts.forEach {
                             EncryptedPrefsHelper.addPendingSave(this, it.toString())
                         }
+                    }
+                }
+                for ((folders, capture) in outcome.folderPrompts) {
+                    try {
+                        startActivity(
+                            SaveFolderActivity.newIntent(this, folders, capture)
+                        )
+                    } catch (e: Exception) {
+                        Log.e(TAG, "save folder launch failed: ${e.javaClass.simpleName}")
+                        EncryptedPrefsHelper.addPendingSave(this, capture.toString())
                     }
                 }
                 setResult(Activity.RESULT_OK)
@@ -387,17 +421,18 @@ class AutofillAuthActivity : FragmentActivity() {
      * bridge that is slow to come up, or a single failed write, would destroy a
      * login the user had just explicitly asked to save.
      */
-    private fun drainPendingSaves(): List<JSONObject> {
+    private fun drainPendingSaves(): DrainOutcome {
         val conflicts = mutableListOf<JSONObject>()
+        val folderPrompts = mutableListOf<Pair<JSONArray, JSONObject>>()
         try {
             val pending = EncryptedPrefsHelper.drainPendingSaves(this)
-            if (pending.isEmpty()) return conflicts
+            if (pending.isEmpty()) return DrainOutcome(conflicts, folderPrompts)
 
             val engine = obtainEngine()
             if (engine == null) {
                 Log.w(TAG, "drainPendingSaves: no engine, re-queueing ${pending.size} save(s)")
                 pending.forEach { EncryptedPrefsHelper.addPendingSave(this, it) }
-                return conflicts
+                return DrainOutcome(conflicts, folderPrompts)
             }
 
             var written = 0
@@ -442,18 +477,38 @@ class AutofillAuthActivity : FragmentActivity() {
                                 map["existing"] as? Map<*, *>
                             )
                         )
+                    map?.get("needsFolder") == true -> {
+                        val folders = JSONArray()
+                        @Suppress("UNCHECKED_CAST")
+                        (map["folders"] as? List<Map<String, Any?>>)?.forEach { f ->
+                            folders.put(
+                                JSONObject().apply {
+                                    put("uuid", f["uuid"] ?: "")
+                                    put("name", f["name"] ?: "")
+                                }
+                            )
+                        }
+                        val capture = JSONObject().apply {
+                            for ((key, value) in args) {
+                                if (value is String && value.isNotEmpty()) put(key, value)
+                                else if (value is Boolean && value) put(key, value)
+                                else if (value is Number) put(key, value)
+                            }
+                        }
+                        folderPrompts.add(Pair(folders, capture))
+                    }
                     else -> EncryptedPrefsHelper.addPendingSave(this, raw)
                 }
             }
             Log.i(
                 TAG,
                 "drainPendingSaves: wrote $written of ${pending.size}, " +
-                    "${conflicts.size} awaiting confirmation"
+                    "${conflicts.size} awaiting confirmation, ${folderPrompts.size} awaiting folder"
             )
         } catch (e: Exception) {
             Log.e(TAG, "drainPendingSaves failed: ${e.javaClass.simpleName}", e)
         }
-        return conflicts
+        return DrainOutcome(conflicts, folderPrompts)
     }
 
     private fun finishCanceled() {

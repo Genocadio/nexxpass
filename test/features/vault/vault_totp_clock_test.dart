@@ -65,6 +65,8 @@ void main() {
       (call) async {
         if (call.method == 'setSensitiveClip') {
           clipboardText = (call.arguments as Map)['text'] as String?;
+        } else if (call.method == 'clearSensitiveClip') {
+          clipboardText = '';
         }
         return null;
       },

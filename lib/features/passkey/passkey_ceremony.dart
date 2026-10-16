@@ -95,6 +95,7 @@ class PasskeyCeremonyState {
     this.userVerification,
     this.errorMessage,
     this.attachCandidates = const [],
+    this.clientDataHash,
   });
 
   static const PasskeyCeremonyState idle = PasskeyCeremonyState();
@@ -124,6 +125,9 @@ class PasskeyCeremonyState {
   /// [PasskeyCeremonyStatus.chooseTarget].
   final List<PasskeyAttachCandidate> attachCandidates;
 
+  /// Pre-computed clientDataHash from the browser/framework.
+  final Uint8List? clientDataHash;
+
   bool get isActive => status != PasskeyCeremonyStatus.idle;
 
   PasskeyCeremonyState copyWith({
@@ -138,6 +142,7 @@ class PasskeyCeremonyState {
     String? userVerification,
     String? errorMessage,
     List<PasskeyAttachCandidate>? attachCandidates,
+    Uint8List? clientDataHash,
     bool clearError = false,
   }) {
     return PasskeyCeremonyState(
@@ -152,6 +157,7 @@ class PasskeyCeremonyState {
       userVerification: userVerification ?? this.userVerification,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       attachCandidates: attachCandidates ?? this.attachCandidates,
+      clientDataHash: clientDataHash ?? this.clientDataHash,
     );
   }
 }
@@ -193,6 +199,11 @@ class PasskeyCeremonyController extends ChangeNotifier {
   /// every new request so a stale pick can never redirect a later ceremony.
   String? _attachToUuid;
 
+  /// True when the user unlocked the vault (via biometric or master password)
+  /// as part of this ceremony, which already satisfies user verification in a
+  /// single step without prompting a second time.
+  bool _verifiedDuringUnlock = false;
+
   PasskeyCeremonyState _state = PasskeyCeremonyState.idle;
 
   /// The current ceremony, for the overlay.
@@ -220,6 +231,12 @@ class PasskeyCeremonyController extends ChangeNotifier {
     final origin = args['origin'] as String?;
     final rpId = args['rpId'] as String?;
     final credentialId = args['credentialId'] as String?;
+    final clientDataHashRaw = args['clientDataHash'];
+    final Uint8List? clientDataHash = clientDataHashRaw is Uint8List
+        ? clientDataHashRaw
+        : (clientDataHashRaw is List
+            ? Uint8List.fromList(clientDataHashRaw.cast<int>())
+            : null);
 
     if (flow == null ||
         requestJson == null ||
@@ -281,9 +298,11 @@ class PasskeyCeremonyController extends ChangeNotifier {
       rpName: rpName,
       userName: userName,
       userVerification: userVerification,
+      clientDataHash: clientDataHash,
     );
     // A fresh request never carries the previous ceremony's attach target.
     _attachToUuid = null;
+    _verifiedDuringUnlock = false;
     notifyListeners();
 
     final unlocked = await VaultService.instance.isUnlockedAsync();
@@ -297,6 +316,16 @@ class PasskeyCeremonyController extends ChangeNotifier {
   }
 
   // ── Unlock form (overlay callbacks) ──────────────────────────────────────
+
+  /// Advance the ceremony if the vault was unlocked externally while waiting
+  /// in [PasskeyCeremonyStatus.needsUnlock].
+  Future<void> onExternalVaultUnlocked() async {
+    if (_state.status != PasskeyCeremonyStatus.needsUnlock) return;
+    final unlocked = await VaultService.instance.isUnlockedAsync();
+    if (!unlocked) return;
+    _verifiedDuringUnlock = true;
+    await _runCeremony();
+  }
 
   /// Unlock with the master password, then continue the ceremony.
   Future<void> submitPassword(String password) async {
@@ -318,6 +347,7 @@ class PasskeyCeremonyController extends ChangeNotifier {
       await VaultService.instance.unlockVault(
         encodeMasterPassword(password),
       );
+      _verifiedDuringUnlock = true;
       onUnlocked?.call();
       await _runCeremony();
     } catch (_) {
@@ -353,6 +383,7 @@ class PasskeyCeremonyController extends ChangeNotifier {
         // channel handed us so a heap scan cannot recover it.
         secret.fillRange(0, secret.length, 0);
       }
+      _verifiedDuringUnlock = true;
       onUnlocked?.call();
       await _runCeremony();
     } catch (e) {
@@ -487,8 +518,9 @@ class PasskeyCeremonyController extends ChangeNotifier {
     // asks for it and the device can; when no biometric hardware exists the
     // vault unlock that got us here stands in as the verification (bounded
     // by the app's auto-lock timer) — the same shortcut every local-first
-    // password manager takes.
-    if (flow != 'unlock_relay') {
+    // password manager takes. When the vault was just unlocked during this
+    // ceremony, that unlock already verified the user in a single step.
+    if (flow != 'unlock_relay' && !_verifiedDuringUnlock) {
       final wantsVerification =
           s.userVerification == 'required' || s.userVerification == 'preferred';
       if (wantsVerification && await _biometricAvailable()) {
@@ -523,6 +555,7 @@ class PasskeyCeremonyController extends ChangeNotifier {
             origin: origin,
             requestJson: requestJson,
             credentialId: s.credentialId!,
+            clientDataHash: s.clientDataHash,
           );
         case 'unlock_relay':
           await _runUnlockRelay(rpId: rpId);
@@ -576,11 +609,13 @@ class PasskeyCeremonyController extends ChangeNotifier {
     required String origin,
     required String requestJson,
     required String credentialId,
+    Uint8List? clientDataHash,
   }) async {
     final result = await VaultService.instance.authenticatePasskey(
       origin: origin,
       assertionOptionsJson: requestJson,
       credentialId: credentialId,
+      clientDataHash: clientDataHash,
     );
     await _platform.completeGetAssertion(result.responseJson);
   }
@@ -605,6 +640,7 @@ class PasskeyCeremonyController extends ChangeNotifier {
   Future<void> _cancel() async {
     _state = PasskeyCeremonyState.idle;
     _attachToUuid = null;
+    _verifiedDuringUnlock = false;
     notifyListeners();
     await _platform.cancel();
   }

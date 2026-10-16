@@ -113,6 +113,7 @@ class NexxPassCredentialProviderService : CredentialProviderService() {
             return
         }
         val callingPackage = callingApp.packageName
+        val clientDataHash = (request as? BeginCreatePublicKeyCredentialRequest)?.clientDataHash
 
         // NexxPass is single-vault: one CreateEntry, auto-selected, so the
         // system shows the least possible ceremony before Flutter takes over.
@@ -122,6 +123,7 @@ class NexxPassCredentialProviderService : CredentialProviderService() {
             origin = origin,
             rpId = rpId,
             callingPackage = callingPackage,
+            clientDataHash = clientDataHash,
         )
         val entry = CreateEntry
             .Builder(
@@ -182,6 +184,7 @@ class NexxPassCredentialProviderService : CredentialProviderService() {
             return
         }
         val callingPackage = callingApp.packageName
+        val clientDataHash = option.clientDataHash
 
         // Reach the shared vault session. A null engine (bridge still coming up)
         // is treated as locked: the unlock row brings the app up either way.
@@ -195,6 +198,7 @@ class NexxPassCredentialProviderService : CredentialProviderService() {
                 rpId = rpId,
                 callingPackage = callingPackage,
                 beginGetRequest = request,
+                clientDataHash = clientDataHash,
             )
             callback.onResult(
                 BeginGetCredentialResponse(
@@ -210,7 +214,7 @@ class NexxPassCredentialProviderService : CredentialProviderService() {
         }
 
         // Unlocked: discover matching passkeys and offer one entry each.
-        val descriptors = discoverPasskeys(rpId)
+        val descriptors = discoverPasskeys(rpId, requestJson)
         if (descriptors == null) {
             callback.onError(GetCredentialUnknownException("Vault did not answer"))
             return
@@ -229,6 +233,7 @@ class NexxPassCredentialProviderService : CredentialProviderService() {
                         origin = origin,
                         rpId = rpId,
                         callingPackage = callingPackage,
+                        clientDataHash = clientDataHash,
                     ),
                     /* beginGetPublicKeyCredentialOption = */ option,
                 )
@@ -271,12 +276,18 @@ class NexxPassCredentialProviderService : CredentialProviderService() {
      * The stored passkeys scoped to [rpId], projected for the picker (no
      * private keys). Null when the bridge did not answer.
      */
-    private fun discoverPasskeys(rpId: String): List<PasskeyDescriptorView>? {
+    private fun discoverPasskeys(
+        rpId: String,
+        requestJson: String? = null,
+    ): List<PasskeyDescriptorView>? {
         val engine = NexxPassAutofillService.obtainEngine(this) ?: return null
         val raw = NexxPassAutofillService.queryBridge(
             engine,
             METHOD_DISCOVER_PASSKEYS,
-            mapOf<String, Any?>("rpId" to rpId),
+            mapOf<String, Any?>(
+                "rpId" to rpId,
+                "requestJson" to requestJson,
+            ),
             BRIDGE_QUERY_TIMEOUT_MS,
         )
         if (raw !is List<*>) return null

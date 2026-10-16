@@ -157,7 +157,7 @@ void main() {
 
       useTallViewport(tester);
       await tester.pumpWidget(
-        const ProviderScope(child: MaterialApp(home: SettingsScreen())),
+        const ProviderScope(child: MaterialApp(home: SecuritySettingsScreen())),
       );
       await tester.pumpAndSettle();
 
@@ -174,7 +174,7 @@ void main() {
     testWidgets('a change is written through to the vault', (tester) async {
       useTallViewport(tester);
       await tester.pumpWidget(
-        const ProviderScope(child: MaterialApp(home: SettingsScreen())),
+        const ProviderScope(child: MaterialApp(home: SecuritySettingsScreen())),
       );
       await tester.pumpAndSettle();
 

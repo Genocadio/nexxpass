@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +10,7 @@ import '../../../core/errors/vault_errors.dart';
 import '../../../core/rust/api/core.dart' as rust;
 import '../../../services/favicon_cache.dart';
 import '../../../services/vault_service.dart';
+import '../../../widgets/app_dock.dart';
 import '../../../widgets/new_folder_dialog.dart';
 import '../../../widgets/totp_list_code.dart';
 import '../../../app/auto_lock_guard.dart';
@@ -330,17 +332,16 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     try {
       final folders = await VaultService.instance.listFolders();
       if (!mounted) return;
-      debugPrint(
-        '[VaultHome] folders: ${folders.map((f) => f.name).toList()}',
-      );
+      debugPrint('[VaultHome] folders: ${folders.map((f) => f.name).toList()}');
       setState(() {
         _folders = folders;
         _foldersLoaded = true;
         _favoriteFolderUuids
-          ..removeWhere((uuid) => !folders.any((f) => f.uuid == uuid))
+          ..clear()
           ..addAll(folders.where((f) => f.favorite).map((f) => f.uuid));
         // A folder deleted elsewhere must not leave the tab pointing at it.
-        if (_currentFolder != null && !folders.any((f) => f.uuid == _currentFolder)) {
+        if (_currentFolder != null &&
+            !folders.any((f) => f.uuid == _currentFolder)) {
           _currentFolder = null;
         }
         final records = ref.read(recordsProvider);
@@ -350,9 +351,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         final only = folders.length == 1 ? folders.first : null;
         if (only != null &&
             (records.isEmpty ||
-                records.every(
-                  (record) => record.folderUuid == only.uuid,
-                ))) {
+                records.every((record) => record.folderUuid == only.uuid))) {
           _currentFolder = only.uuid;
         }
       });
@@ -386,9 +385,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       for (final root in roots) {
         try {
           final record = await VaultService.instance.getRecord(root.uuid);
-          await VaultService.instance.updateRecord(
-            withFolder(record, target),
-          );
+          await VaultService.instance.updateRecord(withFolder(record, target));
           moved++;
         } catch (e) {
           debugPrint('[VaultHome] migrate root record ${root.uuid} failed: $e');
@@ -458,10 +455,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       ),
     );
     if (decision == null || decision == 'discard') return;
-    var result = await resolveAutofillSave(
-      conflict.capture,
-      action: decision,
-    );
+    var result = await resolveAutofillSave(conflict.capture, action: decision);
     if (result['needsFolder'] == true) {
       // "Save as new" into a vault with no default folder: asking here keeps
       // the user out of an endless conflict→requeue→conflict loop — the
@@ -584,93 +578,175 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       _showFolderRequiredSheet();
       return;
     }
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     showModalBottomSheet<void>(
       context: context,
-      showDragHandle: true,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      barrierColor: Colors.black.withValues(alpha: isDark ? 0.6 : 0.3),
       isScrollControlled: true,
-      builder: (ctx) => SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(left: 8, bottom: 12),
-                child: Text(
-                  'Add to Vault',
-                  style: Theme.of(ctx).textTheme.titleLarge
-                      ?.copyWith(fontWeight: FontWeight.bold),
+      showDragHandle: false,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        final dark = theme.brightness == Brightness.dark;
+        return SafeArea(
+          bottom: true,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(30),
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+                child: Container(
+                  decoration: BoxDecoration(
+                    // True fluid translucent frosted glass like our dock
+                    color: dark
+                        ? const Color(0xFF14141E).withValues(alpha: 0.58)
+                        : Colors.white.withValues(alpha: 0.55),
+                    borderRadius: BorderRadius.circular(30),
+                    border: Border.all(
+                      color: dark
+                          ? Colors.white.withValues(alpha: 0.20)
+                          : Colors.white.withValues(alpha: 0.88),
+                      width: 1.4,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: dark ? 0.55 : 0.16),
+                        blurRadius: 36,
+                        offset: const Offset(0, 12),
+                      ),
+                    ],
+                  ),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(18, 12, 18, 22),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        // Centered frosted drag handle
+                        Container(
+                          width: 42,
+                          height: 4.5,
+                          margin: const EdgeInsets.only(bottom: 16),
+                          decoration: BoxDecoration(
+                            color: dark
+                                ? Colors.white.withValues(alpha: 0.25)
+                                : Colors.black.withValues(alpha: 0.18),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        Text(
+                          'Add to Vault',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.titleLarge?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.3,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Select an item type to store securely',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: dark
+                                ? Colors.white.withValues(alpha: 0.65)
+                                : Colors.black.withValues(alpha: 0.55),
+                            fontWeight: FontWeight.w400,
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                        GridView.count(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          crossAxisCount: 3,
+                          mainAxisSpacing: 12,
+                          crossAxisSpacing: 12,
+                          childAspectRatio: 0.88,
+                          children: [
+                            _AddOptionCard(
+                              icon: Icons.password_rounded,
+                              title: 'Login',
+                              tone: dark
+                                  ? const Color(0xFF60A5FA)
+                                  : const Color(0xFF2563EB),
+                              onTap: () => _openNewRecord(ctx, 'login'),
+                            ),
+                            _AddOptionCard(
+                              icon: Icons.credit_card_rounded,
+                              title: 'Payment Card',
+                              tone: dark
+                                  ? const Color(0xFF34D399)
+                                  : const Color(0xFF059669),
+                              onTap: () => _openNewRecord(ctx, 'card'),
+                            ),
+                            _AddOptionCard(
+                              icon: Icons.badge_rounded,
+                              title: 'Identity',
+                              tone: dark
+                                  ? const Color(0xFFFBBF24)
+                                  : const Color(0xFFD97706),
+                              onTap: () => _openNewRecord(ctx, 'identity'),
+                            ),
+                            _AddOptionCard(
+                              icon: Icons.lock_clock_rounded,
+                              title: 'Authenticator (2FA)',
+                              tone: dark
+                                  ? const Color(0xFFF87171)
+                                  : const Color(0xFFDC2626),
+                              onTap: () => _openNewRecord(ctx, 'authenticator'),
+                            ),
+                            _AddOptionCard(
+                              icon: Icons.wifi_password_rounded,
+                              title: 'Wi-Fi',
+                              tone: dark
+                                  ? const Color(0xFF38BDF8)
+                                  : const Color(0xFF0284C7),
+                              onTap: () => _openNewRecord(ctx, 'wifi'),
+                            ),
+                            _AddOptionCard(
+                              icon: Icons.terminal_rounded,
+                              title: 'SSH Key',
+                              tone: dark
+                                  ? const Color(0xFFA78BFA)
+                                  : const Color(0xFF7C3AED),
+                              onTap: () => _openNewRecord(ctx, 'sshKey'),
+                            ),
+                            _AddOptionCard(
+                              icon: Icons.webhook_rounded,
+                              title: 'API',
+                              tone: dark
+                                  ? const Color(0xFF2DD4BF)
+                                  : const Color(0xFF0D9488),
+                              onTap: () => _openNewRecord(ctx, 'apiCredential'),
+                            ),
+                            _AddOptionCard(
+                              icon: Icons.note_alt_rounded,
+                              title: 'Secure Note',
+                              tone: dark
+                                  ? const Color(0xFFFB923C)
+                                  : const Color(0xFFEA580C),
+                              onTap: () => _openNewRecord(ctx, 'secureNote'),
+                            ),
+                            _AddOptionCard(
+                              icon: Icons.dns_rounded,
+                              title: 'Database',
+                              tone: dark
+                                  ? const Color(0xFF818CF8)
+                                  : const Color(0xFF4F46E5),
+                              onTap: () => _openNewRecord(ctx, 'database'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
-              GridView.count(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                crossAxisCount: 3,
-                mainAxisSpacing: 10,
-                crossAxisSpacing: 10,
-                childAspectRatio: .78,
-                children: [
-                  _AddOptionCard(
-                    icon: Icons.key_outlined,
-                    title: 'Login',
-                    tone: Theme.of(ctx).colorScheme.primary,
-                    onTap: () => _openNewRecord(ctx, 'login'),
-                  ),
-                  _AddOptionCard(
-                    icon: Icons.credit_card_outlined,
-                    title: 'Payment Card',
-                    tone: Theme.of(ctx).colorScheme.secondary,
-                    onTap: () => _openNewRecord(ctx, 'card'),
-                  ),
-                  _AddOptionCard(
-                    icon: Icons.badge_outlined,
-                    title: 'Identity',
-                    tone: Theme.of(ctx).colorScheme.tertiary,
-                    onTap: () => _openNewRecord(ctx, 'identity'),
-                  ),
-                  _AddOptionCard(
-                    icon: Icons.pin_outlined,
-                    title: 'Authenticator (2FA)',
-                    tone: AppColors.authenticator,
-                    onTap: () => _openNewRecord(ctx, 'authenticator'),
-                  ),
-                  _AddOptionCard(
-                    icon: Icons.wifi_outlined,
-                    title: 'Wi-Fi',
-                    tone: AppColors.wifi,
-                    onTap: () => _openNewRecord(ctx, 'wifi'),
-                  ),
-                  _AddOptionCard(
-                    icon: Icons.terminal_outlined,
-                    title: 'SSH Key',
-                    tone: AppColors.sshKey,
-                    onTap: () => _openNewRecord(ctx, 'sshKey'),
-                  ),
-                  _AddOptionCard(
-                    icon: Icons.api_outlined,
-                    title: 'API',
-                    tone: AppColors.api,
-                    onTap: () => _openNewRecord(ctx, 'apiCredential'),
-                  ),
-                  _AddOptionCard(
-                    icon: Icons.sticky_note_2_outlined,
-                    title: 'Secure Note',
-                    tone: AppColors.secureNote,
-                    onTap: () => _openNewRecord(ctx, 'secureNote'),
-                  ),
-                  _AddOptionCard(
-                    icon: Icons.storage_outlined,
-                    title: 'Database',
-                    tone: AppColors.database,
-                    onTap: () => _openNewRecord(ctx, 'database'),
-                  ),
-                ],
-              ),
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -686,56 +762,140 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   /// What the add sheet shows while the vault holds no folder: one question,
   /// one answer — and the add sheet comes straight back once it is answered.
   void _showFolderRequiredSheet() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     showModalBottomSheet<void>(
       context: context,
-      showDragHandle: true,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      barrierColor: Colors.black.withValues(alpha: isDark ? 0.6 : 0.3),
+      showDragHandle: false,
       builder: (sheetContext) {
         final theme = Theme.of(sheetContext);
+        final dark = theme.brightness == Brightness.dark;
         return SafeArea(
+          bottom: true,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(left: 8, bottom: 16),
-                  child: Text(
-                    'Add to Vault',
-                    style: theme.textTheme.titleLarge
-                        ?.copyWith(fontWeight: FontWeight.bold),
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(30),
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: dark
+                        ? const Color(0xFF14141E).withValues(alpha: 0.58)
+                        : Colors.white.withValues(alpha: 0.55),
+                    borderRadius: BorderRadius.circular(30),
+                    border: Border.all(
+                      color: dark
+                          ? Colors.white.withValues(alpha: 0.20)
+                          : Colors.white.withValues(alpha: 0.88),
+                      width: 1.4,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: dark ? 0.55 : 0.16),
+                        blurRadius: 36,
+                        offset: const Offset(0, 12),
+                      ),
+                    ],
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(22, 12, 22, 26),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Container(
+                          width: 42,
+                          height: 4.5,
+                          margin: const EdgeInsets.only(bottom: 22),
+                          decoration: BoxDecoration(
+                            color: dark
+                                ? Colors.white.withValues(alpha: 0.25)
+                                : Colors.black.withValues(alpha: 0.18),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        Container(
+                          width: 60,
+                          height: 60,
+                          decoration: BoxDecoration(
+                            color: dark
+                                ? Colors.white.withValues(alpha: 0.08)
+                                : Colors.black.withValues(alpha: 0.05),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: dark
+                                  ? Colors.white.withValues(alpha: 0.14)
+                                  : Colors.black.withValues(alpha: 0.08),
+                              width: 1,
+                            ),
+                          ),
+                          child: Center(
+                            child: Icon(
+                              Icons.create_new_folder_rounded,
+                              size: 30,
+                              color: dark ? Colors.white : Colors.black,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          'Your vault needs a folder first',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.2,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Nothing can be added or imported until at least one '
+                          'folder exists.',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: dark
+                                ? Colors.white.withValues(alpha: 0.65)
+                                : Colors.black.withValues(alpha: 0.55),
+                          ),
+                        ),
+                        const SizedBox(height: 22),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF111114),
+                              foregroundColor: Colors.white,
+                              side: dark
+                                  ? BorderSide(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.22),
+                                      width: 1.2,
+                                    )
+                                  : null,
+                              padding: const EdgeInsets.symmetric(vertical: 14),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                            ),
+                            onPressed: () async {
+                              Navigator.pop(sheetContext);
+                              final created = await _createFolderFromHome();
+                              if (created && mounted) _showAddSheet();
+                            },
+                            icon: const Icon(Icons.add_rounded),
+                            label: const Text(
+                              'Add folder',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-                Icon(
-                  Icons.create_new_folder_outlined,
-                  size: 48,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'Your vault needs a folder first',
-                  style: theme.textTheme.titleMedium
-                      ?.copyWith(fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Nothing can be added or imported until at least one '
-                  'folder exists.',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 20),
-                FilledButton.icon(
-                  onPressed: () async {
-                    Navigator.pop(sheetContext);
-                    final created = await _createFolderFromHome();
-                    if (created && mounted) _showAddSheet();
-                  },
-                  icon: const Icon(Icons.add),
-                  label: const Text('Add folder'),
-                ),
-              ],
+              ),
             ),
           ),
         );
@@ -782,20 +942,63 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         },
         bottomNavigationBar: SafeArea(
           bottom: true,
-          child: _SingleDock(
-            currentTab: _currentTab,
-            onTabChanged: (tab) {
-              setState(() {
-                _currentTab = tab;
-                // A different tab is a different page: coming back to the
-                // vault lands on the dashboard again, not a stale list.
-                if (tab != _HomeTab.vault) _listScope = null;
-              });
-              if (tab == _HomeTab.monitor) {
-                _loadMonitorData(ref.read(recordsProvider));
-              }
-            },
-            onAdd: _showAddSheet,
+          child: AppDock(
+            onCenterAction: _showAddSheet,
+            centerActionTooltip: 'Add item',
+            items: [
+              AppDockItem(
+                icon: Icons.shield_outlined,
+                activeIcon: Icons.shield,
+                tooltip: 'Vault',
+                isSelected: _currentTab == _HomeTab.vault,
+                onTap: () {
+                  setState(() {
+                    _currentTab = _HomeTab.vault;
+                  });
+                },
+              ),
+              AppDockItem(
+                icon: Icons.speed_outlined,
+                activeIcon: Icons.speed,
+                tooltip: 'Monitor',
+                isSelected: _currentTab == _HomeTab.monitor,
+                hasBadge: _expiring.isNotEmpty ||
+                    (_passwordHealth != null &&
+                        (_passwordHealth!.weak.isNotEmpty ||
+                            _passwordHealth!.reused.isNotEmpty)),
+                onTap: () {
+                  setState(() {
+                    _currentTab = _HomeTab.monitor;
+                    _listScope = null;
+                  });
+                  _loadMonitorData(ref.read(recordsProvider));
+                },
+              ),
+              AppDockItem(
+                icon: Icons.auto_fix_high_outlined,
+                activeIcon: Icons.auto_fix_high,
+                tooltip: 'Generator',
+                isSelected: _currentTab == _HomeTab.generator,
+                onTap: () {
+                  setState(() {
+                    _currentTab = _HomeTab.generator;
+                    _listScope = null;
+                  });
+                },
+              ),
+              AppDockItem(
+                icon: Icons.settings_outlined,
+                activeIcon: Icons.settings,
+                tooltip: 'Settings',
+                isSelected: _currentTab == _HomeTab.settings,
+                onTap: () {
+                  setState(() {
+                    _currentTab = _HomeTab.settings;
+                    _listScope = null;
+                  });
+                },
+              ),
+            ],
           ),
         ),
       ),
@@ -837,7 +1040,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                     children: [Expanded(child: _buildSearchLauncher())],
                   ),
                 )
-            else
+              else
                 const SizedBox(height: 12),
               _buildActiveFolderPill(scheme),
             ],
@@ -888,9 +1091,13 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                   >= 560 => 4,
                   _ => 3,
                 },
-                crossAxisSpacing: 10,
-                mainAxisSpacing: 10,
-                childAspectRatio: 1.15,
+                crossAxisSpacing: 12,
+                mainAxisSpacing: 12,
+                childAspectRatio: switch (constraints.maxWidth) {
+                  < 340 => 1.05,
+                  >= 560 => 1.0,
+                  _ => 0.92,
+                },
               ),
               children: cards,
             ),
@@ -913,9 +1120,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                       ? _createFolderFromHome
                       : () => context.push(_newRecordLocation()),
                   icon: const Icon(Icons.add),
-                  label: Text(
-                    noFolders ? 'Add folder' : 'Add your first item',
-                  ),
+                  label: Text(noFolders ? 'Add folder' : 'Add your first item'),
                 ),
               ],
             ),
@@ -987,9 +1192,13 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                   >= 560 => 4,
                   _ => 3,
                 },
-                childAspectRatio: .9,
-                crossAxisSpacing: 10,
-                mainAxisSpacing: 10,
+                childAspectRatio: switch (constraints.maxWidth) {
+                  < 340 => 1.05,
+                  >= 560 => 1.0,
+                  _ => 0.94,
+                },
+                crossAxisSpacing: 12,
+                mainAxisSpacing: 12,
               ),
               children: cards,
             ),
@@ -1010,40 +1219,100 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   }
 
   Widget _trashCard(ColorScheme scheme) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Card(
+      elevation: 0,
+      color: Colors.transparent,
       margin: EdgeInsets.zero,
-      child: InkWell(
-        borderRadius: AppRadius.radiusMd,
-        onTap: () async {
-          await context.push('/trash');
-          if (mounted) {
-            await _refreshList();
-            await _loadTrashCount();
-          }
-        },
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.delete_outline, color: scheme.error, size: 22),
-              const SizedBox(height: 4),
-              Text(
-                '$_trashCount',
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  color: scheme.error,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      clipBehavior: Clip.antiAlias,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(22),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+          child: Container(
+            decoration: BoxDecoration(
+              color: isDark
+                  ? const Color(0xFF14141E).withValues(alpha: 0.58)
+                  : Colors.white.withValues(alpha: 0.55),
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(
+                color: isDark
+                    ? scheme.error.withValues(alpha: 0.30)
+                    : scheme.error.withValues(alpha: 0.20),
+                width: 1.4,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
+                  blurRadius: 20,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(22),
+                onTap: () async {
+                  await context.push('/trash');
+                  if (mounted) {
+                    await _refreshList();
+                    await _loadTrashCount();
+                  }
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.center,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(
+                            color: scheme.error.withValues(alpha: isDark ? 0.20 : 0.12),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: scheme.error.withValues(alpha: isDark ? 0.30 : 0.18),
+                              width: 1,
+                            ),
+                          ),
+                          child: Icon(Icons.delete_outline, color: scheme.error, size: 18),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '$_trashCount',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.5,
+                            color: scheme.error,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Trash',
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 0.2,
+                            color: scheme.error.withValues(alpha: 0.85),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
-              Text(
-                'Trash',
-                textAlign: TextAlign.center,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -1078,31 +1347,74 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   /// The dashboard's search bar is a launcher, not a filter: it opens the
   /// "All" list, which is where typing actually narrows anything down.
   Widget _buildSearchLauncher() {
-    final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final query = ref.watch(searchQueryProvider);
-    final hintStyle = Theme.of(context).textTheme.bodyLarge
-        ?.copyWith(color: scheme.onSurfaceVariant);
+    final hintColor = isDark
+        ? Colors.white.withValues(alpha: 0.60)
+        : Colors.black.withValues(alpha: 0.55);
 
-    return InkWell(
-      borderRadius: AppRadius.radiusMd,
-      onTap: () => _openList('all'),
-      child: InputDecorator(
-        decoration: InputDecoration(
-          prefixIcon: const Icon(Icons.search),
-          border: AppShapes.search,
-          enabledBorder: AppShapes.search,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 12,
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(AppRadius.pill),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+        child: Container(
+          decoration: BoxDecoration(
+            color: isDark
+                ? const Color(0xFF14141E).withValues(alpha: 0.58)
+                : Colors.white.withValues(alpha: 0.60),
+            borderRadius: BorderRadius.circular(AppRadius.pill),
+            border: Border.all(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.18)
+                  : Colors.white.withValues(alpha: 0.90),
+              width: 1.2,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.30 : 0.08),
+                blurRadius: 18,
+                offset: const Offset(0, 4),
+              ),
+            ],
           ),
-        ),
-        child: Text(
-          query.isEmpty ? 'Search your vault…' : query,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: query.isEmpty
-              ? hintStyle
-              : Theme.of(context).textTheme.bodyLarge,
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(AppRadius.pill),
+              onTap: () => _openList('all'),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.search_rounded,
+                      size: 22,
+                      color: hintColor,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        query.isEmpty ? 'Search your vault…' : query,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight:
+                              query.isEmpty ? FontWeight.w400 : FontWeight.w600,
+                          color: query.isEmpty
+                              ? hintColor
+                              : (isDark ? Colors.white : AppColors.mainBlack),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -1116,9 +1428,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     final query = ref.watch(searchQueryProvider);
     final records = ref
         .watch(filteredRecordsProvider)
-        .where(
-          (r) => _currentFolder == null || r.folderUuid == _currentFolder,
-        )
+        .where((r) => _currentFolder == null || r.folderUuid == _currentFolder)
         .toList();
 
     return Column(
@@ -1204,6 +1514,8 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     // Still reading: no chip at all beats one that claims the wrong scope.
     if (!_foldersLoaded) return const SizedBox.shrink();
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
     // No folder left: the pill is no longer a scope, it is the way to make
     // the first one.
     if (_folders.isEmpty) {
@@ -1223,6 +1535,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     }
 
     final folder = _folderById(_currentFolder);
+    final isFavorite =
+        folder != null && _favoriteFolderUuids.contains(folder.uuid);
+    final showFavorite = _folders.length > 1 && isFavorite;
     final label = folder == null ? 'All folders' : _folderPath(folder);
     // The pill says how many records the folder *holds*, so it never jumps
     // around with the list's search box or card scope.
@@ -1238,17 +1553,44 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     // deep path (`Work / AWS / Production`) clips rather than splitting the
     // chip across two lines.
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 520),
           child: ActionChip(
-            avatar: const Icon(Icons.folder_outlined, size: 18),
+            avatar: Icon(
+              showFavorite
+                  ? Icons.folder_special_rounded
+                  : Icons.folder_rounded,
+              size: 18,
+              color: showFavorite
+                  ? AppColors.favorite
+                  : (isDark ? Colors.white70 : Colors.black87),
+            ),
             label: Text(
               '$label  ·  $count',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 13,
+                color: isDark ? Colors.white : AppColors.mainBlack,
+              ),
             ),
+            backgroundColor: isDark
+                ? const Color(0xFF14141E).withValues(alpha: 0.58)
+                : Colors.white.withValues(alpha: 0.60),
+            side: BorderSide(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.16)
+                  : Colors.white.withValues(alpha: 0.85),
+              width: 1.2,
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+            elevation: 0,
+            pressElevation: 1,
             onPressed: _showFolderMenu,
           ),
         ),
@@ -1258,47 +1600,48 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
 
   /// The star marks the *default* folder — where autofill saves and new
   /// records land when nothing else says otherwise — so at most one folder
-  /// carries it. The vault enforces that in one transaction; this only
-  /// keeps the local caches in step.
+  /// carries it. The vault enforces that in one transaction; this keeps
+  /// the local caches in step optimistically and confirms with storage.
   Future<void> _toggleFolderFavorite(rust.Folder folder) async {
     final favorite = !_favoriteFolderUuids.contains(folder.uuid);
+    setState(() {
+      if (favorite) {
+        _favoriteFolderUuids
+          ..clear()
+          ..add(folder.uuid);
+      } else {
+        _favoriteFolderUuids.remove(folder.uuid);
+      }
+      _folders = [
+        for (final f in _folders)
+          f.favorite == _favoriteFolderUuids.contains(f.uuid)
+              ? f
+              : rust.Folder(
+                  uuid: f.uuid,
+                  name: f.name,
+                  favorite: _favoriteFolderUuids.contains(f.uuid),
+                  parentUuid: f.parentUuid,
+                  createdAt: f.createdAt,
+                  updatedAt: f.updatedAt,
+                ),
+      ];
+    });
+
     try {
       await VaultService.instance.setFolderFavorite(
         uuid: folder.uuid,
         favorite: favorite,
       );
-      if (!mounted) return;
-      setState(() {
-        if (favorite) {
-          _favoriteFolderUuids
-            ..clear()
-            ..add(folder.uuid);
-        } else {
-          _favoriteFolderUuids.remove(folder.uuid);
-        }
-        // Keep the folder cache honest: any later sort reads `favorite` from
-        // these objects, not from the id set.
-        _folders = [
-          for (final f in _folders)
-            f.favorite == _favoriteFolderUuids.contains(f.uuid)
-                ? f
-                : rust.Folder(
-                    uuid: f.uuid,
-                    name: f.name,
-                    favorite: _favoriteFolderUuids.contains(f.uuid),
-                    parentUuid: f.parentUuid,
-                    createdAt: f.createdAt,
-                    updatedAt: f.updatedAt,
-                  ),
-        ];
-      });
+      await _loadFolders();
     } on VaultError catch (e) {
+      await _loadFolders();
       if (mounted) {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
           ..showSnackBar(SnackBar(content: Text(e.userMessage)));
       }
     } catch (e) {
+      await _loadFolders();
       if (mounted) {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
@@ -1309,7 +1652,8 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     }
   }
 
-  /// Creates a folder nested under the one currently being browsed, and
+  /// Creates a folder at the same level as the one currently being browsed
+  /// (a sibling, sharing its parent; top-level when browsing the root), and
   /// reports whether one was actually created.
   Future<bool> _createFolderFromHome() async {
     final name = await promptNewFolderName(context);
@@ -1317,7 +1661,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     try {
       final uuid = await VaultService.instance.addFolder(
         name: name,
-        parentUuid: _currentFolder,
+        parentUuid: _folderById(_currentFolder)?.parentUuid,
       );
       await _loadFolders();
       if (mounted) setState(() => _currentFolder = uuid);
@@ -1359,32 +1703,79 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     final subfolderCount = subtree.length - 1;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Delete "$path"?'),
-        content: Text(
-          itemCount == 0 && subfolderCount == 0
-              ? 'This folder is empty and will be deleted.'
-              : [
-                  if (itemCount > 0)
-                    '$itemCount ${itemCount == 1 ? "item" : "items"} '
-                        'will be moved to Recently deleted.',
-                  if (subfolderCount > 0)
-                    '$subfolderCount '
-                        '${subfolderCount == 1 ? "subfolder" : "subfolders"} '
-                        'will be deleted too.',
-                ].join(' '),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
+      builder: (ctx) {
+        final dark = Theme.of(ctx).brightness == Brightness.dark;
+        return BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          child: AlertDialog(
+            backgroundColor: dark
+                ? const Color(0xFF14141E).withValues(alpha: 0.88)
+                : Colors.white.withValues(alpha: 0.92),
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(24),
+              side: BorderSide(
+                color: dark
+                    ? Colors.white.withValues(alpha: 0.20)
+                    : Colors.white.withValues(alpha: 0.88),
+                width: 1.4,
+              ),
+            ),
+            title: Text(
+              'Delete "$path"?',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.3,
+                color: dark ? Colors.white : AppColors.mainBlack,
+              ),
+            ),
+            content: Text(
+              itemCount == 0 && subfolderCount == 0
+                  ? 'This folder is empty and will be deleted.'
+                  : [
+                      if (itemCount > 0)
+                        '$itemCount ${itemCount == 1 ? "item" : "items"} '
+                            'will be moved to Recently deleted.',
+                      if (subfolderCount > 0)
+                        '$subfolderCount '
+                            '${subfolderCount == 1 ? "subfolder" : "subfolders"} '
+                            'will be deleted too.',
+                    ].join(' '),
+              style: TextStyle(
+                color: dark
+                    ? Colors.white70
+                    : AppColors.mainBlack.withValues(alpha: 0.75),
+                fontSize: 14,
+                height: 1.4,
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: Text(
+                  'Cancel',
+                  style: TextStyle(
+                    color: dark
+                        ? Colors.white70
+                        : AppColors.mainBlack.withValues(alpha: 0.7),
+                  ),
+                ),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: Theme.of(ctx).colorScheme.error,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('Delete'),
+              ),
+            ],
           ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+        );
+      },
     );
     if (confirmed != true || !mounted) return;
     try {
@@ -1403,121 +1794,537 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text('Could not delete folder: $e')));
+          ..showSnackBar(
+            SnackBar(content: Text('Could not delete folder: $e')),
+          );
       }
     }
   }
 
   Future<void> _showFolderMenu() async {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     await showModalBottomSheet<void>(
       context: context,
-      showDragHandle: true,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      barrierColor: Colors.black.withValues(alpha: isDark ? 0.6 : 0.3),
+      isScrollControlled: true,
+      showDragHandle: false,
       // The sheet is its own route: starring updates the home screen's state,
       // but only this builder can repaint the stars the user just tapped.
       builder: (sheetContext) => StatefulBuilder(
-        builder: (sheetContext, setSheetState) => SafeArea(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(context).height * 0.6,
-            ),
-            // A vault may hold more folders than fit on a short screen: the
-            // menu scrolls rather than overflowing its own layout.
-            child: ListView(
-              shrinkWrap: true,
-              children: [
-                if (_folders.length > 1)
-                  ListTile(
-                    leading: const Icon(Icons.folder_copy_outlined),
-                    title: const Text('All folders'),
-                    subtitle: Text(
-                      '${ref.read(recordsProvider).length} records',
-                    ),
-                    trailing: _currentFolder == null
-                        ? const Icon(Icons.check)
-                        : null,
-                    onTap: () {
-                      setState(() => _currentFolder = null);
-                      Navigator.pop(sheetContext);
-                    },
-                  ),
-                if (_folders.isEmpty)
-                  ListTile(
-                    leading: const Icon(Icons.create_new_folder_outlined),
-                    title: const Text('Add folder'),
-                    subtitle: const Text('Your vault needs at least one'),
-                    onTap: () async {
-                      Navigator.pop(sheetContext);
-                      await _createFolderFromHome();
-                    },
-                  ),
-                for (final folder
-                    in (_folders.toList()..sort((a, b) {
-                      final aFavorite = _favoriteFolderUuids.contains(a.uuid);
-                      final bFavorite = _favoriteFolderUuids.contains(b.uuid);
-                      if (aFavorite != bFavorite) return aFavorite ? -1 : 1;
-                      return _folderPath(a)
-                          .toLowerCase()
-                          .compareTo(_folderPath(b).toLowerCase());
-                    })))
-                  ListTile(
-                    leading: const Icon(Icons.folder_outlined),
-                    title: Text(_folderPath(folder)),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: _favoriteFolderUuids.contains(folder.uuid)
-                              ? 'Unset default folder'
-                              : 'Set as default folder',
-                          icon: Icon(
-                            _favoriteFolderUuids.contains(folder.uuid)
-                                ? Icons.star
-                                : Icons.star_outline,
-                            color: _favoriteFolderUuids.contains(folder.uuid)
-                                ? AppColors.favorite
-                                : null,
+        builder: (sheetContext, setSheetState) {
+          final theme = Theme.of(sheetContext);
+          final dark = theme.brightness == Brightness.dark;
+          final scheme = theme.colorScheme;
+          return SafeArea(
+            bottom: true,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(30),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: dark
+                          ? const Color(0xFF14141E).withValues(alpha: 0.58)
+                          : Colors.white.withValues(alpha: 0.55),
+                      borderRadius: BorderRadius.circular(30),
+                      border: Border.all(
+                        color: dark
+                            ? Colors.white.withValues(alpha: 0.20)
+                            : Colors.white.withValues(alpha: 0.88),
+                        width: 1.4,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(
+                            alpha: dark ? 0.55 : 0.16,
                           ),
-                          onPressed: () async {
-                            await _toggleFolderFavorite(folder);
-                            // The sheet can be swiped away while the write is
-                            // in flight; repainting a defunct element throws.
-                            if (sheetContext.mounted) {
-                              setSheetState(() {});
-                            }
-                          },
+                          blurRadius: 36,
+                          offset: const Offset(0, 12),
                         ),
-                        IconButton(
-                          tooltip: 'Delete folder',
-                          icon: const Icon(Icons.delete_outline),
-                          onPressed: () {
-                            Navigator.pop(sheetContext);
-                            unawaited(_deleteFolder(folder));
-                          },
-                        ),
-                        if (_currentFolder == folder.uuid)
-                          const Icon(Icons.check),
                       ],
                     ),
-                    onTap: () {
-                      setState(() => _currentFolder = folder.uuid);
-                      Navigator.pop(sheetContext);
-                    },
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          // Centered frosted drag handle
+                          Center(
+                            child: Container(
+                              width: 42,
+                              height: 4.5,
+                              margin: const EdgeInsets.only(bottom: 16),
+                              decoration: BoxDecoration(
+                                color: dark
+                                    ? Colors.white.withValues(alpha: 0.25)
+                                    : Colors.black.withValues(alpha: 0.18),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                          ),
+                          Text(
+                            'Vault Folders',
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.titleLarge?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.3,
+                              color: dark ? Colors.white : AppColors.mainBlack,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            'Organize and switch your vault context',
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: dark
+                                  ? Colors.white54
+                                  : AppColors.mainBlack.withValues(alpha: 0.6),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxHeight: MediaQuery.sizeOf(context).height * 0.55,
+                            ),
+                            // A vault may hold more folders than fit on a short screen: the
+                            // menu scrolls rather than overflowing its own layout.
+                            child: ListView(
+                              shrinkWrap: true,
+                              padding: EdgeInsets.zero,
+                              children: [
+                                if (_folders.length > 1) ...[
+                                  Card(
+                                    elevation: 0,
+                                    margin: EdgeInsets.zero,
+                                    color: _currentFolder == null
+                                        ? (dark
+                                            ? Colors.white.withValues(
+                                                alpha: 0.12,
+                                              )
+                                            : AppColors.mainBlack.withValues(
+                                                alpha: 0.08,
+                                              ))
+                                        : (dark
+                                            ? Colors.white.withValues(
+                                                alpha: 0.05,
+                                              )
+                                            : Colors.white.withValues(
+                                                alpha: 0.45,
+                                              )),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(18),
+                                      side: BorderSide(
+                                        color: _currentFolder == null
+                                            ? (dark
+                                                ? Colors.white.withValues(
+                                                    alpha: 0.35,
+                                                  )
+                                                : AppColors.mainBlack.withValues(
+                                                    alpha: 0.40,
+                                                  ))
+                                            : (dark
+                                                ? Colors.white.withValues(
+                                                    alpha: 0.12,
+                                                  )
+                                                : Colors.black.withValues(
+                                                    alpha: 0.06,
+                                                  )),
+                                        width: _currentFolder == null
+                                            ? 1.4
+                                            : 1.0,
+                                      ),
+                                    ),
+                                    child: ListTile(
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(18),
+                                      ),
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 2,
+                                      ),
+                                      leading: Container(
+                                        width: 40,
+                                        height: 40,
+                                        decoration: BoxDecoration(
+                                          color: _currentFolder == null
+                                              ? (dark
+                                                  ? Colors.white.withValues(
+                                                      alpha: 0.16,
+                                                    )
+                                                  : AppColors.mainBlack
+                                                      .withValues(alpha: 0.12))
+                                              : (dark
+                                                  ? Colors.white.withValues(
+                                                      alpha: 0.08,
+                                                    )
+                                                  : Colors.black.withValues(
+                                                      alpha: 0.05,
+                                                    )),
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                        ),
+                                        child: Icon(
+                                          Icons.folder_copy_rounded,
+                                          size: 20,
+                                          color: dark
+                                              ? Colors.white
+                                              : AppColors.mainBlack,
+                                        ),
+                                      ),
+                                      title: Text(
+                                        'All folders',
+                                        style: TextStyle(
+                                          fontWeight: _currentFolder == null
+                                              ? FontWeight.w700
+                                              : FontWeight.w600,
+                                          fontSize: 15,
+                                          color: dark
+                                              ? Colors.white
+                                              : AppColors.mainBlack,
+                                        ),
+                                      ),
+                                      subtitle: Text(
+                                        '${ref.read(recordsProvider).length} records',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: dark
+                                              ? Colors.white54
+                                              : AppColors.mainBlack.withValues(
+                                                  alpha: 0.6,
+                                                ),
+                                        ),
+                                      ),
+                                      trailing: _currentFolder == null
+                                          ? Container(
+                                              padding: const EdgeInsets.all(4),
+                                              decoration: BoxDecoration(
+                                                color: dark
+                                                    ? Colors.white.withValues(
+                                                        alpha: 0.16,
+                                                      )
+                                                    : AppColors.mainBlack
+                                                        .withValues(
+                                                        alpha: 0.10,
+                                                      ),
+                                                shape: BoxShape.circle,
+                                              ),
+                                              child: Icon(
+                                                Icons.check_rounded,
+                                                size: 16,
+                                                color: dark
+                                                    ? Colors.white
+                                                    : AppColors.mainBlack,
+                                              ),
+                                            )
+                                          : null,
+                                      onTap: () {
+                                        setState(() => _currentFolder = null);
+                                        Navigator.pop(sheetContext);
+                                      },
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                ],
+                                if (_folders.isEmpty)
+                                  Card(
+                                    elevation: 0,
+                                    margin: EdgeInsets.zero,
+                                    color: dark
+                                        ? Colors.white.withValues(alpha: 0.05)
+                                        : Colors.white.withValues(alpha: 0.45),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(18),
+                                      side: BorderSide(
+                                        color: dark
+                                            ? Colors.white.withValues(alpha: 0.12)
+                                            : Colors.black.withValues(alpha: 0.06),
+                                        width: 1.0,
+                                      ),
+                                    ),
+                                    child: ListTile(
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(18),
+                                      ),
+                                      contentPadding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 4,
+                                      ),
+                                      leading: Container(
+                                        width: 40,
+                                        height: 40,
+                                        decoration: BoxDecoration(
+                                          color: dark
+                                              ? Colors.white.withValues(alpha: 0.08)
+                                              : Colors.black.withValues(alpha: 0.05),
+                                          borderRadius: BorderRadius.circular(12),
+                                        ),
+                                        child: Icon(
+                                          Icons.create_new_folder_rounded,
+                                          size: 20,
+                                          color: dark
+                                              ? Colors.white70
+                                              : AppColors.mainBlack,
+                                        ),
+                                      ),
+                                      title: Text(
+                                        'Add folder',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                          fontSize: 15,
+                                          color: dark
+                                              ? Colors.white
+                                              : AppColors.mainBlack,
+                                        ),
+                                      ),
+                                      subtitle: Text(
+                                        'Your vault needs at least one',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: dark
+                                              ? Colors.white54
+                                              : AppColors.mainBlack.withValues(
+                                                  alpha: 0.6,
+                                                ),
+                                        ),
+                                      ),
+                                      onTap: () async {
+                                        Navigator.pop(sheetContext);
+                                        await _createFolderFromHome();
+                                      },
+                                    ),
+                                  ),
+                                for (final folder
+                                    in (_folders.toList()..sort((a, b) {
+                                      final aFavorite =
+                                          _favoriteFolderUuids.contains(a.uuid);
+                                      final bFavorite =
+                                          _favoriteFolderUuids.contains(b.uuid);
+                                      if (aFavorite != bFavorite) {
+                                        return aFavorite ? -1 : 1;
+                                      }
+                                      return _folderPath(a)
+                                          .toLowerCase()
+                                          .compareTo(
+                                            _folderPath(b).toLowerCase(),
+                                          );
+                                    }))) ...[
+                                  _buildFolderMenuItem(
+                                    sheetContext,
+                                    setSheetState,
+                                    folder,
+                                    scheme,
+                                    dark,
+                                  ),
+                                  const SizedBox(height: 8),
+                                ],
+                                if (_folders.isNotEmpty) ...[
+                                  const SizedBox(height: 4),
+                                  Card(
+                                    elevation: 0,
+                                    margin: EdgeInsets.zero,
+                                    color: dark
+                                        ? Colors.white.withValues(alpha: 0.04)
+                                        : Colors.white.withValues(alpha: 0.35),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(18),
+                                      side: BorderSide(
+                                        color: dark
+                                            ? Colors.white.withValues(alpha: 0.10)
+                                            : Colors.black.withValues(alpha: 0.06),
+                                        width: 1.0,
+                                      ),
+                                    ),
+                                    child: ListTile(
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(18),
+                                      ),
+                                      contentPadding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 2,
+                                      ),
+                                      leading: Container(
+                                        width: 40,
+                                        height: 40,
+                                        decoration: BoxDecoration(
+                                          color: dark
+                                              ? Colors.white.withValues(
+                                                  alpha: 0.10,
+                                                )
+                                              : AppColors.mainBlack.withValues(
+                                                  alpha: 0.08,
+                                                ),
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                        ),
+                                        child: Icon(
+                                          Icons.add_rounded,
+                                          size: 22,
+                                          color: dark
+                                              ? Colors.white
+                                              : AppColors.mainBlack,
+                                        ),
+                                      ),
+                                      title: Text(
+                                        'Create new folder',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                          fontSize: 15,
+                                          color: dark
+                                              ? Colors.white
+                                              : AppColors.mainBlack,
+                                        ),
+                                      ),
+                                      trailing: Icon(
+                                        Icons.chevron_right_rounded,
+                                        color: dark
+                                            ? Colors.white38
+                                            : Colors.black38,
+                                        size: 20,
+                                      ),
+                                      onTap: () async {
+                                        Navigator.pop(sheetContext);
+                                        await _createFolderFromHome();
+                                      },
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                if (_folders.isNotEmpty) ...[
-                  const Divider(),
-                  ListTile(
-                    leading: const Icon(Icons.create_new_folder_outlined),
-                    title: const Text('Create new folder'),
-                    onTap: () async {
-                      Navigator.pop(sheetContext);
-                      await _createFolderFromHome();
-                    },
-                  ),
-                ],
-              ],
+                ),
+              ),
             ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildFolderMenuItem(
+    BuildContext sheetContext,
+    StateSetter setSheetState,
+    rust.Folder folder,
+    ColorScheme scheme,
+    bool dark,
+  ) {
+    final isCurrent = _currentFolder == folder.uuid;
+    final isFavorite = _favoriteFolderUuids.contains(folder.uuid);
+    final showFavorite = _folders.length > 1 && isFavorite;
+    return Card(
+      elevation: 0,
+      margin: EdgeInsets.zero,
+      color: isCurrent
+          ? (dark
+              ? Colors.white.withValues(alpha: 0.12)
+              : AppColors.mainBlack.withValues(alpha: 0.08))
+          : (dark
+              ? Colors.white.withValues(alpha: 0.05)
+              : Colors.white.withValues(alpha: 0.45)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(
+          color: isCurrent
+              ? (dark
+                  ? Colors.white.withValues(alpha: 0.35)
+                  : AppColors.mainBlack.withValues(alpha: 0.40))
+              : (dark
+                  ? Colors.white.withValues(alpha: 0.12)
+                  : Colors.black.withValues(alpha: 0.06)),
+          width: isCurrent ? 1.4 : 1.0,
+        ),
+      ),
+      child: ListTile(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+        leading: Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: isCurrent
+                ? (dark
+                    ? Colors.white.withValues(alpha: 0.16)
+                    : AppColors.mainBlack.withValues(alpha: 0.12))
+                : (showFavorite
+                    ? AppColors.favorite.withValues(alpha: 0.15)
+                    : (dark
+                        ? Colors.white.withValues(alpha: 0.08)
+                        : Colors.black.withValues(alpha: 0.05))),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Icon(
+            showFavorite ? Icons.folder_special_rounded : Icons.folder_rounded,
+            size: 20,
+            color: isCurrent
+                ? (dark ? Colors.white : AppColors.mainBlack)
+                : (showFavorite
+                    ? AppColors.favorite
+                    : (dark ? Colors.white70 : AppColors.mainBlack)),
           ),
         ),
+        title: Text(
+          _folderPath(folder),
+          style: TextStyle(
+            fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w600,
+            fontSize: 15,
+            color: dark ? Colors.white : AppColors.mainBlack,
+          ),
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_folders.length > 1)
+              IconButton(
+                tooltip: isFavorite
+                    ? 'Unset default folder'
+                    : 'Set as default folder',
+                icon: Icon(
+                  isFavorite ? Icons.star : Icons.star_outline,
+                  color: isFavorite
+                      ? AppColors.favorite
+                      : (dark ? Colors.white38 : Colors.black38),
+                  size: 22,
+                ),
+                onPressed: () async {
+                  final toggleFuture = _toggleFolderFavorite(folder);
+                  // Immediately repaint the sheet so the star flips instantly.
+                  if (sheetContext.mounted) {
+                    setSheetState(() {});
+                  }
+                  await toggleFuture;
+                  // Repaint again after disk commit settles.
+                  if (sheetContext.mounted) {
+                    setSheetState(() {});
+                  }
+                },
+              ),
+            IconButton(
+              tooltip: 'Delete folder',
+              icon: Icon(
+                Icons.delete_outline_rounded,
+                color: dark ? Colors.white38 : Colors.black38,
+                size: 20,
+              ),
+              onPressed: () {
+                Navigator.pop(sheetContext);
+                unawaited(_deleteFolder(folder));
+              },
+            ),
+          ],
+        ),
+        onTap: () {
+          setState(() => _currentFolder = folder.uuid);
+          Navigator.pop(sheetContext);
+        },
       ),
     );
   }
@@ -1582,14 +2389,15 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                         const SizedBox(height: 16),
                         Text(
                           'Nothing to monitor yet',
-                          style: theme.textTheme.titleMedium
-                              ?.copyWith(fontWeight: FontWeight.bold),
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                         const SizedBox(height: 8),
                         Text(
                           'Add logins to your vault and the monitor will '
-                              'score password health, flag weak and reused '
-                              'credentials, and track expiring items.',
+                          'score password health, flag weak and reused '
+                          'credentials, and track expiring items.',
                           textAlign: TextAlign.center,
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: scheme.onSurfaceVariant,
@@ -1957,165 +2765,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   }
 }
 
-// ── SUBWIDGETS & SINGLE DOCK ─────────────────────────────────────────────────
-
-class _SingleDock extends StatelessWidget {
-  final _HomeTab currentTab;
-  final ValueChanged<_HomeTab> onTabChanged;
-  final VoidCallback onAdd;
-  const _SingleDock({
-    required this.currentTab,
-    required this.onTabChanged,
-    required this.onAdd,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-      height: 68,
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh,
-        borderRadius: AppRadius.pillAll,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.15),
-            blurRadius: 16,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-        children: [
-          // 1. Vaults
-          Expanded(
-            child: _DockItem(
-              icon: Icons.shield_outlined,
-              activeIcon: Icons.shield,
-              label: 'Vault',
-              isSelected: currentTab == _HomeTab.vault,
-              onTap: () => onTabChanged(_HomeTab.vault),
-            ),
-          ),
-          // 2. Monitor
-          Expanded(
-            child: _DockItem(
-              icon: Icons.speed_outlined,
-              activeIcon: Icons.speed,
-              label: 'Monitor',
-              isSelected: currentTab == _HomeTab.monitor,
-              onTap: () => onTabChanged(_HomeTab.monitor),
-            ),
-          ),
-          // 3. Center Add Action Button — labeled like its neighbours, so
-          // the empty vault's only way forward says what it is.
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 48,
-                height: 48,
-                margin: const EdgeInsets.symmetric(horizontal: 4),
-                child: FloatingActionButton(
-                  heroTag: 'dock_add_button',
-                  elevation: 2,
-                  backgroundColor: scheme.primary,
-                  foregroundColor: scheme.onPrimary,
-                  shape: const CircleBorder(),
-                  onPressed: onAdd,
-                  tooltip: 'Add item',
-                  child: const Icon(Icons.add, size: 26),
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                'Add',
-                style: TextStyle(
-                  color: scheme.onSurfaceVariant,
-                  fontSize: 11,
-                ),
-              ),
-            ],
-          ),
-          // 4. Generator
-          Expanded(
-            child: _DockItem(
-              icon: Icons.auto_fix_high_outlined,
-              activeIcon: Icons.auto_fix_high,
-              label: 'Generator',
-              isSelected: currentTab == _HomeTab.generator,
-              onTap: () => onTabChanged(_HomeTab.generator),
-            ),
-          ),
-          // 5. Settings
-          Expanded(
-            child: _DockItem(
-              icon: Icons.settings_outlined,
-              activeIcon: Icons.settings,
-              label: 'Settings',
-              isSelected: currentTab == _HomeTab.settings,
-              onTap: () => onTabChanged(_HomeTab.settings),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _DockItem extends StatelessWidget {
-  final IconData icon;
-  final IconData activeIcon;
-  final String label;
-  final bool isSelected;
-  final VoidCallback onTap;
-
-  const _DockItem({
-    required this.icon,
-    required this.activeIcon,
-    required this.label,
-    required this.isSelected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final color = isSelected ? scheme.primary : scheme.onSurfaceVariant;
-
-    return Tooltip(
-      message: label,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: AppRadius.radiusLg,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(isSelected ? activeIcon : icon, color: color, size: 22),
-              const SizedBox(height: 2),
-              Text(
-                label,
-                style: TextStyle(
-                  color: color,
-                  fontSize: 11,
-                  fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
+// ── SUBWIDGETS ───────────────────────────────────────────────────────────────
 
 /// The vault tab's expiry alert: one tap takes the user to the monitor,
 /// where the items themselves are listed.
@@ -2128,6 +2778,7 @@ class _ExpiryBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final expired = items.where((i) => i.daysLeft < 0).length;
     final soon = items.length - expired;
     final parts = <String>[
@@ -2136,36 +2787,62 @@ class _ExpiryBanner extends StatelessWidget {
     ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-      child: Material(
-        color: theme.colorScheme.errorContainer,
-        borderRadius: AppRadius.radiusMd,
-        child: InkWell(
-          borderRadius: AppRadius.radiusMd,
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.event_busy_outlined,
-                  color: theme.colorScheme.onErrorContainer,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    '${items.length} card or document reminder${items.length == 1 ? '' : 's'}: '
-                    '${parts.join(', ')}. Tap to review.',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onErrorContainer,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                Icon(
-                  Icons.chevron_right,
-                  color: theme.colorScheme.onErrorContainer,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+          child: Container(
+            decoration: BoxDecoration(
+              color: isDark
+                  ? theme.colorScheme.errorContainer.withValues(alpha: 0.50)
+                  : theme.colorScheme.errorContainer.withValues(alpha: 0.65),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: theme.colorScheme.error.withValues(alpha: isDark ? 0.35 : 0.25),
+                width: 1.2,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.20 : 0.05),
+                  blurRadius: 12,
+                  offset: const Offset(0, 3),
                 ),
               ],
+            ),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(16),
+                onTap: onTap,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.event_busy_outlined,
+                        color: theme.colorScheme.onErrorContainer,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          '${items.length} card or document reminder${items.length == 1 ? '' : 's'}: '
+                          '${parts.join(', ')}. Tap to review.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onErrorContainer,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        color: theme.colorScheme.onErrorContainer,
+                        size: 20,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -2431,31 +3108,84 @@ class _AddOptionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      margin: EdgeInsets.zero,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: AppRadius.radiusMd,
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              CircleAvatar(
-                radius: 18,
-                backgroundColor: tone.withValues(alpha: 0.15),
-                child: Icon(icon, color: tone),
-              ),
-              const SizedBox(height: 5),
-              Text(
-                title,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 11,
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: Material(
+        color: isDark
+            ? Colors.white.withValues(alpha: 0.055)
+            : Colors.black.withValues(alpha: 0.035),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.10)
+                : Colors.black.withValues(alpha: 0.07),
+            width: 1,
+          ),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(20),
+          splashColor: tone.withValues(alpha: 0.16),
+          highlightColor: tone.withValues(alpha: 0.08),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Container(
+                  width: 46,
+                  height: 46,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(15),
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        tone.withValues(alpha: isDark ? 0.26 : 0.20),
+                        tone.withValues(alpha: isDark ? 0.10 : 0.06),
+                      ],
+                    ),
+                    border: Border.all(
+                      color: tone.withValues(alpha: isDark ? 0.40 : 0.30),
+                      width: 1.2,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: tone.withValues(alpha: isDark ? 0.22 : 0.14),
+                        blurRadius: 10,
+                        offset: const Offset(0, 3),
+                      ),
+                    ],
+                  ),
+                  child: Center(
+                    child: Icon(
+                      icon,
+                      color: tone,
+                      size: 24,
+                    ),
+                  ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 8),
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 12,
+                    letterSpacing: -0.2,
+                    height: 1.15,
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.94)
+                        : Colors.black.withValues(alpha: 0.88),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -2503,53 +3233,95 @@ class _RecentCard extends StatelessWidget {
       _ => Icons.key_outlined,
     };
 
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
     return SizedBox(
-      width: 156,
-      child: Card(
-        margin: EdgeInsets.zero,
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          borderRadius: AppRadius.radiusMd,
-          onTap: () => context.push('/vault/record/${record.uuid}'),
-          child: Padding(
-            padding: const EdgeInsets.all(10),
-            child: Row(
-              children: [
-                if (record.recordType == 'login')
-                  VaultFavicon(url: record.url, title: record.title, size: 36)
-                else
-                  CircleAvatar(
-                    radius: 18,
-                    backgroundColor: tone.withValues(alpha: 0.14),
-                    child: Icon(icon, color: tone, size: 18),
-                  ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
+      width: 168,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(18),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+          child: Container(
+            decoration: BoxDecoration(
+              color: isDark
+                  ? const Color(0xFF14141E).withValues(alpha: 0.58)
+                  : Colors.white.withValues(alpha: 0.55),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.18)
+                    : Colors.white.withValues(alpha: 0.90),
+                width: 1.2,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.06),
+                  blurRadius: 14,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: () => context.push('/vault/record/${record.uuid}'),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                  child: Row(
                     children: [
-                      Text(
-                        record.title.trim().isEmpty
-                            ? _recordTypeLabel(record.recordType)
-                            : record.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodyMedium
-                            ?.copyWith(fontWeight: FontWeight.w600),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: scheme.onSurfaceVariant),
+                      if (record.recordType == 'login')
+                        VaultFavicon(url: record.url, title: record.title, size: 36)
+                      else
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: tone.withValues(alpha: isDark ? 0.20 : 0.14),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: tone.withValues(alpha: isDark ? 0.30 : 0.18),
+                              width: 1,
+                            ),
+                          ),
+                          child: Icon(icon, color: tone, size: 18),
+                        ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              record.title.trim().isEmpty
+                                  ? _recordTypeLabel(record.recordType)
+                                  : record.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: isDark ? Colors.white : AppColors.mainBlack,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: isDark
+                                    ? Colors.white.withValues(alpha: 0.55)
+                                    : scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
                 ),
-              ],
+              ),
             ),
           ),
         ),
@@ -2677,6 +3449,15 @@ class _VaultRecordCard extends StatelessWidget {
                 children: [
                   if (hasFavorite(record))
                     const Icon(Icons.star, size: 18, color: AppColors.favorite),
+                  if (hasPasskey(record) && record.recordType != 'passkey')
+                    const Padding(
+                      padding: EdgeInsets.only(top: 2),
+                      child: Icon(
+                        Icons.vpn_key_outlined,
+                        size: 16,
+                        color: AppColors.passkey,
+                      ),
+                    ),
                   const Icon(Icons.chevron_right),
                 ],
               ),
@@ -2714,34 +3495,98 @@ class _TypeCountCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
     return Card(
+      elevation: 0,
+      color: Colors.transparent,
       margin: EdgeInsets.zero,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: AppRadius.radiusMd,
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, color: tone, size: 22),
-              const SizedBox(height: 4),
-              Text(
-                '$count',
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  color: tone,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      clipBehavior: Clip.antiAlias,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(22),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+          child: Container(
+            decoration: BoxDecoration(
+              color: isDark
+                  ? const Color(0xFF14141E).withValues(alpha: 0.58)
+                  : Colors.white.withValues(alpha: 0.55),
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.18)
+                    : Colors.white.withValues(alpha: 0.90),
+                width: 1.4,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
+                  blurRadius: 20,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: onTap,
+                borderRadius: BorderRadius.circular(22),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.center,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(
+                            color: tone.withValues(alpha: isDark ? 0.20 : 0.12),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: tone.withValues(alpha: isDark ? 0.30 : 0.18),
+                              width: 1,
+                            ),
+                          ),
+                          child: Icon(icon, color: tone, size: 18),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '$count',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.5,
+                            color: isDark ? Colors.white : AppColors.mainBlack,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          label,
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 0.2,
+                            color: isDark
+                                ? Colors.white.withValues(alpha: 0.70)
+                                : Colors.black.withValues(alpha: 0.65),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
-              Text(
-                label,
-                textAlign: TextAlign.center,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
+            ),
           ),
         ),
       ),

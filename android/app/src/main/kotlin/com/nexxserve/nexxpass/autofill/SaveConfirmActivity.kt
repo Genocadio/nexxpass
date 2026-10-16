@@ -232,7 +232,35 @@ class SaveConfirmActivity : Activity() {
             args,
             NexxPassAutofillService.PASSWORD_TIMEOUT_MS
         )
-        val ok = result is Map<*, *> && result["success"] == true
+        val map = result as? Map<*, *>
+        if (map?.get("needsFolder") == true) {
+            val folders = JSONArray()
+            @Suppress("UNCHECKED_CAST")
+            (map["folders"] as? List<Map<String, Any?>>)?.forEach { f ->
+                folders.put(
+                    JSONObject().apply {
+                        put("uuid", f["uuid"] ?: "")
+                        put("name", f["name"] ?: "")
+                    }
+                )
+            }
+            val capture = JSONObject().apply {
+                for ((key, value) in args) {
+                    if (value is String && value.isNotEmpty()) put(key, value)
+                    else if (value is Boolean && value) put(key, value)
+                    else if (value is Number) put(key, value)
+                }
+            }
+            mainHandler.post {
+                try {
+                    startActivity(SaveFolderActivity.newIntent(this, folders, capture))
+                } catch (_: Exception) {
+                    requeue(item)
+                }
+            }
+            return true
+        }
+        val ok = map?.get("success") == true
         Log.i(TAG, "writeDecision action=$action ok=$ok")
         ok
     } catch (e: Exception) {

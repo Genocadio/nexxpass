@@ -34,6 +34,10 @@ use crate::errors::NexxError;
 pub const FLAG_UP: u8 = 0x01;
 /// User-verified flag in authenticator data.
 pub const FLAG_UV: u8 = 0x04;
+/// Backup-eligible flag in authenticator data (WebAuthn Level 2/3 multi-device passkeys).
+pub const FLAG_BE: u8 = 0x08;
+/// Backup-state flag in authenticator data (WebAuthn Level 2/3 synced/exportable passkeys).
+pub const FLAG_BS: u8 = 0x10;
 /// Attested-credential-data flag in authenticator data.
 pub const FLAG_AT: u8 = 0x40;
 
@@ -370,6 +374,20 @@ pub fn parse_assertion_options(request_json: &str) -> Result<ParsedAssertionOpti
 
 // ── Key generation & COSE ────────────────────────────────────────────────────
 
+/// Fixed X.509 SubjectPublicKeyInfo header for P-256 (secp256r1 / prime256v1).
+/// SEQUENCE (89) { SEQUENCE (19) { OID id-ecPublicKey, OID prime256v1 }, BIT STRING (66) { 0 unused, 0x04 ‖ x ‖ y } }
+pub const P256_SPKI_PREFIX: [u8; 26] = [
+    0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08,
+    0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
+];
+
+pub fn spki_from_uncompressed_point(uncompressed: &[u8]) -> Vec<u8> {
+    let mut spki = Vec::with_capacity(26 + uncompressed.len());
+    spki.extend_from_slice(&P256_SPKI_PREFIX);
+    spki.extend_from_slice(uncompressed);
+    spki
+}
+
 /// A freshly generated passkey credential: the raw material the caller
 /// stores, plus the public-key encoding the response and vault need.
 #[derive(Debug, Clone)]
@@ -379,6 +397,8 @@ pub struct GeneratedCredential {
     pub private_key: Vec<u8>,
     /// CBOR COSE_Key (EC2 / P-256 / ES256) of the public half.
     pub public_key_cose: Vec<u8>,
+    /// DER-encoded SubjectPublicKeyInfo (SPKI).
+    pub public_key_spki: Vec<u8>,
 }
 
 /// Generates a fresh ES256 credential with a random 128-bit credential id.
@@ -396,6 +416,7 @@ pub fn generate_credential() -> Result<GeneratedCredential, NexxError> {
         return Err(NexxError::CryptoError("unexpected p256 point size".into()));
     }
     let public_key_cose = cose_ec2_public_key(&bytes[1..33], &bytes[33..65])?;
+    let public_key_spki = spki_from_uncompressed_point(&bytes);
 
     let mut credential_id = [0u8; CREDENTIAL_ID_LEN];
     rand::rngs::OsRng.fill_bytes(&mut credential_id);
@@ -404,6 +425,7 @@ pub fn generate_credential() -> Result<GeneratedCredential, NexxError> {
         credential_id: credential_id.to_vec(),
         private_key: scalar.to_vec(),
         public_key_cose,
+        public_key_spki,
     })
 }
 
@@ -459,6 +481,26 @@ pub fn build_auth_data(
     d
 }
 
+/// Normalizes a WebAuthn origin string so that HTTP(S) origins have no
+/// trailing slash and no default port (`:443` for `https`, `:80` for `http`),
+/// while `android:apk-key-hash:...` origins are preserved unchanged.
+pub fn normalize_origin(origin: &str) -> String {
+    let trimmed = origin.trim();
+    if trimmed.starts_with("android:apk-key-hash:") {
+        return trimmed.to_string();
+    }
+    let without_slash = trimmed.trim_end_matches('/');
+    if let Some(rest) = without_slash.strip_prefix("https://") {
+        let host = rest.strip_suffix(":443").unwrap_or(rest);
+        return format!("https://{}", host.to_ascii_lowercase());
+    }
+    if let Some(rest) = without_slash.strip_prefix("http://") {
+        let host = rest.strip_suffix(":80").unwrap_or(rest);
+        return format!("http://{}", host.to_ascii_lowercase());
+    }
+    without_slash.to_string()
+}
+
 /// Builds clientDataJSON (WebAuthn §5.8.8). Key order is not significant;
 /// serde_json's map ordering (alphabetical) is fine.
 pub fn build_client_data_json(
@@ -466,10 +508,11 @@ pub fn build_client_data_json(
     challenge_b64u: &str,
     origin: &str,
 ) -> Result<Vec<u8>, NexxError> {
+    let normalized_origin = normalize_origin(origin);
     let v = json!({
         "type": typ,
         "challenge": challenge_b64u,
-        "origin": origin,
+        "origin": normalized_origin,
         "crossOrigin": false,
     });
     serde_json::to_vec(&v).map_err(Into::into)
@@ -492,6 +535,10 @@ pub struct RegistrationOutput {
     pub client_data_json: Vec<u8>,
     /// CBOR attestation object, format `"none"`.
     pub attestation_object: Vec<u8>,
+    /// Raw authenticator data bytes (WebAuthn Level 3).
+    pub authenticator_data: Vec<u8>,
+    /// DER-encoded SubjectPublicKeyInfo (SPKI).
+    pub public_key_spki: Vec<u8>,
 }
 
 /// Output of an authentication (assertion) ceremony.
@@ -519,7 +566,7 @@ fn build_attestation_object(auth_data: &[u8]) -> Vec<u8> {
 
 /// Runs a full registration ceremony: generate the credential, build
 /// clientDataJSON from the caller-computed origin, and produce the `"none"`
-/// attestation object with UP|UV|AT flags and signCount 0.
+/// attestation object with UP|UV|BE|BS|AT flags and signCount 0.
 pub fn perform_registration(
     opts: &ParsedCreationOptions,
     origin: &str,
@@ -527,7 +574,7 @@ pub fn perform_registration(
     let credential = generate_credential()?;
     let client_data_json =
         build_client_data_json("webauthn.create", &b64u_encode(&opts.challenge), origin)?;
-    let flags = FLAG_UP | FLAG_UV | FLAG_AT;
+    let flags = FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS | FLAG_AT;
     let rp_hash = rp_id_hash(&opts.rp_id);
     let auth_data = build_auth_data(
         &rp_hash,
@@ -542,23 +589,37 @@ pub fn perform_registration(
         public_key_cose: credential.public_key_cose,
         client_data_json,
         attestation_object,
+        authenticator_data: auth_data,
+        public_key_spki: credential.public_key_spki,
     })
 }
 
-/// Runs an assertion ceremony over `authData ‖ SHA-256(clientDataJSON)`,
+/// Runs an assertion ceremony over `authData ‖ digest`,
 /// incrementing the stored signature counter first (clone detection is the
 /// Relying Party's job — it compares the returned count against its own).
+///
+/// If [client_data_hash] is provided (e.g. from Android Credential Manager's
+/// `BeginGetPublicKeyCredentialOption.clientDataHash`), that 32-byte digest is
+/// used directly for the signature rather than hashing the synthetic [client_data_json].
 pub fn perform_assertion(
     private_key: &[u8],
     rp_id: &str,
     challenge: &[u8],
     origin: &str,
     sign_count: u32,
+    raw_client_data_hash: Option<&[u8]>,
 ) -> Result<AssertionOutput, NexxError> {
     let client_data_json =
         build_client_data_json("webauthn.get", &b64u_encode(challenge), origin)?;
-    let digest = client_data_hash(&client_data_json);
-    let flags = FLAG_UP | FLAG_UV;
+    let digest: [u8; 32] = match raw_client_data_hash {
+        Some(h) if h.len() == 32 => {
+            let mut arr = [0u8; 32];
+            arr.copy_from_slice(h);
+            arr
+        }
+        _ => client_data_hash(&client_data_json),
+    };
+    let flags = FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS;
     let new_count = sign_count.wrapping_add(1);
     let rp_hash = rp_id_hash(rp_id);
     let authenticator_data = build_auth_data(&rp_hash, flags, new_count, None);
@@ -589,23 +650,34 @@ fn sign_es256(private_key: &[u8], message: &[u8]) -> Result<Vec<u8>, NexxError> 
 
 /// Builds the `PublicKeyCredential` JSON for a create response
 /// (Credential Management `CreatePublicKeyCredentialResponse`).
+///
+/// Complies with W3C WebAuthn Level 3 `AuthenticatorAttestationResponseJSON`
+/// by including `clientDataJSON`, `attestationObject`, `authenticatorData`,
+/// `transports`, `publicKeyAlgorithm` (-7 for ES256) and optional `publicKey` (DER SPKI).
 pub fn registration_response_json(
     credential_id: &[u8],
     client_data_json: &[u8],
     attestation_object: &[u8],
+    authenticator_data: &[u8],
+    public_key_spki: Option<&[u8]>,
 ) -> Result<String, NexxError> {
     let id = b64u_encode(credential_id);
+    let mut response = serde_json::Map::new();
+    response.insert("clientDataJSON".into(), json!(b64u_encode(client_data_json)));
+    response.insert("attestationObject".into(), json!(b64u_encode(attestation_object)));
+    response.insert("authenticatorData".into(), json!(b64u_encode(authenticator_data)));
+    response.insert("transports".into(), json!(["internal"]));
+    response.insert("publicKeyAlgorithm".into(), json!(-7));
+    if let Some(spki) = public_key_spki {
+        response.insert("publicKey".into(), json!(b64u_encode(spki)));
+    }
     let v = json!({
         "id": id,
         "rawId": id,
         "type": "public-key",
         "authenticatorAttachment": "platform",
         "clientExtensionResults": {},
-        "response": {
-            "clientDataJSON": b64u_encode(client_data_json),
-            "attestationObject": b64u_encode(attestation_object),
-            "transports": ["internal"],
-        },
+        "response": response,
     });
     serde_json::to_string(&v).map_err(Into::into)
 }

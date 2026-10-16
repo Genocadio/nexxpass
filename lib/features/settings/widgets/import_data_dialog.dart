@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -44,7 +45,11 @@ class ImportDataDialog extends ConsumerStatefulWidget {
     super.key,
     this.initialPayloadBytes,
     this.initialExportPassword,
+    this.autoPick = false,
   });
+
+  /// Automatically trigger the platform file picker upon opening.
+  final bool autoPick;
 
   /// Export bytes already in memory, so widget tests can drive the whole
   /// scan → review → apply flow without the platform file picker.
@@ -65,13 +70,20 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
     super.initState();
     final preset = widget.initialPayloadBytes;
     if (preset != null && preset.isNotEmpty) {
-      final isNxp = preset.length >= 4 &&
+      final isNxp =
+          preset.length >= 4 &&
           preset[0] == 0x4E &&
           preset[1] == 0x45 &&
           preset[2] == 0x58 &&
           preset[3] == 0x50;
       _selectedFileName = isNxp ? 'test-export.nxp' : 'test-export.1pux';
       _selectedFileBytes = Uint8List.fromList(preset);
+    } else if (widget.autoPick) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _selectedFileName == null && _selectedFileBytes == null) {
+          _pickFile();
+        }
+      });
     }
     // Load the folder tree first: an import needs somewhere to land, and a
     // vault without a folder is told so instead of being filed at the root.
@@ -190,6 +202,9 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
         _awaitingFolderChoice = false;
         _groupByExport = true;
       });
+
+      // Automatically scan and import without requiring a redundant button click
+      await _onImportFromFile();
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -261,8 +276,8 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
             _loading = false;
             _errorMessage = e is VaultError
                 ? (e is CryptoError
-                    ? 'Incorrect export password or corrupted .nxp file.'
-                    : e.userMessage)
+                      ? 'Incorrect export password or corrupted .nxp file.'
+                      : e.userMessage)
                 : 'Failed to decrypt .nxp export: $e';
           });
         }
@@ -292,53 +307,96 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
     bool obscure = true;
     String? localError;
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final primaryBlack = isDark ? Colors.white : AppColors.mainBlack;
+
     return showDialog<String>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlgState) {
           return AlertDialog(
-            title: const Row(
-              children: [
-                Icon(Icons.lock_outline),
-                SizedBox(width: 8),
-                Text('Encrypted Backup (.nxp)'),
-              ],
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: 20,
             ),
-            content: Column(
+            title: Column(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'This backup is encrypted. Enter the password set when exporting this file.',
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  key: const Key('nxp_decrypt_password_field'),
-                  controller: controller,
-                  obscureText: obscure,
-                  autofocus: true,
-                  decoration: InputDecoration(
-                    labelText: 'Export Password',
-                    errorText: localError,
-                    suffixIcon: IconButton(
-                      icon: Icon(
-                        obscure
-                            ? Icons.visibility_outlined
-                            : Icons.visibility_off_outlined,
-                      ),
-                      onPressed: () => setDlgState(() => obscure = !obscure),
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: primaryBlack.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: primaryBlack.withValues(alpha: 0.12),
                     ),
                   ),
-                  onSubmitted: (val) {
-                    if (val.isEmpty) {
-                      setDlgState(() => localError = 'Password cannot be empty');
-                    } else {
-                      Navigator.of(ctx).pop(val);
-                    }
-                  },
+                  child: Icon(
+                    Icons.lock_outline,
+                    color: primaryBlack,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'Encrypted Backup (.nxp)',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 18,
+                    letterSpacing: -0.3,
+                    color: primaryBlack,
+                  ),
                 ),
               ],
+            ),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'This backup is encrypted. Enter the password set when exporting this file.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: primaryBlack.withValues(alpha: 0.7),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      key: const Key('nxp_decrypt_password_field'),
+                      controller: controller,
+                      obscureText: obscure,
+                      autofocus: true,
+                      decoration: InputDecoration(
+                        labelText: 'Export Password',
+                        errorText: localError,
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            obscure
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                          ),
+                          onPressed: () => setDlgState(() => obscure = !obscure),
+                        ),
+                      ),
+                      onSubmitted: (val) {
+                        if (val.isEmpty) {
+                          setDlgState(
+                            () => localError = 'Password cannot be empty',
+                          );
+                        } else {
+                          Navigator.of(ctx).pop(val);
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ),
             ),
             actions: [
               TextButton(
@@ -347,6 +405,16 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
               ),
               FilledButton(
                 key: const Key('nxp_decrypt_submit_button'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.mainBlack,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: BorderSide(
+                      color: isDark ? Colors.white24 : Colors.transparent,
+                    ),
+                  ),
+                ),
                 onPressed: () {
                   if (controller.text.isEmpty) {
                     setDlgState(() => localError = 'Password cannot be empty');
@@ -597,111 +665,146 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final primaryBlack = isDark ? Colors.white : AppColors.mainBlack;
 
     return Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 540, maxHeight: 680),
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Dialog Header
-              Row(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(24),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+          child: Material(
+            color: isDark
+                ? const Color(0xFF16161B).withValues(alpha: 0.94)
+                : Colors.white.withValues(alpha: 0.96),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(24),
+              side: BorderSide(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.16)
+                    : Colors.white.withValues(alpha: 0.8),
+                width: 1.2,
+              ),
+            ),
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 500, maxHeight: 720),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+              decoration: BoxDecoration(
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.12),
+                    blurRadius: 28,
+                    offset: const Offset(0, 10),
+                  ),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                // Dialog Header (Justify Centered)
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: primaryBlack.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: primaryBlack.withValues(alpha: 0.12),
+                        ),
+                      ),
+                      child: Icon(
+                        Icons.file_download_outlined,
+                        color: primaryBlack,
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Import Vault Data',
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 17,
+                        letterSpacing: -0.3,
+                        color: primaryBlack,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      _importResult != null
+                          ? 'Here is what changed'
+                          : _mustChooseFolder
+                          ? (_exportFolderNames.isNotEmpty
+                                ? 'Choose how these records are filed'
+                                : 'Choose where these records land')
+                          : _scan != null
+                          ? 'Review duplicates before writing'
+                          : 'Choose an export file and NexxPass detects the format',
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+
+                Expanded(child: _buildBody(theme, colorScheme)),
+
+                if (_errorMessage != null) ...[
+                  const SizedBox(height: 8),
                   Container(
-                    padding: const EdgeInsets.all(8),
+                    padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: colorScheme.primaryContainer,
+                      color: colorScheme.errorContainer.withValues(alpha: 0.7),
                       borderRadius: AppRadius.radiusSm,
                     ),
-                    child: Icon(
-                      Icons.file_download_outlined,
-                      color: colorScheme.onPrimaryContainer,
-                      size: 24,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    child: Row(
                       children: [
-                        Text(
-                          'Import Vault Data',
-                          style: theme.textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.bold,
-                          ),
+                        Icon(
+                          Icons.error_outline,
+                          color: colorScheme.error,
+                          size: 20,
                         ),
-                        Text(
-                          _importResult != null
-                              ? 'Here is what changed'
-                              : _mustChooseFolder
-                              ? (_exportFolderNames.isNotEmpty
-                                    ? 'Choose how these records are filed'
-                                    : 'Choose where these records land')
-                              : _scan != null
-                              ? 'Review duplicates before writing'
-                              : 'Choose an export file and NexxPass detects '
-                                    'the format',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _errorMessage!,
+                            style: TextStyle(
+                              color: colorScheme.onErrorContainer,
+                              fontSize: 12,
+                            ),
                           ),
                         ),
                       ],
                     ),
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.close),
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
                 ],
-              ),
-              const SizedBox(height: 16),
 
-              Expanded(child: _buildBody(theme, colorScheme)),
+                const SizedBox(height: 12),
 
-              if (_errorMessage != null) ...[
-                const SizedBox(height: 8),
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: colorScheme.errorContainer.withValues(alpha: 0.7),
-                    borderRadius: AppRadius.radiusSm,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.error_outline,
-                        color: colorScheme.error,
-                        size: 20,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _errorMessage!,
-                          style: TextStyle(
-                            color: colorScheme.onErrorContainer,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                // Bottom action buttons
+                _buildActions(theme, colorScheme),
               ],
-
-              const SizedBox(height: 12),
-
-              // Bottom action buttons
-              _buildActions(theme, colorScheme),
-            ],
+            ),
           ),
         ),
       ),
-    );
-  }
+    ),
+  );
+}
 
   Widget _buildBody(ThemeData theme, ColorScheme colorScheme) {
     if (_importResult != null) return _buildResultSummary(theme, colorScheme);
@@ -716,6 +819,18 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
   }
 
   Widget _buildActions(ThemeData theme, ColorScheme colorScheme) {
+    final isDark = theme.brightness == Brightness.dark;
+    final primaryBtnStyle = FilledButton.styleFrom(
+      backgroundColor: AppColors.mainBlack,
+      foregroundColor: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(
+          color: isDark ? Colors.white24 : Colors.transparent,
+        ),
+      ),
+    );
+
     final cancelling = TextButton(
       onPressed: _loading || _pickerOpening
           ? null
@@ -724,19 +839,25 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
     );
 
     if (_importResult != null) {
-      return Row(
-        mainAxisAlignment: MainAxisAlignment.end,
+      return Wrap(
+        alignment: WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 8,
         children: [cancelling],
       );
     }
 
     if (_mustChooseFolder) {
-      return Row(
-        mainAxisAlignment: MainAxisAlignment.end,
+      return Wrap(
+        alignment: WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 8,
         children: [
           cancelling,
-          const SizedBox(width: 8),
           FilledButton(
+            style: primaryBtnStyle,
             onPressed: _loading
                 ? null
                 : () => _chooseDestination(_destinationFolderUuid),
@@ -750,19 +871,21 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
       final current = _currentConflict;
       if (!_skipAll && current != null) {
         // The decision row stays pinned so it can never scroll out of reach.
-        return Row(
-          mainAxisAlignment: MainAxisAlignment.end,
+        return Wrap(
+          alignment: WrapAlignment.end,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 8,
           children: [
             cancelling,
-            const SizedBox(width: 8),
             OutlinedButton(
               onPressed: _loading
                   ? null
                   : () => _resolveCurrent(rust.ImportAction.skip),
               child: const Text('Skip'),
             ),
-            const SizedBox(width: 12),
             FilledButton(
+              style: primaryBtnStyle,
               onPressed: _loading
                   ? null
                   : () => _resolveCurrent(rust.ImportAction.merge),
@@ -771,12 +894,15 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
           ],
         );
       }
-      return Row(
-        mainAxisAlignment: MainAxisAlignment.end,
+      return Wrap(
+        alignment: WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 8,
         children: [
           cancelling,
-          const SizedBox(width: 8),
           FilledButton.icon(
+            style: primaryBtnStyle,
             onPressed: _loading
                 ? null
                 : () {
@@ -796,23 +922,26 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
       );
     }
 
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.end,
+    return Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
+      runSpacing: 8,
       children: [
         cancelling,
         // The Import button belongs to a vault that can accept one; with no
         // folder the body is offering "Add folder" instead.
         if (_selectedFileName != null && _folders.isNotEmpty) ...[
-          const SizedBox(width: 8),
           FilledButton.icon(
+            style: primaryBtnStyle,
             onPressed: _loading || _pickerOpening ? null : _onImportFromFile,
             icon: _loading
-                ? SizedBox(
+                ? const SizedBox(
                     width: 16,
                     height: 16,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: colorScheme.primary,
+                      color: Colors.white,
                     ),
                   )
                 : const Icon(Icons.file_download, size: 18),
@@ -859,8 +988,9 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
           Text(
             'Add a folder first',
             textAlign: TextAlign.center,
-            style: theme.textTheme.titleMedium
-                ?.copyWith(fontWeight: FontWeight.bold),
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.bold,
+            ),
           ),
           const SizedBox(height: 6),
           Text(
@@ -1321,30 +1451,51 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
   // ── File pick / details / summary ──────────────────────────────────────
 
   Widget _buildPickPrompt(ThemeData theme, ColorScheme colorScheme) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          FilledButton.icon(
-            onPressed: _loading || _pickerOpening ? null : _pickFile,
-            icon: _pickerOpening
-                ? const FilledButtonSpinner(size: 18)
-                : const Icon(Icons.file_open_outlined, size: 20),
-            label: Text(
-              _pickerOpening ? 'Opening picker…' : 'Choose Export File',
-            ),
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FilledButton.icon(
+                  onPressed: _loading || _pickerOpening ? null : _pickFile,
+                  icon: _pickerOpening
+                      ? const FilledButtonSpinner(size: 18)
+                      : const Icon(Icons.file_open_outlined, size: 20),
+                  label: Text(
+                    _pickerOpening ? 'Opening picker…' : 'Choose Export File',
+                  ),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.mainBlack,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: BorderSide(
+                        color: theme.brightness == Brightness.dark
+                            ? Colors.white24
+                            : Colors.transparent,
+                      ),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 28,
+                      vertical: 16,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Bitwarden JSON, Google Chrome/Edge CSV, 1Password JSON, or 1PUX',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 16),
-          Text(
-            'Bitwarden JSON, Google Chrome/Edge CSV, 1Password JSON, or 1PUX',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

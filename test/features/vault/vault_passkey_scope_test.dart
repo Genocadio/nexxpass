@@ -110,6 +110,14 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Future<void> backToDashboard(WidgetTester tester) async {
+    final navigator = tester.state<NavigatorState>(
+      find.byType(Navigator).first,
+    );
+    await navigator.maybePop();
+    await tester.pumpAndSettle();
+  }
+
   testWidgets('the dashboard earns a Passkeys card when one exists', (
     tester,
   ) async {
@@ -159,4 +167,79 @@ void main() {
     expect(find.text('Visa'), findsAtLeastNWidgets(1));
     expect(find.text('Example'), findsAtLeastNWidgets(1));
   });
+
+  testWidgets(
+    'a login record with attached passkey and 2FA counts as 1 in All, but surfaces across Logins, Passkeys, and 2FA',
+    (tester) async {
+      // Re-seed with ONLY a single unified record: a login carrying both 2FA and passkey
+      fakeVault = FakeVaultService(hasVault: true);
+      await fakeVault.unlockVault(
+        Uint8List.fromList('testpassword123'.codeUnits),
+      );
+      await fakeVault.seedRecord(
+        rust.Record(
+          uuid: 'unified-login-1',
+          title: 'Google',
+          username: 'user@gmail.com',
+          password: 'superpassword',
+          totpSecret: 'JBSWY3DPEHPK3PXP',
+          url: 'https://google.com',
+          createdAt: 100,
+          updatedAt: 100,
+          recordType: rust.RecordType.login,
+          passkey: const rust.PasskeyData(
+            credentialId: 'cred-google',
+            rpId: 'google.com',
+            rpName: 'Google',
+            userId: 'dXNlcg',
+            userName: 'user@gmail.com',
+            userDisplayName: 'User',
+            privateKey: 'cHJpdmF0',
+            publicKeyCose: 'cHVibGlj',
+            signCount: 0,
+            discoverable: true,
+            transports: ['internal'],
+          ),
+          tags: const [],
+          uris: const [],
+          attachments: const [],
+        ),
+      );
+      VaultService.instance = fakeVault;
+
+      // Assert stored records is strictly 1 (never 3 separate records created)
+      expect(fakeVault.storedSummaries.length, equals(1));
+
+      giveRoom(tester);
+      await pumpHome(tester);
+
+      // Verify dashboard cards: All, Logins, Passkeys, and 2FA are all present with count 1
+      expect(find.text('All'), findsOneWidget);
+      expect(find.text('Logins'), findsOneWidget);
+      expect(find.text('Passkeys'), findsOneWidget);
+      expect(find.text('2FA'), findsOneWidget);
+
+      // All shows 1 record
+      await openScope(tester, 'All');
+      expect(find.text('Google'), findsOneWidget);
+      expect(find.text('user@gmail.com'), findsOneWidget);
+      // Passkey icon indicator is visible on the record card
+      expect(find.byIcon(Icons.vpn_key_outlined), findsAtLeastNWidgets(1));
+
+      // Logins shows this record
+      await backToDashboard(tester);
+      await openScope(tester, 'Logins');
+      expect(find.text('Google'), findsOneWidget);
+
+      // Passkeys shows this record
+      await backToDashboard(tester);
+      await openScope(tester, 'Passkeys');
+      expect(find.text('Google'), findsOneWidget);
+
+      // 2FA shows this record
+      await backToDashboard(tester);
+      await openScope(tester, '2FA');
+      expect(find.text('Google'), findsOneWidget);
+    },
+  );
 }

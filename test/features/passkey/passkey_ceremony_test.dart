@@ -234,6 +234,28 @@ void main() {
       expect(controller.state.status, PasskeyCeremonyStatus.idle);
     });
 
+    test('assertion forwards clientDataHash to vault service when provided',
+        () async {
+      fakeVault.passkeys.add(
+        const rust.PasskeyDescriptor(
+          recordUuid: 'r1',
+          credentialId: 'cred-1',
+          rpId: 'example.com',
+          userName: 'alice@example.com',
+          title: 'Example',
+        ),
+      );
+      final hash = Uint8List.fromList(List<int>.filled(32, 7));
+
+      await controller.handleRequest({
+        ..._request(flow: 'get_assertion', credentialId: 'cred-1'),
+        'clientDataHash': hash,
+      });
+
+      expect(fakePlatform.lastAssertion, FakeVaultService.fakeResponseJson);
+      expect(fakeVault.lastAuthenticatedClientDataHash, hash);
+    });
+
     test('a locked-out assertion surfaces as an error card', () async {
       fakeVault.failCeremony = true;
 
@@ -359,6 +381,26 @@ void main() {
 
       expect(fakeBiometric.verifyCalls, 0);
       expect(fakePlatform.lastEntries, hasLength(1));
+    });
+
+    test('unlocking during ceremony satisfies UV without a second biometric prompt',
+        () async {
+      fakeVault.creationUserVerification = 'required';
+      await fakeBiometric.enroll(
+        secret: Uint8List.fromList(List.filled(32, 7)),
+        allowDeviceCredential: false,
+      );
+      await fakeVault.lockVault();
+
+      await controller.handleRequest(_request());
+      expect(controller.state.status, PasskeyCeremonyStatus.needsUnlock);
+
+      await controller.submitBiometric();
+
+      expect(fakeVault.isUnlocked(), isTrue);
+      // Biometric unlock already verified the user; verify() must not be called a second time.
+      expect(fakeBiometric.verifyCalls, 0);
+      expect(fakePlatform.lastCreate, FakeVaultService.fakeResponseJson);
     });
   });
 

@@ -112,7 +112,7 @@ class ClipboardService {
         return;
       }
       if (current.text == expectedValue) {
-        await Clipboard.setData(const ClipboardData(text: ''));
+        await PlatformService.clearSensitiveClipboard();
       }
       // Resolved (wiped, or it now holds someone else's value): forget it.
       _clearTimer = null;

@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/settings_store.dart';
@@ -66,3 +67,35 @@ final websiteIconsEnabledProvider =
         (v) => SettingsStore.websiteIcons = v,
       ),
     );
+
+/// Theme mode (system, dark, or light). Persisted to SharedPreferences.
+final themeModeProvider =
+    StateNotifierProvider<PersistedNotifier<ThemeMode>, ThemeMode>(
+      (ref) => PersistedNotifier<ThemeMode>(
+        _parseThemeMode(SettingsStore.themeMode),
+        (v) => SettingsStore.themeMode = _themeModeToString(v),
+      ),
+    );
+
+ThemeMode _parseThemeMode(String raw) {
+  switch (raw) {
+    case 'dark':
+      return ThemeMode.dark;
+    case 'light':
+      return ThemeMode.light;
+    case 'system':
+    default:
+      return ThemeMode.system;
+  }
+}
+
+String _themeModeToString(ThemeMode mode) {
+  switch (mode) {
+    case ThemeMode.dark:
+      return 'dark';
+    case ThemeMode.light:
+      return 'light';
+    case ThemeMode.system:
+      return 'system';
+  }
+}

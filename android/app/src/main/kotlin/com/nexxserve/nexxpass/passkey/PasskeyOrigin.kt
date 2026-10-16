@@ -55,10 +55,14 @@ object PasskeyOrigin {
             if (selfAllowlist != null) {
                 try {
                     val origin = callingApp.getOrigin(selfAllowlist)
-                    if (!origin.isNullOrEmpty()) return origin
+                    if (!origin.isNullOrEmpty()) return normalizeOrigin(origin)
                 } catch (_: Exception) {
-                    // Fall through to the apk-key-hash form.
+                    // Fall through to reflection fallback or apk-key-hash form.
                 }
+            }
+            val reflectedOrigin = reflectPopulatedOrigin(callingApp)
+            if (!reflectedOrigin.isNullOrEmpty()) {
+                return normalizeOrigin(reflectedOrigin)
             }
         }
 
@@ -72,13 +76,77 @@ object PasskeyOrigin {
     }
 
     /**
+     * Normalizes an HTTP(S) WebAuthn origin so `clientDataJSON.origin` never
+     * carries the trailing `/` that Chromium's `CredManHelper` appends (e.g.
+     * `"https://example.com/"` → `"https://example.com"`), nor a default port
+     * (`:443` for `https`, `:80` for `http`), and has a lowercase scheme/host.
+     * Non-HTTP origins (`android:apk-key-hash:…`) are returned trimmed as-is.
+     */
+    fun normalizeOrigin(raw: String): String {
+        val trimmed = raw.trim()
+        val schemeIdx = trimmed.indexOf("://")
+        if (schemeIdx <= 0) return trimmed
+        val scheme = trimmed.substring(0, schemeIdx).lowercase()
+        if (scheme != "https" && scheme != "http") return trimmed
+        var authority = trimmed.substring(schemeIdx + 3)
+        val slashIdx = authority.indexOf('/')
+        if (slashIdx >= 0) {
+            authority = authority.substring(0, slashIdx)
+        }
+        authority = authority.trimEnd('/').lowercase()
+        val defaultPortSuffix = if (scheme == "https") ":443" else ":80"
+        if (authority.endsWith(defaultPortSuffix)) {
+            authority = authority.removeSuffix(defaultPortSuffix)
+        }
+        return if (authority.isEmpty()) trimmed.trimEnd('/') else "$scheme://$authority"
+    }
+
+    /**
+     * Fallback reader when [CallingAppInfo.isOriginPopulated] is true (which
+     * the system only sets when the caller holds the signature|privileged
+     * `CREDENTIAL_MANAGER_SET_ORIGIN` permission) but `getOrigin(allowlist)`
+     * threw due to signing-history quirks.
+     */
+    private fun reflectPopulatedOrigin(callingApp: CallingAppInfo): String? {
+        try {
+            val field = CallingAppInfo::class.java.getDeclaredField("origin")
+            field.isAccessible = true
+            val v = field.get(callingApp) as? String
+            if (!v.isNullOrEmpty()) return v
+        } catch (_: Throwable) {}
+        try {
+            val method = CallingAppInfo::class.java.declaredMethods.firstOrNull {
+                it.parameterCount == 0 && it.name.startsWith("getOrigin")
+            }
+            if (method != null) {
+                method.isAccessible = true
+                val v = method.invoke(callingApp) as? String
+                if (!v.isNullOrEmpty()) return v
+            }
+        } catch (_: Throwable) {}
+        return null
+    }
+
+    /**
      * The app's current signing certificate. [CallingAppInfo] carries the full
      * signing history (for key rotation); the current signers are the ones in
      * force, and a WebAuthn origin is derived from the first of them.
      */
     private fun currentSigningCert(callingApp: CallingAppInfo): Signature? =
-        callingApp.signingInfoCompat?.apkContentsSigners?.firstOrNull()
-            ?: callingApp.signingInfo?.apkContentsSigners?.firstOrNull()
+        allSigningCerts(callingApp).firstOrNull()
+
+    private fun allSigningCerts(callingApp: CallingAppInfo): List<Signature> {
+        val out = LinkedHashSet<Signature>()
+        callingApp.signingInfoCompat.apkContentsSigners.let { out.addAll(it) }
+        callingApp.signingInfoCompat.signingCertificateHistory.let { out.addAll(it) }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            @Suppress("DEPRECATION")
+            callingApp.signingInfo.apkContentsSigners?.let { out.addAll(it) }
+            @Suppress("DEPRECATION")
+            callingApp.signingInfo.signingCertificateHistory?.let { out.addAll(it) }
+        }
+        return out.toList()
+    }
 
     private fun sha256(input: ByteArray): ByteArray =
         MessageDigest.getInstance("SHA-256").digest(input)
@@ -94,23 +162,28 @@ object PasskeyOrigin {
      * because the two serve different consumers.
      */
     private fun selfAllowlist(callingApp: CallingAppInfo): String? {
-        val cert = currentSigningCert(callingApp) ?: return null
-        val fingerprint = sha256(cert.toByteArray())
-            .joinToString(":") { "%02X".format(it) }
+        val certs = allSigningCerts(callingApp)
+        if (certs.isEmpty()) return null
+        val signaturesArray = JSONArray()
+        for (cert in certs) {
+            val fingerprint = sha256(cert.toByteArray())
+                .joinToString(":") { "%02X".format(it) }
+            signaturesArray.put(JSONObject().apply {
+                put("build", "release")
+                put("cert_fingerprint_sha256", fingerprint)
+            })
+            signaturesArray.put(JSONObject().apply {
+                put("build", "userdebug")
+                put("cert_fingerprint_sha256", fingerprint)
+            })
+        }
         return JSONObject().apply {
             put("apps", JSONArray().apply {
                 put(JSONObject().apply {
                     put("type", "android")
                     put("info", JSONObject().apply {
                         put("package_name", callingApp.packageName)
-                        put("signatures", JSONArray().apply {
-                            put(JSONObject().apply {
-                                // "release" is the production build tag the
-                                // library matches against a user build type.
-                                put("build", "release")
-                                put("cert_fingerprint_sha256", fingerprint)
-                            })
-                        })
+                        put("signatures", signaturesArray)
                     })
                 })
             })

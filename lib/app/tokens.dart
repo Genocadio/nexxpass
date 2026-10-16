@@ -188,8 +188,18 @@ abstract final class AppColors {
   static const Color sshKey = Color(0xFF607D8B);
   static const Color wifi = Color(0xFF009688);
   static const Color database = Color(0xFF3F51B5);
-  static const Color api = Color(0xFF673AB7);
+  static const Color api = Color(0xFF0D9488);
   static const Color passkey = Color(0xFF00ACC1);
+
+  /// Main app color: deep obsidian black (#111114) used across buttons and UI.
+  static const Color mainBlack = Color(0xFF111114);
+
+  /// Signature accent purple (#B46EFA) solely reserved for the dock '+' icon.
+  static const Color accentPurple = Color(0xFFB46EFA);
+
+  /// Primary modern monochrome accents.
+  static const Color accentBlack = Color(0xFF111114);
+  static const Color accentWhite = Color(0xFFFFFFFF);
 }
 
 /// Shared text styles that are not part of [TextTheme] but appear on every

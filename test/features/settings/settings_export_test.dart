@@ -42,6 +42,11 @@ void main() {
     await tester.pumpWidget(buildTestApp(const SettingsScreen()));
     await tester.pumpAndSettle();
 
+    final categoryTile = find.widgetWithText(ListTile, 'Import & Export');
+    await tester.scrollUntilVisible(categoryTile, 100);
+    await tester.tap(categoryTile);
+    await tester.pumpAndSettle();
+
     final exportTile = find.widgetWithText(ListTile, 'Export vault');
     await tester.scrollUntilVisible(exportTile, 100);
     expect(exportTile, findsOneWidget);

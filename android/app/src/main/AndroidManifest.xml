@@ -167,21 +167,15 @@
         </service>
 
         <!-- Passkey trampoline: receives the PendingIntents the provider
-             service hands the framework and relays MainActivity's result back.
-             exported=false — only our own PendingIntents can reach it (the
-             framework fires them under our identity).
-
-             The theme is translucent, not Theme.NoDisplay: the trampoline has
-             to STAY ALIVE while MainActivity's ceremony covers it, because the
-             result chain is MainActivity → this activity's onActivityResult →
-             framework. A NoDisplay activity must finish() before onResume
-             completes (enforced as an exception on modern Android), and
-             noHistory would finish it the moment MainActivity came to the
-             front — either would break the relay. -->
+             service hands the framework and executes the unlock/verification/
+             passkey ceremony in-place over the calling app, returning the
+             response directly to the credential framework without switching
+             tasks into MainActivity. -->
         <activity
             android:name=".passkey.PasskeyTrampolineActivity"
             android:exported="false"
-            android:theme="@style/Theme.NexxPass.Trampoline"
+            android:theme="@style/Theme.NexxPass.Translucent"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:excludeFromRecents="true" />
 
         <!-- Don't delete the meta-data below.

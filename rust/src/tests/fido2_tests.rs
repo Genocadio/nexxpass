@@ -178,7 +178,7 @@ mod tests {
         let json = build_client_data_json(
             "webauthn.create",
             "Y2hhbGxlbmdl",
-            "https://example.com",
+            "https://example.com:443/",
         )
         .expect("client data");
         let v: serde_json::Value = serde_json::from_slice(&json).expect("json");
@@ -186,6 +186,13 @@ mod tests {
         assert_eq!(v["challenge"], "Y2hhbGxlbmdl");
         assert_eq!(v["origin"], "https://example.com");
         assert_eq!(v["crossOrigin"], false);
+        assert_eq!(normalize_origin("https://Example.COM/"), "https://example.com");
+        assert_eq!(normalize_origin("http://localhost:80/"), "http://localhost");
+        assert_eq!(normalize_origin("http://localhost:8080/"), "http://localhost:8080");
+        assert_eq!(
+            normalize_origin("android:apk-key-hash:AbCdEf"),
+            "android:apk-key-hash:AbCdEf"
+        );
     }
 
     /// Attestation object for `"none"`: CBOR map(3) {fmt:"none", attStmt:{},
@@ -230,7 +237,7 @@ mod tests {
         assert_eq!(att[28], 0x58); // bytes(1) major-type-2 header
         assert_eq!(att[29], (32 + 1 + 4 + 16 + 2 + 32 + reg.public_key_cose.len()) as u8);
         assert_eq!(&att[30..62], &rp_hash);
-        assert_eq!(att[62], FLAG_UP | FLAG_UV | FLAG_AT);
+        assert_eq!(att[62], FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS | FLAG_AT);
         assert_eq!(&att[63..67], &[0, 0, 0, 0]); // signCount 0
     }
 
@@ -263,13 +270,14 @@ mod tests {
             b"get-challenge",
             "https://example.com",
             0,
+            None,
         )
         .expect("assertion");
 
-        // Counter incremented from 0 → 1; flags UP|UV, no AT.
+        // Counter incremented from 0 → 1; flags UP|UV|BE|BS, no AT.
         assert_eq!(asrt.sign_count, 1);
         assert_eq!(asrt.authenticator_data.len(), 37);
-        assert_eq!(asrt.authenticator_data[32], FLAG_UP | FLAG_UV);
+        assert_eq!(asrt.authenticator_data[32], FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS);
 
         // Verify the signature with the public half recovered from COSE.
         // COSE layout: 10 header bytes, then -2:x (0x21 0x58 0x20 ‖ 32 bytes)
@@ -299,6 +307,7 @@ mod tests {
             b"get-challenge-2",
             "https://example.com",
             asrt.sign_count,
+            None,
         )
         .expect("assertion 2");
         assert_eq!(asrt2.sign_count, 2);
@@ -379,6 +388,8 @@ mod tests {
                 &reg.credential_id,
                 &reg.client_data_json,
                 &reg.attestation_object,
+                &reg.authenticator_data,
+                Some(&reg.public_key_spki),
             )
             .expect("json"),
         )
@@ -389,6 +400,9 @@ mod tests {
             URL_SAFE_NO_PAD.encode(&reg.credential_id)
         );
         assert_eq!(reg_json["response"]["attestationObject"].as_str().unwrap().len() > 0, true);
+        assert_eq!(reg_json["response"]["authenticatorData"].as_str().unwrap().len() > 0, true);
+        assert_eq!(reg_json["response"]["publicKeyAlgorithm"], -7);
+        assert_eq!(reg_json["response"]["publicKey"].as_str().unwrap().len() > 0, true);
         assert_eq!(reg_json["response"]["transports"][0], "internal");
 
         let asrt = perform_assertion(
@@ -397,6 +411,7 @@ mod tests {
             b"ch2",
             "https://example.com",
             0,
+            None,
         )
         .expect("assertion");
         let asrt_json: serde_json::Value = serde_json::from_str(
@@ -478,6 +493,7 @@ mod tests {
             "https://example.com".to_string(),
             allow,
             pk.credential_id.clone(),
+            None,
         )
         .expect("authenticate_passkey");
         assert_eq!(asrt.sign_count, 1);
@@ -500,6 +516,7 @@ mod tests {
             })
             .to_string(),
             pk.credential_id.clone(),
+            None,
         )
         .expect("authenticate 2");
         assert_eq!(asrt2.sign_count, 2);
@@ -574,6 +591,7 @@ mod tests {
             })
             .to_string(),
             pk.credential_id.clone(),
+            None,
         )
         .expect("authenticate imported credential");
         assert_eq!(asrt.sign_count, 4);
@@ -587,6 +605,7 @@ mod tests {
             b"verify-challenge",
             "https://example.com",
             4,
+            None,
         )
         .expect("assertion from imported scalar");
         let cose = crate::vault::fido2::b64u_decode(&pk.public_key_cose).expect("cose");
@@ -699,6 +718,7 @@ mod tests {
             })
             .to_string(),
             cred_id.clone(),
+            None,
         );
         assert!(matches!(wrong_rp, Err(NexxError::RecordNotFound)));
 
@@ -714,6 +734,7 @@ mod tests {
             })
             .to_string(),
             cred_id.clone(),
+            None,
         );
         assert!(matches!(disallowed, Err(NexxError::RecordNotFound)));
     }
@@ -762,6 +783,58 @@ mod tests {
         assert!(
             matches!(again, Err(NexxError::InvalidRecord(_))),
             "double attach must be refused, got: {again:?}"
+        );
+    }
+
+    #[test]
+    fn assertion_with_explicit_client_data_hash_verifies() {
+        let reg = perform_registration(
+            &ParsedCreationOptions {
+                rp_id: "webauthn.io".into(),
+                rp_name: Some("WebAuthn.io".into()),
+                user_id: b"test-user".to_vec(),
+                user_name: Some("bob".into()),
+                user_display_name: Some("Bob".into()),
+                challenge: b"browser-challenge".to_vec(),
+                exclude_credential_ids: vec![],
+                user_verification: "preferred".into(),
+                resident_key: "preferred".into(),
+            },
+            "https://webauthn.io",
+        )
+        .expect("registration");
+
+        // Simulate browser-provided clientDataHash (e.g. Android Credential Manager).
+        let browser_client_data_json = b"{\"type\":\"webauthn.get\",\"challenge\":\"browser-challenge\",\"origin\":\"https://webauthn.io\",\"androidPackageName\":\"org.chromium.chrome\"}";
+        let browser_hash: [u8; 32] = client_data_hash(browser_client_data_json);
+
+        let asrt = perform_assertion(
+            &reg.private_key,
+            "webauthn.io",
+            b"browser-challenge",
+            "https://webauthn.io",
+            0,
+            Some(&browser_hash),
+        )
+        .expect("assertion with client_data_hash");
+
+        let cose = &reg.public_key_cose;
+        let x = &cose[10..42];
+        let y = &cose[45..77];
+        let mut point = Vec::with_capacity(65);
+        point.push(0x04);
+        point.extend_from_slice(x);
+        point.extend_from_slice(y);
+        let enc = EncodedPoint::from_bytes(&point).expect("point");
+        let vk = VerifyingKey::from_encoded_point(&enc).expect("verifying key");
+
+        // The RP verifies signature against its own SHA-256(clientDataJSON) = browser_hash.
+        let mut message = asrt.authenticator_data.clone();
+        message.extend_from_slice(&browser_hash);
+        let sig = p256::ecdsa::Signature::from_der(&asrt.signature).expect("der");
+        assert!(
+            vk.verify(&message, &sig).is_ok(),
+            "assertion signature must verify against browser clientDataHash"
         );
     }
 }

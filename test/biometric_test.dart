@@ -143,7 +143,7 @@ void main() {
             biometricUnlockServiceProvider.overrideWithValue(bio),
             biometricAvailableProvider.overrideWith((ref) => true),
           ],
-          child: const MaterialApp(home: SettingsScreen()),
+          child: const MaterialApp(home: SecuritySettingsScreen()),
         ),
       );
       await tester.pumpAndSettle();
@@ -200,7 +200,7 @@ void main() {
             biometricUnlockServiceProvider.overrideWithValue(bio),
             biometricEnrolledProvider.overrideWith((ref) => true),
           ],
-          child: const MaterialApp(home: SettingsScreen()),
+          child: const MaterialApp(home: SecuritySettingsScreen()),
         ),
       );
       await tester.pumpAndSettle();

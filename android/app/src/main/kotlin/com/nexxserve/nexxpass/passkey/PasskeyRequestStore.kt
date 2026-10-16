@@ -69,6 +69,11 @@ data class PendingPasskeyRequest(
      * is [PasskeyFlow.GetUnlockRelay].
      */
     val beginGetRequestBundle: Bundle? = null,
+    /**
+     * Pre-computed SHA-256 hash of clientDataJSON provided by the browser or
+     * framework (e.g. Chrome/Brave on Android Credential Manager).
+     */
+    val clientDataHash: ByteArray? = null,
 ) {
     /**
      * The option the framework supplied, reconstructed on demand. `null` when
@@ -117,6 +122,8 @@ data class PendingPasskeyRequest(
             } else {
                 null
             }
+            val clientDataHash =
+                intent.getByteArrayExtra(PasskeyPendingIntentManager.EXTRA_CLIENT_DATA_HASH)
             return PendingPasskeyRequest(
                 flow = flow,
                 origin = origin,
@@ -124,6 +131,7 @@ data class PendingPasskeyRequest(
                 requestJson = requestJson,
                 callingPackage = callingPackage,
                 beginGetRequestBundle = requestBundle,
+                clientDataHash = clientDataHash,
             )
         }
     }

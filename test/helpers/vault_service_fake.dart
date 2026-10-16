@@ -106,7 +106,9 @@ class FakeVaultService extends VaultService {
       // Same site/tags/notes projection the real list returns, so a
       // search test tests the real filter rather than a stub.
       url: r.url ?? _firstWebUri(r.uris),
-      tags: r.tags,
+      tags: r.passkey != null && !r.tags.contains('passkey')
+          ? [...r.tags, 'passkey']
+          : r.tags,
       notes: r.notes,
       folderUuid: _folderByRecord[r.uuid],
       attachmentCount: (_attachmentsByRecord[r.uuid] ?? const []).length,
@@ -1437,16 +1439,20 @@ class FakeVaultService extends VaultService {
     transports: const ['internal'],
   );
 
+  Uint8List? lastAuthenticatedClientDataHash;
+
   @override
   Future<rust.PasskeyAssertionResult> authenticatePasskey({
     required String origin,
     required String assertionOptionsJson,
     required String credentialId,
+    Uint8List? clientDataHash,
   }) async {
     if (!_isUnlocked) throw const VaultLockedError();
     if (failCeremony) throw const CryptoError('Assertion failed');
     lastAuthenticatedOrigin = origin;
     lastAuthenticatedCredentialId = credentialId;
+    lastAuthenticatedClientDataHash = clientDataHash;
     return const rust.PasskeyAssertionResult(
       recordUuid: 'passkey-record-1',
       responseJson: fakeResponseJson,

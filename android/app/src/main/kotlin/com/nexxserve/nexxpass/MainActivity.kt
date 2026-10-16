@@ -227,6 +227,9 @@ class MainActivity : FlutterFragmentActivity() {
             put("origin", request.origin)
             put("rpId", request.rpId)
             put("callingPackage", request.callingPackage)
+            if (request.clientDataHash != null) {
+                put("clientDataHash", request.clientDataHash)
+            }
             if (request.flow is PasskeyFlow.GetAssertion) {
                 put("credentialId", (request.flow as PasskeyFlow.GetAssertion).credentialId)
             }
@@ -282,6 +285,10 @@ class MainActivity : FlutterFragmentActivity() {
                 "setSensitiveClip" -> {
                     val text = call.argument<String>("text")
                     if (text != null) setSensitiveClip(text)
+                    result.success(null)
+                }
+                "clearSensitiveClip" -> {
+                    clearSensitiveClip()
                     result.success(null)
                 }
                 // Export one decrypted attachment (already fetched through the
@@ -564,16 +571,34 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     // Writes to the clipboard with ClipDescription.EXTRA_IS_SENSITIVE so the
-    // value is hidden from previews and insensitive consumers on Android 13+.
+    // value is hidden from previews and insensitive consumers on Android 13+
+    // (Google Pixel) and Samsung One UI (API 26+).
     private fun setSensitiveClip(text: String) {
         val clip = ClipData.newPlainText("NexxPass", text)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             clip.description.extras = PersistableBundle().apply {
-                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
+                putBoolean("android.content.extra.IS_SENSITIVE", true)
             }
         }
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(clip)
+    }
+
+    // Clears the primary clip natively using clearPrimaryClip() (API 28+).
+    // This removes the clip cleanly without leaving an empty string entry
+    // in Samsung One UI clipboard history or triggering an empty preview on Pixel.
+    private fun clearSensitiveClip() {
+        try {
+            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                clipboard.clearPrimaryClip()
+            } else {
+                clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
+            }
+        } catch (_: Exception) {}
     }
 
     // ── Biometric enrolment / unlock (Task 3) ───────────────────────────────
@@ -711,7 +736,7 @@ class MainActivity : FlutterFragmentActivity() {
                                     "keyAlias" to BIOMETRIC_ALIAS,
                                     "iv" to successCipher.iv,
                                     "wrappedSecret" to successCipher.doFinal(secret),
-                                    "backing" to keyBacking(),
+                                    "backing" to keyBacking(allowDeviceCredential),
                                     "enrolledAt" to System.currentTimeMillis() / 1000,
                                 )
                             )
@@ -739,13 +764,15 @@ class MainActivity : FlutterFragmentActivity() {
         offMainThread(
             work = {
                 try {
-                    Cipher.getInstance("AES/GCM/NoPadding").apply {
+                    val key = loadBiometricKey()
+                    val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
                         init(
                             Cipher.DECRYPT_MODE,
-                            loadBiometricKey(),
+                            key,
                             GCMParameterSpec(128, iv)
                         )
                     }
+                    Pair(cipher, isKeyDeviceCredentialAllowed(key))
                 } catch (e: KeyPermanentlyInvalidatedException) {
                     // Key died because biometrics were re-enrolled or a security
                     // update landed. Tear down cleanly so the Flutter layer can
@@ -754,11 +781,11 @@ class MainActivity : FlutterFragmentActivity() {
                     throw e
                 }
             },
-            onSuccess = { cipher ->
+            onSuccess = { (cipher, allowDeviceCredential) ->
                 showBiometricPrompt(
                     subtitle = "Unlock NexxPass",
                     cipher = cipher,
-                    allowDeviceCredential = false,
+                    allowDeviceCredential = allowDeviceCredential,
                     onSuccess = { successCipher ->
                         try {
                             // S is handed to the Rust core, which zeroizes it.
@@ -921,10 +948,25 @@ class MainActivity : FlutterFragmentActivity() {
         else -> "denied"
     }
 
-    /** Strongbox / hardware / software backing of the Keystore key. */
-    private fun keyBacking(): String = try {
+    private fun isKeyDeviceCredentialAllowed(key: SecretKey): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val factory = KeyFactory.getInstance(key.algorithm, KEYSTORE_PROVIDER)
+                val info = factory.getKeySpec(key, android.security.keystore.KeyInfo::class.java)
+                if ((info.userAuthenticationType and android.security.keystore.KeyProperties.AUTH_DEVICE_CREDENTIAL) != 0) {
+                    return true
+                }
+            } catch (_: Exception) {}
+        }
+        return false
+    }
+
+    /** Strongbox / hardware / software / device_credential backing of the Keystore key. */
+    private fun keyBacking(allowDeviceCredential: Boolean = false): String = try {
         val key = loadBiometricKey()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        if (allowDeviceCredential || isKeyDeviceCredentialAllowed(key)) {
+            "device_credential"
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             val factory = KeyFactory.getInstance(key.algorithm, KEYSTORE_PROVIDER)
             val info = factory.getKeySpec(key, android.security.keystore.KeyInfo::class.java)
             when {
@@ -933,7 +975,7 @@ class MainActivity : FlutterFragmentActivity() {
             }
         } else "software"
     } catch (_: Exception) {
-        "unknown"
+        if (allowDeviceCredential) "device_credential" else "unknown"
     }
 
     private fun destroyKey() {

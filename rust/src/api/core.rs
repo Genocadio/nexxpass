@@ -1957,7 +1957,13 @@ pub fn list_records() -> Result<Vec<RecordListItem>, NexxError> {
                         .login
                         .as_ref()
                         .and_then(|l| primary_uri(&l.uris)),
-                    tags: s.plaintext.tags.clone(),
+                    tags: {
+                        let mut tags = s.plaintext.tags.clone();
+                        if s.plaintext.passkey.is_some() && !tags.iter().any(|t| t == "passkey") {
+                            tags.push("passkey".to_string());
+                        }
+                        tags
+                    },
                     notes: s.plaintext.notes.clone(),
                     folder_uuid: s.plaintext.folder_uuid.clone(),
                     attachment_count: s.plaintext.attachments.len() as i32,
@@ -2882,7 +2888,13 @@ pub fn list_trashed_records() -> Result<Vec<RecordListItem>, NexxError> {
                     .login
                     .as_ref()
                     .and_then(|l| primary_uri(&l.uris)),
-                tags: s.plaintext.tags.clone(),
+                tags: {
+                    let mut tags = s.plaintext.tags.clone();
+                    if s.plaintext.passkey.is_some() && !tags.iter().any(|t| t == "passkey") {
+                        tags.push("passkey".to_string());
+                    }
+                    tags
+                },
                 notes: s.plaintext.notes.clone(),
                 folder_uuid: s.plaintext.folder_uuid.clone(),
                 attachment_count: s.plaintext.attachments.len() as i32,
@@ -4511,6 +4523,8 @@ pub fn register_passkey(
             &out.credential_id,
             &out.client_data_json,
             &out.attestation_object,
+            &out.authenticator_data,
+            Some(&out.public_key_spki),
         )?;
 
         let uuid = match record_uuid {
@@ -4590,11 +4604,17 @@ pub fn register_passkey(
 
 /// Runs an assertion ceremony for `credential_id` and bumps the stored
 /// signature counter. The caller must have validated origin and performed
+/// Runs an assertion ceremony for `credential_id` and bumps the stored
+/// signature counter. The caller must have validated origin and performed
 /// user verification first.
+///
+/// When provided, `client_data_hash` (the raw 32-byte SHA-256 digest of
+/// clientDataJSON from the browser/framework) is used directly for signing.
 pub fn authenticate_passkey(
     origin: String,
     assertion_options_json: String,
     credential_id: String,
+    client_data_hash: Option<Vec<u8>>,
 ) -> Result<PasskeyAssertionResult, NexxError> {
     state::with_session(|session| {
         let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
@@ -4647,6 +4667,7 @@ pub fn authenticate_passkey(
             &challenge,
             &origin,
             pk.sign_count as u32,
+            client_data_hash.as_deref(),
         )?;
 
         let user_handle = pk.user_id.as_deref().and_then(|id| {

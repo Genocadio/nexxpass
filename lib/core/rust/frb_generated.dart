@@ -111,6 +111,7 @@ abstract class RustLibApi extends BaseApi {
     required String origin,
     required String assertionOptionsJson,
     required String credentialId,
+    Uint8List? clientDataHash,
   });
 
   Future<bool> crateApiCoreBiometricSlotExists();
@@ -585,6 +586,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String origin,
     required String assertionOptionsJson,
     required String credentialId,
+    Uint8List? clientDataHash,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -593,6 +595,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(origin, serializer);
           sse_encode_String(assertionOptionsJson, serializer);
           sse_encode_String(credentialId, serializer);
+          sse_encode_opt_list_prim_u_8_strict(clientDataHash, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -605,7 +608,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_nexx_error,
         ),
         constMeta: kCrateApiCoreAuthenticatePasskeyConstMeta,
-        argValues: [origin, assertionOptionsJson, credentialId],
+        argValues: [origin, assertionOptionsJson, credentialId, clientDataHash],
         apiImpl: this,
       ),
     );
@@ -614,7 +617,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiCoreAuthenticatePasskeyConstMeta =>
       const TaskConstMeta(
         debugName: "authenticate_passkey",
-        argNames: ["origin", "assertionOptionsJson", "credentialId"],
+        argNames: [
+          "origin",
+          "assertionOptionsJson",
+          "credentialId",
+          "clientDataHash",
+        ],
       );
 
   @override
@@ -3971,6 +3979,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_list_prim_u_8_strict(raw);
+  }
+
+  @protected
   PasskeyAssertionOptions dco_decode_passkey_assertion_options(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -5583,6 +5597,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_list_prim_u_8_strict(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   PasskeyAssertionOptions sse_decode_passkey_assertion_options(
     SseDeserializer deserializer,
   ) {
@@ -7092,6 +7117,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_wifi_data(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_list_prim_u_8_strict(
+    Uint8List? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_list_prim_u_8_strict(self, serializer);
     }
   }
 

@@ -61,6 +61,7 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
   @override
   Widget build(BuildContext context) {
     final router = ref.watch(appRouterProvider);
+    final themeMode = ref.watch(themeModeProvider);
 
     // Every pointer event is user activity: it restarts the auto-lock
     // inactivity window, and down/up also track whether a touch is currently
@@ -83,7 +84,7 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
           debugShowCheckedModeBanner: false,
           theme: AppTheme.lightTheme,
           darkTheme: AppTheme.darkTheme,
-          themeMode: ThemeMode.system,
+          themeMode: themeMode,
           routerConfig: router,
           // The passkey ceremony overlay sits above the router so it is
           // visible on every route — including /unlock, which is where a

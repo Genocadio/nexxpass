@@ -599,15 +599,22 @@ Future<PasskeyRegistrationResult> registerPasskey({
 
 /// Runs an assertion ceremony for `credential_id` and bumps the stored
 /// signature counter. The caller must have validated origin and performed
+/// Runs an assertion ceremony for `credential_id` and bumps the stored
+/// signature counter. The caller must have validated origin and performed
 /// user verification first.
+///
+/// When provided, `client_data_hash` (the raw 32-byte SHA-256 digest of
+/// clientDataJSON from the browser/framework) is used directly for signing.
 Future<PasskeyAssertionResult> authenticatePasskey({
   required String origin,
   required String assertionOptionsJson,
   required String credentialId,
+  Uint8List? clientDataHash,
 }) => RustLib.instance.api.crateApiCoreAuthenticatePasskey(
   origin: origin,
   assertionOptionsJson: assertionOptionsJson,
   credentialId: credentialId,
+  clientDataHash: clientDataHash,
 );
 
 /// Called once by the Flutter layer to initialise the Rust bridge.

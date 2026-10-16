@@ -9,10 +9,7 @@ import '../../../core/errors/vault_errors.dart';
 import '../../../services/vault_service.dart';
 import '../../../widgets/filled_button_spinner.dart';
 
-enum ExportVaultType {
-  encryptedNxp,
-  unencryptedJson,
-}
+enum ExportVaultType { encryptedNxp, unencryptedJson }
 
 /// A secure modal dialog for exporting vault data.
 ///
@@ -20,10 +17,7 @@ enum ExportVaultType {
 /// as well as unencrypted JSON exports (`.json`) with mandatory warning acknowledgment.
 /// Both formats require re-entering the Master Password for authorization.
 class ExportVaultDialog extends StatefulWidget {
-  const ExportVaultDialog({
-    super.key,
-    this.onSaveFile,
-  });
+  const ExportVaultDialog({super.key, this.onSaveFile});
 
   /// Optional test hook to intercept file saving without calling FilePicker.
   @visibleForTesting
@@ -91,7 +85,9 @@ class _ExportVaultDialogState extends State<ExportVaultDialog> {
       }
     } else {
       if (!_acknowledgedPlaintextRisk) {
-        setState(() => _errorMessage = 'Please acknowledge the security warning.');
+        setState(
+          () => _errorMessage = 'Please acknowledge the security warning.',
+        );
         return;
       }
     }
@@ -186,17 +182,57 @@ class _ExportVaultDialogState extends State<ExportVaultDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final primaryBlack = isDark ? Colors.white : const Color(0xFF111114);
 
     return AlertDialog(
-      title: Row(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
+      backgroundColor: isDark
+          ? const Color(0xFF16161B).withValues(alpha: 0.94)
+          : Colors.white.withValues(alpha: 0.96),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: BorderSide(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.12)
+              : Colors.black.withValues(alpha: 0.08),
+          width: 1.2,
+        ),
+      ),
+      title: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.file_upload_outlined, color: scheme.primary),
-          const SizedBox(width: 10),
-          const Text('Export Vault'),
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: primaryBlack.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: primaryBlack.withValues(alpha: 0.12),
+              ),
+            ),
+            child: Icon(
+              Icons.file_upload_outlined,
+              color: primaryBlack,
+              size: 22,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'Export Vault',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              fontSize: 18,
+              letterSpacing: -0.3,
+              color: primaryBlack,
+            ),
+          ),
         ],
       ),
       content: SizedBox(
-        width: 480,
+        width: double.maxFinite,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -204,24 +240,36 @@ class _ExportVaultDialogState extends State<ExportVaultDialog> {
             children: [
               Text(
                 'Choose an export format and authorize with your master password.',
+                textAlign: TextAlign.center,
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),
               ),
               const SizedBox(height: 16),
 
-              // Format Selector
+              // Format Selector. Segments have no icons and ellipsize their
+              // label: two labelled+iconed segments are wider than a phone
+              // dialog (and far wider at large text scales).
               SegmentedButton<ExportVaultType>(
+                showSelectedIcon: false,
                 segments: const [
                   ButtonSegment(
                     value: ExportVaultType.encryptedNxp,
-                    label: Text('Encrypted (.nxp)'),
-                    icon: Icon(Icons.lock_outline),
+                    label: Text(
+                      'Encrypted (.nxp)',
+                      maxLines: 2,
+                      textAlign: TextAlign.center,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                   ButtonSegment(
                     value: ExportVaultType.unencryptedJson,
-                    label: Text('JSON (.json)'),
-                    icon: Icon(Icons.code),
+                    label: Text(
+                      'JSON (.json)',
+                      maxLines: 2,
+                      textAlign: TextAlign.center,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ],
                 selected: {_exportType},
@@ -323,11 +371,13 @@ class _ExportVaultDialogState extends State<ExportVaultDialog> {
                             color: scheme.error,
                           ),
                           const SizedBox(width: 8),
-                          Text(
-                            'Security Warning',
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              color: scheme.error,
-                              fontWeight: FontWeight.bold,
+                          Flexible(
+                            child: Text(
+                              'Security Warning',
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                color: scheme.error,
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                           ),
                         ],

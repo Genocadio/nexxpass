@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../authentication/providers/auth_provider.dart';
 import '../biometric/providers/biometric_providers.dart';
 import '../../widgets/filled_button_spinner.dart';
 import 'passkey_ceremony.dart';
@@ -33,6 +36,11 @@ class PasskeyCeremonyOverlay extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final controller = PasskeyCeremonyController.instance;
+    ref.listen<bool>(isUnlockedProvider, (prev, next) {
+      if (next) {
+        unawaited(controller.onExternalVaultUnlocked());
+      }
+    });
     return AnimatedBuilder(
       animation: controller,
       builder: (context, _) {

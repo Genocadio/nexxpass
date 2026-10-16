@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -13,6 +14,7 @@ import '../../../services/qr_scanner.dart';
 import '../../../services/totp_service.dart';
 import '../../../services/vault_service.dart';
 import '../../../core/errors/vault_errors.dart';
+import '../../../widgets/new_folder_dialog.dart';
 import '../../../widgets/totp_code_view.dart';
 import '../providers/vault_provider.dart';
 
@@ -1834,6 +1836,10 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   }
 
   Widget _buildEditor(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final primaryBlack = isDark ? Colors.white : const Color(0xFF111114);
+    final onPrimaryBlack = isDark ? const Color(0xFF111114) : Colors.white;
+
     final isNew = widget.uuid == null;
     final String kindLabel = switch (_kind) {
       _RecordKind.card => 'card',
@@ -1855,7 +1861,75 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(screenTitle),
+        centerTitle: true,
+        leadingWidth: 64,
+        leading: Padding(
+          padding: const EdgeInsets.only(left: 14),
+          child: Center(
+            child: Tooltip(
+              message: 'Home',
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? const Color(0xFF1E1E24).withValues(alpha: 0.85)
+                          : Colors.white.withValues(alpha: 0.85),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: isDark
+                            ? Colors.white.withValues(alpha: 0.12)
+                            : Colors.black.withValues(alpha: 0.08),
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(
+                            alpha: isDark ? 0.3 : 0.06,
+                          ),
+                          blurRadius: 10,
+                          offset: const Offset(0, 3),
+                        ),
+                      ],
+                    ),
+                    child: IconButton(
+                      icon: Icon(
+                        Icons.home_rounded,
+                        size: 20,
+                        color: primaryBlack,
+                      ),
+                      padding: EdgeInsets.zero,
+                      tooltip: 'Home',
+                      onPressed: () => Navigator.of(context).maybePop(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        title: isNew
+            ? Stack(
+                alignment: Alignment.center,
+                children: [
+                  Opacity(
+                    opacity: 0.0,
+                    child: SizedBox(
+                      width: 0,
+                      height: 0,
+                      child: Text(screenTitle),
+                    ),
+                  ),
+                  _buildKindDropdown(context, isDark, primaryBlack),
+                ],
+              )
+            : Text(
+                screenTitle,
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+              ),
         actions: [
           if (_saving)
             const Padding(
@@ -1868,101 +1942,585 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
             ),
         ],
       ),
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
-          child: Row(
+      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
+      floatingActionButton: _buildFloatingSaveButton(
+        context,
+        isDark,
+        primaryBlack,
+        onPrimaryBlack,
+        hasTotpData,
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 84),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 580),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildFrostedSectionCard(
+                  context: context,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (_linkTarget == null) ...[
+                        TextField(
+                          controller: _titleCtrl,
+                          decoration: InputDecoration(
+                            labelText: _isAuthenticator
+                                ? 'Title (optional)'
+                                : 'Title *',
+                          ),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      if (_isCard)
+                        _buildCardFields()
+                      else if (_isIdentity)
+                        _buildIdentityFields()
+                      else if (_isAuthenticator) ...[
+                        _buildAuthenticatorFields(),
+                        const SizedBox(height: 10),
+                        Center(
+                          child: _linkTarget != null
+                              ? _buildLinkChip()
+                              : OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: primaryBlack,
+                                    side: BorderSide(
+                                      color: primaryBlack.withValues(
+                                        alpha: 0.3,
+                                      ),
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                  ),
+                                  onPressed: _pickLinkTarget,
+                                  icon: const Icon(Icons.link),
+                                  label: const Text('Link to an existing entry'),
+                                ),
+                        ),
+                      ] else if (_kind == _RecordKind.secureNote)
+                        _buildSecureNoteFields()
+                      else if (_kind == _RecordKind.sshKey)
+                        _buildSshKeyFields()
+                      else if (_kind == _RecordKind.wifi)
+                        _buildWifiFields()
+                      else if (_kind == _RecordKind.database)
+                        _buildDatabaseFields()
+                      else if (_kind == _RecordKind.apiCredential)
+                        _buildApiCredentialFields()
+                      else if (_isPasskey)
+                        _buildPasskeyFields()
+                      else
+                        _buildLoginFields(),
+                    ],
+                  ),
+                ),
+                if (!_isAuthenticator && !_isTypedNonLogin) ...[
+                  const SizedBox(height: 10),
+                  _buildFrostedSectionCard(
+                    context: context,
+                    child: _buildUriSection(),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                _buildFrostedSectionCard(
+                  context: context,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      TextField(
+                        controller: _notesCtrl,
+                        maxLines: 3,
+                        decoration: const InputDecoration(
+                          labelText: 'Notes (optional)',
+                          alignLabelWithHint: true,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      _buildFolderField(),
+                    ],
+                  ),
+                ),
+                if (widget.uuid != null) ...[
+                  const SizedBox(height: 10),
+                  _buildFrostedSectionCard(
+                    context: context,
+                    child: _buildAttachmentSection(),
+                  ),
+                ],
+                if (_errorMessage != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.errorContainer
+                          .withValues(alpha: 0.8),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: Theme.of(context).colorScheme.error.withValues(
+                          alpha: 0.3,
+                        ),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.error_outline_rounded,
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            _errorMessage!,
+                            style: TextStyle(
+                              color:
+                                  Theme.of(context).colorScheme.onErrorContainer,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  static const _kCreatableKinds = <(_RecordKind, IconData, String)>[
+    (_RecordKind.login, Icons.key_rounded, 'Login'),
+    (_RecordKind.card, Icons.credit_card_rounded, 'Card'),
+    (_RecordKind.identity, Icons.badge_rounded, 'Identity'),
+    (_RecordKind.authenticator, Icons.lock_clock_rounded, 'Authenticator'),
+    (_RecordKind.secureNote, Icons.sticky_note_2_rounded, 'Secure Note'),
+    (_RecordKind.sshKey, Icons.terminal_rounded, 'SSH Key'),
+    (_RecordKind.wifi, Icons.wifi_rounded, 'Wi-Fi'),
+    (_RecordKind.database, Icons.storage_rounded, 'Database'),
+    (_RecordKind.apiCredential, Icons.api_rounded, 'API Credential'),
+  ];
+
+  Future<void> _showKindGridSelector(BuildContext context) async {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final primaryBlack = isDark ? Colors.white : const Color(0xFF111114);
+
+    final selected = await showGeneralDialog<_RecordKind>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Dismiss',
+      barrierColor: Colors.black.withValues(alpha: 0.4),
+      transitionDuration: const Duration(milliseconds: 180),
+      pageBuilder: (ctx, _, _) {
+        return Center(
+          child: Material(
+            color: Colors.transparent,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 360),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(24),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? const Color(0xFF1C1C22).withValues(alpha: 0.94)
+                            : Colors.white.withValues(alpha: 0.95),
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.all(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.12)
+                              : Colors.black.withValues(alpha: 0.08),
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(
+                              alpha: isDark ? 0.4 : 0.12,
+                            ),
+                            blurRadius: 24,
+                            offset: const Offset(0, 8),
+                          ),
+                        ],
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.grid_view_rounded,
+                                size: 18,
+                                color: primaryBlack,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Item Type',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                  color: isDark
+                                      ? Colors.white
+                                      : const Color(0xFF111114),
+                                ),
+                              ),
+                              const Spacer(),
+                              IconButton(
+                                icon: const Icon(Icons.close_rounded, size: 20),
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 32,
+                                  minHeight: 32,
+                                ),
+                                onPressed: () => Navigator.of(ctx).pop(),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          GridView.count(
+                            crossAxisCount: 3,
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            mainAxisSpacing: 8,
+                            crossAxisSpacing: 8,
+                            childAspectRatio: 0.96,
+                            children: [
+                              for (final entry in _kCreatableKinds)
+                                _buildGridTile(
+                                  ctx,
+                                  entry.$1,
+                                  entry.$2,
+                                  entry.$3,
+                                  isDark,
+                                  primaryBlack,
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+      transitionBuilder: (ctx, anim, _, child) {
+        return FadeTransition(
+          opacity: anim,
+          child: ScaleTransition(
+            scale: CurvedAnimation(parent: anim, curve: Curves.easeOutBack),
+            child: child,
+          ),
+        );
+      },
+    );
+
+    if (selected != null && selected != _kind && mounted) {
+      setState(() {
+        _kind = selected;
+        _touch();
+      });
+    }
+  }
+
+  Widget _buildGridTile(
+    BuildContext ctx,
+    _RecordKind kind,
+    IconData icon,
+    String label,
+    bool isDark,
+    Color primaryBlack,
+  ) {
+    final isSelected = _kind == kind;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () => Navigator.of(ctx).pop(kind),
+        child: Container(
+          decoration: BoxDecoration(
+            color: isSelected
+                ? (isDark
+                    ? Colors.white.withValues(alpha: 0.16)
+                    : const Color(0xFF111114).withValues(alpha: 0.08))
+                : (isDark
+                    ? Colors.white.withValues(alpha: 0.04)
+                    : Colors.black.withValues(alpha: 0.03)),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: isSelected
+                  ? primaryBlack.withValues(alpha: 0.6)
+                  : (isDark
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : Colors.black.withValues(alpha: 0.06)),
+              width: isSelected ? 1.5 : 1.0,
+            ),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+          child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              if (_isAuthenticator && !hasTotpData)
-                FilledButton.tonalIcon(
-                  onPressed: _scanQrCode,
-                  icon: const Icon(Icons.qr_code_scanner),
-                  label: const Text('Scan QR code'),
-                )
-              else
-                FilledButton.icon(
-                  onPressed: _loadFailed || _saving ? null : _save,
-                  icon: const Icon(Icons.check),
-                  label: const Text('Save'),
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: isSelected
+                      ? primaryBlack
+                      : (isDark
+                          ? Colors.white.withValues(alpha: 0.08)
+                          : const Color(0xFF111114).withValues(alpha: 0.05)),
+                  borderRadius: BorderRadius.circular(12),
                 ),
+                child: Icon(
+                  icon,
+                  size: 20,
+                  color: isSelected
+                      ? (isDark ? const Color(0xFF111114) : Colors.white)
+                      : primaryBlack,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                  color: isDark ? Colors.white : const Color(0xFF111114),
+                ),
+              ),
             ],
           ),
         ),
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (_linkTarget == null)
-              TextField(
-                controller: _titleCtrl,
-                decoration: InputDecoration(
-                  labelText: _isAuthenticator ? 'Title (optional)' : 'Title *',
+    );
+  }
+
+  Widget _buildKindDropdown(
+    BuildContext context,
+    bool isDark,
+    Color primaryBlack,
+  ) {
+    final currentKindName = switch (_kind) {
+      _RecordKind.login => 'Login',
+      _RecordKind.card => 'Card',
+      _RecordKind.identity => 'Identity',
+      _RecordKind.authenticator => 'Authenticator',
+      _RecordKind.secureNote => 'Secure Note',
+      _RecordKind.sshKey => 'SSH Key',
+      _RecordKind.wifi => 'Wi-Fi',
+      _RecordKind.database => 'Database',
+      _RecordKind.apiCredential => 'API Credential',
+      _RecordKind.passkey => 'Passkey',
+    };
+    final currentKindIcon = switch (_kind) {
+      _RecordKind.login => Icons.key_rounded,
+      _RecordKind.card => Icons.credit_card_rounded,
+      _RecordKind.identity => Icons.badge_rounded,
+      _RecordKind.authenticator => Icons.lock_clock_rounded,
+      _RecordKind.secureNote => Icons.sticky_note_2_rounded,
+      _RecordKind.sshKey => Icons.terminal_rounded,
+      _RecordKind.wifi => Icons.wifi_rounded,
+      _RecordKind.database => Icons.storage_rounded,
+      _RecordKind.apiCredential => Icons.api_rounded,
+      _RecordKind.passkey => Icons.fingerprint_rounded,
+    };
+
+    return Tooltip(
+      message: 'Switch item type',
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () => _showKindGridSelector(context),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+              child: Container(
+                height: 40,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? const Color(0xFF1E1E24).withValues(alpha: 0.85)
+                      : Colors.white.withValues(alpha: 0.85),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.12)
+                        : Colors.black.withValues(alpha: 0.08),
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(
+                        alpha: isDark ? 0.3 : 0.06,
+                      ),
+                      blurRadius: 10,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
                 ),
-                onChanged: (_) => setState(() {}),
-              ),
-            if (_linkTarget == null) const SizedBox(height: 12),
-            if (_isCard)
-              _buildCardFields()
-            else if (_isIdentity)
-              _buildIdentityFields()
-            else if (_isAuthenticator)
-              _buildAuthenticatorFields()
-            else if (_kind == _RecordKind.secureNote)
-              _buildSecureNoteFields()
-            else if (_kind == _RecordKind.sshKey)
-              _buildSshKeyFields()
-            else if (_kind == _RecordKind.wifi)
-              _buildWifiFields()
-            else if (_kind == _RecordKind.database)
-              _buildDatabaseFields()
-            else if (_kind == _RecordKind.apiCredential)
-              _buildApiCredentialFields()
-            else if (_isPasskey)
-              _buildPasskeyFields()
-            else
-              _buildLoginFields(),
-            if (!_isAuthenticator && !_isTypedNonLogin) ...[
-              const SizedBox(height: 20),
-              _buildUriSection(),
-            ],
-            const SizedBox(height: 12),
-            TextField(
-              controller: _notesCtrl,
-              maxLines: 3,
-              decoration: const InputDecoration(
-                labelText: 'Notes (optional)',
-                alignLabelWithHint: true,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      currentKindIcon,
+                      size: 18,
+                      color: primaryBlack,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      currentKindName,
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                        color: primaryBlack,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 18,
+                      color: primaryBlack.withValues(alpha: 0.7),
+                    ),
+                  ],
+                ),
               ),
             ),
-            if (_isAuthenticator) ...[
-              const SizedBox(height: 16),
-              Center(
-                child: _linkTarget != null
-                    ? _buildLinkChip()
-                    : OutlinedButton.icon(
-                        onPressed: _pickLinkTarget,
-                        icon: const Icon(Icons.link),
-                        label: const Text('Link to an existing entry'),
-                      ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFloatingSaveButton(
+    BuildContext context,
+    bool isDark,
+    Color primaryBlack,
+    Color onPrimaryBlack,
+    bool hasTotpData,
+  ) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(28),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(28),
+            color: isDark
+                ? const Color(0xFF1C1C22).withValues(alpha: 0.6)
+                : Colors.white.withValues(alpha: 0.65),
+            border: Border.all(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.22)
+                  : Colors.black.withValues(alpha: 0.14),
+              width: 1.5,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.12),
+                blurRadius: 16,
+                offset: const Offset(0, 5),
               ),
             ],
-            const SizedBox(height: 20),
-            // Folders apply to every kind: a card or an identity is just as
-            // likely to be filed under Work or Personal.
-            _buildFolderField(),
-            const SizedBox(height: 20),
-            _buildAttachmentSection(),
-            if (_errorMessage != null) ...[
-              const SizedBox(height: 12),
-              Text(
-                _errorMessage!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+          padding: const EdgeInsets.all(4),
+          child: _isAuthenticator && !hasTotpData
+              ? FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: primaryBlack,
+                    foregroundColor: onPrimaryBlack,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 24,
+                      vertical: 12,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                    elevation: 0,
+                  ),
+                  onPressed: _scanQrCode,
+                  icon: const Icon(Icons.qr_code_scanner, size: 20),
+                  label: const Text(
+                    'Scan QR code',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+                  ),
+                )
+              : FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: primaryBlack,
+                    foregroundColor: onPrimaryBlack,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 28,
+                      vertical: 12,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                    elevation: 0,
+                  ),
+                  onPressed: _loadFailed || _saving ? null : _save,
+                  icon: const Icon(Icons.check, size: 20),
+                  label: const Text(
+                    'Save',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFrostedSectionCard({
+    required BuildContext context,
+    required Widget child,
+    EdgeInsetsGeometry padding = const EdgeInsets.symmetric(
+      horizontal: 14,
+      vertical: 12,
+    ),
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(16),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        child: Container(
+          width: double.infinity,
+          padding: padding,
+          decoration: BoxDecoration(
+            color: isDark
+                ? const Color(0xFF16161B).withValues(alpha: 0.75)
+                : Colors.white.withValues(alpha: 0.82),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.08)
+                  : Colors.black.withValues(alpha: 0.06),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.04),
+                blurRadius: 10,
+                offset: const Offset(0, 3),
               ),
             ],
-          ],
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: child,
+          ),
         ),
       ),
     );
@@ -2907,7 +3465,6 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   }
 
   Future<void> _createFolder() async {
-    final controller = TextEditingController();
     var parentLabel = 'folder';
     if (_folderUuid != null) {
       for (final option in _folderOptions()) {
@@ -2917,29 +3474,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         }
       }
     }
-    final name = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(
-          _folderUuid == null ? 'New folder' : 'New folder in "$parentLabel"',
-        ),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(labelText: 'Folder name'),
-          onSubmitted: (value) => Navigator.of(ctx).pop(value),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(controller.text),
-            child: const Text('Create'),
-          ),
-        ],
-      ),
+    final name = await promptNewFolderName(
+      context,
+      title: _folderUuid == null ? 'New folder' : 'New folder in "$parentLabel"',
     );
     if (name == null || name.trim().isEmpty || !mounted) return;
     try {
@@ -3565,81 +4102,123 @@ class _InlinePasswordGeneratorState extends State<_InlinePasswordGenerator> {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        borderRadius: AppRadius.radiusSm,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final primaryBlack = isDark ? Colors.white : const Color(0xFF111114);
+    final onPrimaryBlack = isDark ? const Color(0xFF111114) : Colors.white;
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(16),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: isDark
+                ? const Color(0xFF1F1F26).withValues(alpha: 0.8)
+                : const Color(0xFFF3F3F6).withValues(alpha: 0.9),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.1)
+                  : Colors.black.withValues(alpha: 0.08),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: _error != null
-                    ? Text(
-                        _error!,
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
-                          fontSize: 13,
-                        ),
-                      )
-                    : Text(
-                        _loading ? '…generating…' : _generated,
-                        style: const TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 14,
-                        ),
-                      ),
+              Row(
+                children: [
+                  Expanded(
+                    child: _error != null
+                        ? Text(
+                            _error!,
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                              fontSize: 13,
+                            ),
+                          )
+                        : Text(
+                            _loading ? '…generating…' : _generated,
+                            style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: 1.1,
+                            ),
+                          ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.refresh_rounded),
+                    tooltip: 'Regenerate',
+                    onPressed: _generate,
+                  ),
+                ],
               ),
-              IconButton(icon: const Icon(Icons.refresh), onPressed: _generate),
+              Slider(
+                value: _length.toDouble(),
+                min: 8,
+                // Same range the standalone generator and the Rust core offer
+                // (8–128): this used to silently cap the inline one at 64.
+                max: 128,
+                divisions: 120,
+                activeColor: primaryBlack,
+                inactiveColor: isDark
+                    ? Colors.white.withValues(alpha: 0.2)
+                    : Colors.black.withValues(alpha: 0.15),
+                label: '$_length',
+                onChanged: (v) => setState(() => _length = v.round()),
+                onChangeEnd: (_) => _generate(),
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  FilterChip(
+                    label: const Text('A-Z'),
+                    selected: _upper,
+                    onSelected: (v) => _setClass(upper: v),
+                  ),
+                  FilterChip(
+                    label: const Text('a-z'),
+                    selected: _lower,
+                    onSelected: (v) => _setClass(lower: v),
+                  ),
+                  FilterChip(
+                    label: const Text('0-9'),
+                    selected: _digits,
+                    onSelected: (v) => _setClass(digits: v),
+                  ),
+                  FilterChip(
+                    label: const Text('#@!'),
+                    selected: _symbols,
+                    onSelected: (v) => _setClass(symbols: v),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: primaryBlack,
+                    foregroundColor: onPrimaryBlack,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  onPressed: _generated.isNotEmpty && !_loading && _error == null
+                      ? () => widget.onUse(_generated)
+                      : null,
+                  child: const Text(
+                    'Use this password',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
             ],
           ),
-          Slider(
-            value: _length.toDouble(),
-            min: 8,
-            // Same range the standalone generator and the Rust core offer
-            // (8–128): this used to silently cap the inline one at 64.
-            max: 128,
-            divisions: 120,
-            label: '$_length',
-            onChanged: (v) => setState(() => _length = v.round()),
-            onChangeEnd: (_) => _generate(),
-          ),
-          Wrap(
-            spacing: 8,
-            children: [
-              FilterChip(
-                label: const Text('A-Z'),
-                selected: _upper,
-                onSelected: (v) => _setClass(upper: v),
-              ),
-              FilterChip(
-                label: const Text('a-z'),
-                selected: _lower,
-                onSelected: (v) => _setClass(lower: v),
-              ),
-              FilterChip(
-                label: const Text('0-9'),
-                selected: _digits,
-                onSelected: (v) => _setClass(digits: v),
-              ),
-              FilterChip(
-                label: const Text('#@!'),
-                selected: _symbols,
-                onSelected: (v) => _setClass(symbols: v),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          FilledButton(
-            onPressed: _generated.isNotEmpty && !_loading && _error == null
-                ? () => widget.onUse(_generated)
-                : null,
-            child: const Text('Use this password'),
-          ),
-        ],
+        ),
       ),
     );
   }

@@ -23,6 +23,9 @@ final recordTypeFilterProvider = StateProvider<String?>((ref) => null);
 /// write the tag without a bridge round-trip, and must stay in sync.
 const favoriteTag = 'fav';
 
+/// Reserved tag marking a row carrying a passkey credential.
+const passkeyTag = 'passkey';
+
 /// Whether a list row is starred — favorites are offered first wherever
 /// several entries could serve one app, identity or card.
 bool hasFavorite(rust.RecordListItem r) => r.tags.contains(favoriteTag);
@@ -31,6 +34,11 @@ bool hasFavorite(rust.RecordListItem r) => r.tags.contains(favoriteTag);
 /// record with a linked key.
 bool hasTwoFactor(rust.RecordListItem r) =>
     r.recordType == 'authenticator' || r.hasTotp;
+
+/// Whether a list row carries a passkey — a standalone passkey record, or any
+/// login entry with an attached passkey credential.
+bool hasPasskey(rust.RecordListItem r) =>
+    r.recordType == 'passkey' || r.tags.contains(passkeyTag);
 
 /// Authenticator secrets for the rows currently showing a code, keyed by
 /// record uuid.
@@ -73,12 +81,14 @@ Future<void> ensureTotpSecret(
 /// and logins are listed together now, and an authenticator is still an
 /// account you sign in to. A direct `'authenticator'` scope means "show
 /// everything with a code" — standalone authenticators *and* logins with a
-/// linked key. Other scopes stay type-exact.
+/// linked key. A `'passkey'` scope means "show everything with a passkey" —
+/// standalone passkeys and logins with an attached passkey.
 bool matchesScope(rust.RecordListItem r, String? type) {
   if (type == null) return true;
   return switch (type) {
     'authenticator' => hasTwoFactor(r),
     'login' => r.recordType == 'login' || r.recordType == 'authenticator',
+    'passkey' => hasPasskey(r),
     'favorite' => hasFavorite(r),
     _ => r.recordType == type,
   };
@@ -104,10 +114,10 @@ final filteredRecordsProvider = Provider<List<rust.RecordListItem>>((ref) {
         (r.url ?? '').toLowerCase().contains(query) ||
         // Notes and tags are part of the list projection now, so searching
         // "recovery" finds the entry whose notes say so. The reserved star
-        // tag is skipped: searching "fav" must not dump every starred row.
+        // and passkey tags are skipped: searching them must not dump every row.
         (r.notes ?? '').toLowerCase().contains(query) ||
         r.tags
-            .where((tag) => tag != favoriteTag)
+            .where((tag) => tag != favoriteTag && tag != passkeyTag)
             .any((tag) => tag.toLowerCase().contains(query));
   }).toList();
 
@@ -182,7 +192,7 @@ rust.Record withoutPasskey(rust.Record record) => rust.Record(
   totpSecret: record.totpSecret,
   uris: record.uris,
   notes: record.notes,
-  tags: record.tags,
+  tags: record.tags.where((t) => t != passkeyTag).toList(),
   favorite: record.favorite,
   archived: record.archived,
   createdAt: record.createdAt,

@@ -6,7 +6,9 @@ import 'package:flutter/widgets.dart';
 import '../../core/rust/api/core.dart' as rust;
 import '../../core/rust/frb_generated.dart';
 import '../../services/vault_service.dart';
-import '../vault/providers/vault_provider.dart' show favoriteTag;
+import '../passkey/passkey_ceremony.dart' show PasskeyCeremonyController;
+import '../vault/providers/vault_provider.dart'
+    show defaultFolderUuid, favoriteTag;
 import 'autofill_platform_service.dart';
 
 /// Method channel used by the Kotlin [AutofillService] to query the vault
@@ -70,6 +72,14 @@ Future<Object?> _handleAutofillCall(MethodCall call) async {
       return _generatePassword(call.arguments);
     case 'discoverPasskeysForRp':
       return _discoverPasskeysForRp(call.arguments);
+    case 'passkeyPreflightCreate':
+      return _passkeyPreflightCreate(call.arguments);
+    case 'passkeyPreflightAssertion':
+      return _passkeyPreflightAssertion(call.arguments);
+    case 'passkeyCompleteCreate':
+      return _passkeyCompleteCreate(call.arguments);
+    case 'passkeyCompleteAssertion':
+      return _passkeyCompleteAssertion(call.arguments);
     case 'saveCredential':
       return _saveCredential(call.arguments);
     case 'getBiometricAuthInfo':
@@ -97,6 +107,7 @@ Future<Object?> _handleAutofillCall(MethodCall call) async {
       }
       try {
         await VaultService.instance.unlockWithBiometricSecret(secretBytes);
+        PasskeyCeremonyController.instance.onUnlocked?.call();
         return true;
       } catch (_) {
         return false;
@@ -108,6 +119,18 @@ Future<Object?> _handleAutofillCall(MethodCall call) async {
       final bytes = encodeMasterPassword(password);
       try {
         await VaultService.instance.unlockVault(bytes);
+        PasskeyCeremonyController.instance.onUnlocked?.call();
+        return true;
+      } catch (_) {
+        return false;
+      }
+    case 'verifyMasterPassword':
+      if (call.arguments is! Map) return false;
+      final password = (call.arguments as Map)['password'];
+      if (password is! String || password.isEmpty) return false;
+      final bytes = encodeMasterPassword(password);
+      try {
+        await VaultService.instance.verifyMasterPassword(bytes);
         return true;
       } catch (_) {
         return false;
@@ -324,22 +347,211 @@ Future<List<Map<String, Object?>>> _discoverPasskeysForRp(
   Object? arguments,
 ) async {
   final rpId = _argString(arguments, 'rpId');
+  final requestJson = _argString(arguments, 'requestJson');
   if (rpId.isEmpty) return const [];
   final unlocked = await VaultService.instance.isUnlockedAsync();
   if (!unlocked) return const [];
   try {
-    final descriptors = await VaultService.instance.discoverPasskeys(rpId);
+    var descriptors = await VaultService.instance.discoverPasskeys(rpId);
+    if (requestJson.isNotEmpty) {
+      try {
+        final opts = await VaultService.instance.parsePasskeyAssertionOptions(
+          requestJson,
+        );
+        if (opts.allowCredentialIds.isNotEmpty) {
+          final allowed = opts.allowCredentialIds.toSet();
+          descriptors = descriptors
+              .where((d) => allowed.contains(d.credentialId))
+              .toList();
+        }
+      } catch (_) {}
+    }
     return [
       for (final d in descriptors)
         {
+          'recordUuid': d.recordUuid,
           'credentialId': d.credentialId,
+          'rpId': d.rpId,
+          'rpName': d.rpName,
           'title': d.title,
           'userName': d.userName,
           'userDisplayName': d.userDisplayName,
+          'username': d.userName ?? d.userDisplayName ?? d.title,
         },
     ];
   } catch (_) {
     return const [];
+  }
+}
+
+/// Parses creation options and, when the vault is unlocked, lists existing
+/// logins for `rpId` that do not yet carry a passkey so the in-place dialog
+/// can offer to attach the new passkey to an existing entry.
+Future<Map<String, Object?>> _passkeyPreflightCreate(Object? arguments) async {
+  final requestJson = _argString(arguments, 'requestJson');
+  if (requestJson.isEmpty) {
+    return const {'ok': false, 'error': 'Missing requestJson'};
+  }
+  try {
+    final opts = await VaultService.instance.parsePasskeyCreationOptions(
+      requestJson,
+    );
+    final unlocked = await VaultService.instance.isUnlockedAsync();
+    final candidateLogins = <Map<String, Object?>>[];
+    if (unlocked) {
+      try {
+        final matches = await VaultService.instance.fillRecordsForDomain(
+          opts.rpId,
+          '',
+          'login',
+        );
+        final seen = <String>{};
+        for (final m in matches) {
+          if (m.recordType != 'login' || !seen.add(m.uuid)) continue;
+          try {
+            final rec = await VaultService.instance.getRecord(m.uuid);
+            if (rec.recordType != rust.RecordType.login ||
+                rec.passkey != null) {
+              continue;
+            }
+            candidateLogins.add({
+              'uuid': rec.uuid,
+              'title': rec.title,
+              'username': rec.username,
+            });
+          } catch (e) {
+            debugPrint('[Passkey] candidate ${m.uuid} skipped: $e');
+          }
+        }
+        debugPrint(
+          '[Passkey] preflightCreate rpId=${opts.rpId}: '
+          '${matches.length} domain matches, '
+          '${candidateLogins.length} attachable logins',
+        );
+      } catch (e) {
+        debugPrint('[Passkey] candidate lookup failed: $e');
+      }
+    } else {
+      debugPrint('[Passkey] preflightCreate: vault locked, no candidates');
+    }
+    return {
+      'ok': true,
+      'unlocked': unlocked,
+      'rpId': opts.rpId,
+      'rpName': opts.rpName ?? opts.rpId,
+      'userName': opts.userName,
+      'userDisplayName': opts.userDisplayName ?? opts.userName,
+      'userVerification': opts.userVerification,
+      'candidateLogins': candidateLogins,
+    };
+  } catch (e) {
+    return {'ok': false, 'error': e.toString()};
+  }
+}
+
+/// Parses assertion options for the in-place passkey sign-in ceremony.
+Future<Map<String, Object?>> _passkeyPreflightAssertion(
+  Object? arguments,
+) async {
+  final requestJson = _argString(arguments, 'requestJson');
+  if (requestJson.isEmpty) {
+    return const {'ok': false, 'error': 'Missing requestJson'};
+  }
+  try {
+    final opts = await VaultService.instance.parsePasskeyAssertionOptions(
+      requestJson,
+    );
+    final unlocked = await VaultService.instance.isUnlockedAsync();
+    return {
+      'ok': true,
+      'unlocked': unlocked,
+      'rpId': opts.rpId,
+      'userVerification': opts.userVerification,
+    };
+  } catch (e) {
+    return {'ok': false, 'error': e.toString()};
+  }
+}
+
+/// Completes a passkey registration ceremony and persists the new credential.
+Future<Map<String, Object?>> _passkeyCompleteCreate(Object? arguments) async {
+  final origin = _argString(arguments, 'origin');
+  final requestJson = _argString(arguments, 'requestJson');
+  final attachRaw = _argString(arguments, 'attachToRecordUuid');
+  final attachUuid = attachRaw.isEmpty ? null : attachRaw;
+  final explicitFolder = _argString(arguments, 'folderUuid');
+  if (origin.isEmpty || requestJson.isEmpty) {
+    return const {'ok': false, 'error': 'Missing origin or requestJson'};
+  }
+  final unlocked = await VaultService.instance.isUnlockedAsync();
+  if (!unlocked) {
+    return const {'ok': false, 'error': 'Vault is locked'};
+  }
+  try {
+    String? folderUuid;
+    if (attachUuid == null) {
+      final folders = await VaultService.instance.listFolders();
+      if (explicitFolder.isNotEmpty &&
+          folders.any((f) => f.uuid == explicitFolder)) {
+        folderUuid = explicitFolder;
+      } else {
+        folderUuid = defaultFolderUuid(folders);
+      }
+      folderUuid ??= await VaultService.instance.addFolder(name: 'Personal');
+    }
+    final result = await VaultService.instance.registerPasskey(
+      origin: origin,
+      creationOptionsJson: requestJson,
+      recordUuid: attachUuid,
+      folderUuid: folderUuid,
+    );
+    return {
+      'ok': true,
+      'recordUuid': result.recordUuid,
+      'registrationResponseJson': result.responseJson,
+    };
+  } catch (e) {
+    return {'ok': false, 'error': e.toString()};
+  }
+}
+
+/// Completes a passkey assertion ceremony for [credentialId].
+Future<Map<String, Object?>> _passkeyCompleteAssertion(
+  Object? arguments,
+) async {
+  final origin = _argString(arguments, 'origin');
+  final requestJson = _argString(arguments, 'requestJson');
+  final credentialId = _argString(arguments, 'credentialId');
+  if (origin.isEmpty || requestJson.isEmpty || credentialId.isEmpty) {
+    return const {'ok': false, 'error': 'Missing assertion arguments'};
+  }
+  Uint8List? clientDataHash;
+  if (arguments is Map) {
+    final hashRaw = arguments['clientDataHash'];
+    if (hashRaw is Uint8List) {
+      clientDataHash = hashRaw;
+    } else if (hashRaw is List) {
+      clientDataHash = Uint8List.fromList(hashRaw.cast<int>());
+    }
+  }
+  final unlocked = await VaultService.instance.isUnlockedAsync();
+  if (!unlocked) {
+    return const {'ok': false, 'error': 'Vault is locked'};
+  }
+  try {
+    final result = await VaultService.instance.authenticatePasskey(
+      origin: origin,
+      assertionOptionsJson: requestJson,
+      credentialId: credentialId,
+      clientDataHash: clientDataHash,
+    );
+    return {
+      'ok': true,
+      'recordUuid': result.recordUuid,
+      'assertionResponseJson': result.responseJson,
+    };
+  } catch (e) {
+    return {'ok': false, 'error': e.toString()};
   }
 }
 

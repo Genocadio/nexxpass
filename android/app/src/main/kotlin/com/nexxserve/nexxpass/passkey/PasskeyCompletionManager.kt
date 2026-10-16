@@ -30,12 +30,29 @@ import com.nexxserve.nexxpass.R
  */
 object PasskeyCompletionManager {
 
+    /**
+     * When the browser supplied a `clientDataHash`, it owns clientDataJSON and
+     * substitutes its own; the provider must not return a synthetic one (its
+     * challenge/origin would not match what the RP expects). Per the Android
+     * credential-provider docs, a placeholder is returned instead.
+     */
+    private fun withPlaceholderClientData(responseJson: String, clientDataHash: ByteArray?): String {
+        if (clientDataHash == null) return responseJson
+        return try {
+            val root = org.json.JSONObject(responseJson)
+            root.optJSONObject("response")?.put("clientDataJSON", "e30") // base64url("{}")
+            root.toString()
+        } catch (_: Exception) {
+            responseJson
+        }
+    }
+
     /** Registration finished: hand the RP its `PublicKeyCredential` JSON. */
-    fun completeCreate(activity: Activity, responseJson: String) {
+    fun completeCreate(activity: Activity, responseJson: String, clientDataHash: ByteArray? = null) {
         val intent = Intent()
         PendingIntentHandler.setCreateCredentialResponse(
             intent,
-            CreatePublicKeyCredentialResponse(responseJson),
+            CreatePublicKeyCredentialResponse(withPlaceholderClientData(responseJson, clientDataHash)),
         )
         activity.setResult(Activity.RESULT_OK, intent)
         activity.finish()
@@ -62,11 +79,11 @@ object PasskeyCompletionManager {
     }
 
     /** Assertion finished: hand the RP its signed `PublicKeyCredential` JSON. */
-    fun completeAssertion(activity: Activity, responseJson: String) {
+    fun completeAssertion(activity: Activity, responseJson: String, clientDataHash: ByteArray? = null) {
         val intent = Intent()
         PendingIntentHandler.setGetCredentialResponse(
             intent,
-            GetCredentialResponse(PublicKeyCredential(responseJson)),
+            GetCredentialResponse(PublicKeyCredential(withPlaceholderClientData(responseJson, clientDataHash))),
         )
         activity.setResult(Activity.RESULT_OK, intent)
         activity.finish()
@@ -147,6 +164,7 @@ object PasskeyCompletionManager {
                         origin = request.origin,
                         rpId = request.rpId,
                         callingPackage = request.callingPackage,
+                        clientDataHash = option.clientDataHash,
                     ),
                     /* beginGetPublicKeyCredentialOption = */ option,
                 )

@@ -202,7 +202,24 @@ class SaveFolderActivity : Activity() {
             args,
             NexxPassAutofillService.PASSWORD_TIMEOUT_MS
         )
-        val ok = result is Map<*, *> && result["success"] == true
+        val map = result as? Map<*, *>
+        if (map?.get("needsConfirmation") == true) {
+            val confirmation = SaveConfirmActivity.confirmationFor(
+                args,
+                map["existing"] as? Map<*, *>
+            )
+            mainHandler.post {
+                try {
+                    startActivity(
+                        SaveConfirmActivity.newIntent(this, JSONArray().put(confirmation))
+                    )
+                } catch (_: Exception) {
+                    requeue(item)
+                }
+            }
+            return true
+        }
+        val ok = map?.get("success") == true
         Log.i(TAG, "writeDecision folder=$folderUuid ok=$ok")
         ok
     } catch (e: Exception) {

@@ -24,7 +24,8 @@ class PlatformService {
   }
 
   /// Writes [text] to the clipboard, requesting that it be treated as
-  /// sensitive on Android 13+ (ClipDescription.EXTRA_IS_SENSITIVE).
+  /// sensitive on Android 13+ (ClipDescription.EXTRA_IS_SENSITIVE) and
+  /// Samsung One UI.
   ///
   /// Falls back to the standard Flutter clipboard when the native channel is
   /// unavailable so the copy always succeeds.
@@ -38,6 +39,25 @@ class PlatformService {
       // Fall through to the standard clipboard.
     }
     await Clipboard.setData(ClipboardData(text: text));
+  }
+
+  /// Clears the clipboard natively on Android using [ClipboardManager.clearPrimaryClip]
+  /// (API 28+).
+  ///
+  /// This avoids leaving an empty-string clip on Samsung One UI clipboard history
+  /// or triggering a blank preview overlay on Google Pixel (Android 13+).
+  /// Falls back to writing an empty string via the standard Flutter clipboard when
+  /// the native channel is unavailable.
+  static Future<void> clearSensitiveClipboard() async {
+    try {
+      await _channel.invokeMethod<void>('clearSensitiveClip');
+      return;
+    } on PlatformException {
+      // Fall through to the standard clipboard.
+    } on MissingPluginException {
+      // Fall through to the standard clipboard.
+    }
+    await Clipboard.setData(const ClipboardData(text: ''));
   }
 
   /// Writes decrypted attachment [bytes] into the device's Downloads

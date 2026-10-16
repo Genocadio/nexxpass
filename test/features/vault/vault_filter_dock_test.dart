@@ -293,10 +293,10 @@ void main() {
       giveRoom(tester);
       await pumpHome(tester);
 
-      expect(find.text('Vault'), findsOneWidget);
-      expect(find.text('Monitor'), findsOneWidget);
-      expect(find.text('Generator'), findsOneWidget);
-      expect(find.text('Settings'), findsOneWidget);
+      expect(find.byTooltip('Vault'), findsOneWidget);
+      expect(find.byTooltip('Monitor'), findsOneWidget);
+      expect(find.byTooltip('Generator'), findsOneWidget);
+      expect(find.byTooltip('Settings'), findsOneWidget);
       expect(find.byTooltip('Add item'), findsOneWidget);
     },
   );
@@ -307,7 +307,7 @@ void main() {
     giveRoom(tester);
     await pumpHome(tester);
 
-    await tester.tap(find.text('Generator'));
+    await tester.tap(find.byTooltip('Generator'));
     await tester.pumpAndSettle();
 
     expect(find.text('Regenerate'), findsOneWidget);
@@ -320,7 +320,7 @@ void main() {
     giveRoom(tester);
     await pumpHome(tester);
 
-    await tester.tap(find.text('Monitor'));
+    await tester.tap(find.byTooltip('Monitor'));
     await tester.pumpAndSettle();
 
     expect(find.text('Security Monitor'), findsOneWidget);
@@ -335,7 +335,13 @@ void main() {
     giveRoom(tester);
     await pumpHome(tester);
 
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Security'), findsOneWidget);
+    expect(find.text('Import & Export'), findsOneWidget);
+
+    await tester.tap(find.text('Security'));
     await tester.pumpAndSettle();
 
     expect(find.text('Change master password'), findsOneWidget);
@@ -377,10 +383,10 @@ void main() {
 
     await pumpHome(tester);
 
-    expect(find.text('Vault'), findsOneWidget);
-    expect(find.text('Monitor'), findsOneWidget);
-    expect(find.text('Generator'), findsOneWidget);
-    expect(find.text('Settings'), findsOneWidget);
+    expect(find.byTooltip('Vault'), findsOneWidget);
+    expect(find.byTooltip('Monitor'), findsOneWidget);
+    expect(find.byTooltip('Generator'), findsOneWidget);
+    expect(find.byTooltip('Settings'), findsOneWidget);
     expect(find.byTooltip('Add item'), findsOneWidget);
   });
 
@@ -400,7 +406,7 @@ void main() {
     expect(find.byIcon(Icons.refresh), findsNothing);
 
     await backToDashboard(tester);
-    await tester.tap(find.text('Monitor'));
+    await tester.tap(find.byTooltip('Monitor'));
     await tester.pumpAndSettle();
 
     expect(find.byType(RefreshIndicator), findsNothing);
@@ -414,7 +420,7 @@ void main() {
     giveRoom(tester);
     await pumpHome(tester);
 
-    await tester.tap(find.text('Monitor'));
+    await tester.tap(find.byTooltip('Monitor'));
     await tester.pumpAndSettle();
 
     // Nothing here has sat untouched for 90 days yet.

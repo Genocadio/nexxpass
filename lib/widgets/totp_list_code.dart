@@ -175,7 +175,7 @@ class _TotpListCodeState extends ConsumerState<TotpListCode> {
   void _copy() {
     final code = _code;
     if (code == null) return;
-    final timeout = ClipboardService.instance.copyWithAutoClear(code);
+    ClipboardService.instance.copyWithAutoClear(code);
     widget.onCopied?.call(code);
     setState(() => _copied = true);
     _confirmTimer?.cancel();

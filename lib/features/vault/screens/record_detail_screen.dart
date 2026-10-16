@@ -1044,16 +1044,33 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
             ),
             const SizedBox(height: 12),
           ],
-          if (_copyConfirmation != null)
-            Container(
-              margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.secondaryContainer,
-                borderRadius: AppRadius.radiusSm,
-              ),
-              child: Text(_copyConfirmation!),
-            ),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, animation) {
+              return FadeTransition(
+                opacity: animation,
+                child: SizeTransition(
+                  sizeFactor: animation,
+                  alignment: Alignment.topCenter,
+                  child: child,
+                ),
+              );
+            },
+            child: _copyConfirmation != null
+                ? Container(
+                    key: ValueKey(_copyConfirmation),
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.secondaryContainer,
+                      borderRadius: AppRadius.radiusSm,
+                    ),
+                    child: Text(_copyConfirmation!),
+                  )
+                : const SizedBox.shrink(),
+          ),
           if (rec.recordType == rust.RecordType.identity) ...[
             if (rec.identity?.fullName.isNotEmpty == true)
               _FieldTile(
@@ -1569,12 +1586,34 @@ class _PasswordTile extends StatelessWidget {
       margin: const EdgeInsets.symmetric(vertical: 6),
       child: ListTile(
         title: Text('Password', style: AppText.caption(context)),
-        subtitle: Text(visible ? password : '••••••••••••'),
+        subtitle: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 180),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          transitionBuilder: (child, animation) => FadeTransition(
+            opacity: animation,
+            child: child,
+          ),
+          child: Text(
+            visible ? password : '••••••••••••',
+            key: ValueKey(visible),
+          ),
+        ),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             IconButton(
-              icon: Icon(visible ? Icons.visibility_off : Icons.visibility),
+              icon: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 180),
+                transitionBuilder: (child, animation) => ScaleTransition(
+                  scale: animation,
+                  child: child,
+                ),
+                child: Icon(
+                  visible ? Icons.visibility_off : Icons.visibility,
+                  key: ValueKey(visible),
+                ),
+              ),
               onPressed: onToggleVisibility,
             ),
             IconButton(

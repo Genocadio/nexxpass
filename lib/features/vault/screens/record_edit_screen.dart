@@ -1975,47 +1975,66 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                         ),
                         const SizedBox(height: 10),
                       ],
-                      if (_isCard)
-                        _buildCardFields()
-                      else if (_isIdentity)
-                        _buildIdentityFields()
-                      else if (_isAuthenticator) ...[
-                        _buildAuthenticatorFields(),
-                        const SizedBox(height: 10),
-                        Center(
-                          child: _linkTarget != null
-                              ? _buildLinkChip()
-                              : OutlinedButton.icon(
-                                  style: OutlinedButton.styleFrom(
-                                    foregroundColor: primaryBlack,
-                                    side: BorderSide(
-                                      color: primaryBlack.withValues(
-                                        alpha: 0.3,
-                                      ),
-                                    ),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                  ),
-                                  onPressed: _pickLinkTarget,
-                                  icon: const Icon(Icons.link),
-                                  label: const Text('Link to an existing entry'),
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
+                        transitionBuilder: (child, animation) {
+                          return FadeTransition(
+                            opacity: animation,
+                            child: child,
+                          );
+                        },
+                        child: KeyedSubtree(
+                          key: ValueKey(_kind),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (_isCard)
+                                _buildCardFields()
+                              else if (_isIdentity)
+                                _buildIdentityFields()
+                              else if (_isAuthenticator) ...[
+                                _buildAuthenticatorFields(),
+                                const SizedBox(height: 10),
+                                Center(
+                                  child: _linkTarget != null
+                                      ? _buildLinkChip()
+                                      : OutlinedButton.icon(
+                                          style: OutlinedButton.styleFrom(
+                                            foregroundColor: primaryBlack,
+                                            side: BorderSide(
+                                              color: primaryBlack.withValues(
+                                                alpha: 0.3,
+                                              ),
+                                            ),
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius: BorderRadius.circular(12),
+                                            ),
+                                          ),
+                                          onPressed: _pickLinkTarget,
+                                          icon: const Icon(Icons.link),
+                                          label: const Text('Link to an existing entry'),
+                                        ),
                                 ),
+                              ] else if (_kind == _RecordKind.secureNote)
+                                _buildSecureNoteFields()
+                              else if (_kind == _RecordKind.sshKey)
+                                _buildSshKeyFields()
+                              else if (_kind == _RecordKind.wifi)
+                                _buildWifiFields()
+                              else if (_kind == _RecordKind.database)
+                                _buildDatabaseFields()
+                              else if (_kind == _RecordKind.apiCredential)
+                                _buildApiCredentialFields()
+                              else if (_isPasskey)
+                                _buildPasskeyFields()
+                              else
+                                _buildLoginFields(),
+                            ],
+                          ),
                         ),
-                      ] else if (_kind == _RecordKind.secureNote)
-                        _buildSecureNoteFields()
-                      else if (_kind == _RecordKind.sshKey)
-                        _buildSshKeyFields()
-                      else if (_kind == _RecordKind.wifi)
-                        _buildWifiFields()
-                      else if (_kind == _RecordKind.database)
-                        _buildDatabaseFields()
-                      else if (_kind == _RecordKind.apiCredential)
-                        _buildApiCredentialFields()
-                      else if (_isPasskey)
-                        _buildPasskeyFields()
-                      else
-                        _buildLoginFields(),
+                      ),
                     ],
                   ),
                 ),

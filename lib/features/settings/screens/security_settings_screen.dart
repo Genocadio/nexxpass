@@ -385,68 +385,78 @@ class _SecuritySettingsScreenState
                   value: quickUnlock,
                   onChanged: (val) => _setBiometricEnabled(val),
                 ),
-                if (quickUnlock) ...[
-                  const Divider(height: 1, indent: 52),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const SettingsIconBadge(
-                      icon: Icons.timer_outlined,
-                    ),
-                    title: const Text(
-                      'Require master password',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: Text(
-                      'Re-verify after $reverifyDays days of quick unlock',
-                    ),
-                    trailing: DropdownButton<int>(
-                      value: reverifyDays,
-                      underline: const SizedBox(),
-                      items: const [
-                        DropdownMenuItem(value: 7, child: Text('7 days')),
-                        DropdownMenuItem(value: 14, child: Text('14 days')),
-                        DropdownMenuItem(value: 30, child: Text('30 days')),
-                      ],
-                      onChanged: (val) {
-                        if (val != null) {
-                          ref
-                              .read(reverifyIntervalDaysProvider.notifier)
-                              .state = val;
-                          unawaited(() async {
-                            try {
-                              await VaultService.instance
-                                  .setReverificationIntervalDays(val);
-                            } catch (_) {}
-                          }());
-                        }
-                      },
-                    ),
-                  ),
-                  const Divider(height: 1, indent: 52),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    secondary: const SettingsIconBadge(
-                      icon: Icons.pin_outlined,
-                    ),
-                    title: const Text(
-                      'Allow device PIN/password fallback',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: const Text(
-                      'Authenticate with phone unlock method as a fallback. Takes effect at the next enrolment.',
-                    ),
-                    value: pinFallback,
-                    onChanged: (val) {
-                      ref.read(pinFallbackEnabledProvider.notifier).state = val;
-                      unawaited(() async {
-                        try {
-                          await VaultService.instance
-                              .setPinFallbackEnabled(val);
-                        } catch (_) {}
-                      }());
-                    },
-                  ),
-                ],
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                  child: quickUnlock
+                      ? Column(
+                          children: [
+                            const Divider(height: 1, indent: 52),
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: const SettingsIconBadge(
+                                icon: Icons.timer_outlined,
+                              ),
+                              title: const Text(
+                                'Require master password',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              subtitle: Text(
+                                'Re-verify after $reverifyDays days of quick unlock',
+                              ),
+                              trailing: DropdownButton<int>(
+                                value: reverifyDays,
+                                underline: const SizedBox(),
+                                items: const [
+                                  DropdownMenuItem(value: 7, child: Text('7 days')),
+                                  DropdownMenuItem(value: 14, child: Text('14 days')),
+                                  DropdownMenuItem(value: 30, child: Text('30 days')),
+                                ],
+                                onChanged: (val) {
+                                  if (val != null) {
+                                    ref
+                                        .read(reverifyIntervalDaysProvider.notifier)
+                                        .state = val;
+                                    unawaited(() async {
+                                      try {
+                                        await VaultService.instance
+                                            .setReverificationIntervalDays(val);
+                                      } catch (_) {}
+                                    }());
+                                  }
+                                },
+                              ),
+                            ),
+                            const Divider(height: 1, indent: 52),
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              secondary: const SettingsIconBadge(
+                                icon: Icons.pin_outlined,
+                              ),
+                              title: const Text(
+                                'Allow device PIN/password fallback',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              subtitle: const Text(
+                                'Authenticate with phone unlock method as a fallback. Takes effect at the next enrolment.',
+                              ),
+                              value: pinFallback,
+                              onChanged: (val) {
+                                ref
+                                    .read(pinFallbackEnabledProvider.notifier)
+                                    .state = val;
+                                unawaited(() async {
+                                  try {
+                                    await VaultService.instance
+                                        .setPinFallbackEnabled(val);
+                                  } catch (_) {}
+                                }());
+                              },
+                            ),
+                          ],
+                        )
+                      : const SizedBox.shrink(),
+                ),
               ],
             ),
           ),

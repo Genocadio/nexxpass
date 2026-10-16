@@ -103,71 +103,76 @@ class PreferencesSettingsScreen extends ConsumerWidget {
             ),
           ),
           const SettingsSectionHeader(title: 'PREVIEW'),
-          FrostedSettingsCard(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 42,
-                      height: 42,
-                      decoration: BoxDecoration(
-                        color: (isDark ? Colors.white : AppColors.mainBlack)
-                            .withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            child: FrostedSettingsCard(
+              key: ValueKey(isDark),
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
                           color: (isDark ? Colors.white : AppColors.mainBlack)
-                              .withValues(alpha: 0.12),
+                              .withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: (isDark ? Colors.white : AppColors.mainBlack)
+                                .withValues(alpha: 0.12),
+                          ),
+                        ),
+                        child: Icon(
+                          Icons.palette_outlined,
+                          color: isDark ? Colors.white : AppColors.mainBlack,
+                          size: 22,
                         ),
                       ),
-                      child: Icon(
-                        Icons.palette_outlined,
-                        color: isDark ? Colors.white : AppColors.mainBlack,
-                        size: 22,
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            currentThemeMode == ThemeMode.system
-                                ? 'System Theme (${isDark ? "Dark Active" : "Light Active"})'
-                                : (currentThemeMode == ThemeMode.dark
-                                    ? 'Obsidian Dark'
-                                    : 'Frosted Light'),
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 15,
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              currentThemeMode == ThemeMode.system
+                                  ? 'System Theme (${isDark ? "Dark Active" : "Light Active"})'
+                                  : (currentThemeMode == ThemeMode.dark
+                                      ? 'Obsidian Dark'
+                                      : 'Frosted Light'),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 15,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            'Real-time frosted glass & high-contrast layout',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: (isDark
-                                      ? Colors.white
-                                      : const Color(0xFF111114))
-                                  .withValues(alpha: 0.65),
+                            const SizedBox(height: 3),
+                            Text(
+                              'Real-time frosted glass & high-contrast layout',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: (isDark
+                                        ? Colors.white
+                                        : const Color(0xFF111114))
+                                    .withValues(alpha: 0.65),
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: isDark
-                        ? Colors.white.withValues(alpha: 0.05)
-                        : Colors.black.withValues(alpha: 0.03),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.05)
+                          : Colors.black.withValues(alpha: 0.03),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
                       color: isDark
@@ -201,6 +206,7 @@ class PreferencesSettingsScreen extends ConsumerWidget {
               ],
             ),
           ),
+        ),
         ],
       ),
     );

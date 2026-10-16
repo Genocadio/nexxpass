@@ -934,12 +934,26 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         // so it wears neither an app bar nor a back button of its own: the
         // header starts at the search field, exactly like the dashboard, and
         // a back gesture walks out of the list before it leaves the vault.
-        body: switch (_currentTab) {
-          _HomeTab.vault => _buildVaultTab(),
-          _HomeTab.monitor => _buildMonitorTab(),
-          _HomeTab.generator => _buildGeneratorTab(),
-          _HomeTab.settings => _buildSettingsTab(),
-        },
+        body: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 200),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          transitionBuilder: (child, animation) {
+            return FadeTransition(
+              opacity: animation,
+              child: child,
+            );
+          },
+          child: KeyedSubtree(
+            key: ValueKey(_currentTab),
+            child: switch (_currentTab) {
+              _HomeTab.vault => _buildVaultTab(),
+              _HomeTab.monitor => _buildMonitorTab(),
+              _HomeTab.generator => _buildGeneratorTab(),
+              _HomeTab.settings => _buildSettingsTab(),
+            },
+          ),
+        ),
         bottomNavigationBar: SafeArea(
           bottom: true,
           child: AppDock(
@@ -1013,9 +1027,23 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   Widget _buildVaultTab() {
     final scheme = Theme.of(context).colorScheme;
     final scope = _listScope;
-    return scope == null
-        ? _buildDashboard(scheme)
-        : _buildListPage(scope, scheme);
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 220),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, animation) {
+        return FadeTransition(
+          opacity: animation,
+          child: child,
+        );
+      },
+      child: KeyedSubtree(
+        key: ValueKey(scope ?? 'dashboard'),
+        child: scope == null
+            ? _buildDashboard(scheme)
+            : _buildListPage(scope, scheme),
+      ),
+    );
   }
 
   // ── 1a. DASHBOARD ────────────────────────────────────────────────────────

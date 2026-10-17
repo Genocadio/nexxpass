@@ -1703,12 +1703,11 @@ pub fn unlock_vault(db_path: String, master_password: Vec<u8>) -> Result<(), Nex
     database::save_app_meta(&conn, &meta)?;
 
     // Store session.
-    state::set_session(VaultSession {
+    state::set_session(VaultSession::new(
         dek,
-        db_path: std::path::PathBuf::from(&db_path),
-        origin: SessionOrigin::MasterPassword,
-        record_index: std::sync::Mutex::new(std::collections::HashMap::new()),
-    });
+        std::path::PathBuf::from(&db_path),
+        SessionOrigin::MasterPassword,
+    ));
 
     // Housekeeping: a record trashed more than 30 days ago is purged the next
     // time the vault is opened. Best-effort — a purge failure must never turn
@@ -1889,99 +1888,166 @@ pub fn is_favorite(tags: &[String]) -> bool {
 ///    or the name, when there is no email — stands in here.
 ///  - **Authenticator** has no username at all; its `otpauth://` label
 ///    ("Issuer (account)") is projected instead.
+fn project_record_list_item(pt: &stored::RecordPlaintext) -> RecordListItem {
+    let is_identity = pt.record_type == stored::RecordType::Identity;
+    let is_authenticator = pt.record_type == stored::RecordType::Authenticator;
+    let is_passkey = pt.record_type == stored::RecordType::Passkey;
+    let subtitle = if is_identity {
+        pt.identity
+            .as_ref()
+            .map(|i| {
+                if i.email.is_empty() {
+                    i.full_name.clone()
+                } else {
+                    i.email.clone()
+                }
+            })
+            .unwrap_or_default()
+    } else if is_authenticator {
+        authenticator_subtitle(
+            pt.login.as_ref().and_then(|l| l.totp.as_deref()),
+        )
+    } else if is_passkey {
+        pt.passkey
+            .as_ref()
+            .map(|p| {
+                p.user_name
+                    .clone()
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| p.rp_id.clone())
+            })
+            .unwrap_or_default()
+    } else {
+        pt.login
+            .as_ref()
+            .map(|l| l.username.clone())
+            .unwrap_or_default()
+    };
+    RecordListItem {
+        uuid: pt.uuid.clone(),
+        title: pt.title.clone(),
+        username: subtitle,
+        updated_at: pt.updated_at,
+        record_type: record_type_name(pt.record_type).to_string(),
+        card_brand: pt.card.as_ref().and_then(|c| c.brand.clone()),
+        has_totp: pt
+            .login
+            .as_ref()
+            .and_then(|l| l.totp.as_deref())
+            .is_some_and(|k| !k.is_empty()),
+        favorite: pt.favorite,
+        archived: pt.archived,
+        primary_uri: pt
+            .login
+            .as_ref()
+            .and_then(|l| primary_uri(&l.uris)),
+        tags: {
+            let mut tags = pt.tags.clone();
+            if pt.passkey.is_some() && !tags.iter().any(|t| t == "passkey") {
+                tags.push("passkey".to_string());
+            }
+            tags
+        },
+        notes: pt.notes.clone(),
+        folder_uuid: pt.folder_uuid.clone(),
+        attachment_count: pt.attachments.len() as i32,
+        trashed_at: pt.trashed_at,
+    }
+}
+
+fn project_autofill_item(pt: &stored::RecordPlaintext) -> state::AutofillProjection {
+    state::AutofillProjection {
+        uuid: pt.uuid.clone(),
+        title: pt.title.clone(),
+        record_type: pt.record_type,
+        uris: pt.uris.clone(),
+        url: pt.url.clone(),
+        notes: pt.notes.clone(),
+        username: pt
+            .login
+            .as_ref()
+            .map(|l| l.username.clone())
+            .unwrap_or_default(),
+        card_brand: pt.card.as_ref().and_then(|c| c.brand.clone()),
+        favorite: pt.favorite,
+    }
+}
+
+fn warm_session_caches(
+    session: &state::VaultSession,
+    stored: &[StoredRecord],
+) {
+    if let Ok(mut index) = session.record_index.lock() {
+        index.clear();
+        for item in stored {
+            if let Some(rid) = item.rid {
+                index.insert(item.plaintext.uuid.clone(), rid);
+            }
+        }
+    }
+
+    let active_records: Vec<&StoredRecord> = stored
+        .iter()
+        .filter(|s| s.plaintext.trashed_at.is_none())
+        .collect();
+
+    let items: Vec<RecordListItem> = active_records
+        .iter()
+        .map(|s| project_record_list_item(&s.plaintext))
+        .collect();
+
+    let autofill_proj: Vec<state::AutofillProjection> = active_records
+        .iter()
+        .map(|s| project_autofill_item(&s.plaintext))
+        .collect();
+
+    let expiry_proj: Vec<state::ExpiryCandidate> = active_records
+        .iter()
+        .flat_map(|s| record_expiry_candidates(&s.plaintext))
+        .collect();
+
+    let health = compute_password_health(stored);
+
+    if let Ok(mut guard) = session.list_cache.lock() {
+        *guard = Some(items);
+    }
+    if let Ok(mut guard) = session.autofill_cache.lock() {
+        *guard = Some(autofill_proj);
+    }
+    if let Ok(mut guard) = session.expiry_cache.lock() {
+        *guard = Some(expiry_proj);
+    }
+    if let Ok(mut guard) = session.health_cache.lock() {
+        *guard = Some(health);
+    }
+}
+
 pub fn list_records() -> Result<Vec<RecordListItem>, NexxError> {
     state::with_session(|session| {
+        if let Ok(guard) = session.list_cache.lock() {
+            if let Some(cached) = &*guard {
+                return Ok(cached.clone());
+            }
+        }
+
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
         let header = VaultHeader::from_bytes(&header_bytes)?;
-        let mut stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
-        if let Ok(mut index) = session.record_index.lock() {
-            index.clear();
-            for item in &stored {
-                if let Some(rid) = item.rid {
-                    index.insert(item.plaintext.uuid.clone(), rid);
-                }
+        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        warm_session_caches(session, &stored);
+
+        if let Ok(guard) = session.list_cache.lock() {
+            if let Some(cached) = &*guard {
+                return Ok(cached.clone());
             }
         }
-        // Trashed records belong to the Recently Deleted view, never the list.
-        stored.retain(|s| s.plaintext.trashed_at.is_none());
 
-        Ok(stored
+        let items: Vec<RecordListItem> = stored
             .into_iter()
-            .map(|s| {
-                let is_identity = s.plaintext.record_type == stored::RecordType::Identity;
-                let is_authenticator = s.plaintext.record_type == stored::RecordType::Authenticator;
-                let is_passkey = s.plaintext.record_type == stored::RecordType::Passkey;
-                let subtitle = if is_identity {
-                    s.plaintext
-                        .identity
-                        .as_ref()
-                        .map(|i| {
-                            if i.email.is_empty() {
-                                i.full_name.clone()
-                            } else {
-                                i.email.clone()
-                            }
-                        })
-                        .unwrap_or_default()
-                } else if is_authenticator {
-                    authenticator_subtitle(
-                        s.plaintext.login.as_ref().and_then(|l| l.totp.as_deref()),
-                    )
-                } else if is_passkey {
-                    // A passkey's list subtitle is its user name (or the RP
-                    // id when no user name was supplied).
-                    s.plaintext
-                        .passkey
-                        .as_ref()
-                        .map(|p| {
-                            p.user_name
-                                .clone()
-                                .filter(|n| !n.is_empty())
-                                .unwrap_or_else(|| p.rp_id.clone())
-                        })
-                        .unwrap_or_default()
-                } else {
-                    s.plaintext
-                        .login
-                        .as_ref()
-                        .map(|l| l.username.clone())
-                        .unwrap_or_default()
-                };
-                RecordListItem {
-                    uuid: s.plaintext.uuid.clone(),
-                    title: s.plaintext.title.clone(),
-                    username: subtitle,
-                    updated_at: s.plaintext.updated_at,
-                    record_type: record_type_name(s.plaintext.record_type).to_string(),
-                    card_brand: s.plaintext.card.as_ref().and_then(|c| c.brand.clone()),
-                    has_totp: s
-                        .plaintext
-                        .login
-                        .as_ref()
-                        .and_then(|l| l.totp.as_deref())
-                        .is_some_and(|k| !k.is_empty()),
-                    favorite: s.plaintext.favorite,
-                    archived: s.plaintext.archived,
-                    primary_uri: s
-                        .plaintext
-                        .login
-                        .as_ref()
-                        .and_then(|l| primary_uri(&l.uris)),
-                    tags: {
-                        let mut tags = s.plaintext.tags.clone();
-                        if s.plaintext.passkey.is_some() && !tags.iter().any(|t| t == "passkey") {
-                            tags.push("passkey".to_string());
-                        }
-                        tags
-                    },
-                    notes: s.plaintext.notes.clone(),
-                    folder_uuid: s.plaintext.folder_uuid.clone(),
-                    attachment_count: s.plaintext.attachments.len() as i32,
-                    trashed_at: s.plaintext.trashed_at,
-                }
-            })
-            .collect())
+            .filter(|s| s.plaintext.trashed_at.is_none())
+            .map(|s| project_record_list_item(&s.plaintext))
+            .collect();
+        Ok(items)
     })
 }
 
@@ -2001,34 +2067,58 @@ fn authenticator_subtitle(totp_secret: Option<&str>) -> String {
     }
 }
 
+fn load_plaintext_by_uuid(
+    conn: &rusqlite::Connection,
+    header: &VaultHeader,
+    header_bytes: &[u8],
+    session: &state::VaultSession,
+    uuid: &str,
+) -> Result<RecordPlaintext, NexxError> {
+    let cached_rid = session
+        .record_index
+        .lock()
+        .ok()
+        .and_then(|index| index.get(uuid).copied());
+    if let Some(rid) = cached_rid {
+        if let Ok(raw) = database::load_envelope(conn, rid) {
+            if let Ok(pt) = decrypt_record_v2(&session.dek, header_bytes, rid as u64, &raw.envelope) {
+                if pt.uuid == uuid {
+                    return Ok(pt);
+                }
+            }
+        }
+    }
+
+    let stored = load_all_decrypted(conn, header, header_bytes, &session.dek)?;
+    let mut target = None;
+    if let Ok(mut index) = session.record_index.lock() {
+        index.clear();
+        for item in stored {
+            if let Some(rid) = item.rid {
+                index.insert(item.plaintext.uuid.clone(), rid);
+            }
+            if item.plaintext.uuid == uuid {
+                target = Some(item.plaintext);
+            }
+        }
+    } else {
+        for item in stored {
+            if item.plaintext.uuid == uuid {
+                target = Some(item.plaintext);
+                break;
+            }
+        }
+    }
+    target.ok_or(NexxError::RecordNotFound)
+}
+
 /// Get a full record by UUID.
 pub fn get_record(uuid: String) -> Result<Record, NexxError> {
     state::with_session(|session| {
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
         let header = VaultHeader::from_bytes(&header_bytes)?;
-        let cached_rid = session
-            .record_index
-            .lock()
-            .ok()
-            .and_then(|index| index.get(&uuid).copied());
-        let pt = if let Some(rid) = cached_rid {
-            let raw = database::load_envelope(&conn, rid)?;
-            decrypt_record_v2(&session.dek, &header_bytes, rid as u64, &raw.envelope)?
-        } else {
-            let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
-            let item = stored
-                .into_iter()
-                .find(|s| s.plaintext.uuid == uuid)
-                .ok_or(NexxError::RecordNotFound)?;
-            if let Some(rid) = item.rid {
-                if let Ok(mut index) = session.record_index.lock() {
-                    index.insert(uuid.clone(), rid);
-                }
-            }
-            item.plaintext
-        };
-
+        let pt = load_plaintext_by_uuid(&conn, &header, &header_bytes, session, &uuid)?;
         validate_record_payload(&pt)?;
         Ok(record_from_plaintext(&pt))
     })
@@ -2089,6 +2179,7 @@ pub fn add_record(record: NewRecord) -> Result<String, NexxError> {
             let rid = database::insert_envelope(&tx, &[])?;
             rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
             tx.commit()?;
+            session.invalidate_cache();
             return Ok(uuid);
         }
 
@@ -2113,6 +2204,7 @@ pub fn add_record(record: NewRecord) -> Result<String, NexxError> {
             });
         })?;
 
+        session.invalidate_cache();
         Ok(uuid)
     })
 }
@@ -2200,7 +2292,9 @@ pub fn update_record(record: Record) -> Result<(), NexxError> {
             v2_rid,
             &record.uuid,
             &pt,
-        )
+        )?;
+        session.invalidate_cache();
+        Ok(())
     })
 }
 
@@ -2252,7 +2346,9 @@ pub fn update_record_tags(uuid: String, tags: Vec<String>) -> Result<(), NexxErr
             v2_rid,
             &uuid,
             &pt,
-        )
+        )?;
+        session.invalidate_cache();
+        Ok(())
     })
 }
 
@@ -2344,6 +2440,7 @@ pub fn delete_record(uuid: String) -> Result<(), NexxError> {
                 manifest.entries.retain(|e| e.rid != rid as u64);
             })?;
             tx.commit()?;
+            session.invalidate_cache();
             return Ok(());
         }
 
@@ -2354,6 +2451,7 @@ pub fn delete_record(uuid: String) -> Result<(), NexxError> {
             manifest.entries.retain(|e| e.uuid != uuid_clone);
         })?;
 
+        session.invalidate_cache();
         Ok(())
     })
 }
@@ -2644,6 +2742,7 @@ pub fn delete_folder(uuid: String) -> Result<(), NexxError> {
         }
 
         tx.commit()?;
+        session.invalidate_cache();
         Ok(())
     })
 }
@@ -2722,6 +2821,7 @@ pub fn add_attachment(
         pt.updated_at = now;
         rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
         tx.commit()?;
+        session.invalidate_cache();
 
         Ok(AttachmentInfo {
             aid,
@@ -2808,6 +2908,7 @@ pub fn delete_attachment(uuid: String, aid: i64) -> Result<(), NexxError> {
         database::delete_attachment_row(&tx, aid)?;
         rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
         tx.commit()?;
+        session.invalidate_cache();
         Ok(())
     })
 }
@@ -2855,6 +2956,7 @@ pub fn restore_record(uuid: String) -> Result<(), NexxError> {
         let tx = conn.transaction()?;
         rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
         tx.commit()?;
+        session.invalidate_cache();
         Ok(())
     })
 }
@@ -2878,6 +2980,7 @@ fn set_record_trashed(uuid: String, trashed_at: Option<i64>) -> Result<(), NexxE
         let tx = conn.transaction()?;
         rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
         tx.commit()?;
+        session.invalidate_cache();
         Ok(())
     })
 }
@@ -2954,18 +3057,27 @@ pub fn purge_expired_trash() -> Result<u32, NexxError> {
             return Ok(Vec::new());
         }
         let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
-        Ok(stored
-            .into_iter()
+        let expired: Vec<String> = stored
+            .iter()
             .filter(|s| s.plaintext.trashed_at.is_some_and(|t| t <= cutoff))
             .map(|s| s.plaintext.uuid.clone())
-            .collect())
+            .collect();
+        if expired.is_empty() {
+            warm_session_caches(session, &stored);
+        }
+        Ok(expired)
     })?;
+
+    if expired.is_empty() {
+        return Ok(0);
+    }
 
     let mut purged = 0u32;
     for uuid in expired {
         delete_record(uuid)?;
         purged += 1;
     }
+    state::invalidate_session_cache();
     Ok(purged)
 }
 
@@ -2979,14 +3091,43 @@ pub fn purge_expired_trash() -> Result<u32, NexxError> {
 pub fn expiring_records(days_ahead: i32) -> Result<Vec<ExpiringItem>, NexxError> {
     let window = days_ahead.clamp(0, 3650) as i64;
     state::with_session(|session| {
-        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
-        let header_bytes = database::load_header(&conn)?;
-        let header = VaultHeader::from_bytes(&header_bytes)?;
-        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
-        let mut items: Vec<ExpiringItem> = stored
-            .iter()
-            .filter(|s| s.plaintext.trashed_at.is_none())
-            .flat_map(|s| record_expiries(&s.plaintext))
+        let candidates = {
+            let cached = session
+                .expiry_cache
+                .lock()
+                .ok()
+                .and_then(|guard| guard.clone());
+            match cached {
+                Some(items) => items,
+                None => {
+                    let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+                    let header_bytes = database::load_header(&conn)?;
+                    let header = VaultHeader::from_bytes(&header_bytes)?;
+                    let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+                    warm_session_caches(session, &stored);
+                    session
+                        .expiry_cache
+                        .lock()
+                        .ok()
+                        .and_then(|guard| guard.clone())
+                        .unwrap_or_default()
+                }
+            }
+        };
+
+        let mut items: Vec<ExpiringItem> = candidates
+            .into_iter()
+            .map(|c| {
+                let days_left = days_until(c.target_day);
+                ExpiringItem {
+                    uuid: c.uuid,
+                    title: c.title,
+                    kind: c.kind,
+                    field: c.field,
+                    expires_on: c.expires_on,
+                    days_left,
+                }
+            })
             .filter(|i| i.days_left <= window)
             .collect();
         items.sort_by_key(|i| i.days_left);
@@ -3227,12 +3368,13 @@ pub fn unlock_with_biometric_secret(secret: Vec<u8>) -> Result<(), NexxError> {
     // Decrypt and verify the manifest + records for this format.
     verify_vault_integrity(&conn, &header, &header_bytes, &dek)?;
 
-    state::set_session(VaultSession {
+    state::set_session(VaultSession::new(
         dek,
-        db_path: path,
-        origin: SessionOrigin::BiometricSecret,
-        record_index: std::sync::Mutex::new(std::collections::HashMap::new()),
-    });
+        path,
+        SessionOrigin::BiometricSecret,
+    ));
+
+    let _ = purge_expired_trash();
 
     Ok(())
 }
@@ -3605,85 +3747,99 @@ pub struct PasswordHealth {
 /// groups are built.
 pub fn password_health() -> Result<PasswordHealth, NexxError> {
     state::with_session(|session| {
+        if let Ok(guard) = session.health_cache.lock() {
+            if let Some(cached) = &*guard {
+                return Ok(cached.clone());
+            }
+        }
+
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
         let header = VaultHeader::from_bytes(&header_bytes)?;
-        let mut stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
-        // Trashed records are out of the vault until restored; auditing them
-        // would keep reporting problems the user already dismissed.
-        stored.retain(|s| s.plaintext.trashed_at.is_none());
+        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        warm_session_caches(session, &stored);
 
-        let mut total = 0i32;
-        let mut empty = 0i32;
-        let mut no_two_factor = 0i32;
-        let mut score_counts = vec![0i32; 5];
-        let mut items: Vec<PasswordHealthItem> = Vec::new();
-        // Password hash → indexes into `items`. Keyed by a digest so no
-        // plaintext password is ever used as a map key or retained.
-        let mut by_password: HashMap<[u8; 32], Vec<usize>> = HashMap::new();
-
-        for s in &stored {
-            let pt = &s.plaintext;
-            if pt.record_type != stored::RecordType::Login {
-                continue;
+        if let Ok(guard) = session.health_cache.lock() {
+            if let Some(cached) = &*guard {
+                return Ok(cached.clone());
             }
-            // A note-as-login (`login: None`) carries no credential to audit.
-            let Some(login) = pt.login.as_ref() else {
-                continue;
-            };
-            let has_two_factor = login.totp.as_deref().is_some_and(|k| !k.is_empty());
-            if !has_two_factor {
-                no_two_factor += 1;
-            }
-            if login.password.is_empty() {
-                empty += 1;
-                continue;
-            }
-            total += 1;
-            let report = generator::estimate_strength(&login.password);
-            let score = i32::from(report.score.min(4));
-            score_counts[score as usize] += 1;
-            let key = *blake3::hash(login.password.as_bytes()).as_bytes();
-            items.push(PasswordHealthItem {
-                uuid: pt.uuid.clone(),
-                title: pt.title.clone(),
-                username: login.username.clone(),
-                score,
-                crack_time: report.crack_time_display,
-                has_two_factor,
-            });
-            by_password.entry(key).or_default().push(items.len() - 1);
         }
 
-        let mut weak: Vec<PasswordHealthItem> =
-            items.iter().filter(|i| i.score <= 1).cloned().collect();
-        weak.sort_by(|a, b| a.score.cmp(&b.score).then_with(|| a.title.cmp(&b.title)));
-
-        let mut reused: Vec<PasswordReuseGroup> = by_password
-            .values()
-            .filter(|idxs| idxs.len() > 1)
-            .map(|idxs| PasswordReuseGroup {
-                items: idxs.iter().map(|&i| items[i].clone()).collect(),
-            })
-            .collect();
-        reused.sort_by(|a, b| {
-            b.items
-                .len()
-                .cmp(&a.items.len())
-                .then_with(|| a.items[0].title.cmp(&b.items[0].title))
-        });
-        let reused_count = reused.iter().map(|g| g.items.len() as i32).sum();
-
-        Ok(PasswordHealth {
-            total,
-            empty,
-            score_counts,
-            weak,
-            reused,
-            reused_count,
-            no_two_factor,
-        })
+        Ok(compute_password_health(&stored))
     })
+}
+
+fn compute_password_health(stored: &[StoredRecord]) -> PasswordHealth {
+    let mut total = 0i32;
+    let mut empty = 0i32;
+    let mut no_two_factor = 0i32;
+    let mut score_counts = vec![0i32; 5];
+    let mut items: Vec<PasswordHealthItem> = Vec::new();
+    let mut by_password: HashMap<[u8; 32], Vec<usize>> = HashMap::new();
+
+    for s in stored {
+        if s.plaintext.trashed_at.is_some() {
+            continue;
+        }
+        let pt = &s.plaintext;
+        if pt.record_type != stored::RecordType::Login {
+            continue;
+        }
+        let Some(login) = pt.login.as_ref() else {
+            continue;
+        };
+        let has_two_factor = login.totp.as_deref().is_some_and(|k| !k.is_empty());
+        if !has_two_factor {
+            no_two_factor += 1;
+        }
+        if login.password.is_empty() {
+            empty += 1;
+            continue;
+        }
+        total += 1;
+        let report = generator::estimate_strength(&login.password);
+        let score = i32::from(report.score.min(4));
+        score_counts[score as usize] += 1;
+        let key = *blake3::hash(login.password.as_bytes()).as_bytes();
+        items.push(PasswordHealthItem {
+            uuid: pt.uuid.clone(),
+            title: pt.title.clone(),
+            username: login.username.clone(),
+            score,
+            crack_time: report.crack_time_display,
+            has_two_factor,
+        });
+        by_password.entry(key).or_default().push(items.len() - 1);
+    }
+
+    let mut weak: Vec<PasswordHealthItem> =
+        items.iter().filter(|i| i.score <= 1).cloned().collect();
+    weak.sort_by(|a, b| a.score.cmp(&b.score).then_with(|| a.title.cmp(&b.title)));
+
+    let mut reused: Vec<PasswordReuseGroup> = by_password
+        .values()
+        .filter(|idxs| idxs.len() > 1)
+        .map(|idxs| PasswordReuseGroup {
+            items: idxs.iter().map(|&i| items[i].clone()).collect(),
+        })
+        .collect();
+    reused.sort_by(|a, b| {
+        b.items
+            .len()
+            .cmp(&a.items.len())
+            .then_with(|| a.items[0].title.cmp(&b.items[0].title))
+    });
+    let reused_count = reused.iter().map(|g| g.items.len() as i32).sum();
+
+    PasswordHealth {
+        total,
+        empty,
+        score_counts,
+        weak,
+        reused,
+        reused_count,
+        no_two_factor,
+    }
 }
 
 // ── Autofill (Task 4) ───────────────────────────────────────────────────────
@@ -3770,40 +3926,35 @@ pub fn fill_records_for_domain(
     let want_identities = form_kind == "identity" || form_kind == "any";
 
     state::with_session(|session| {
-        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
-        let header_bytes = database::load_header(&conn)?;
-        let header = VaultHeader::from_bytes(&header_bytes)?;
-        let mut stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
-        // A trashed credential is never offered to a form.
-        stored.retain(|s| s.plaintext.trashed_at.is_none());
+        let cached = session
+            .autofill_cache
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone());
+
+        let projections = match cached {
+            Some(proj) => proj,
+            None => {
+                let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+                let header_bytes = database::load_header(&conn)?;
+                let header = VaultHeader::from_bytes(&header_bytes)?;
+                let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+                warm_session_caches(session, &stored);
+                session
+                    .autofill_cache
+                    .lock()
+                    .ok()
+                    .and_then(|guard| guard.clone())
+                    .unwrap_or_default()
+            }
+        };
 
         let mut matches: Vec<AutofillRecord> = Vec::new();
-        for s in &stored {
-            let pt = &s.plaintext;
-
+        for pt in &projections {
             let is_card = pt.record_type == stored::RecordType::Card;
             let is_identity = pt.record_type == stored::RecordType::Identity;
             let is_login = pt.record_type == stored::RecordType::Login;
 
-            // Only the three kinds that can actually be *filled* are offered,
-            // and it has to be an allow-list rather than a list of exclusions.
-            //
-            // Every other kind reaches this branch looking like a login: it has
-            // no card payload and no identity payload, so the form-kind gate
-            // below cannot tell it apart, and either a `url` or a title naming
-            // the requested site is enough to score it into the picker. Three
-            // separate failures hide behind that. An authenticator holds a code
-            // to *read*, never a credential to fill. A standalone passkey
-            // arrives through the credential provider (`beginGetCredential`),
-            // not this path, and its `https://rp_id` URI would offer a dead
-            // entry with an empty username. And the typed non-login kinds — a
-            // Wi-Fi PSK, an SSH private key, a database password, an API token,
-            // a note body — hold a secret to read that `fill_record_password`
-            // will never hand back, so picking one cannot fill at all.
-            //
-            // A *login* that also holds a passkey is untouched: its password is
-            // still fillable, which is why this keys on the record type and not
-            // on the presence of any payload.
             if !is_login && !is_card && !is_identity {
                 continue;
             }
@@ -3818,10 +3969,6 @@ pub fn fill_records_for_domain(
             let mut score = 0i32;
 
             // ── Per-URI matching (the primary path) ───────────────────────────
-            // Every URI the login declares is evaluated under its own match
-            // mode, and the best score wins. A record with no URI entries at
-            // all is not excluded here — the title/notes fallbacks below still
-            // apply to it, which is what keeps records matching on title alone.
             let uris = &pt.uris;
             for entry in uris {
                 score = score.max(uri_entry_score(entry, &normalised_domain, &pkg_lower));
@@ -3840,36 +3987,17 @@ pub fn fill_records_for_domain(
             score = score.max(url_score);
 
             let any_uri_matches = score > 0;
-            // Whether this record *declared* an identity (a login URI entry).
-            //
-            // The two are not interchangeable, because a URI and a package
-            // answer different questions: a URI says which **site** a record is
-            // for, a package says which **app** it belongs to. A record whose
-            // URI is example.com must never be offered on github.com, however
-            // its notes read — so on a website request the URI vetoes. But that
-            // same URI says nothing about which app may have the credential,
-            // and the title/label agreement fallback exists precisely to pair a
-            // record's site with its app. So on a package-only request the URI
-            // does not veto.
             let declared_identity = !uris.is_empty();
             let identity_to_enforce = if normalised_domain.is_empty() {
                 declared_identity
             } else {
                 !uris.is_empty()
             };
-            // A hard no: the record's identity is explicit and none of it
-            // matched, so a title or note must not offer it somewhere else. A
-            // record with no identity at all still falls back to title/notes.
             let request_has_identity = !normalised_domain.is_empty() || !pkg_lower.is_empty();
             let url_disagrees = !normalised_domain.is_empty() && pt.url.is_some() && url_score == 0;
             let uri_disagrees =
                 (identity_to_enforce && !any_uri_matches && request_has_identity) || url_disagrees;
 
-            // A card or identity that has declared no identity of its own is
-            // still offered on a form of its kind — a saved card is normally
-            // reused somewhere it was never saved for, and personal details are
-            // reused on every checkout. One that *did* declare a URI keeps the
-            // strict rule above.
             if !any_uri_matches && !declared_identity && (is_card || is_identity) {
                 score = if is_card {
                     SCORE_CARD_UNSCOPED
@@ -3880,10 +4008,6 @@ pub fn fill_records_for_domain(
 
             // ── Domain matching (browser autofill) ───────────────────────────
             if !is_card && !is_identity && !normalised_domain.is_empty() && !uri_disagrees {
-                // A package-shaped title names a native app, not a site —
-                // domain-matching it would offer a native app's credential
-                // on e.g. "example.com" (extract_domain_label reads the
-                // vendor segment out of "com.example.app").
                 if !looks_like_package(&pt.title) {
                     score = score.max(title_match_score(&pt.title, &normalised_domain));
                 }
@@ -3893,28 +4017,27 @@ pub fn fill_records_for_domain(
             }
 
             // ── Package matching (native app autofill) ───────────────────────
-            // Only for requests with no domain: a website is identified by its
-            // domain alone, and honouring a package alongside a domain would
-            // let one captured login follow the user across every site that
-            // app (or browser) touches.
             if !is_card
                 && !is_identity
                 && !uri_disagrees
                 && !pkg_lower.is_empty()
                 && normalised_domain.is_empty()
             {
-                score = score.max(package_match_score(pt, &pkg_lower, &pkg_label));
+                score = score.max(package_match_score_fields(
+                    &pt.title,
+                    pt.url.as_deref(),
+                    &pt.uris,
+                    pt.notes.as_deref(),
+                    &pkg_lower,
+                    &pkg_label,
+                ));
             }
 
             if score > 0 {
                 matches.push(AutofillRecord {
                     uuid: pt.uuid.clone(),
                     title: pt.title.clone(),
-                    username: pt
-                        .login
-                        .as_ref()
-                        .map(|l| l.username.clone())
-                        .unwrap_or_default(),
+                    username: pt.username.clone(),
                     url: if let Some(url) = &pt.url {
                         Some(url.clone())
                     } else {
@@ -3922,14 +4045,12 @@ pub fn fill_records_for_domain(
                     },
                     match_score: score,
                     record_type: record_type_name(pt.record_type).to_string(),
-                    card_brand: pt.card.as_ref().and_then(|c| c.brand.clone()),
+                    card_brand: pt.card_brand.clone(),
                     favorite: pt.favorite,
                 });
             }
         }
 
-        // Best match first; a favourite wins ties so it is offered before its
-        // equally-matching siblings; title keeps the order stable.
         matches.sort_by(|a, b| {
             b.match_score
                 .cmp(&a.match_score)
@@ -3967,13 +4088,7 @@ pub fn fill_record_card(uuid: String) -> Result<CardSecrets, NexxError> {
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
         let header = VaultHeader::from_bytes(&header_bytes)?;
-        let rows = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
-
-        let pt = rows
-            .into_iter()
-            .find(|s| s.plaintext.uuid == uuid)
-            .ok_or(NexxError::RecordNotFound)?
-            .plaintext;
+        let pt = load_plaintext_by_uuid(&conn, &header, &header_bytes, session, &uuid)?;
         if pt.trashed_at.is_some() {
             return Err(NexxError::RecordNotFound);
         }
@@ -4031,13 +4146,10 @@ pub fn fill_record_identity(uuid: String) -> Result<IdentitySecrets, NexxError> 
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
         let header = VaultHeader::from_bytes(&header_bytes)?;
-        let rows = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
-
-        let pt = rows
-            .into_iter()
-            .find(|s| s.plaintext.uuid == uuid)
-            .ok_or(NexxError::RecordNotFound)?
-            .plaintext;
+        let pt = load_plaintext_by_uuid(&conn, &header, &header_bytes, session, &uuid)?;
+        if pt.trashed_at.is_some() {
+            return Err(NexxError::RecordNotFound);
+        }
 
         let id = match pt.identity {
             Some(ref i) if pt.record_type == stored::RecordType::Identity => i,
@@ -4132,13 +4244,7 @@ pub fn fill_record_password(uuid: String) -> Result<Vec<u8>, NexxError> {
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
         let header = VaultHeader::from_bytes(&header_bytes)?;
-        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
-
-        let pt = stored
-            .into_iter()
-            .find(|s| s.plaintext.uuid == uuid)
-            .ok_or(NexxError::RecordNotFound)?
-            .plaintext;
+        let pt = load_plaintext_by_uuid(&conn, &header, &header_bytes, session, &uuid)?;
 
         if pt.record_type != stored::RecordType::Login || pt.trashed_at.is_some() {
             return Err(NexxError::RecordNotFound);
@@ -4628,6 +4734,7 @@ pub fn register_passkey(
             }
         };
 
+        session.invalidate_cache();
         Ok(PasskeyRegistrationResult {
             record_uuid: uuid,
             response_json,
@@ -5056,11 +5163,18 @@ fn contains_word(haystack: &str, needle: &str) -> bool {
 ///    "com.spotify.music") agrees with the record's URL label, or — only for
 ///    a URL-less record — appears as a whole word in the title. The label must
 ///    be ≥4 characters and not a generic vendor/platform segment.
-fn package_match_score(pt: &RecordPlaintext, pkg_lower: &str, pkg_label: &str) -> i32 {
+fn package_match_score_fields(
+    title: &str,
+    url: Option<&str>,
+    uris: &[crate::vault::records::RecordUri],
+    notes: Option<&str>,
+    pkg_lower: &str,
+    pkg_label: &str,
+) -> i32 {
     let mut score = 0i32;
 
     // 1. Check notes for the package string (low-rank fallback).
-    if let Some(ref notes) = pt.notes {
+    if let Some(notes) = notes {
         let notes_lower = notes.to_lowercase();
         if notes_lower.contains(pkg_lower) {
             score = score.max(SCORE_PACKAGE_NOTE);
@@ -5068,21 +5182,14 @@ fn package_match_score(pt: &RecordPlaintext, pkg_lower: &str, pkg_label: &str) -
     }
 
     // 2. Package string in title or the record's primary URI.
-    let title_lower = pt.title.to_lowercase();
+    let title_lower = title.to_lowercase();
     if title_lower == pkg_lower || title_lower.contains(pkg_lower) {
         score = score.max(SCORE_PACKAGE_TEXT);
     }
-    let primary = if pt.uris.is_empty() {
-        if let Some(url) = &pt.url {
-            url.clone()
-        } else {
-            pt.login
-                .as_ref()
-                .and_then(|l| primary_uri(&l.uris))
-                .unwrap_or_default()
-        }
+    let primary = if uris.is_empty() {
+        url.unwrap_or_default().to_string()
     } else {
-        primary_uri(&pt.uris).unwrap_or_default()
+        primary_uri(uris).unwrap_or_default()
     };
     if primary.to_lowercase().contains(pkg_lower) {
         score = score.max(SCORE_PACKAGE_TEXT);
@@ -5091,23 +5198,8 @@ fn package_match_score(pt: &RecordPlaintext, pkg_lower: &str, pkg_label: &str) -
     // 3. App label match — only when the label is substantial (≥4 chars) and
     //    not a generic vendor/platform segment, to avoid false positives like
     //    "android" (from com.android.chrome) matching unrelated records.
-    //
-    //    The label is derived from the package name and is therefore generic
-    //    ("com.spotify.music" → "spotify").  When the record names a service
-    //    domain, the label must AGREE with that domain; otherwise this is a
-    //    different service that merely shares a word (a record titled "Slack"
-    //    pointing at example.com must not be offered to the Slack app).
-    //    Only a URI-less record — the native-app-only credential — falls back
-    //    to a title match, because there is no domain to disagree with. That
-    //    fallback is a whole-word match so "spotify" does not match
-    //    "spotifymusic".
     if pkg_label.len() >= 4 && !is_generic_package_label(pkg_label) {
         if primary.is_empty() {
-            // A package-shaped title (e.g. "com.example.logintesta")
-            // names an app, not a brand word: the label fallback would
-            // leak one app's credential into a sibling app that shares
-            // the same vendor segment ("com.example.*"). Only an exact
-            // package mention may match such a title.
             if !title_lower.contains('.') && contains_word(&title_lower, pkg_label) {
                 score = score.max(SCORE_PACKAGE_LABEL_TITLE);
             }
@@ -5120,6 +5212,27 @@ fn package_match_score(pt: &RecordPlaintext, pkg_lower: &str, pkg_label: &str) -
     }
 
     score
+}
+
+#[allow(dead_code)]
+fn package_match_score(pt: &RecordPlaintext, pkg_lower: &str, pkg_label: &str) -> i32 {
+    let primary_opt = if pt.uris.is_empty() {
+        if let Some(url) = &pt.url {
+            Some(url.clone())
+        } else {
+            pt.login.as_ref().and_then(|l| primary_uri(&l.uris))
+        }
+    } else {
+        primary_uri(&pt.uris)
+    };
+    package_match_score_fields(
+        &pt.title,
+        primary_opt.as_deref(),
+        &pt.uris,
+        pt.notes.as_deref(),
+        pkg_lower,
+        pkg_label,
+    )
 }
 
 // ── Organization helpers: folders, attachments, dates ─────────────────────────
@@ -5278,21 +5391,21 @@ fn days_until(days: i64) -> i64 {
     days - now_unix().div_euclid(86_400)
 }
 
-/// The expiry reminders a record currently carries, if any.
-fn record_expiries(pt: &RecordPlaintext) -> Vec<ExpiringItem> {
+/// The expiry candidates a record carries, independent of the current time.
+fn record_expiry_candidates(pt: &RecordPlaintext) -> Vec<state::ExpiryCandidate> {
     let mut out = Vec::new();
     if let Some(card) = pt.card.as_ref() {
         if let (Some(m), Some(y)) = (card.exp_month, card.exp_year) {
             if (1..=12).contains(&m) && (1970..=9999).contains(&y) {
                 let days = expiry_month_end_days(y as i64, m);
                 let (dy, dm, dd) = civil_from_days(days);
-                out.push(ExpiringItem {
+                out.push(state::ExpiryCandidate {
                     uuid: pt.uuid.clone(),
                     title: pt.title.clone(),
                     kind: "card".into(),
                     field: "expiry".into(),
                     expires_on: iso_date(dy, dm, dd),
-                    days_left: days_until(days),
+                    target_day: days,
                 });
             }
         }
@@ -5300,29 +5413,30 @@ fn record_expiries(pt: &RecordPlaintext) -> Vec<ExpiringItem> {
     if let Some(id) = pt.identity.as_ref() {
         if let Some((y, m, d)) = parse_iso_date(&id.passport_expiry_date) {
             let days = days_from_civil(y, m, d);
-            out.push(ExpiringItem {
+            out.push(state::ExpiryCandidate {
                 uuid: pt.uuid.clone(),
                 title: pt.title.clone(),
                 kind: "passport".into(),
                 field: "expiry".into(),
                 expires_on: iso_date(y, m, d),
-                days_left: days_until(days),
+                target_day: days,
             });
         }
         if let Some((y, m, d)) = parse_iso_date(&id.license_expiry_date) {
             let days = days_from_civil(y, m, d);
-            out.push(ExpiringItem {
+            out.push(state::ExpiryCandidate {
                 uuid: pt.uuid.clone(),
                 title: pt.title.clone(),
                 kind: "license".into(),
                 field: "expiry".into(),
                 expires_on: iso_date(y, m, d),
-                days_left: days_until(days),
+                target_day: days,
             });
         }
     }
     out
 }
+
 
 /// Delete every attachment row a record owns. Used by permanent purge.
 fn delete_record_attachments(
@@ -6382,6 +6496,7 @@ pub fn apply_import(
             "[import] done: imported={imported_count} merged={merged_count}              skipped={skipped_count} errors={}",
             errors.len()
         );
+        session.invalidate_cache();
         Ok(ImportResult {
             total_found,
             imported_count,

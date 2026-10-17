@@ -3688,98 +3688,141 @@ class _VaultRecordCard extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Card(
-      margin: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+      margin: const EdgeInsets.fromLTRB(14, 4, 14, 6),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(
-          color: isDark
-              ? Colors.white.withValues(alpha: 0.12)
-              : Colors.black.withValues(alpha: 0.07),
-          width: 1.0,
-        ),
+        borderRadius: BorderRadius.circular(18),
       ),
-      elevation: isDark ? 0 : 1,
+      color: Colors.transparent,
+      elevation: 0,
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
-          child: Row(
-            children: [
-              if (record.recordType != 'login')
-                CircleAvatar(
-                  radius: 24,
-                  backgroundColor: tone.withValues(alpha: 0.14),
-                  child: Icon(icon, color: tone),
-                )
-              else
-                VaultFavicon(url: record.url, title: record.title, size: 48),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      record.title.trim().isEmpty
-                          ? _recordTypeLabel(record.recordType)
-                          : record.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleMedium
-                          ?.copyWith(fontWeight: FontWeight.w700),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyMedium
-                          ?.copyWith(color: scheme.onSurfaceVariant),
-                    ),
-                    if (record.url != null && !isCard) ...[
-                      const SizedBox(height: 3),
-                      Text(
-                        record.url!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: scheme.outline),
+      child: Container(
+        decoration: BoxDecoration(
+          color: isDark
+              ? const Color(0xFF181824).withValues(alpha: 0.88)
+              : Colors.white.withValues(alpha: 0.94),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.16)
+                    : Colors.black.withValues(alpha: 0.09),
+                width: 1.2,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.07),
+                  blurRadius: 16,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: onTap,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                  child: Row(
+                    children: [
+                      if (record.recordType != 'login')
+                        CircleAvatar(
+                          radius: 24,
+                          backgroundColor: tone.withValues(alpha: 0.14),
+                          child: Icon(icon, color: tone),
+                        )
+                      else
+                        VaultFavicon(url: record.url, title: record.title, size: 48),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              record.title.trim().isEmpty
+                                  ? _recordTypeLabel(record.recordType)
+                                  : record.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(color: scheme.onSurfaceVariant),
+                            ),
+                            if (record.url != null && !isCard) ...[
+                              const SizedBox(height: 3),
+                              Text(
+                                record.url!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(color: scheme.outline),
+                              ),
+                            ],
+                            // The live 2FA code lives in the row itself: reaching it
+                            // through the detail screen is exactly the friction this
+                            // list should not have. Tap copies; the ring counts the
+                            // current step down.
+                            if (hasTwoFactor(record)) ...[
+                              const SizedBox(height: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isDark
+                                      ? Colors.white.withValues(alpha: 0.06)
+                                      : Colors.black.withValues(alpha: 0.04),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: isDark
+                                        ? Colors.white.withValues(alpha: 0.10)
+                                        : Colors.black.withValues(alpha: 0.06),
+                                    width: 1,
+                                  ),
+                                ),
+                                child: TotpListCode(uuid: record.uuid),
+                              ),
+                            ],
+                          ],
+                        ),
                       ),
+                      if (hasFavorite(record) ||
+                          (hasPasskey(record) && record.recordType != 'passkey')) ...[
+                        const SizedBox(width: 8),
+                        Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (hasFavorite(record))
+                              const Icon(
+                                Icons.star_rounded,
+                                size: 20,
+                                color: AppColors.favorite,
+                              ),
+                            if (hasPasskey(record) && record.recordType != 'passkey')
+                              const Padding(
+                                padding: EdgeInsets.only(top: 2),
+                                child: Icon(
+                                  Icons.vpn_key_outlined,
+                                  size: 16,
+                                  color: AppColors.passkey,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
                     ],
-                    // The live 2FA code lives in the row itself: reaching it
-                    // through the detail screen is exactly the friction this
-                    // list should not have. Tap copies; the ring counts the
-                    // current step down.
-                    if (hasTwoFactor(record)) ...[
-                      const SizedBox(height: 6),
-                      TotpListCode(uuid: record.uuid),
-                    ],
-                  ],
+                  ),
                 ),
               ),
-              const SizedBox(width: 8),
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (hasFavorite(record))
-                    const Icon(Icons.star, size: 18, color: AppColors.favorite),
-                  if (hasPasskey(record) && record.recordType != 'passkey')
-                    const Padding(
-                      padding: EdgeInsets.only(top: 2),
-                      child: Icon(
-                        Icons.vpn_key_outlined,
-                        size: 16,
-                        color: AppColors.passkey,
-                      ),
-                    ),
-                  const Icon(Icons.chevron_right),
-                ],
-              ),
-            ],
+            ),
           ),
-        ),
-      ),
-    );
+        );
   }
 
   String _recordTypeLabel(String type) => switch (type) {
@@ -3818,15 +3861,11 @@ class _TypeCountCard extends StatelessWidget {
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
       clipBehavior: Clip.antiAlias,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(22),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-          child: Container(
-            decoration: BoxDecoration(
-              color: isDark
-                  ? const Color(0xFF181824).withValues(alpha: 0.82)
-                  : Colors.white.withValues(alpha: 0.90),
+      child: Container(
+        decoration: BoxDecoration(
+          color: isDark
+              ? const Color(0xFF181824).withValues(alpha: 0.88)
+              : Colors.white.withValues(alpha: 0.94),
               borderRadius: BorderRadius.circular(22),
               border: Border.all(
                 color: isDark
@@ -3902,9 +3941,7 @@ class _TypeCountCard extends StatelessWidget {
               ),
             ),
           ),
-        ),
-      ),
-    );
+        );
   }
 }
 

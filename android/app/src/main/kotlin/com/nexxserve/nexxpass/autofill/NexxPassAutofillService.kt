@@ -2,6 +2,7 @@ package com.nexxserve.nexxpass.autofill
 
 import android.app.PendingIntent
 import android.app.assist.AssistStructure
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -162,6 +163,40 @@ class NexxPassAutofillService : AutofillService() {
         @Volatile
         private var sharedBackgroundEngine: FlutterEngine? = null
 
+        private val idleHandler = Handler(Looper.getMainLooper())
+        private const val ENGINE_IDLE_TIMEOUT_MS = 15 * 60 * 1000L // 15 minutes
+
+        private val idleTimeoutRunnable = Runnable {
+            Log.i(TAG, "Autofill background engine idle timeout reached; releasing engine to reclaim RAM")
+            releaseBackgroundEngine()
+        }
+
+        private fun scheduleIdleTimeout() {
+            idleHandler.removeCallbacks(idleTimeoutRunnable)
+            idleHandler.postDelayed(idleTimeoutRunnable, ENGINE_IDLE_TIMEOUT_MS)
+        }
+
+        @Synchronized
+        fun releaseBackgroundEngine() {
+            idleHandler.removeCallbacks(idleTimeoutRunnable)
+            val engine = sharedBackgroundEngine ?: return
+            sharedBackgroundEngine = null
+            val looper = Looper.getMainLooper()
+            val destroyTask = Runnable {
+                try {
+                    engine.destroy()
+                    Log.i(TAG, "releaseBackgroundEngine: destroyed background engine")
+                } catch (e: Exception) {
+                    Log.e(TAG, "releaseBackgroundEngine failed: ${e.message}", e)
+                }
+            }
+            if (Looper.myLooper() == looper) {
+                destroyTask.run()
+            } else {
+                Handler(looper).post(destroyTask)
+            }
+        }
+
         /**
          * True when a fill request was generated in browser compatibility mode
          * (password values may be obfuscated). API 29+ only.
@@ -216,6 +251,8 @@ class NexxPassAutofillService : AutofillService() {
             val engine = sharedBackgroundEngine
                 ?: createAndCacheBackgroundEngine(context)
                 ?: return null
+
+            scheduleIdleTimeout()
 
             if (awaitBridgeReady(engine, readyTimeoutMs)) return engine
             Log.w(TAG, "obtainEngine: bridge not ready within ${readyTimeoutMs}ms")
@@ -2060,6 +2097,16 @@ class NexxPassAutofillService : AutofillService() {
     private val isInlineSuggestionsEnabled: Boolean
         get() = inlineSuggestionsEnabled(this)
 
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        Log.i(TAG, "onTrimMemory: level=$level")
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+        ) {
+            releaseBackgroundEngine()
+        }
+    }
 
     override fun onFillRequest(
         request: FillRequest,

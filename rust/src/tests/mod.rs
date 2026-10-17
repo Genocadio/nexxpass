@@ -2,6 +2,7 @@
 
 pub mod autofill_tests;
 pub mod biometric_tests;
+pub mod cache_invalidation_tests;
 pub mod crypto_kats;
 pub mod export_tests;
 pub mod fido2_tests;

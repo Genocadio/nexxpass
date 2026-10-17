@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/rust/api/core.dart' as rust;
@@ -55,24 +57,96 @@ bool hasPasskey(rust.RecordListItem r) =>
 /// has no usable secret" so such a row does not refetch on every rebuild.
 final totpSecretsProvider = StateProvider<Map<String, String>>((_) => {});
 
+final Map<String, Completer<void>> _inFlightTotpFetches = {};
+final Set<String> _pendingTotpBatch = {};
+bool _totpBatchScheduled = false;
+
+int _totpSessionGeneration = 0;
+
+/// Clears any in-flight or pending batched TOTP secret fetches and invalidates
+/// any batches in flight so their results will not be written to state.
+void clearPendingTotpBatch() {
+  _totpSessionGeneration++;
+  _totpBatchScheduled = false;
+  _pendingTotpBatch.clear();
+  _inFlightTotpFetches.clear();
+}
+
 /// Loads [uuid]'s authenticator secret into [totpSecretsProvider] if it is
 /// not cached yet, so the row can generate its code without a second call.
 ///
 /// Takes the ref's `read` (a `WidgetRef` and a `Ref` tear off to the same
 /// shape) for the same reason [finishVaultLock] does: the caller keeps its own
-/// concerns. Idempotent, and safe for several rows to call at once — each uuid
-/// is fetched at most once, and a row that is unmounted mid-fetch simply
-/// leaves its entry behind for the next one.
+/// concerns.
+///
+/// Requests in flight are deduped, and multiple row requests arriving within the
+/// same frame/microtask are coalesced into a single concurrent batch that updates
+/// [totpSecretsProvider] once, avoiding repeated rebuilds and popup jank.
 Future<void> ensureTotpSecret(
   T Function<T>(ProviderListenable<T>) read,
   String uuid,
 ) async {
   if (read(totpSecretsProvider).containsKey(uuid)) return;
-  final record = await VaultService.instance.getRecord(uuid);
-  final secret = record.totpSecret ?? '';
-  final current = read(totpSecretsProvider);
-  if (current.containsKey(uuid)) return;
-  read(totpSecretsProvider.notifier).state = {...current, uuid: secret};
+  if (_inFlightTotpFetches.containsKey(uuid)) {
+    await _inFlightTotpFetches[uuid]!.future;
+    return;
+  }
+
+  final completer = Completer<void>();
+  _inFlightTotpFetches[uuid] = completer;
+  _pendingTotpBatch.add(uuid);
+
+  if (!_totpBatchScheduled) {
+    _totpBatchScheduled = true;
+    scheduleMicrotask(() async {
+      _totpBatchScheduled = false;
+      final batchUuids = _pendingTotpBatch.toList();
+      _pendingTotpBatch.clear();
+
+      if (batchUuids.isEmpty) return;
+
+      final generation = _totpSessionGeneration;
+      final results = await Future.wait(
+        batchUuids.map((id) async {
+          try {
+            final record = await VaultService.instance.getRecord(id);
+            return MapEntry(id, record.totpSecret ?? '');
+          } catch (_) {
+            return null;
+          }
+        }),
+      );
+
+      // If lock landed while fetching, discard results and do not write to state.
+      if (generation != _totpSessionGeneration) {
+        for (final id in batchUuids) {
+          final c = _inFlightTotpFetches.remove(id);
+          if (c != null && !c.isCompleted) {
+            c.complete();
+          }
+        }
+        return;
+      }
+
+      final current = read(totpSecretsProvider);
+      final updates = <String, String>{};
+      for (final entry in results) {
+        if (entry != null) {
+          updates[entry.key] = entry.value;
+        }
+      }
+      read(totpSecretsProvider.notifier).state = {...current, ...updates};
+
+      for (final id in batchUuids) {
+        final c = _inFlightTotpFetches.remove(id);
+        if (c != null && !c.isCompleted) {
+          c.complete();
+        }
+      }
+    });
+  }
+
+  await completer.future;
 }
 
 /// Whether a row belongs to a given dashboard card / list scope.

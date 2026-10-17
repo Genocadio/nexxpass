@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,6 +14,50 @@ import '../../../services/platform_service.dart';
 import '../../../widgets/totp_code_view.dart';
 import '../../../widgets/vault_favicon.dart';
 import '../providers/vault_provider.dart';
+
+/// Frosted glass card wrapper preserving [Card] as the outer widget for test
+/// finders and semantics, with high-contrast blurred background and crisp border.
+Widget _frostedCard({
+  required BuildContext context,
+  required Widget child,
+  EdgeInsetsGeometry margin = const EdgeInsets.symmetric(vertical: 6),
+  BorderRadiusGeometry? borderRadius,
+}) {
+  final isDark = Theme.of(context).brightness == Brightness.dark;
+  final radius = (borderRadius as BorderRadius?) ?? BorderRadius.circular(16);
+  return Card(
+    margin: margin,
+    elevation: 0,
+    color: Colors.transparent,
+    shape: RoundedRectangleBorder(borderRadius: radius),
+    clipBehavior: Clip.antiAlias,
+    child: Container(
+      decoration: BoxDecoration(
+        color: isDark
+            ? const Color(0xFF181824).withValues(alpha: 0.88)
+            : Colors.white.withValues(alpha: 0.94),
+        borderRadius: radius,
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.16)
+              : Colors.black.withValues(alpha: 0.09),
+          width: 1.2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.30 : 0.06),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: child,
+      ),
+    ),
+  );
+}
 
 /// The attachments card on the detail screen: one row per file, tap to open
 /// (images preview, everything else exports to Downloads).
@@ -38,7 +83,8 @@ class _AttachmentsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Card(
+    return _frostedCard(
+      context: context,
       margin: EdgeInsets.zero,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
@@ -284,7 +330,8 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
         value: pk.credentialId,
         onCopy: () => _copyToClipboard('Credential ID', pk.credentialId),
       ),
-      Card(
+      _frostedCard(
+        context: context,
         margin: const EdgeInsets.symmetric(vertical: 6),
         child: standalone
             ? ListTile(
@@ -325,7 +372,8 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
     final body = note?.body ?? '';
     if (body.trim().isEmpty) return const [];
     return [
-      Card(
+      _frostedCard(
+        context: context,
         margin: const EdgeInsets.symmetric(vertical: 6),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
@@ -920,305 +968,598 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
     }
   }
 
+  Widget _buildFloatingGlassIconButton({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(22),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+        child: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: isDark
+                ? const Color(0xFF181824).withValues(alpha: 0.82)
+                : Colors.white.withValues(alpha: 0.90),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.16)
+                  : Colors.black.withValues(alpha: 0.10),
+              width: 1.2,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
+                blurRadius: 14,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: IconButton(
+              icon: Icon(icon, size: 20),
+              color: isDark ? Colors.white : AppColors.mainBlack,
+              tooltip: tooltip,
+              padding: EdgeInsets.zero,
+              onPressed: onTap,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFloatingGlassActions({
+    required List<Widget> children,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(22),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+        child: Container(
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          decoration: BoxDecoration(
+            color: isDark
+                ? const Color(0xFF181824).withValues(alpha: 0.82)
+                : Colors.white.withValues(alpha: 0.90),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.16)
+                  : Colors.black.withValues(alpha: 0.10),
+              width: 1.2,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
+                blurRadius: 14,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: children,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
       return Scaffold(
-        appBar: AppBar(),
-        body: const Center(child: CircularProgressIndicator()),
+        body: Stack(
+          children: [
+            const Center(child: CircularProgressIndicator()),
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 580),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: _buildFloatingGlassIconButton(
+                          icon: Icons.arrow_back,
+                          tooltip: 'Back',
+                          onTap: () => Navigator.maybePop(context),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       );
     }
     if (_record == null) {
       return Scaffold(
-        appBar: AppBar(),
-        body: Center(child: Text(_loadError ?? 'Record not found.')),
+        body: Stack(
+          children: [
+            Center(child: Text(_loadError ?? 'Record not found.')),
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 580),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: _buildFloatingGlassIconButton(
+                          icon: Icons.arrow_back,
+                          tooltip: 'Back',
+                          onTap: () => Navigator.maybePop(context),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       );
     }
     final rec = _record!;
+    final allRecords = ref.watch(recordsProvider);
+    final cardCount = allRecords
+        .where((r) => r.recordType == 'card')
+        .length;
+    final profileCount = allRecords
+        .where((r) => r.recordType == 'identity')
+        .length;
+
     return Scaffold(
-      appBar: AppBar(
-        title: Text(rec.title),
-        actions: [
-          IconButton(
-            icon: Icon(
-              _isFavorite ? Icons.star : Icons.star_border,
-              color: _isFavorite ? AppColors.favorite : null,
-            ),
-            tooltip: _isFavorite ? 'Remove from favorites' : 'Add to favorites',
-            onPressed: _toggleFavorite,
-          ),
-          IconButton(
-            icon: const Icon(Icons.edit_outlined),
-            tooltip: 'Edit',
-            onPressed: () => context
-                .push('/vault/record/${widget.uuid}/edit')
-                .then((_) => _loadRecord()),
-          ),
-          IconButton(
-            icon: const Icon(Icons.delete_outline),
-            tooltip: 'Delete',
-            onPressed: _deleteRecord,
-          ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+      body: Stack(
         children: [
-          Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              child: Column(
-                children: [
-                  VaultFavicon(
-                    url: rec.url,
-                    title: rec.title,
-                    size: 64,
-                    borderRadius: AppRadius.lg,
+          Positioned.fill(
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 580),
+                child: ListView(
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    MediaQuery.paddingOf(context).top + 60,
+                    16,
+                    32,
+                  ),
+                  children: [
+                Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    child: Column(
+                      children: [
+                        VaultFavicon(
+                          url: rec.url,
+                          title: rec.title,
+                          size: 64,
+                          borderRadius: AppRadius.lg,
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                rec.title,
+                                style: Theme.of(context).textTheme.headlineSmall
+                                    ?.copyWith(fontWeight: FontWeight.bold),
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                            if ((rec.recordType == rust.RecordType.identity &&
+                                    profileCount > 1 &&
+                                    _isFavorite) ||
+                                (rec.recordType == rust.RecordType.card &&
+                                    cardCount > 1 &&
+                                    _isFavorite)) ...[
+                              const SizedBox(width: 8),
+                              const Icon(
+                                Icons.star_rounded,
+                                size: 22,
+                                color: AppColors.favorite,
+                              ),
+                            ],
+                          ],
+                        ),
+                        if (rec.url != null && rec.url!.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              rec.url!,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(
+                                    color: Theme.of(context).colorScheme.outline,
+                                  ),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (_expiryBadge() != null) ...[
+                  _expiryBadge()!,
+                  const SizedBox(height: 12),
+                ],
+                if (_folders.isNotEmpty) ...[
+                  InkWell(
+                    borderRadius: AppRadius.radiusSm,
+                    onTap: _showMoveSheet,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.folder_outlined,
+                            size: 16,
+                            color: Theme.of(context).colorScheme.outline,
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              _folderLabel() ?? 'No folder',
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.outline,
+                                  ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          Icon(
+                            Icons.chevron_right,
+                            size: 16,
+                            color: Theme.of(context).colorScheme.outline,
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 12),
-                  Text(
-                    rec.title,
-                    style: Theme.of(context).textTheme.headlineSmall
-                        ?.copyWith(fontWeight: FontWeight.bold),
-                    textAlign: TextAlign.center,
+                ],
+                if (_attachments.isNotEmpty) ...[
+                  _AttachmentsCard(
+                    attachments: _attachments,
+                    onOpen: _openAttachment,
                   ),
+                  const SizedBox(height: 12),
+                ],
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 200),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, animation) {
+                    return FadeTransition(
+                      opacity: animation,
+                      child: SizeTransition(
+                        sizeFactor: animation,
+                        alignment: Alignment.topCenter,
+                        child: child,
+                      ),
+                    );
+                  },
+                  child: _copyConfirmation != null
+                      ? Container(
+                          key: ValueKey(_copyConfirmation),
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.all(12),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.secondaryContainer,
+                            borderRadius: AppRadius.radiusSm,
+                          ),
+                          child: Text(
+                            _copyConfirmation!,
+                            textAlign: TextAlign.center,
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+                if (rec.recordType == rust.RecordType.identity) ...[
+                  if (rec.identity?.fullName.isNotEmpty == true)
+                    _FieldTile(
+                      label: 'Full name',
+                      value: rec.identity!.fullName,
+                      onCopy: () =>
+                          _copyToClipboard('Full name', rec.identity!.fullName),
+                    ),
+                  // Emails with Profile Default indicator if > 1
+                  if (rec.identity != null) ...[
+                    () {
+                      final emails = rec.identity!.emails.isNotEmpty
+                          ? rec.identity!.emails
+                          : (rec.identity!.email.isNotEmpty
+                                ? [rec.identity!.email]
+                                : <String>[]);
+                      final hasMultipleEmails = emails.length > 1;
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final email in emails)
+                            _FieldTile(
+                              label: email == rec.identity!.email &&
+                                      hasMultipleEmails
+                                  ? 'Email (Default)'
+                                  : 'Email',
+                              value: email,
+                              showFavorite: hasMultipleEmails &&
+                                  email == rec.identity!.email,
+                              onCopy: () => _copyToClipboard('Email', email),
+                            ),
+                        ],
+                      );
+                    }(),
+                  ],
+                  // Phones with Profile Default indicator if > 1
+                  if (rec.identity != null) ...[
+                    () {
+                      final phones = rec.identity!.phones.isNotEmpty
+                          ? rec.identity!.phones
+                          : (rec.identity!.phone.isNotEmpty
+                                ? [rec.identity!.phone]
+                                : <String>[]);
+                      final hasMultiplePhones = phones.length > 1;
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final phone in phones)
+                            _FieldTile(
+                              label: phone == rec.identity!.phone &&
+                                      hasMultiplePhones
+                                  ? 'Phone (Default)'
+                                  : 'Phone',
+                              value: phone,
+                              showFavorite: hasMultiplePhones &&
+                                  phone == rec.identity!.phone,
+                              onCopy: () => _copyToClipboard('Phone', phone),
+                            ),
+                        ],
+                      );
+                    }(),
+                  ],
+                  // Attached / Linked Payment Card (Profile card)
+                  if (rec.card != null)
+                    _CardDetailTile(
+                      card: rec.card!,
+                      title: cardCount > 1
+                          ? 'Payment Card (Profile)'
+                          : 'Payment Card',
+                      showFavorite: cardCount > 1,
+                      onCopy: _copyToClipboard,
+                    )
+                  else if (_linkedCardRecord?.card != null)
+                    _CardDetailTile(
+                      card: _linkedCardRecord!.card!,
+                      title: cardCount > 1
+                          ? 'Payment Card (Linked: ${_linkedCardRecord!.title})'
+                          : 'Payment Card',
+                      showFavorite: cardCount > 1,
+                      onCopy: _copyToClipboard,
+                    ),
+                  // Address & other identity fields
+                  for (final (label, value)
+                      in _otherIdentityFields(rec.identity))
+                    _FieldTile(
+                      label: label,
+                      value: value,
+                      onCopy: () => _copyToClipboard(label, value),
+                    ),
+                ] else if (rec.recordType == rust.RecordType.card) ...[
+                  if (rec.card != null)
+                    _CardDetailTile(
+                      card: rec.card!,
+                      title: 'Payment Card Details',
+                      showFavorite: cardCount > 1 && _isFavorite,
+                      onCopy: _copyToClipboard,
+                    ),
                   if (rec.url != null && rec.url!.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        rec.url!,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: Theme.of(context).colorScheme.outline,
-                        ),
-                        textAlign: TextAlign.center,
+                    _FieldTile(label: 'URL', value: rec.url!),
+                ] else if (rec.recordType == rust.RecordType.authenticator) ...[
+                  // An authenticator-only record: the code *is* the content, so it
+                  // leads, large, where a login would show its username.
+                  if ((rec.totpSecret ?? '').isNotEmpty)
+                    _TotpTile(
+                      stored: rec.totpSecret!,
+                      large: true,
+                      onCopied: (code) =>
+                          _copyToClipboard('Authenticator code', code),
+                    ),
+                ] else if (rec.recordType == rust.RecordType.passkey) ...[
+                  // A standalone passkey: the credential facts *are* the content —
+                  // there is no username or password to show.
+                  ..._passkeyTiles(rec),
+                ] else if (rec.recordType == rust.RecordType.secureNote) ...[
+                  // The body *is* the content: there is no username or password to
+                  // show, and rendering the login layout would offer two empty
+                  // fields that look like lost data.
+                  ..._secureNoteTiles(rec),
+                ] else if (rec.recordType == rust.RecordType.wifi) ...[
+                  ..._wifiTiles(rec),
+                ] else if (rec.recordType == rust.RecordType.sshKey) ...[
+                  ..._sshKeyTiles(rec),
+                ] else if (rec.recordType == rust.RecordType.database) ...[
+                  ..._databaseTiles(rec),
+                ] else if (rec.recordType == rust.RecordType.apiCredential) ...[
+                  ..._apiCredentialTiles(rec),
+                ] else ...[
+                  _FieldTile(
+                    label: 'Username',
+                    value: rec.username,
+                    onCopy: () => _copyToClipboard('Username', rec.username),
+                  ),
+                  _PasswordTile(
+                    password: rec.password,
+                    visible: _passwordVisible,
+                    onToggleVisibility: () =>
+                        setState(() => _passwordVisible = !_passwordVisible),
+                    onCopy: () => _copyToClipboard('Password', rec.password),
+                  ),
+                  if ((rec.totpSecret ?? '').isNotEmpty)
+                    _TotpTile(
+                      stored: rec.totpSecret!,
+                      onCopied: (code) =>
+                          _copyToClipboard('Authenticator code', code),
+                    )
+                  else if (rec.recordType == rust.RecordType.login)
+                    // Not yet linked: offer 2FA on the entry the user already has
+                    // rather than making them create a separate authenticator.
+                    // Cards are excluded — the editor never gives a card a key.
+                    _AddTotpTile(
+                      onPressed: () => context
+                          .push('/vault/record/${widget.uuid}/edit?focus=totp')
+                          .then((_) => _loadRecord()),
+                    ),
+                  if (rec.uris.isNotEmpty) ...[
+                    () {
+                      final hasMultipleUris = rec.uris.length > 1;
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (var i = 0; i < rec.uris.length; i++) ...[
+                            _FieldTile(
+                              label: (i == 0 ||
+                                          (rec.url != null &&
+                                              rec.uris[i].uri == rec.url)) &&
+                                      hasMultipleUris
+                                  ? 'URL (Primary)'
+                                  : 'URL',
+                              value: rec.uris[i].uri,
+                              showFavorite: hasMultipleUris &&
+                                  (i == 0 ||
+                                      (rec.url != null &&
+                                          rec.uris[i].uri == rec.url)),
+                              onCopy: () =>
+                                  _copyToClipboard('URL', rec.uris[i].uri),
+                            ),
+                          ],
+                        ],
+                      );
+                    }(),
+                  ] else if (rec.url != null && rec.url!.isNotEmpty)
+                    _FieldTile(label: 'URL', value: rec.url!),
+                  // A login that also holds a passkey shows its credential facts
+                  // (and the detach action) right after the fillable fields.
+                  if (rec.passkey != null) ..._passkeyTiles(rec),
+                ],
+                ..._extraFieldTiles(rec),
+                if (rec.notes != null && rec.notes!.isNotEmpty)
+                  _FieldTile(label: 'Notes', value: rec.notes!),
+                if (rec.tags.where((t) => t != favoriteTag).isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Center(
+                      child: Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: 8,
+                        runSpacing: 8,
+                        // The star is an app concept, not a user tag — it has its
+                        // own indicator in the app bar, so showing it here too
+                        // would just look like a stray "fav" chip.
+                        children: rec.tags
+                            .where((t) => t != favoriteTag)
+                            .map((t) => Chip(label: Text(t)))
+                            .toList(),
                       ),
                     ),
-                ],
-              ),
+                  ),
+              ],
             ),
           ),
-          if (_expiryBadge() != null) ...[
-            _expiryBadge()!,
-            const SizedBox(height: 12),
-          ],
-          if (_folders.isNotEmpty) ...[
-            InkWell(
-              borderRadius: AppRadius.radiusSm,
-              onTap: _showMoveSheet,
+        ),
+      ),
+      Positioned(
+        top: 0,
+        left: 0,
+        right: 0,
+        child: SafeArea(
+          bottom: false,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 580),
               child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
                 child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(
-                      Icons.folder_outlined,
-                      size: 16,
-                      color: Theme.of(context).colorScheme.outline,
+                    _buildFloatingGlassIconButton(
+                      icon: Icons.arrow_back,
+                      tooltip: 'Back',
+                      onTap: () => Navigator.maybePop(context),
                     ),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        _folderLabel() ?? 'No folder',
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(
-                              color: Theme.of(context).colorScheme.outline,
-                            ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    Icon(
-                      Icons.chevron_right,
-                      size: 16,
-                      color: Theme.of(context).colorScheme.outline,
+                    const Spacer(),
+                    _buildFloatingGlassActions(
+                      children: [
+                        IconButton(
+                          icon: Icon(
+                            _isFavorite
+                                ? Icons.star_rounded
+                                : Icons.star_outline_rounded,
+                            color: _isFavorite ? AppColors.favorite : null,
+                          ),
+                          tooltip: _isFavorite
+                              ? 'Remove from favorites'
+                              : 'Add to favorites',
+                          onPressed: _toggleFavorite,
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.edit_outlined),
+                          tooltip: 'Edit',
+                          onPressed: () => context
+                              .push('/vault/record/${widget.uuid}/edit')
+                              .then((_) => _loadRecord()),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline),
+                          tooltip: 'Delete',
+                          onPressed: _deleteRecord,
+                        ),
+                      ],
                     ),
                   ],
                 ),
               ),
             ),
-            const SizedBox(height: 12),
-          ],
-          if (_attachments.isNotEmpty) ...[
-            _AttachmentsCard(
-              attachments: _attachments,
-              onOpen: _openAttachment,
-            ),
-            const SizedBox(height: 12),
-          ],
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            switchInCurve: Curves.easeOutCubic,
-            switchOutCurve: Curves.easeInCubic,
-            transitionBuilder: (child, animation) {
-              return FadeTransition(
-                opacity: animation,
-                child: SizeTransition(
-                  sizeFactor: animation,
-                  alignment: Alignment.topCenter,
-                  child: child,
-                ),
-              );
-            },
-            child: _copyConfirmation != null
-                ? Container(
-                    key: ValueKey(_copyConfirmation),
-                    margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.secondaryContainer,
-                      borderRadius: AppRadius.radiusSm,
-                    ),
-                    child: Text(_copyConfirmation!),
-                  )
-                : const SizedBox.shrink(),
           ),
-          if (rec.recordType == rust.RecordType.identity) ...[
-            if (rec.identity?.fullName.isNotEmpty == true)
-              _FieldTile(
-                label: 'Full name',
-                value: rec.identity!.fullName,
-                onCopy: () =>
-                    _copyToClipboard('Full name', rec.identity!.fullName),
-              ),
-            // Emails with Profile Default indicator
-            if (rec.identity != null) ...[
-              for (final email
-                  in rec.identity!.emails.isNotEmpty
-                      ? rec.identity!.emails
-                      : (rec.identity!.email.isNotEmpty
-                            ? [rec.identity!.email]
-                            : <String>[]))
-                _FieldTile(
-                  label: email == rec.identity!.email
-                      ? 'Email (Profile Default)'
-                      : 'Email',
-                  value: email,
-                  onCopy: () => _copyToClipboard('Email', email),
-                ),
-            ],
-            // Phones with Profile Default indicator
-            if (rec.identity != null) ...[
-              for (final phone
-                  in rec.identity!.phones.isNotEmpty
-                      ? rec.identity!.phones
-                      : (rec.identity!.phone.isNotEmpty
-                            ? [rec.identity!.phone]
-                            : <String>[]))
-                _FieldTile(
-                  label: phone == rec.identity!.phone
-                      ? 'Phone (Profile Default)'
-                      : 'Phone',
-                  value: phone,
-                  onCopy: () => _copyToClipboard('Phone', phone),
-                ),
-            ],
-            // Attached / Linked Payment Card (Profile default card)
-            if (rec.card != null)
-              _CardDetailTile(
-                card: rec.card!,
-                title: 'Payment Card (Profile Default)',
-                onCopy: _copyToClipboard,
-              )
-            else if (_linkedCardRecord?.card != null)
-              _CardDetailTile(
-                card: _linkedCardRecord!.card!,
-                title:
-                    'Payment Card (Profile Default — Linked: ${_linkedCardRecord!.title})',
-                onCopy: _copyToClipboard,
-              ),
-            // Address & other identity fields
-            for (final (label, value) in _otherIdentityFields(rec.identity))
-              _FieldTile(
-                label: label,
-                value: value,
-                onCopy: () => _copyToClipboard(label, value),
-              ),
-          ] else if (rec.recordType == rust.RecordType.card) ...[
-            if (rec.card != null)
-              _CardDetailTile(
-                card: rec.card!,
-                title: 'Payment Card Details',
-                onCopy: _copyToClipboard,
-              ),
-            if (rec.url != null && rec.url!.isNotEmpty)
-              _FieldTile(label: 'URL', value: rec.url!),
-          ] else if (rec.recordType == rust.RecordType.authenticator) ...[
-            // An authenticator-only record: the code *is* the content, so it
-            // leads, large, where a login would show its username.
-            if ((rec.totpSecret ?? '').isNotEmpty)
-              _TotpTile(
-                stored: rec.totpSecret!,
-                large: true,
-                onCopied: (code) =>
-                    _copyToClipboard('Authenticator code', code),
-              ),
-          ] else if (rec.recordType == rust.RecordType.passkey) ...[
-            // A standalone passkey: the credential facts *are* the content —
-            // there is no username or password to show.
-            ..._passkeyTiles(rec),
-          ] else if (rec.recordType == rust.RecordType.secureNote) ...[
-            // The body *is* the content: there is no username or password to
-            // show, and rendering the login layout would offer two empty
-            // fields that look like lost data.
-            ..._secureNoteTiles(rec),
-          ] else if (rec.recordType == rust.RecordType.wifi) ...[
-            ..._wifiTiles(rec),
-          ] else if (rec.recordType == rust.RecordType.sshKey) ...[
-            ..._sshKeyTiles(rec),
-          ] else if (rec.recordType == rust.RecordType.database) ...[
-            ..._databaseTiles(rec),
-          ] else if (rec.recordType == rust.RecordType.apiCredential) ...[
-            ..._apiCredentialTiles(rec),
-          ] else ...[
-            _FieldTile(
-              label: 'Username',
-              value: rec.username,
-              onCopy: () => _copyToClipboard('Username', rec.username),
-            ),
-            _PasswordTile(
-              password: rec.password,
-              visible: _passwordVisible,
-              onToggleVisibility: () =>
-                  setState(() => _passwordVisible = !_passwordVisible),
-              onCopy: () => _copyToClipboard('Password', rec.password),
-            ),
-            if ((rec.totpSecret ?? '').isNotEmpty)
-              _TotpTile(
-                stored: rec.totpSecret!,
-                onCopied: (code) =>
-                    _copyToClipboard('Authenticator code', code),
-              )
-            else if (rec.recordType == rust.RecordType.login)
-              // Not yet linked: offer 2FA on the entry the user already has
-              // rather than making them create a separate authenticator.
-              // Cards are excluded — the editor never gives a card a key.
-              _AddTotpTile(
-                onPressed: () => context
-                    .push('/vault/record/${widget.uuid}/edit?focus=totp')
-                    .then((_) => _loadRecord()),
-              ),
-            if (rec.url != null && rec.url!.isNotEmpty)
-              _FieldTile(label: 'URL', value: rec.url!),
-            // A login that also holds a passkey shows its credential facts
-            // (and the detach action) right after the fillable fields.
-            if (rec.passkey != null) ..._passkeyTiles(rec),
-          ],
-          ..._extraFieldTiles(rec),
-          if (rec.notes != null && rec.notes!.isNotEmpty)
-            _FieldTile(label: 'Notes', value: rec.notes!),
-          if (rec.tags.where((t) => t != favoriteTag).isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Wrap(
-                spacing: 8,
-                // The star is an app concept, not a user tag — it has its
-                // own indicator in the app bar, so showing it here too
-                // would just look like a stray "fav" chip.
-                children: rec.tags
-                    .where((t) => t != favoriteTag)
-                    .map((t) => Chip(label: Text(t)))
-                    .toList(),
-              ),
-            ),
+        ),
+      ),
         ],
       ),
     );
@@ -1239,7 +1580,8 @@ class _TotpTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
+    return _frostedCard(
+      context: context,
       margin: const EdgeInsets.symmetric(vertical: 6),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
@@ -1264,7 +1606,8 @@ class _AddTotpTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
+    return _frostedCard(
+      context: context,
       margin: const EdgeInsets.symmetric(vertical: 6),
       child: ListTile(
         leading: Icon(
@@ -1306,11 +1649,13 @@ class _CardDetailTile extends StatefulWidget {
   final rust.CardData card;
   final String title;
   final void Function(String label, String value) onCopy;
+  final bool showFavorite;
 
   const _CardDetailTile({
     required this.card,
     required this.title,
     required this.onCopy,
+    this.showFavorite = false,
   });
 
   @override
@@ -1328,7 +1673,8 @@ class _CardDetailTileState extends State<_CardDetailTile> {
         : '';
     final brand = c.brand?.trim();
 
-    return Card(
+    return _frostedCard(
+      context: context,
       margin: const EdgeInsets.symmetric(vertical: 6),
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -1344,13 +1690,29 @@ class _CardDetailTileState extends State<_CardDetailTile> {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    widget.title,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          widget.title,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (widget.showFavorite) ...[
+                        const SizedBox(width: 6),
+                        const Icon(
+                          Icons.star_rounded,
+                          size: 16,
+                          color: AppColors.favorite,
+                        ),
+                      ],
+                    ],
                   ),
                 ),
                 if (brand != null && brand.isNotEmpty)
@@ -1489,18 +1851,46 @@ class _FieldTile extends StatelessWidget {
   final String label;
   final String value;
   final VoidCallback? onCopy;
-  const _FieldTile({required this.label, required this.value, this.onCopy});
+  final bool showFavorite;
+
+  const _FieldTile({
+    required this.label,
+    required this.value,
+    this.onCopy,
+    this.showFavorite = false,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Card(
+    return _frostedCard(
+      context: context,
       margin: const EdgeInsets.symmetric(vertical: 6),
       child: ListTile(
-        title: Text(label, style: AppText.caption(context)),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                label,
+                style: AppText.caption(context),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            if (showFavorite) ...[
+              const SizedBox(width: 6),
+              const Icon(
+                Icons.star_rounded,
+                size: 16,
+                color: AppColors.favorite,
+              ),
+            ],
+          ],
+        ),
         subtitle: Text(value),
         trailing: onCopy != null
             ? IconButton(
                 icon: const Icon(Icons.copy_outlined),
+                tooltip: 'Copy',
                 onPressed: onCopy,
               )
             : null,
@@ -1539,7 +1929,8 @@ class _SecretTileState extends State<_SecretTile> {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
+    return _frostedCard(
+      context: context,
       margin: const EdgeInsets.symmetric(vertical: 6),
       child: ListTile(
         title: Text(widget.label, style: AppText.caption(context)),
@@ -1582,7 +1973,8 @@ class _PasswordTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
+    return _frostedCard(
+      context: context,
       margin: const EdgeInsets.symmetric(vertical: 6),
       child: ListTile(
         title: Text('Password', style: AppText.caption(context)),
@@ -1614,10 +2006,12 @@ class _PasswordTile extends StatelessWidget {
                   key: ValueKey(visible),
                 ),
               ),
+              tooltip: visible ? 'Hide' : 'Show',
               onPressed: onToggleVisibility,
             ),
             IconButton(
               icon: const Icon(Icons.copy_outlined),
+              tooltip: 'Copy',
               onPressed: onCopy,
             ),
           ],

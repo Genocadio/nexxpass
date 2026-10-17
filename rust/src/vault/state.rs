@@ -25,6 +25,29 @@ pub enum SessionOrigin {
     BiometricSecret,
 }
 
+#[derive(Clone, Debug)]
+pub struct AutofillProjection {
+    pub uuid: String,
+    pub title: String,
+    pub record_type: crate::vault::records::RecordType,
+    pub uris: Vec<crate::vault::records::RecordUri>,
+    pub url: Option<String>,
+    pub notes: Option<String>,
+    pub username: String,
+    pub card_brand: Option<String>,
+    pub favorite: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct ExpiryCandidate {
+    pub uuid: String,
+    pub title: String,
+    pub kind: String,
+    pub field: String,
+    pub expires_on: String,
+    pub target_day: i64,
+}
+
 /// An active unlocked vault session.
 pub struct VaultSession {
     /// The 32-byte Data Encryption Key, zeroized on drop.
@@ -37,6 +60,54 @@ pub struct VaultSession {
     /// this in-memory index avoids decrypting every record again when a row is
     /// opened from the list.
     pub record_index: Mutex<HashMap<String, i64>>,
+    /// Session-level projection cache for list_records.
+    pub list_cache: Mutex<Option<Vec<crate::api::core::RecordListItem>>>,
+    /// Session-level projection cache for autofill domain matching.
+    pub autofill_cache: Mutex<Option<Vec<AutofillProjection>>>,
+    /// Session-level projection cache for password health audit.
+    pub health_cache: Mutex<Option<crate::api::core::PasswordHealth>>,
+    /// Session-level projection cache for expiring records.
+    pub expiry_cache: Mutex<Option<Vec<ExpiryCandidate>>>,
+}
+
+impl VaultSession {
+    pub fn new(dek: Zeroizing<[u8; 32]>, db_path: PathBuf, origin: SessionOrigin) -> Self {
+        Self {
+            dek,
+            db_path,
+            origin,
+            record_index: Mutex::new(HashMap::new()),
+            list_cache: Mutex::new(None),
+            autofill_cache: Mutex::new(None),
+            health_cache: Mutex::new(None),
+            expiry_cache: Mutex::new(None),
+        }
+    }
+
+    pub fn invalidate_cache(&self) {
+        if let Ok(mut guard) = self.list_cache.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.autofill_cache.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.health_cache.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.expiry_cache.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.record_index.lock() {
+            guard.clear();
+        }
+    }
+}
+
+pub fn invalidate_session_cache() {
+    let _ = with_session(|session| {
+        session.invalidate_cache();
+        Ok(())
+    });
 }
 
 /// The single global vault session. `None` means the vault is locked.

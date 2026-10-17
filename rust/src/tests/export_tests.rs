@@ -147,8 +147,7 @@ mod tests {
         ));
 
         // Correct password decrypts and recovers original data
-        let decrypted_json =
-            decrypt_nxp_export(nxp_bytes, backup_pw).expect("decrypt_nxp_export");
+        let decrypted_json = decrypt_nxp_export(nxp_bytes, backup_pw).expect("decrypt_nxp_export");
         assert!(decrypted_json.contains("\"format\": \"nexxpass\""));
         assert!(decrypted_json.contains("ProtonMail"));
         assert!(decrypted_json.contains("user@pm.me"));

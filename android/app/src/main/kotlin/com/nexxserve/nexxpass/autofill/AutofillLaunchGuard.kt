@@ -34,40 +34,56 @@ object AutofillLaunchGuard {
 
     private const val TOKEN_BYTES = 32
     private const val MAX_OUTSTANDING = 16
+    private const val TOKEN_TTL_MS = 120_000L // 2-minute expiration window
 
     private val random = SecureRandom()
 
     /**
-     * Outstanding tokens, insertion-ordered so the eldest can be evicted.
+     * Outstanding tokens with timestamp, insertion-ordered so the eldest can be evicted.
      *
      * More than one can be live at a time: a single locked-state fill response
      * carries both a dropdown authentication row and an inline (keyboard)
      * suggestion, each backed by its own PendingIntent.
      */
-    private val issued = LinkedHashSet<String>()
+    private val issued = LinkedHashMap<String, Long>()
+
+    private fun pruneExpired(now: Long = System.currentTimeMillis()) {
+        val iterator = issued.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (now - entry.value > TOKEN_TTL_MS) {
+                iterator.remove()
+            }
+        }
+    }
 
     /** Issue a fresh token for an activity launch. */
     @Synchronized
     fun issue(): String {
+        val now = System.currentTimeMillis()
+        pruneExpired(now)
         val bytes = ByteArray(TOKEN_BYTES)
         random.nextBytes(bytes)
         val token = bytes.toHex()
         if (issued.size >= MAX_OUTSTANDING) {
-            issued.firstOrNull()?.let { issued.remove(it) }
+            val oldest = issued.keys.firstOrNull()
+            if (oldest != null) issued.remove(oldest)
         }
-        issued.add(token)
+        issued[token] = now
         return token
     }
 
     /**
-     * True when [candidate] is currently outstanding. Does not consume it, so a
+     * True when [candidate] is currently outstanding and unexpired. Does not consume it, so a
      * cancelled biometric prompt can retry the same keyboard chip.
      */
     @Synchronized
     fun isIssued(candidate: String?): Boolean {
         if (candidate == null) return false
+        val now = System.currentTimeMillis()
+        pruneExpired(now)
         val candidateBytes = candidate.toByteArray(Charsets.UTF_8)
-        for (token in issued) {
+        for (token in issued.keys) {
             if (MessageDigest.isEqual(token.toByteArray(Charsets.UTF_8), candidateBytes)) {
                 return true
             }
@@ -81,8 +97,10 @@ object AutofillLaunchGuard {
     @Synchronized
     fun consume(candidate: String?): Boolean {
         if (candidate == null) return false
+        val now = System.currentTimeMillis()
+        pruneExpired(now)
         val candidateBytes = candidate.toByteArray(Charsets.UTF_8)
-        val match = issued.firstOrNull { token ->
+        val match = issued.keys.firstOrNull { token ->
             MessageDigest.isEqual(token.toByteArray(Charsets.UTF_8), candidateBytes)
         } ?: return false
         issued.remove(match)

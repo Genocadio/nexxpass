@@ -139,7 +139,7 @@ rust/src/
 │                                      #   attachments, app_meta)
 ├── generator/                         # Password generation + strength
 ├── errors.rs                          # Error types
-└── tests/                             # 208 tests (crypto KATs, tamper, biometric,
+└── tests/                             # 219 tests (crypto KATs, tamper, biometric,
                                        #   throttle, autofill, passkeys, importers,
                                        #   v2 format, migration)
 
@@ -180,8 +180,8 @@ See [`docs/security.md`](docs/security.md) for full security principles.
 
 | Layer                   | Count | Command                                          |
 |-------------------------|-------|--------------------------------------------------|
-| Rust unit + integration | 208   | `cd rust && cargo test`                          |
-| Flutter widget          | 255   | `flutter test`                                   |
+| Rust unit + integration | 219   | `cd rust && cargo test`                          |
+| Flutter widget          | 294   | `flutter test`                                   |
 | Android unit            | 188   | `cd android && ./gradlew :app:testDebugUnitTest` |
 | Integration (device)    | 3     | `flutter test integration_test -d <device>`      |
 
@@ -190,10 +190,9 @@ Run all:
 flutter test && cd rust && cargo test
 ```
 
-> ⚠️ `cargo fmt --check` (17 diffs) and
-> `cargo clippy --all-targets --all-features -- -D warnings` (5 lints) do **not**
-> currently pass on `main`. `flutter analyze`, `flutter test`, `cargo test` and
-> the Android unit tests do. Per-gate detail lives in
+> ✅ `cargo fmt --check` and `cargo clippy --all-targets --all-features -- -D warnings`
+> pass cleanly with 0 warnings on `main`. `flutter analyze`, `flutter test`, `cargo test`,
+> and the Android unit tests all pass. Per-gate detail lives in
 > [`docs/status.md`](docs/status.md).
 
 ## Documentation

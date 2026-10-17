@@ -624,8 +624,8 @@ class _MasterPasswordReentryDialogState
         ),
         FilledButton(
           style: FilledButton.styleFrom(
-            backgroundColor: AppColors.mainBlack,
-            foregroundColor: Colors.white,
+            backgroundColor: isDark ? Colors.white : AppColors.mainBlack,
+            foregroundColor: isDark ? AppColors.mainBlack : Colors.white,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(12),
               side: BorderSide(
@@ -802,8 +802,8 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
         ),
         FilledButton(
           style: FilledButton.styleFrom(
-            backgroundColor: AppColors.mainBlack,
-            foregroundColor: Colors.white,
+            backgroundColor: isDark ? Colors.white : AppColors.mainBlack,
+            foregroundColor: isDark ? AppColors.mainBlack : Colors.white,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(12),
               side: BorderSide(

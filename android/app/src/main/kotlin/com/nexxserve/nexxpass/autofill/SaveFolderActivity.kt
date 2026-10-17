@@ -53,18 +53,29 @@ class SaveFolderActivity : Activity() {
          * `NEW_TASK` itself (see `NexxPassAutofillService.launchSaveFolder`),
          * matching how the save-and-unlock prompt is launched.
          */
+        private const val KEY_VALIDATED = "com.nexxserve.nexxpass.KEY_VALIDATED"
+        private const val KEY_DECIDED = "com.nexxserve.nexxpass.KEY_DECIDED"
+
+        /**
+         * Intent to start [SaveFolderActivity].
+         *
+         * Deliberately carries no launch flags: an activity-to-activity start
+         * joins the current task as-is, while a service-context start adds
+         * `NEW_TASK` itself (see `NexxPassAutofillService.launchSaveFolder`),
+         * matching how the save-and-unlock prompt is launched.
+         */
         fun newIntent(
             context: Context,
             folders: JSONArray,
             capture: JSONObject,
             token: String = AutofillLaunchGuard.issue()
-        ): Intent =
-            Intent(context, SaveFolderActivity::class.java).apply {
+        ): Intent {
+            SaveConfirmationStore.putFolderPayload(token, folders, capture)
+            return Intent(context, SaveFolderActivity::class.java).apply {
                 action = ACTION_SAVE_FOLDER
                 putExtra(AutofillLaunchGuard.EXTRA_TOKEN, token)
-                putExtra(EXTRA_FOLDERS, folders.toString())
-                putExtra(EXTRA_CAPTURE, capture.toString())
             }
+        }
     }
 
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -80,12 +91,14 @@ class SaveFolderActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        if (savedInstanceState == null &&
-            !AutofillLaunchGuard.consume(intent.getStringExtra(AutofillLaunchGuard.EXTRA_TOKEN))
-        ) {
-            Log.w(TAG, "Rejected launch: missing or invalid launch token")
-            finish()
-            return
+        val token = intent.getStringExtra(AutofillLaunchGuard.EXTRA_TOKEN)
+        val wasValidated = savedInstanceState?.getBoolean(KEY_VALIDATED, false) == true
+        if (!wasValidated) {
+            if (!AutofillLaunchGuard.consume(token)) {
+                Log.w(TAG, "Rejected launch: missing or invalid launch token")
+                finish()
+                return
+            }
         }
 
         // The payload carries a captured password — never allow screenshots.
@@ -94,22 +107,28 @@ class SaveFolderActivity : Activity() {
             WindowManager.LayoutParams.FLAG_SECURE
         )
 
-        val folders = try {
+        val payload = SaveConfirmationStore.getFolderPayload(token)
+        val folders = payload?.first ?: try {
             JSONArray(intent.getStringExtra(EXTRA_FOLDERS) ?: "[]")
         } catch (e: Exception) {
             Log.w(TAG, "Unreadable folders: ${e.javaClass.simpleName}")
             JSONArray()
         }
-        capture = try {
+        capture = payload?.second ?: try {
             JSONObject(intent.getStringExtra(EXTRA_CAPTURE) ?: "{}")
         } catch (e: Exception) {
             Log.w(TAG, "Unreadable capture: ${e.javaClass.simpleName}")
             null
         }
+
+        decided = savedInstanceState?.getBoolean(KEY_DECIDED, false) ?: false
+
         if (capture == null || folders.length() == 0) {
             // Nothing to pick (or nothing to save): keep the capture for the
             // in-app drain, which can create a folder first.
             capture?.let { requeue(it) }
+            val t = intent.getStringExtra(AutofillLaunchGuard.EXTRA_TOKEN)
+            SaveConfirmationStore.removeFolderPayload(t)
             finish()
             return
         }
@@ -149,12 +168,22 @@ class SaveFolderActivity : Activity() {
         dialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = false
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_VALIDATED, true)
+        outState.putBoolean(KEY_DECIDED, decided)
+    }
+
     override fun onDestroy() {
         dialog?.dismiss()
         dialog = null
-        // Leaving before choosing must never drop a capture the user asked to
-        // save: it goes back into the pending queue.
-        if (!decided) capture?.let { requeue(it) }
+        if (isFinishing) {
+            // Leaving before choosing must never drop a capture the user asked to
+            // save: it goes back into the pending queue.
+            if (!decided) capture?.let { requeue(it) }
+            val token = intent.getStringExtra(AutofillLaunchGuard.EXTRA_TOKEN)
+            SaveConfirmationStore.removeFolderPayload(token)
+        }
         // Graceful: an in-flight write finishes (and re-queues itself on
         // failure) instead of being interrupted mid-write.
         executor.shutdown()
@@ -166,6 +195,8 @@ class SaveFolderActivity : Activity() {
         // Record the decision *before* the async write so a torn-down
         // activity never re-queues something the user already chose for.
         decided = true
+        val token = intent.getStringExtra(AutofillLaunchGuard.EXTRA_TOKEN)
+        SaveConfirmationStore.removeFolderPayload(token)
         executor.execute {
             if (!writeDecision(item, folderUuid)) {
                 // Locked again, bridge gone, … — keep the capture.

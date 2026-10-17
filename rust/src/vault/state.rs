@@ -42,25 +42,33 @@ pub struct VaultSession {
 /// The single global vault session. `None` means the vault is locked.
 pub static VAULT_STATE: Mutex<Option<VaultSession>> = Mutex::new(None);
 
+fn acquire_vault_state() -> std::sync::MutexGuard<'static, Option<VaultSession>> {
+    match VAULT_STATE.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            let mut guard = poisoned.into_inner();
+            *guard = None;
+            guard
+        }
+    }
+}
+
 /// Store a new unlocked session, replacing any existing one.
 pub fn set_session(session: VaultSession) {
-    let mut guard = VAULT_STATE.lock().expect("VAULT_STATE lock poisoned");
+    let mut guard = acquire_vault_state();
     *guard = Some(session);
 }
 
 /// Zeroize and clear the current session (lock).
 pub fn clear_session() {
-    let mut guard = VAULT_STATE.lock().expect("VAULT_STATE lock poisoned");
+    let mut guard = acquire_vault_state();
     // `Zeroizing` drops with zeroize on overwrite.
     *guard = None;
 }
 
 /// Returns true if a session is currently active.
 pub fn is_unlocked() -> bool {
-    VAULT_STATE
-        .lock()
-        .expect("VAULT_STATE lock poisoned")
-        .is_some()
+    acquire_vault_state().is_some()
 }
 
 /// Execute a closure with access to the current session.
@@ -69,9 +77,31 @@ pub fn with_session<F, T>(f: F) -> Result<T, NexxError>
 where
     F: FnOnce(&VaultSession) -> Result<T, NexxError>,
 {
-    let guard = VAULT_STATE.lock().expect("VAULT_STATE lock poisoned");
+    let guard = acquire_vault_state();
     match guard.as_ref() {
         Some(session) => f(session),
         None => Err(NexxError::VaultLocked),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_poisoned_mutex_recovery() {
+        let _test_lock = crate::api::core::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+
+        let _ = std::panic::catch_unwind(|| {
+            let _guard = VAULT_STATE.lock().unwrap();
+            panic!("Intentional test panic to poison mutex");
+        });
+
+        assert!(!is_unlocked());
+        clear_session();
+        let res = with_session(|_| Ok(123));
+        assert!(matches!(res, Err(NexxError::VaultLocked)));
     }
 }

@@ -41,6 +41,7 @@ class AutofillAuthActivity : FragmentActivity() {
         private const val TAG = "AutofillAuthActivity"
         private const val BIOMETRIC_ALIAS = "com.nexxserve.nexxpass.biometric_v1"
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+        private const val KEY_VALIDATED = "com.nexxserve.nexxpass.KEY_VALIDATED"
     }
 
     private val executor = Executors.newSingleThreadExecutor()
@@ -75,14 +76,22 @@ class AutofillAuthActivity : FragmentActivity() {
         AutofillSession.active = true
 
         val launchToken = intent.getStringExtra(AutofillLaunchGuard.EXTRA_TOKEN)
-        if (savedInstanceState == null && !AutofillLaunchGuard.isIssued(launchToken)) {
-            Log.w(TAG, "Rejected launch: missing or invalid launch token")
-            finishCanceled()
-            return
+        val wasValidated = savedInstanceState?.getBoolean(KEY_VALIDATED, false) == true
+        if (!wasValidated) {
+            if (!AutofillLaunchGuard.consume(launchToken)) {
+                Log.w(TAG, "Rejected launch: missing or invalid launch token")
+                finishCanceled()
+                return
+            }
         }
 
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         startUnlockFlow()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_VALIDATED, true)
     }
 
     override fun onDestroy() {
@@ -512,6 +521,9 @@ class AutofillAuthActivity : FragmentActivity() {
     }
 
     private fun finishCanceled() {
+        intent.getStringExtra(AutofillLaunchGuard.EXTRA_TOKEN)?.let {
+            AutofillLaunchGuard.consume(it)
+        }
         setResult(Activity.RESULT_CANCELED)
         finish()
     }

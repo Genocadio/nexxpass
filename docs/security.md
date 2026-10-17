@@ -27,7 +27,9 @@
 5. **Android Platform Hardening**:
    - `FLAG_SECURE` is applied by default on the `MainActivity` window to block screenshots, recordings, and app-switcher previews; it can be toggled from Settings (persisted via a Flutter provider, applied at launch).
    - `android:allowBackup="false"` and data-extraction rules prevent adb/cloud backup extraction of the vault database.
-   - Clipboard copies are marked sensitive via `ClipDescription.EXTRA_IS_SENSITIVE` (Android 13+) and auto-cleared after a configurable timeout (minimum 10s).
+   - **Clipboard Protection & Auto-Clear**:
+     - Clipboard copies are marked sensitive via `ClipDescription.EXTRA_IS_SENSITIVE` (Android 13+) and `android.content.extra.IS_SENSITIVE` (Samsung One UI, API 26+).
+     - Auto-clear employs a defense-in-depth model: an in-process `Handler` on the main looper for instant clearance while the app is active, paired with an OS-level `AlarmManager.setExactAndAllowWhileIdle` alarm routed to an unexported `ClipboardClearReceiver`. This ensures sensitive clipboard entries are cleanly wiped even if Android's low-memory killer (`lmkd`) terminates the app process while backgrounded.
    - Android Keystore is now in use for the device-bound biometric quick-unlock key slot (slot type 2, see §8). Other device-protected slots (e.g. recovery slot type 3) remain reserved for later evaluation.
    - **Android AutofillService (Task 4)** acts as a **read-only vault viewer**:
      - Filling is gated on an **unlocked vault session** (`is_unlocked()`); when locked, the popup shows only an "Unlock NexxPass and fill" authentication response and **no credentials** are exposed.
@@ -35,7 +37,11 @@
      - **Domain matching is the anti-phishing control**: records only ever match the page's URL domain (case-insensitive, subdomain-aware, Rust-side). A phishing site on a different domain receives no matching suggestions. Native apps without a URL fall back to all vault records (visible only to the user in the system popup).
      - Passwords are decrypted **per-record, only when a response that presents them is built**, never all at once, and are best-effort zeroed from Kotlin afterwards. The returned ciphertext/bytes never go to third parties.
      - SaveRequest is rejected. The AssistStructure is never logged.
-     - Known platform limitation: the AssistFramework `FillResponse` dataset API requires concrete values at response build time, so passwords must be decrypted before the popup selection (not on exact-tap); a future per-dataset authentication refinement is tracked in status.md.
+     - **Accepted Architectural Risk (Android IPC Constraint)**: Android's `AutofillService` `FillResponse` framework contract requires concrete plaintext values for candidate inline chips and dropdown suggestions at response creation time. To balance inline autofill usability against IPC exposure in `system_server`, NexxPass caps candidate datasets at a maximum of **3 rows** (an 85% exposure reduction from the framework default). All additional vault records remain inaccessible to `system_server` until explicitly selected via an authenticated "Search NexxPass" intent.
+   - **Passkeys / WebAuthn User Verification (UV) Policy**:
+     - Origin matching is strictly validated in Rust against RP IDs per WebAuthn §5.2.2.
+     - For requests specifying `userVerification: "discouraged"`, `FLAG_UV` is explicitly cleared (`0x00`).
+     - For `preferred` or `required`, fresh verification via `BiometricPrompt` is requested whenever biometric hardware is available. If biometric hardware is absent, an active unlocked session bounded by the app's auto-lock window satisfies UV, matching the local-first password manager convention. (Residual trade-off: on devices lacking biometric sensors, physical access during an active auto-lock window can approve a passkey ceremony without a re-authentication prompt).
 
 6. **Tamper Detection & Authenticity**:
    - Full AEAD associated data binding covers the format version, KDF parameters, salt, and record identity. v1 binds the record UUID + version; v2 binds the stable row id (`rid`) and keeps the version inside the encrypted envelope.

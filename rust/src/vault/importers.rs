@@ -14,6 +14,14 @@ use crate::vault::records::{
     WifiData,
 };
 
+macro_rules! debug_eprintln {
+    ($($arg:tt)*) => {
+        if cfg!(debug_assertions) {
+            eprintln!($($arg)*);
+        }
+    };
+}
+
 /// Supported import format targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ImportFormat {
@@ -209,7 +217,7 @@ pub fn parse_import_payload(
         ImportFormat::AutoDetect => detect_format(payload)?,
         other => other,
     };
-    eprintln!(
+    debug_eprintln!(
         "[import] detected format {:?} ({} bytes)",
         detected_format,
         payload.len()
@@ -223,7 +231,7 @@ pub fn parse_import_payload(
         ImportFormat::NexxPassJson => parse_nexxpass_json(payload)?,
         ImportFormat::AutoDetect => unreachable!(),
     };
-    eprintln!("[import] parser produced {} records", records.len());
+    debug_eprintln!("[import] parser produced {} records", records.len());
 
     Ok((records, detected_format))
 }
@@ -348,10 +356,7 @@ fn parse_nexxpass_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
             .map(|l| l.password.clone())
             .unwrap_or_default();
 
-        let totp_secret = pt
-            .login
-            .as_ref()
-            .and_then(|l| l.totp.clone());
+        let totp_secret = pt.login.as_ref().and_then(|l| l.totp.clone());
 
         imported.push(ImportedRecord {
             title: pt.title.clone(),
@@ -810,7 +815,7 @@ fn parse_bitwarden_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                     ..Default::default()
                 });
             }
-            6 | 7 | 8 => {
+            6..=8 => {
                 let body = serde_json::to_string_pretty(item).unwrap_or_default();
                 out.push(ImportedRecord {
                     title,
@@ -866,7 +871,7 @@ fn bitwarden_passkey(login: &serde_json::Value) -> Option<PasskeyData> {
         .and_then(|v| v.as_str())
         .unwrap_or("P-256");
     if !curve.eq_ignore_ascii_case("P-256") {
-        eprintln!("[import] bitwarden passkey skipped: unsupported curve {curve}");
+        debug_eprintln!("[import] bitwarden passkey skipped: unsupported curve {curve}");
         return None;
     }
     let key_encoded = c
@@ -876,14 +881,14 @@ fn bitwarden_passkey(login: &serde_json::Value) -> Option<PasskeyData> {
     let scalar = match crate::vault::fido2::import_p256_scalar(key_encoded) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("[import] bitwarden passkey skipped: {e}");
+            debug_eprintln!("[import] bitwarden passkey skipped: {e}");
             return None;
         }
     };
     let cose = match crate::vault::fido2::cose_from_scalar(&scalar) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("[import] bitwarden passkey skipped: {e}");
+            debug_eprintln!("[import] bitwarden passkey skipped: {e}");
             return None;
         }
     };
@@ -1103,13 +1108,21 @@ fn parse_1password_1pux(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
         .map_err(|e| format!("Failed to read 1PUX zip archive: {e}"))?;
 
     for i in 0..archive.len() {
-        let mut file = archive
+        let file = archive
             .by_index(i)
             .map_err(|e| format!("Error extracting zip file: {e}"))?;
         if file.name() == "export.data" || file.name().ends_with("/export.data") {
+            const MAX_DECOMPRESSED_BYTES: u64 = 100 * 1024 * 1024; // 100 MB decompressed limit
             let mut contents = Vec::new();
-            file.read_to_end(&mut contents)
+            file.take(MAX_DECOMPRESSED_BYTES + 1)
+                .read_to_end(&mut contents)
                 .map_err(|e| format!("Error reading export.data: {e}"))?;
+            if contents.len() > MAX_DECOMPRESSED_BYTES as usize {
+                return Err(
+                    "1PUX export.data exceeds maximum allowed decompressed size (100 MB)"
+                        .to_string(),
+                );
+            }
             return parse_1password_json(&contents);
         }
     }
@@ -1197,7 +1210,9 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
             .or_else(|| item.get("categoryUuid"))
             .and_then(|v| v.as_str())
             .unwrap_or("<missing>");
-        eprintln!("[1pux] item raw_category={raw_cat} -> normalized={category} title={title:?}");
+        debug_eprintln!(
+            "[1pux] item raw_category={raw_cat} -> normalized={category} title={title:?}"
+        );
 
         let mut uris = Vec::new();
         if let Some(u) = overview

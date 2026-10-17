@@ -47,6 +47,7 @@ class AutofillSearchActivity : Activity() {
 
     companion object {
         private const val TAG = "AutofillSearch"
+        private const val KEY_VALIDATED = "com.nexxserve.nexxpass.KEY_VALIDATED"
 
         /**
          * Set when the picker was opened by the accessibility fallback rather
@@ -100,13 +101,14 @@ class AutofillSearchActivity : Activity() {
         // framework, so there is no launch token to check — but the activity is
         // exported, and an exported activity that lists the vault must still
         // refuse a launch that did not come from the service.
+        val wasValidated = savedInstanceState?.getBoolean(KEY_VALIDATED, false) == true
         if (accessibilityPick) {
             if (!isTrustedAccessibilityLaunch(intent)) {
                 Log.w(TAG, "Rejected accessibility pick: launch did not come from the service")
                 finishCanceled()
                 return
             }
-        } else if (savedInstanceState == null &&
+        } else if (!wasValidated &&
             !AutofillLaunchGuard.consume(intent.getStringExtra(AutofillLaunchGuard.EXTRA_TOKEN))
         ) {
             Log.w(TAG, "Rejected launch: missing or invalid launch token")
@@ -204,6 +206,11 @@ class AutofillSearchActivity : Activity() {
         }
 
         loadRecords()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_VALIDATED, true)
     }
 
     override fun onDestroy() {

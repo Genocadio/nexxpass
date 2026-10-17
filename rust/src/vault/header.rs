@@ -237,6 +237,21 @@ impl VaultHeader {
             .try_into()
             .map_err(|_| NexxError::CryptoError("KDF salt size error".into()))?;
         let aead_id = u16::from_le_bytes([data[40], data[41]]);
+
+        if profile_id_for_params(
+            kdf_id,
+            kdf_memory_kib,
+            kdf_iterations,
+            kdf_parallelism,
+            aead_id,
+        )
+        .is_none()
+        {
+            return Err(NexxError::CryptoError(
+                "KDF parameters do not match any supported crypto profile".into(),
+            ));
+        }
+
         let slot_count = data[42] as usize;
 
         let required_len = HEADER_BASE_SIZE_V1 + slot_count * KEY_SLOT_SIZE;

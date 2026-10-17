@@ -56,7 +56,10 @@ class ClipboardService {
 
     _lastCopiedValue = value;
     _clearAt = DateTime.now().add(clampedTimeout);
-    unawaited(PlatformService.writeSensitiveClipboard(value));
+    unawaited(PlatformService.writeSensitiveClipboard(
+      value,
+      timeoutMs: clampedTimeout.inMilliseconds,
+    ));
 
     _clearTimer = Timer(clampedTimeout, () => _clearIfStillOurs(value));
 

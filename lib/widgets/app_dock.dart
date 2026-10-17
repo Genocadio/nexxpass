@@ -33,8 +33,8 @@ class AppDockItem {
 ///   visibly refract and blur underneath.
 /// - Unclipped dual-layer ambient and depth shadows.
 /// - Specular glass highlight border (`1.4px`).
-/// - Modern monochrome palette: active tab is solid deep black (light) / white (dark)
-///   with NO circular or pill outer container (pure icon only). Inactive tabs are muted slate.
+/// - Modern monochrome palette: active tab has a subtle pill background highlight
+///   with solid deep black (light) / white (dark) icon. Inactive tabs are high-contrast slate.
 /// - Integrated high-contrast center action button.
 class AppDock extends StatelessWidget {
   /// The navigation items to display. If [onCenterAction] or [centerWidget]
@@ -73,10 +73,10 @@ class AppDock extends StatelessWidget {
       height: 60,
       decoration: BoxDecoration(
         borderRadius: AppRadius.pillAll,
-        // Dual-layer unclipped shadows
+        // Dual-layer unclipped shadows with enhanced light mode depth
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.50 : 0.16),
+            color: Colors.black.withValues(alpha: isDark ? 0.50 : 0.12),
             blurRadius: 28,
             offset: const Offset(0, 10),
             spreadRadius: 0,
@@ -84,7 +84,7 @@ class AppDock extends StatelessWidget {
           BoxShadow(
             color: isDark
                 ? Colors.white.withValues(alpha: 0.05)
-                : Colors.black.withValues(alpha: 0.06),
+                : Colors.black.withValues(alpha: 0.04),
             blurRadius: 12,
             offset: const Offset(0, 2),
             spreadRadius: -2,
@@ -98,14 +98,14 @@ class AppDock extends StatelessWidget {
           child: Container(
             decoration: BoxDecoration(
               borderRadius: AppRadius.pillAll,
-              // Fluid translucent frosted glass background
+              // Crisp frosted glass background with high contrast in light mode
               color: isDark
-                  ? const Color(0xFF14141E).withValues(alpha: 0.45)
-                  : Colors.white.withValues(alpha: 0.35),
+                  ? const Color(0xFF14141E).withValues(alpha: 0.65)
+                  : Colors.white.withValues(alpha: 0.92),
               border: Border.all(
                 color: isDark
                     ? Colors.white.withValues(alpha: 0.22)
-                    : Colors.white.withValues(alpha: 0.85),
+                    : Colors.black.withValues(alpha: 0.10),
                 width: 1.4,
               ),
             ),
@@ -126,8 +126,8 @@ class AppDock extends StatelessWidget {
                               Colors.black.withValues(alpha: 0.15),
                             ]
                           : [
-                              Colors.white.withValues(alpha: 0.40),
-                              Colors.white.withValues(alpha: 0.05),
+                              Colors.white.withValues(alpha: 0.60),
+                              Colors.white.withValues(alpha: 0.10),
                             ],
                     ),
                   ),
@@ -180,14 +180,14 @@ class _DockIconSlot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Monochrome scheme: active is solid black (light) / white (dark)
-    // Inactive is muted slate
+    // High-contrast scheme: active is solid black (light) / white (dark) with pill bg
+    // Inactive is crisp slate-600 (light) / zinc-400 (dark) for full WCAG AA contrast
     final activeColor = isDark
         ? const Color(0xFFFFFFFF)
         : const Color(0xFF111114);
     final inactiveColor = isDark
-        ? const Color(0xFF71717A)
-        : const Color(0xFF8E8E93);
+        ? const Color(0xFFA1A1AA)
+        : const Color(0xFF4B5563);
 
     return Center(
       child: Tooltip(
@@ -197,15 +197,32 @@ class _DockIconSlot extends StatelessWidget {
           child: InkWell(
             onTap: item.onTap,
             borderRadius: AppRadius.pillAll,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutCubic,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                borderRadius: AppRadius.pillAll,
+                color: item.isSelected
+                    ? (isDark
+                        ? Colors.white.withValues(alpha: 0.14)
+                        : const Color(0xFF111114).withValues(alpha: 0.09))
+                    : Colors.transparent,
+                border: Border.all(
+                  color: item.isSelected
+                      ? (isDark
+                          ? Colors.white.withValues(alpha: 0.20)
+                          : Colors.black.withValues(alpha: 0.10))
+                      : Colors.transparent,
+                  width: 1.0,
+                ),
+              ),
               child: Stack(
                 clipBehavior: Clip.none,
                 alignment: Alignment.center,
                 children: [
-                  // Pure icon only: NO outer circle or pill background
                   AnimatedScale(
-                    scale: item.isSelected ? 1.10 : 1.0,
+                    scale: item.isSelected ? 1.05 : 1.0,
                     duration: const Duration(milliseconds: 200),
                     curve: Curves.easeOutCubic,
                     child: Icon(

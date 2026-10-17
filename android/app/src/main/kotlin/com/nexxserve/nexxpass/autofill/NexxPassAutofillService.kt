@@ -452,13 +452,16 @@ class NexxPassAutofillService : AutofillService() {
 
             // Rust returns best-match-first: exact host, then subdomain, then
             // registrable domain, then title/notes heuristics. The dropdown cap
-            // is 20 rows; the keyboard chip cap is applied separately below.
+            // is 3 rows (MAX_DROPDOWN_DATASETS) to minimize eager plaintext exposure
+            // in system_server; the keyboard chip cap is applied separately below.
             val records = decodeRecords(raw).take(AutofillDatasetLimits.MAX_DROPDOWN_DATASETS)
-            Log.i(
-                TAG,
-                "buildFillResponseForStructure: pkg=$packageName, domain=$domain, " +
-                    "records=${records.size}, compat=$isCompatMode"
-            )
+            if (Log.isLoggable(TAG, Log.DEBUG)) {
+                Log.d(
+                    TAG,
+                    "buildFillResponseForStructure: pkg=$packageName, domain=$domain, " +
+                        "records=${records.size}, compat=$isCompatMode"
+                )
+            }
 
             val responseBuilder = FillResponse.Builder()
 
@@ -640,11 +643,13 @@ class NexxPassAutofillService : AutofillService() {
             val records = decodeRecords(raw)
                 .filter { it["recordType"] == CARD_RECORD_TYPE }
                 .take(AutofillDatasetLimits.MAX_DROPDOWN_DATASETS)
-            Log.i(
-                TAG,
-                "buildCardFillResponseForStructure: pkg=$packageName, domain=$domain, " +
-                    "cards=${records.size}, compat=$isCompatMode"
-            )
+            if (Log.isLoggable(TAG, Log.DEBUG)) {
+                Log.d(
+                    TAG,
+                    "buildCardFillResponseForStructure: pkg=$packageName, domain=$domain, " +
+                        "cards=${records.size}, compat=$isCompatMode"
+                )
+            }
 
             val responseBuilder = FillResponse.Builder()
             // Inline (keyboard) suggestions are a user preference: with the
@@ -2102,12 +2107,14 @@ class NexxPassAutofillService : AutofillService() {
         // Remembered for the post-unlock rebuild in AutofillAuthActivity.
         AutofillSession.isCompatMode = isCompatMode(request)
 
-        Log.i(
-            TAG,
-            "onFillRequest: pkg=$packageName, domain=$domain, kind=${form.formKind}, " +
-                "fields=${form.fillableIds.size}, inlineReq=$hasInlineReq, " +
-                "compat=${AutofillSession.isCompatMode}"
-        )
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(
+                TAG,
+                "onFillRequest: pkg=$packageName, domain=$domain, kind=${form.formKind}, " +
+                    "fields=${form.fillableIds.size}, inlineReq=$hasInlineReq, " +
+                    "compat=${AutofillSession.isCompatMode}"
+            )
+        }
 
         executor.execute {
             if (cancellationSignal.isCanceled) return@execute
@@ -2265,11 +2272,13 @@ class NexxPassAutofillService : AutofillService() {
             AutofillMatchTarget.isBrowserPackage(this, packageName)
         )
 
-        Log.i(
-            TAG,
-            "onSaveRequest: pkg=$packageName, domain=$domain, card=$isCardSave, " +
-                "identity=$isIdentitySave, hasPw=${password.isNotEmpty()}"
-        )
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(
+                TAG,
+                "onSaveRequest: pkg=$packageName, domain=$domain, card=$isCardSave, " +
+                    "identity=$isIdentitySave, hasPw=${password.isNotEmpty()}"
+            )
+        }
 
         // A combined expiry field is authoritative; separate month and year
         // inputs have already been split into the two parts.

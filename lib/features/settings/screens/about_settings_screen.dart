@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../services/vault_service.dart';
+import '../../../widgets/app_logo.dart';
 import '../widgets/settings_frosted_widgets.dart';
 
 class AboutSettingsScreen extends StatefulWidget {
@@ -59,9 +60,8 @@ class _AboutSettingsScreenState extends State<AboutSettingsScreen> {
                       ),
                     ),
                     child: Center(
-                      child: Icon(
-                        Icons.shield_rounded,
-                        size: 40,
+                      child: AppLogo(
+                        size: 44,
                         color: primaryColor,
                       ),
                     ),

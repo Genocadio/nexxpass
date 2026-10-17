@@ -406,8 +406,8 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
               FilledButton(
                 key: const Key('nxp_decrypt_submit_button'),
                 style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.mainBlack,
-                  foregroundColor: Colors.white,
+                  backgroundColor: isDark ? Colors.white : AppColors.mainBlack,
+                  foregroundColor: isDark ? AppColors.mainBlack : Colors.white,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
                     side: BorderSide(
@@ -821,8 +821,8 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
   Widget _buildActions(ThemeData theme, ColorScheme colorScheme) {
     final isDark = theme.brightness == Brightness.dark;
     final primaryBtnStyle = FilledButton.styleFrom(
-      backgroundColor: AppColors.mainBlack,
-      foregroundColor: Colors.white,
+      backgroundColor: isDark ? Colors.white : AppColors.mainBlack,
+      foregroundColor: isDark ? AppColors.mainBlack : Colors.white,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(
@@ -1468,8 +1468,12 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                     _pickerOpening ? 'Opening picker…' : 'Choose Export File',
                   ),
                   style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.mainBlack,
-                    foregroundColor: Colors.white,
+                    backgroundColor: theme.brightness == Brightness.dark
+                        ? Colors.white
+                        : AppColors.mainBlack,
+                    foregroundColor: theme.brightness == Brightness.dark
+                        ? AppColors.mainBlack
+                        : Colors.white,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14),
                       side: BorderSide(

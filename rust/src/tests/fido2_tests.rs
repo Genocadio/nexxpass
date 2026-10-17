@@ -186,9 +186,15 @@ mod tests {
         assert_eq!(v["challenge"], "Y2hhbGxlbmdl");
         assert_eq!(v["origin"], "https://example.com");
         assert_eq!(v["crossOrigin"], false);
-        assert_eq!(normalize_origin("https://Example.COM/"), "https://example.com");
+        assert_eq!(
+            normalize_origin("https://Example.COM/"),
+            "https://example.com"
+        );
         assert_eq!(normalize_origin("http://localhost:80/"), "http://localhost");
-        assert_eq!(normalize_origin("http://localhost:8080/"), "http://localhost:8080");
+        assert_eq!(
+            normalize_origin("http://localhost:8080/"),
+            "http://localhost:8080"
+        );
         assert_eq!(
             normalize_origin("android:apk-key-hash:AbCdEf"),
             "android:apk-key-hash:AbCdEf"
@@ -235,7 +241,10 @@ mod tests {
         // (2 bytes at [28..30]); content starts at [30].
         let rp_hash = rp_id_hash("example.com");
         assert_eq!(att[28], 0x58); // bytes(1) major-type-2 header
-        assert_eq!(att[29], (32 + 1 + 4 + 16 + 2 + 32 + reg.public_key_cose.len()) as u8);
+        assert_eq!(
+            att[29],
+            (32 + 1 + 4 + 16 + 2 + 32 + reg.public_key_cose.len()) as u8
+        );
         assert_eq!(&att[30..62], &rp_hash);
         assert_eq!(att[62], FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS | FLAG_AT);
         assert_eq!(&att[63..67], &[0, 0, 0, 0]); // signCount 0
@@ -271,13 +280,17 @@ mod tests {
             "https://example.com",
             0,
             None,
+            Some("required"),
         )
         .expect("assertion");
 
         // Counter incremented from 0 → 1; flags UP|UV|BE|BS, no AT.
         assert_eq!(asrt.sign_count, 1);
         assert_eq!(asrt.authenticator_data.len(), 37);
-        assert_eq!(asrt.authenticator_data[32], FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS);
+        assert_eq!(
+            asrt.authenticator_data[32],
+            FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS
+        );
 
         // Verify the signature with the public half recovered from COSE.
         // COSE layout: 10 header bytes, then -2:x (0x21 0x58 0x20 ‖ 32 bytes)
@@ -308,6 +321,7 @@ mod tests {
             "https://example.com",
             asrt.sign_count,
             None,
+            Some("required"),
         )
         .expect("assertion 2");
         assert_eq!(asrt2.sign_count, 2);
@@ -333,8 +347,7 @@ mod tests {
 
         assert!(parse_creation_options("not json").is_err());
         assert!(parse_creation_options("{}").is_err()); // missing rp
-        let no_user = serde_json::json!({ "rp": { "id": "x.com" }, "challenge": "YQ" })
-            .to_string();
+        let no_user = serde_json::json!({ "rp": { "id": "x.com" }, "challenge": "YQ" }).to_string();
         assert!(parse_creation_options(&no_user).is_err()); // missing user
     }
 
@@ -395,14 +408,20 @@ mod tests {
         )
         .expect("parse");
         assert_eq!(reg_json["type"], "public-key");
-        assert_eq!(
-            reg_json["id"],
-            URL_SAFE_NO_PAD.encode(&reg.credential_id)
-        );
-        assert_eq!(reg_json["response"]["attestationObject"].as_str().unwrap().len() > 0, true);
-        assert_eq!(reg_json["response"]["authenticatorData"].as_str().unwrap().len() > 0, true);
+        assert_eq!(reg_json["id"], URL_SAFE_NO_PAD.encode(&reg.credential_id));
+        assert!(!reg_json["response"]["attestationObject"]
+            .as_str()
+            .unwrap()
+            .is_empty());
+        assert!(!reg_json["response"]["authenticatorData"]
+            .as_str()
+            .unwrap()
+            .is_empty());
         assert_eq!(reg_json["response"]["publicKeyAlgorithm"], -7);
-        assert_eq!(reg_json["response"]["publicKey"].as_str().unwrap().len() > 0, true);
+        assert!(!reg_json["response"]["publicKey"]
+            .as_str()
+            .unwrap()
+            .is_empty());
         assert_eq!(reg_json["response"]["transports"][0], "internal");
 
         let asrt = perform_assertion(
@@ -412,6 +431,7 @@ mod tests {
             "https://example.com",
             0,
             None,
+            Some("required"),
         )
         .expect("assertion");
         let asrt_json: serde_json::Value = serde_json::from_str(
@@ -473,11 +493,9 @@ mod tests {
         assert_eq!(found[0].record_uuid, reg.record_uuid);
         assert_eq!(found[0].credential_id, pk.credential_id);
         // A different rp finds nothing.
-        assert!(
-            discover_passkeys("other.example".to_string())
-                .expect("discover other")
-                .is_empty()
-        );
+        assert!(discover_passkeys("other.example".to_string())
+            .expect("discover other")
+            .is_empty());
 
         // Authenticate: counter increments and the response parses.
         let allow = serde_json::json!({
@@ -606,6 +624,7 @@ mod tests {
             "https://example.com",
             4,
             None,
+            Some("required"),
         )
         .expect("assertion from imported scalar");
         let cose = crate::vault::fido2::b64u_decode(&pk.public_key_cose).expect("cose");
@@ -815,6 +834,7 @@ mod tests {
             "https://webauthn.io",
             0,
             Some(&browser_hash),
+            Some("required"),
         )
         .expect("assertion with client_data_hash");
 
@@ -836,5 +856,56 @@ mod tests {
             vk.verify(&message, &sig).is_ok(),
             "assertion signature must verify against browser clientDataHash"
         );
+    }
+
+    #[test]
+    fn origin_validation_rules() {
+        assert!(validate_origin_matches_rpid("https://example.com", "example.com").is_ok());
+        assert!(validate_origin_matches_rpid("https://sub.example.com", "example.com").is_ok());
+        assert!(validate_origin_matches_rpid("http://localhost:8080", "localhost").is_ok());
+        assert!(validate_origin_matches_rpid(
+            "android:apk-key-hash:abcdef1234567890",
+            "example.com"
+        )
+        .is_ok());
+
+        assert!(validate_origin_matches_rpid("https://notexample.com", "example.com").is_err());
+        assert!(validate_origin_matches_rpid("https://attacker.com", "example.com").is_err());
+        assert!(validate_origin_matches_rpid("javascript:alert(1)", "example.com").is_err());
+    }
+
+    #[test]
+    fn user_verification_discouraged_clears_flag() {
+        let reg = perform_registration(
+            &ParsedCreationOptions {
+                rp_id: "example.com".into(),
+                rp_name: Some("Example".into()),
+                user_id: b"user-handle".to_vec(),
+                user_name: Some("alice".into()),
+                user_display_name: Some("Alice".into()),
+                challenge: b"reg-challenge".to_vec(),
+                exclude_credential_ids: vec![],
+                user_verification: "discouraged".into(),
+                resident_key: "preferred".into(),
+            },
+            "https://example.com",
+        )
+        .expect("registration");
+
+        // FLAG_UV (0x04) must NOT be set when discouraged
+        assert_eq!(reg.authenticator_data[32] & FLAG_UV, 0);
+
+        let asrt = perform_assertion(
+            &reg.private_key,
+            "example.com",
+            b"get-challenge",
+            "https://example.com",
+            0,
+            None,
+            Some("discouraged"),
+        )
+        .expect("assertion");
+
+        assert_eq!(asrt.authenticator_data[32] & FLAG_UV, 0);
     }
 }

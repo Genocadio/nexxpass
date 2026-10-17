@@ -14,9 +14,9 @@ import org.junit.Test
 class AutofillDatasetLimitsTest {
 
     @Test
-    fun `the caps match the two limits Bitwarden keeps separate`() {
-        // MAX_FILLED_PARTITIONS_COUNT
-        assertEquals(20, AutofillDatasetLimits.MAX_DROPDOWN_DATASETS)
+    fun `the caps enforce security bounds`() {
+        // MAX_DROPDOWN_DATASETS capped at 3 to prevent eager decrypted credentials exposure
+        assertEquals(3, AutofillDatasetLimits.MAX_DROPDOWN_DATASETS)
         // MAX_INLINE_SUGGESTION_COUNT
         assertEquals(5, AutofillDatasetLimits.MAX_INLINE_DATASETS)
     }
@@ -64,13 +64,13 @@ class AutofillDatasetLimitsTest {
     @Test
     fun `the inline cap binds before the spec list does`() {
         // An IME that published 20 specs is unusual but the framework allows
-        // it. The chips still stop at 5, and the dropdown rows are unaffected —
+        // it. The chips still stop at 5, and the dropdown rows are capped at 3 —
         // this is the whole point of the two limits being separate.
         assertEquals(5, AutofillDatasetLimits.inlineSpecCount(20))
         assertEquals(5, AutofillDatasetLimits.inlineSpecCount(20, hasReservedExtra = true))
         assertEquals(5, AutofillDatasetLimits.inlineSpecCount(100))
-        assertEquals(20, AutofillDatasetLimits.dropdownDatasetCount(20))
-        assertEquals(20, AutofillDatasetLimits.dropdownDatasetCount(100))
+        assertEquals(3, AutofillDatasetLimits.dropdownDatasetCount(20))
+        assertEquals(3, AutofillDatasetLimits.dropdownDatasetCount(100))
     }
 
     @Test
@@ -86,18 +86,17 @@ class AutofillDatasetLimitsTest {
     @Test
     fun `a record that runs out of specs keeps its dropdown row`() {
         // 3 chips available but 8 records matched: the cap is on *chips*, so
-        // every record still appears in the dropdown the user can open. This
-        // is why the two limits are separate functions rather than one count.
+        // records still appear in the dropdown up to the security cap (3).
         val records = 8
         val chips = AutofillDatasetLimits.inlineSpecCount(4)
         assertEquals(3, chips)
-        assertEquals(records, AutofillDatasetLimits.dropdownDatasetCount(records))
+        assertEquals(3, AutofillDatasetLimits.dropdownDatasetCount(records))
     }
 
     @Test
     fun `the dropdown cap bounds a long vault`() {
-        // 30 logins: 20 rows, and the 10 beyond are reachable via the search
+        // 30 logins: 3 rows (capped at MAX_DROPDOWN_DATASETS = 3), and the 27 beyond are reachable via the search
         // row rather than dropped.
-        assertEquals(20, AutofillDatasetLimits.dropdownDatasetCount(30))
+        assertEquals(3, AutofillDatasetLimits.dropdownDatasetCount(30))
     }
 }

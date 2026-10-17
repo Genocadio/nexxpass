@@ -134,7 +134,10 @@ class _ExportVaultDialogState extends State<ExportVaultDialog> {
           bytes: payloadBytes,
         );
 
-        if (savedLocation != null) {
+        // On desktop platforms, ensure bytes are written if FilePicker only returned a path.
+        // On mobile (Android/iOS), FilePicker handles writing bytes safely through SAF,
+        // so we never attempt a raw file-write fallback that could leak plaintext into public storage.
+        if (savedLocation != null && !Platform.isAndroid && !Platform.isIOS) {
           final file = File(savedLocation);
           if (!await file.exists() || (await file.length()) == 0) {
             await file.writeAsBytes(payloadBytes, flush: true);

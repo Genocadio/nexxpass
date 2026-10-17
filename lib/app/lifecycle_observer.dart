@@ -70,6 +70,12 @@ class AppLifecycleObserver with WidgetsBindingObserver {
   /// physically touching the screen, whatever the clock says.
   int _activePointers = 0;
 
+  /// How many consecutive times auto-lock has been re-armed by an unsaved
+  /// editor. Capped at [_maxDirtyEditorRearms] so an abandoned dirty form does
+  /// not suppress auto-lock indefinitely.
+  int _dirtyEditorRearmCount = 0;
+  static const int _maxDirtyEditorRearms = 5;
+
   AppLifecycleObserver(this.ref) {
     WidgetsBinding.instance.addObserver(this);
     // Text input has no pointer event in this process (the IME is its own
@@ -118,6 +124,12 @@ class AppLifecycleObserver with WidgetsBindingObserver {
   /// during teardown must not re-arm a timer nobody will ever cancel.
   void resetInactivityTimer() {
     if (_disposed) return;
+    _dirtyEditorRearmCount = 0;
+    _armInactivityTimerOnly();
+  }
+
+  void _armInactivityTimerOnly() {
+    if (_disposed) return;
     _inactivityTimer?.cancel();
     final timeoutSec = ref.read(autoLockTimeoutProvider);
     // 0 means "background only" (no foreground countdown at all), <0 means
@@ -136,10 +148,14 @@ class AppLifecycleObserver with WidgetsBindingObserver {
     if (unsavedEditsQuery?.call() ?? false) {
       // Same reasoning for an editor mid-edit: the redirect this lock
       // performs would dispose the form and silently drop the user's work.
-      // Re-arming keeps the window honest — it expires again a full timeout
-      // later, by which point a saved form locks normally.
-      resetInactivityTimer();
-      return;
+      // Re-arming keeps the window honest — capped at 5 consecutive re-arms
+      // so an abandoned dirty form does not suppress auto-lock indefinitely.
+      if (_dirtyEditorRearmCount < _maxDirtyEditorRearms) {
+        _dirtyEditorRearmCount++;
+        _armInactivityTimerOnly();
+        return;
+      }
+      _dirtyEditorRearmCount = 0;
     }
     // No-op (and no re-arm) when already locked: the next unlock happens
     // through a tap, which arms a fresh window.

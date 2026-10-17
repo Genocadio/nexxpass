@@ -951,12 +951,14 @@ class PasskeyTrampolineActivity : FragmentActivity() {
             } catch (_: Exception) {
                 "<unparseable>"
             }
-            Log.d(
-                TAG,
-                "executeCreate: origin=${req.origin} rpId=${req.rpId} " +
-                    "pkg=${req.callingPackage} challenge=$challengeInRequest " +
-                    "clientDataHash=${req.clientDataHash?.joinToString("") { "%02x".format(it) } ?: "null"}",
-            )
+            if (Log.isLoggable(TAG, Log.DEBUG)) {
+                Log.d(
+                    TAG,
+                    "executeCreate: origin=${req.origin} rpId=${req.rpId} " +
+                        "pkg=${req.callingPackage} challenge=$challengeInRequest " +
+                        "clientDataHash=${req.clientDataHash?.joinToString("") { "%02x".format(it) } ?: "null"}",
+                )
+            }
             val engine = obtainEngine()
             if (engine == null) {
                 runOnUiThread {

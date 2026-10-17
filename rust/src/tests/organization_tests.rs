@@ -267,24 +267,32 @@ mod tests {
         // Starring one folder retires the rest in the same call: the
         // "at most one default" rule is a vault invariant, not a UI habit.
         set_folder_favorite(personal.clone(), true).expect("star personal");
-        assert!(list_folders()
-            .expect("list")
-            .iter()
-            .find(|f| f.uuid == personal)
-            .expect("personal")
-            .favorite);
-        assert!(!list_folders()
-            .expect("list")
-            .iter()
-            .find(|f| f.uuid == work)
-            .expect("work")
-            .favorite);
+        assert!(
+            list_folders()
+                .expect("list")
+                .iter()
+                .find(|f| f.uuid == personal)
+                .expect("personal")
+                .favorite
+        );
+        assert!(
+            !list_folders()
+                .expect("list")
+                .iter()
+                .find(|f| f.uuid == work)
+                .expect("work")
+                .favorite
+        );
 
         // Starring the other one moves the mark rather than doubling it.
         set_folder_favorite(work.clone(), true).expect("star work");
         let folders = list_folders().expect("list");
         assert!(
-            !folders.iter().find(|f| f.uuid == personal).unwrap().favorite,
+            !folders
+                .iter()
+                .find(|f| f.uuid == personal)
+                .unwrap()
+                .favorite,
             "starring work clears personal"
         );
         assert!(

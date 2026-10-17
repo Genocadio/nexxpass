@@ -2,6 +2,8 @@
     <!-- Biometric unlock (Task 3): USE_FINGERPRINT covers older devices. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.USE_FINGERPRINT" />
+    <!-- Exact alarms for clearing sensitive clipboard on process death (Android 12+) -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <!-- Camera for scanning authenticator QR codes. Not required as a
          feature: a device without a camera still runs the app and can paste
          an otpauth:// link instead. -->
@@ -177,6 +179,11 @@
             android:theme="@style/Theme.NexxPass.Translucent"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:excludeFromRecents="true" />
+
+        <!-- Clipboard auto-clear receiver: triggered by AlarmManager on process death -->
+        <receiver
+            android:name=".ClipboardClearReceiver"
+            android:exported="false" />
 
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->

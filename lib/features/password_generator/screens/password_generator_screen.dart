@@ -369,8 +369,12 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
                                   ),
                                 ),
                                 style: FilledButton.styleFrom(
-                                  backgroundColor: AppColors.mainBlack,
-                                  foregroundColor: Colors.white,
+                                  backgroundColor: isDark
+                                      ? Colors.white
+                                      : AppColors.mainBlack,
+                                  foregroundColor: isDark
+                                      ? AppColors.mainBlack
+                                      : Colors.white,
                                   padding: const EdgeInsets.symmetric(
                                     vertical: 13,
                                   ),

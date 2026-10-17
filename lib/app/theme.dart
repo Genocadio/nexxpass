@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'tokens.dart';
 
@@ -26,7 +27,7 @@ class AppTheme {
       brightness: brightness,
     );
     final scheme = baseScheme.copyWith(
-      primary: isDark ? const Color(0xFFE2E2E5) : const Color(0xFF111114),
+      primary: isDark ? Colors.white : const Color(0xFF111114),
       onPrimary: isDark ? const Color(0xFF111114) : Colors.white,
     );
 
@@ -41,6 +42,21 @@ class AppTheme {
         backgroundColor: Colors.transparent,
         foregroundColor: scheme.onSurface,
         surfaceTintColor: Colors.transparent,
+        systemOverlayStyle: SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+          statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
+          systemNavigationBarColor: Colors.transparent,
+          systemNavigationBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+        ),
+        iconTheme: IconThemeData(
+          color: isDark ? Colors.white : const Color(0xFF111114),
+          size: 24,
+        ),
+        actionsIconTheme: IconThemeData(
+          color: isDark ? Colors.white : const Color(0xFF111114),
+          size: 24,
+        ),
       ),
 
       dialogTheme: DialogThemeData(
@@ -85,7 +101,7 @@ class AppTheme {
         focusedBorder: OutlineInputBorder(
           borderRadius: AppRadius.radiusMd,
           borderSide: BorderSide(
-            color: isDark ? Colors.white.withValues(alpha: 0.7) : const Color(0xFF111114),
+            color: isDark ? Colors.white : const Color(0xFF111114),
             width: 1.8,
           ),
         ),
@@ -94,31 +110,19 @@ class AppTheme {
         disabledBorder: AppShapes.inputDisabled(scheme),
       ),
 
-      // Buttons: actions are always pills, main color #111114 across the board.
+      // Buttons: actions are always pills, main color #111114 (light) / white (dark).
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           shape: AppShapes.button,
-          backgroundColor: const Color(0xFF111114),
-          foregroundColor: Colors.white,
-          side: isDark
-              ? BorderSide(
-                  color: Colors.white.withValues(alpha: 0.22),
-                  width: 1.2,
-                )
-              : null,
+          backgroundColor: isDark ? Colors.white : const Color(0xFF111114),
+          foregroundColor: isDark ? const Color(0xFF111114) : Colors.white,
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           shape: AppShapes.button,
-          backgroundColor: const Color(0xFF111114),
-          foregroundColor: Colors.white,
-          side: isDark
-              ? BorderSide(
-                  color: Colors.white.withValues(alpha: 0.22),
-                  width: 1.2,
-                )
-              : null,
+          backgroundColor: isDark ? Colors.white : const Color(0xFF111114),
+          foregroundColor: isDark ? const Color(0xFF111114) : Colors.white,
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -127,7 +131,7 @@ class AppTheme {
           foregroundColor: isDark ? Colors.white : const Color(0xFF111114),
           side: BorderSide(
             color: isDark
-                ? Colors.white.withValues(alpha: 0.25)
+                ? Colors.white.withValues(alpha: 0.35)
                 : const Color(0xFF111114).withValues(alpha: 0.25),
           ),
         ),
@@ -138,10 +142,10 @@ class AppTheme {
           foregroundColor: isDark ? Colors.white : const Color(0xFF111114),
         ),
       ),
-      floatingActionButtonTheme: const FloatingActionButtonThemeData(
-        shape: CircleBorder(),
-        backgroundColor: Color(0xFF111114),
-        foregroundColor: Colors.white,
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        shape: const CircleBorder(),
+        backgroundColor: isDark ? Colors.white : const Color(0xFF111114),
+        foregroundColor: isDark ? const Color(0xFF111114) : Colors.white,
       ),
 
       // Overlays: dialogs, menus and sheets are `lg`/`xl`.

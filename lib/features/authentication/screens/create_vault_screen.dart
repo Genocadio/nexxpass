@@ -8,6 +8,7 @@ import '../../../services/vault_service.dart';
 import '../../../app/tokens.dart';
 import '../../../core/errors/vault_errors.dart';
 import '../../../widgets/filled_button_spinner.dart';
+import '../../../widgets/app_logo.dart';
 import '../../vault/providers/vault_provider.dart';
 import '../providers/auth_provider.dart';
 
@@ -181,6 +182,12 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            const Center(
+              child: Padding(
+                padding: EdgeInsets.only(top: 8, bottom: 20),
+                child: AppLogo(size: 64),
+              ),
+            ),
             Text('Choose a master password', style: theme.textTheme.titleLarge),
             const SizedBox(height: 8),
             Text(

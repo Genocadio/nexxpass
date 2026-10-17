@@ -127,8 +127,8 @@ Future<String?> promptNewFolderName(
             ),
             FilledButton(
               style: FilledButton.styleFrom(
-                backgroundColor: AppColors.mainBlack,
-                foregroundColor: Colors.white,
+                backgroundColor: dark ? Colors.white : AppColors.mainBlack,
+                foregroundColor: dark ? AppColors.mainBlack : Colors.white,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
                   side: BorderSide(

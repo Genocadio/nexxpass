@@ -58,7 +58,9 @@ object PasskeyPendingIntentManager {
                 putExtra(EXTRA_CALLING_PACKAGE, callingPackage)
                 if (clientDataHash != null) {
                     putExtra(EXTRA_CLIENT_DATA_HASH, clientDataHash)
-                    Log.d(TAG, "get_assertion PendingIntent: clientDataHash=${clientDataHash.joinToString("") { "%02x".format(it) }}")
+                    if (Log.isLoggable(TAG, Log.DEBUG)) {
+                        Log.d(TAG, "get_assertion PendingIntent: clientDataHash=${clientDataHash.joinToString("") { "%02x".format(it) }}")
+                    }
                 }
             },
         )

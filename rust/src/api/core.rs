@@ -45,6 +45,14 @@ use crate::vault::records::{
 use crate::vault::state::{self, SessionOrigin, VaultSession};
 use crate::vault::throttle;
 
+macro_rules! debug_eprintln {
+    ($($arg:tt)*) => {
+        if cfg!(debug_assertions) {
+            eprintln!($($arg)*);
+        }
+    };
+}
+
 // ── Shared data types exposed to Dart ────────────────────────────────────────
 
 /// Supported import formats exposed to Dart.
@@ -1018,7 +1026,7 @@ pub(crate) fn validate_record_payload(record: &RecordPlaintext) -> Result<(), Ne
             record.schema_version,
             stored::RECORD_SCHEMA_VERSION
         );
-        eprintln!("[import] schema mismatch: {msg} title={:?}", record.title);
+        debug_eprintln!("[import] schema mismatch: {msg} title={:?}", record.title);
         return Err(NexxError::InvalidRecord(msg));
     }
     let present = {
@@ -1101,7 +1109,7 @@ pub(crate) fn validate_record_payload(record: &RecordPlaintext) -> Result<(), Ne
             present.join(","),
             record.title,
         );
-        eprintln!("[import] validation failed: {msg}");
+        debug_eprintln!("[import] validation failed: {msg}");
         Err(NexxError::InvalidRecord(msg))
     }
 }
@@ -1205,6 +1213,7 @@ fn from_stored_card(card: &Option<stored::CardData>) -> Option<CardData> {
 }
 
 /// Dart attachment metadata -> stored refs (inside the record envelope).
+#[allow(dead_code)]
 fn to_stored_attachments(list: &[AttachmentInfo]) -> Vec<stored::AttachmentRef> {
     list.iter()
         .filter(|a| a.aid > 0)
@@ -1595,6 +1604,7 @@ pub fn vault_exists(db_path: String) -> bool {
 /// DEK to the KDF parameters and salt (defeating parameter-downgrade attacks)
 /// while remaining computable at unlock time before the DEK is known.
 pub fn create_vault(db_path: String, master_password: Vec<u8>) -> Result<(), NexxError> {
+    let master_password = Zeroizing::new(master_password);
     // Use vault_exists (header check) instead of Path::exists so that an
     // orphaned empty SQLite file left by a side-effect does not block vault
     // creation.
@@ -1673,6 +1683,7 @@ pub fn create_vault(db_path: String, master_password: Vec<u8>) -> Result<(), Nex
 /// [`NexxError::UnlockThrottled`] *without* deriving a key, and a wrong
 /// password widens that window. See `crate::vault::throttle`.
 pub fn unlock_vault(db_path: String, master_password: Vec<u8>) -> Result<(), NexxError> {
+    let master_password = Zeroizing::new(master_password);
     let conn = database::open_db(&vault_db_path(&db_path))?;
     let now = now_unix();
 
@@ -1888,7 +1899,7 @@ pub fn list_records() -> Result<Vec<RecordListItem>, NexxError> {
             index.clear();
             for item in &stored {
                 if let Some(rid) = item.rid {
-                    index.insert(item.plaintext.uuid.clone(), rid as i64);
+                    index.insert(item.plaintext.uuid.clone(), rid);
                 }
             }
         }
@@ -2012,7 +2023,7 @@ pub fn get_record(uuid: String) -> Result<Record, NexxError> {
                 .ok_or(NexxError::RecordNotFound)?;
             if let Some(rid) = item.rid {
                 if let Ok(mut index) = session.record_index.lock() {
-                    index.insert(uuid.clone(), rid as i64);
+                    index.insert(uuid.clone(), rid);
                 }
             }
             item.plaintext
@@ -2150,11 +2161,28 @@ pub fn update_record(record: Record) -> Result<(), NexxError> {
             folder_uuid: record.folder_uuid.clone(),
             // Attachment refs ride with the record so an edit never orphans
             // or silently drops a file; bytes are managed by the attachment
-            // APIs alone.
-            attachments: to_stored_attachments(&record.attachments),
+            // APIs alone. Preserving existing.plaintext.attachments prevents
+            // cross-record attachment collisions that corrupt the manifest.
+            attachments: existing.plaintext.attachments.clone(),
             // Trash state is owned by trash/restore, not by the editor.
             trashed_at: existing.plaintext.trashed_at,
         };
+
+        // Ensure caller did not attempt to inject foreign attachment IDs
+        for incoming in &record.attachments {
+            if incoming.aid > 0
+                && !existing
+                    .plaintext
+                    .attachments
+                    .iter()
+                    .any(|a| a.aid == incoming.aid as u64)
+            {
+                return Err(NexxError::StorageError(
+                    "Cannot assign attachments not owned by this record".into(),
+                ));
+            }
+        }
+
         validate_record_payload(&pt)?;
 
         if let Some(folder_uuid) = record.folder_uuid.as_deref() {
@@ -2475,7 +2503,9 @@ pub fn set_folder_favorite(uuid: String, favorite: bool) -> Result<(), NexxError
         database::update_folder(&tx, target_fid, &envelope)?;
         let hash = blake3::hash(&envelope).to_hex().to_string();
         update_manifest_v2_after_write(&tx, &session.dek, &header_bytes, |manifest| {
-            manifest.folders.retain(|entry| entry.id != target_fid as u64);
+            manifest
+                .folders
+                .retain(|entry| entry.id != target_fid as u64);
             manifest.folders.push(ManifestBlobEntry {
                 id: target_fid as u64,
                 envelope_hash: hash.clone(),
@@ -2987,6 +3017,8 @@ pub fn change_master_password(
     old_password: Vec<u8>,
     new_password: Vec<u8>,
 ) -> Result<(), NexxError> {
+    let old_password = Zeroizing::new(old_password);
+    let new_password = Zeroizing::new(new_password);
     // Perform the rotation atomically. Record ciphertexts are authenticated
     // against the header config bytes, which are unchanged by this operation,
     // so records are not rewritten.
@@ -3092,6 +3124,7 @@ pub fn biometric_slot_exists() -> Result<bool, NexxError> {
 ///
 /// The caller MUST zero the returned bytes after use.
 pub fn enroll_biometric_slot(master_password: Vec<u8>) -> Result<Vec<u8>, NexxError> {
+    let master_password = Zeroizing::new(master_password);
     let path = db_path()?;
     let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
 
@@ -4456,8 +4489,8 @@ pub fn register_passkey(
                 continue;
             }
             if let Some(pk) = s.plaintext.passkey.as_ref() {
-                let pk_raw = crate::vault::fido2::b64u_decode(&pk.credential_id)
-                    .unwrap_or_default();
+                let pk_raw =
+                    crate::vault::fido2::b64u_decode(&pk.credential_id).unwrap_or_default();
                 if opts.exclude_credential_ids.iter().any(|ex| ex == &pk_raw) {
                     return Err(NexxError::InvalidRecord(
                         "a credential for this relying party already exists".into(),
@@ -4668,11 +4701,13 @@ pub fn authenticate_passkey(
             &origin,
             pk.sign_count as u32,
             client_data_hash.as_deref(),
+            Some(&opts.user_verification),
         )?;
 
-        let user_handle = pk.user_id.as_deref().and_then(|id| {
-            crate::vault::fido2::b64u_decode(id).ok()
-        });
+        let user_handle = pk
+            .user_id
+            .as_deref()
+            .and_then(|id| crate::vault::fido2::b64u_decode(id).ok());
         let response_json = crate::vault::fido2::assertion_response_json(
             &credential_id_raw,
             &out.client_data_json,
@@ -5484,7 +5519,7 @@ where
 /// that `validate_record_payload` requires for `Login`/`Authenticator` types.
 pub(crate) fn build_import_login(rec: &ImportedRecord) -> Option<stored::LoginData> {
     if let Some(existing) = &rec.login {
-        eprintln!(
+        debug_eprintln!(
             "[import] build_login: reusing existing login for {:?}",
             rec.title
         );
@@ -5494,7 +5529,7 @@ pub(crate) fn build_import_login(rec: &ImportedRecord) -> Option<stored::LoginDa
         rec.record_type,
         stored::RecordType::Login | stored::RecordType::Authenticator
     ) {
-        eprintln!(
+        debug_eprintln!(
             "[import] build_login: synthesizing LoginData for {:?} (user_len={}, pass_len={}, totp={}, uris={})",
             rec.title,
             rec.username.len(),
@@ -5511,9 +5546,10 @@ pub(crate) fn build_import_login(rec: &ImportedRecord) -> Option<stored::LoginDa
             password_changed_at: rec.updated_at,
         })
     } else {
-        eprintln!(
+        debug_eprintln!(
             "[import] build_login: not a login type ({:?}) for {:?}",
-            rec.record_type, rec.title
+            rec.record_type,
+            rec.title
         );
         None
     }
@@ -5918,13 +5954,13 @@ pub fn apply_import(
     let (imported_records, _detected) = parse_imported_records(&payload, format)?;
 
     let total_found = imported_records.len() as u32;
-    eprintln!(
+    debug_eprintln!(
         "[import] parsed {total_found} records, format={:?}, payload_bytes={}",
         format,
         payload.len()
     );
     for (i, rec) in imported_records.iter().enumerate().take(5) {
-        eprintln!(
+        debug_eprintln!(
             "[import] rec[{i}] type={:?} title={:?} login={} secure_note={} card={} identity={} \
              ssh={} wifi={} db={} api={} custom_fields={}",
             rec.record_type,
@@ -5941,7 +5977,7 @@ pub fn apply_import(
         );
     }
     if imported_records.len() > 5 {
-        eprintln!("[import] … {} more records", imported_records.len() - 5);
+        debug_eprintln!("[import] … {} more records", imported_records.len() - 5);
     }
     if imported_records.is_empty() {
         return Ok(ImportResult {
@@ -6119,7 +6155,7 @@ pub fn apply_import(
                     attachments: Vec::new(),
                     trashed_at: None,
                 };
-                eprintln!(
+                debug_eprintln!(
                     "[import] validate(v2): type={:?} login={} secure_note={} card={} identity={} ssh={} wifi={} db={} api={} schema={}",
                     pt.record_type,
                     pt.login.is_some(),
@@ -6150,7 +6186,7 @@ pub fn apply_import(
                     };
                     let merged = merge_plaintext(&existing, &pt)?;
                     if let Err(e) = validate_record_payload(&merged) {
-                        eprintln!("[import] skipping v2 merge {:?}: {e}", merged.title);
+                        debug_eprintln!("[import] skipping v2 merge {:?}: {e}", merged.title);
                         errors.push(format!("{} — {e}", merged.title));
                         continue;
                     }
@@ -6168,7 +6204,7 @@ pub fn apply_import(
                 }
 
                 if let Err(e) = validate_record_payload(&pt) {
-                    eprintln!("[import] skipping v2 record {:?}: {e}", pt.title);
+                    debug_eprintln!("[import] skipping v2 record {:?}: {e}", pt.title);
                     errors.push(format!("{} — {e}", pt.title));
                     continue;
                 }
@@ -6252,7 +6288,7 @@ pub fn apply_import(
                     attachments: Vec::new(),
                     trashed_at: None,
                 };
-                eprintln!(
+                debug_eprintln!(
                     "[import] validate(v1): type={:?} login={} secure_note={} card={} identity={} ssh={} wifi={} db={} api={} schema={}",
                     pt.record_type,
                     pt.login.is_some(),
@@ -6283,7 +6319,7 @@ pub fn apply_import(
                     };
                     let merged = merge_plaintext(&existing, &pt)?;
                     if let Err(e) = validate_record_payload(&merged) {
-                        eprintln!("[import] skipping v1 merge {:?}: {e}", merged.title);
+                        debug_eprintln!("[import] skipping v1 merge {:?}: {e}", merged.title);
                         errors.push(format!("{} — {e}", merged.title));
                         continue;
                     }
@@ -6308,7 +6344,7 @@ pub fn apply_import(
                 }
 
                 if let Err(e) = validate_record_payload(&pt) {
-                    eprintln!("[import] skipping v1 record {:?}: {e}", pt.title);
+                    debug_eprintln!("[import] skipping v1 record {:?}: {e}", pt.title);
                     errors.push(format!("{} — {e}", pt.title));
                     continue;
                 }
@@ -6342,7 +6378,7 @@ pub fn apply_import(
         }
 
         let skipped_count = total_found - imported_count - merged_count;
-        eprintln!(
+        debug_eprintln!(
             "[import] done: imported={imported_count} merged={merged_count}              skipped={skipped_count} errors={}",
             errors.len()
         );
@@ -6369,6 +6405,7 @@ pub struct NexxPassExportPayload {
 
 /// Verifies that the provided master password correctly unwraps the current vault DEK.
 pub fn verify_master_password(password: Vec<u8>) -> Result<(), NexxError> {
+    let password = Zeroizing::new(password);
     state::with_session(|session| {
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
@@ -6401,10 +6438,8 @@ pub fn export_vault_json() -> Result<String, NexxError> {
 
         let mut stored_records = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
         stored_records.retain(|r| r.plaintext.trashed_at.is_none());
-        let records: Vec<stored::RecordPlaintext> = stored_records
-            .into_iter()
-            .map(|r| r.plaintext)
-            .collect();
+        let records: Vec<stored::RecordPlaintext> =
+            stored_records.into_iter().map(|r| r.plaintext).collect();
 
         let payload = NexxPassExportPayload {
             format: "nexxpass".to_string(),
@@ -6430,7 +6465,8 @@ pub fn export_vault_encrypted(export_password: String) -> Result<Vec<u8>, NexxEr
             "Export password cannot be empty".to_string(),
         ));
     }
-    let json_str = export_vault_json()?;
+    let export_password = Zeroizing::new(export_password.into_bytes());
+    let json_bytes = Zeroizing::new(export_vault_json()?.into_bytes());
 
     let mut salt = [0u8; 32];
     OsRng.fill_bytes(&mut salt);
@@ -6439,18 +6475,13 @@ pub fn export_vault_encrypted(export_password: String) -> Result<Vec<u8>, NexxEr
     let kdf_iterations: u32 = 3;
     let kdf_parallelism: u32 = 4;
 
-    let params = argon2::Params::new(
-        kdf_memory_kib,
-        kdf_iterations,
-        kdf_parallelism,
-        Some(32),
-    )
-    .map_err(|e| NexxError::CryptoError(format!("Argon2 param error: {e}")))?;
+    let params = argon2::Params::new(kdf_memory_kib, kdf_iterations, kdf_parallelism, Some(32))
+        .map_err(|e| NexxError::CryptoError(format!("Argon2 param error: {e}")))?;
 
     let argon2 = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
     let mut kek = Zeroizing::new([0u8; 32]);
     argon2
-        .hash_password_into(export_password.as_bytes(), &salt, kek.as_mut())
+        .hash_password_into(&export_password, &salt, kek.as_mut())
         .map_err(|e| NexxError::CryptoError(format!("Argon2 error: {e}")))?;
 
     let mut nonce = [0u8; 24];
@@ -6478,7 +6509,7 @@ pub fn export_vault_encrypted(export_password: String) -> Result<Vec<u8>, NexxEr
         .encrypt(
             (&nonce).into(),
             Payload {
-                msg: json_str.as_bytes(),
+                msg: &json_bytes,
                 aad: &header_bytes,
             },
         )
@@ -6518,6 +6549,16 @@ pub fn decrypt_nxp_export(payload: Vec<u8>, export_password: String) -> Result<S
     let kdf_memory_kib = u32::from_be_bytes([payload[6], payload[7], payload[8], payload[9]]);
     let kdf_iterations = u32::from_be_bytes([payload[10], payload[11], payload[12], payload[13]]);
     let kdf_parallelism = u32::from_be_bytes([payload[14], payload[15], payload[16], payload[17]]);
+
+    if kdf_memory_kib != DEFAULT_KDF_MEMORY_KIB
+        || kdf_iterations != DEFAULT_KDF_ITERATIONS
+        || kdf_parallelism != DEFAULT_KDF_PARALLELISM
+    {
+        return Err(NexxError::CryptoError(
+            "Unsupported or out-of-range KDF parameters in .nxp archive".to_string(),
+        ));
+    }
+
     let salt = &payload[18..50];
 
     let header_bytes = &payload[0..50];
@@ -6526,34 +6567,33 @@ pub fn decrypt_nxp_export(payload: Vec<u8>, export_password: String) -> Result<S
         .map_err(|_| NexxError::CryptoError("Invalid nonce".to_string()))?;
     let ciphertext = &payload[74..];
 
-    let params = argon2::Params::new(
-        kdf_memory_kib,
-        kdf_iterations,
-        kdf_parallelism,
-        Some(32),
-    )
-    .map_err(|e| NexxError::CryptoError(format!("Argon2 param error: {e}")))?;
+    let export_password = Zeroizing::new(export_password.into_bytes());
+
+    let params = argon2::Params::new(kdf_memory_kib, kdf_iterations, kdf_parallelism, Some(32))
+        .map_err(|e| NexxError::CryptoError(format!("Argon2 param error: {e}")))?;
 
     let argon2 = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
     let mut kek = Zeroizing::new([0u8; 32]);
     argon2
-        .hash_password_into(export_password.as_bytes(), salt, kek.as_mut())
+        .hash_password_into(&export_password, salt, kek.as_mut())
         .map_err(|e| NexxError::CryptoError(format!("Argon2 error: {e}")))?;
 
     let cipher = XChaCha20Poly1305::new_from_slice(kek.as_ref())
         .map_err(|_| NexxError::InvalidMasterPassword)?;
 
-    let plaintext_bytes = cipher
-        .decrypt(
-            (&nonce).into(),
-            Payload {
-                msg: ciphertext,
-                aad: header_bytes,
-            },
-        )
-        .map_err(|_| NexxError::InvalidMasterPassword)?;
+    let plaintext_bytes = Zeroizing::new(
+        cipher
+            .decrypt(
+                (&nonce).into(),
+                Payload {
+                    msg: ciphertext,
+                    aad: header_bytes,
+                },
+            )
+            .map_err(|_| NexxError::InvalidMasterPassword)?,
+    );
 
-    String::from_utf8(plaintext_bytes)
+    String::from_utf8(plaintext_bytes.to_vec())
         .map_err(|e| NexxError::CryptoError(format!("Decrypted data is not valid UTF-8: {e}")))
 }
 

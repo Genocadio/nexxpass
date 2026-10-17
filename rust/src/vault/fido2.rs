@@ -377,8 +377,8 @@ pub fn parse_assertion_options(request_json: &str) -> Result<ParsedAssertionOpti
 /// Fixed X.509 SubjectPublicKeyInfo header for P-256 (secp256r1 / prime256v1).
 /// SEQUENCE (89) { SEQUENCE (19) { OID id-ecPublicKey, OID prime256v1 }, BIT STRING (66) { 0 unused, 0x04 ‖ x ‖ y } }
 pub const P256_SPKI_PREFIX: [u8; 26] = [
-    0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08,
-    0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
+    0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a,
+    0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
 ];
 
 pub fn spki_from_uncompressed_point(uncompressed: &[u8]) -> Vec<u8> {
@@ -416,7 +416,7 @@ pub fn generate_credential() -> Result<GeneratedCredential, NexxError> {
         return Err(NexxError::CryptoError("unexpected p256 point size".into()));
     }
     let public_key_cose = cose_ec2_public_key(&bytes[1..33], &bytes[33..65])?;
-    let public_key_spki = spki_from_uncompressed_point(&bytes);
+    let public_key_spki = spki_from_uncompressed_point(bytes);
 
     let mut credential_id = [0u8; CREDENTIAL_ID_LEN];
     rand::rngs::OsRng.fill_bytes(&mut credential_id);
@@ -433,7 +433,9 @@ pub fn generate_credential() -> Result<GeneratedCredential, NexxError> {
 /// `{1: 2, 3: -7, -1: 1, -2: x, -3: y}` — kty=EC2, alg=ES256, crv=P-256.
 fn cose_ec2_public_key(x: &[u8], y: &[u8]) -> Result<Vec<u8>, NexxError> {
     if x.len() != 32 || y.len() != 32 {
-        return Err(NexxError::CryptoError("P-256 coordinates must be 32 bytes".into()));
+        return Err(NexxError::CryptoError(
+            "P-256 coordinates must be 32 bytes".into(),
+        ));
     }
     let mut out = Vec::with_capacity(77);
     cbor_map_header(&mut out, 5);
@@ -564,6 +566,37 @@ fn build_attestation_object(auth_data: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Validates that the client origin matches the Relying Party ID per WebAuthn §5.2.2.
+pub fn validate_origin_matches_rpid(origin: &str, rp_id: &str) -> Result<(), NexxError> {
+    if origin.starts_with("android:apk-key-hash:") {
+        // Handled and authenticated by Android Credential Manager & Digital Asset Links
+        return Ok(());
+    }
+
+    let host = if let Some(stripped) = origin.strip_prefix("https://") {
+        stripped
+    } else if let Some(stripped) = origin.strip_prefix("http://") {
+        stripped
+    } else {
+        return Err(NexxError::InvalidRecord(format!(
+            "Invalid origin scheme in passkey ceremony: {origin}"
+        )));
+    };
+
+    let host = host.split('/').next().unwrap_or(host);
+    let host = host.split(':').next().unwrap_or(host);
+    let host = host.trim().to_ascii_lowercase();
+    let rp_id = rp_id.trim().to_ascii_lowercase();
+
+    if host == rp_id || host.ends_with(&format!(".{rp_id}")) {
+        Ok(())
+    } else {
+        Err(NexxError::InvalidRecord(format!(
+            "Passkey origin '{origin}' does not match rp_id '{rp_id}'"
+        )))
+    }
+}
+
 /// Runs a full registration ceremony: generate the credential, build
 /// clientDataJSON from the caller-computed origin, and produce the `"none"`
 /// attestation object with UP|UV|BE|BS|AT flags and signCount 0.
@@ -571,10 +604,16 @@ pub fn perform_registration(
     opts: &ParsedCreationOptions,
     origin: &str,
 ) -> Result<RegistrationOutput, NexxError> {
+    validate_origin_matches_rpid(origin, &opts.rp_id)?;
     let credential = generate_credential()?;
     let client_data_json =
         build_client_data_json("webauthn.create", &b64u_encode(&opts.challenge), origin)?;
-    let flags = FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS | FLAG_AT;
+    let uv_flag = if opts.user_verification == "discouraged" {
+        0
+    } else {
+        FLAG_UV
+    };
+    let flags = FLAG_UP | uv_flag | FLAG_BE | FLAG_BS | FLAG_AT;
     let rp_hash = rp_id_hash(&opts.rp_id);
     let auth_data = build_auth_data(
         &rp_hash,
@@ -608,9 +647,10 @@ pub fn perform_assertion(
     origin: &str,
     sign_count: u32,
     raw_client_data_hash: Option<&[u8]>,
+    user_verification: Option<&str>,
 ) -> Result<AssertionOutput, NexxError> {
-    let client_data_json =
-        build_client_data_json("webauthn.get", &b64u_encode(challenge), origin)?;
+    validate_origin_matches_rpid(origin, rp_id)?;
+    let client_data_json = build_client_data_json("webauthn.get", &b64u_encode(challenge), origin)?;
     let digest: [u8; 32] = match raw_client_data_hash {
         Some(h) if h.len() == 32 => {
             let mut arr = [0u8; 32];
@@ -619,7 +659,12 @@ pub fn perform_assertion(
         }
         _ => client_data_hash(&client_data_json),
     };
-    let flags = FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS;
+    let uv_flag = if user_verification == Some("discouraged") {
+        0
+    } else {
+        FLAG_UV
+    };
+    let flags = FLAG_UP | uv_flag | FLAG_BE | FLAG_BS;
     let new_count = sign_count.wrapping_add(1);
     let rp_hash = rp_id_hash(rp_id);
     let authenticator_data = build_auth_data(&rp_hash, flags, new_count, None);
@@ -663,9 +708,18 @@ pub fn registration_response_json(
 ) -> Result<String, NexxError> {
     let id = b64u_encode(credential_id);
     let mut response = serde_json::Map::new();
-    response.insert("clientDataJSON".into(), json!(b64u_encode(client_data_json)));
-    response.insert("attestationObject".into(), json!(b64u_encode(attestation_object)));
-    response.insert("authenticatorData".into(), json!(b64u_encode(authenticator_data)));
+    response.insert(
+        "clientDataJSON".into(),
+        json!(b64u_encode(client_data_json)),
+    );
+    response.insert(
+        "attestationObject".into(),
+        json!(b64u_encode(attestation_object)),
+    );
+    response.insert(
+        "authenticatorData".into(),
+        json!(b64u_encode(authenticator_data)),
+    );
     response.insert("transports".into(), json!(["internal"]));
     response.insert("publicKeyAlgorithm".into(), json!(-7));
     if let Some(spki) = public_key_spki {

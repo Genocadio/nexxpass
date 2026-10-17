@@ -2,10 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../services/vault_service.dart';
-import '../../authentication/providers/auth_provider.dart';
+import '../../../app/vault_lock.dart';
 import '../../autofill/screens/autofill_settings_screen.dart';
-import '../../vault/providers/vault_provider.dart';
 import '../widgets/settings_frosted_widgets.dart';
 import 'about_settings_screen.dart';
 import 'import_export_settings_screen.dart';
@@ -215,15 +213,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 size: 20,
               ),
               onTap: () async {
-                try {
-                  await VaultService.instance.lockVault();
-                } catch (_) {}
+                await closeVaultSession();
                 if (!context.mounted) return;
-                ref.read(isUnlockedProvider.notifier).state = false;
-                ref.read(recordsProvider.notifier).state = [];
-                try {
-                  context.go('/unlock');
-                } catch (_) {}
+                finishVaultLock(ref.read);
               },
             ),
           ),

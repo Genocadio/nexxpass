@@ -29,9 +29,12 @@ class PlatformService {
   ///
   /// Falls back to the standard Flutter clipboard when the native channel is
   /// unavailable so the copy always succeeds.
-  static Future<void> writeSensitiveClipboard(String text) async {
+  static Future<void> writeSensitiveClipboard(String text, {int? timeoutMs}) async {
     try {
-      await _channel.invokeMethod<void>('setSensitiveClip', {'text': text});
+      await _channel.invokeMethod<void>('setSensitiveClip', {
+        'text': text,
+        'timeoutMs': ?timeoutMs,
+      });
       return;
     } on PlatformException {
       // Fall through to the standard clipboard.

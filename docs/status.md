@@ -681,7 +681,7 @@ These features are designed but not yet built.
 
 ## 🧪 Test Coverage
 
-### Rust (215 tests)
+### Rust (219 tests)
 | Category | Tests | Status |
 |---|---|---|
 | Vault create/unlock + record CRUD (`vault_roundtrip.rs`) | 7 | ✅ All pass |
@@ -689,7 +689,7 @@ These features are designed but not yet built.
 | Biometric unlock (`biometric_tests.rs`) | 11 | ✅ All pass |
 | Unlock-attempt throttling (`throttle_tests.rs`) | 18 | ✅ All pass |
 | Autofill matching & ranking — favourite tie-break, record-type allow-list (`autofill_tests.rs`) | 47 | ✅ All pass |
-| Passkeys / WebAuthn (`fido2_tests.rs`) | 15 | ✅ All pass |
+| Passkeys / WebAuthn (`fido2_tests.rs`) | 17 | ✅ All pass |
 | Crypto known-answer (KAT) (`crypto_kats.rs`) | 6 | ✅ All pass |
 | Password generator (`generator_tests.rs`) | 20 | ✅ All pass |
 | Format v2 — header/padding/envelope (`v2_format_tests.rs`) | 7 | ✅ All pass |
@@ -702,12 +702,13 @@ These features are designed but not yet built.
 | Password health — weak/reuse/2FA, no secret crosses the bridge (`health_tests.rs`) | 3 | ✅ All pass |
 | Public API units (`api/core.rs`) | 8 | ✅ All pass |
 | Star writes — narrow `update_record_tags` keeps every other field (`update_record_tags_tests.rs`) | 7 | ✅ All pass |
+| State mutex recovery (`vault/state.rs`) | 1 | ✅ All pass |
 
 Counts are per test file (`grep -c '#\[test\]'`), plus the in-module tests at the
-bottom of `api/core.rs` and `vault/importers.rs`; they total exactly what
+bottom of `api/core.rs`, `vault/importers.rs`, and `vault/state.rs`; they total exactly what
 `cargo test` reports.
 
-### Flutter (273 tests)
+### Flutter (298 tests)
 | Category | Tests | Status |
 |---|---|---|
 | UI, navigation, vault flow, clipboard, settings persistence (`widget_test.dart`) | 20 | ✅ All pass |
@@ -726,6 +727,7 @@ bottom of `api/core.rs` and `vault/importers.rs`; they total exactly what
 | Record detail — non-login read views: secure note, Wi-Fi, SSH key, database, API, custom fields | 6 | ✅ All pass |
 | Filled-button busy spinner — arc colour, contrast on the disabled surface, size | 4 | ✅ All pass |
 | Record helpers and the star's tag payload — narrow `update_record_tags` write | 9 | ✅ All pass |
+| App logo — light/dark mode tint, sizing, container styling (`app_logo_test.dart`) | 4 | ✅ All pass |
 
 ### Android unit tests (188 tests)
 | Category | Tests | Status |
@@ -786,7 +788,7 @@ flutter test integration_test -d <device-id> --no-uninstall
 ```bash
 # Flutter
 flutter analyze          # 0 issues
-flutter test             # 255 pass
+flutter test             # 298 pass
 flutter build apk --debug
 flutter build apk --release
 
@@ -794,29 +796,12 @@ flutter build apk --release
 cd android && ./gradlew :app:testDebugUnitTest   # 188 pass
 
 # Rust
-cd rust && cargo test    # 208 pass
+cd rust && cargo test                                        # 219 pass
+cd rust && cargo fmt --check                                 # 0 diffs, exit 0
+cd rust && cargo clippy --all-targets --all-features -- -D warnings  # 0 lints, exit 0
 ```
 
-> ⚠️ **Two Rust gates do not currently pass on `main`.** They are listed here
-> rather than quietly dropped, because a green line that is not green is worse
-> than no line at all:
->
-> ```bash
-> cd rust && cargo fmt --check                                        # 17 diffs, exit 1
-> cd rust && cargo clippy --all-targets --all-features -- -D warnings  # 5 lints, exit 101
-> ```
->
-> `cargo fmt --check` reports 17 hunks: `api/core.rs` 6, `tests/fido2_tests.rs` 5,
-> `vault/fido2.rs` 2, `tests/organization_tests.rs` 2, `vault/importers.rs` 1,
-> `tests/export_tests.rs` 1. `clippy` reports five lints: unnecessary `i64 → i64`
-> casts (`api/core.rs:1881`, `api/core.rs:1999`), an OR pattern that could be a
-> range (`vault/importers.rs:813`), and two in one assertion at
-> `tests/fido2_tests.rs:391` (`assert_eq!` with a literal `bool`, and a length
-> comparison to zero).
->
-> Both gates must be made green as their own change *before* they are wired into
-> CI — a gate that is red from its first day gets ignored, and then it protects
-> nothing.
+> ✅ All Rust gates, Flutter tests, and Android unit tests pass cleanly on `main`.
 
 ---
 

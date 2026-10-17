@@ -11,6 +11,7 @@ import '../../../core/rust/api/core.dart' as rust;
 import '../../../services/favicon_cache.dart';
 import '../../../services/vault_service.dart';
 import '../../../widgets/app_dock.dart';
+import '../../../widgets/app_logo.dart';
 import '../../../widgets/new_folder_dialog.dart';
 import '../../../widgets/totp_list_code.dart';
 import '../../../app/auto_lock_guard.dart';
@@ -74,6 +75,8 @@ class VaultHomeScreen extends ConsumerStatefulWidget {
 
 class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   final _searchController = TextEditingController();
+  final _searchFocusNode = FocusNode();
+  bool _listSearchExpanded = false;
   _HomeTab _currentTab = _HomeTab.vault;
 
   /// Loading state for the vault list.
@@ -133,6 +136,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   @override
   void dispose() {
     _searchController.dispose();
+    _searchFocusNode.dispose();
     super.dispose();
   }
 
@@ -601,20 +605,20 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                   decoration: BoxDecoration(
                     // True fluid translucent frosted glass like our dock
                     color: dark
-                        ? const Color(0xFF14141E).withValues(alpha: 0.58)
-                        : Colors.white.withValues(alpha: 0.55),
+                        ? const Color(0xFF181824).withValues(alpha: 0.88)
+                        : Colors.white.withValues(alpha: 0.94),
                     borderRadius: BorderRadius.circular(30),
                     border: Border.all(
                       color: dark
-                          ? Colors.white.withValues(alpha: 0.20)
-                          : Colors.white.withValues(alpha: 0.88),
-                      width: 1.4,
+                          ? Colors.white.withValues(alpha: 0.16)
+                          : Colors.black.withValues(alpha: 0.10),
+                      width: 1.2,
                     ),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black.withValues(alpha: dark ? 0.55 : 0.16),
-                        blurRadius: 36,
-                        offset: const Offset(0, 12),
+                        color: Colors.black.withValues(alpha: dark ? 0.45 : 0.10),
+                        blurRadius: 32,
+                        offset: const Offset(0, 8),
                       ),
                     ],
                   ),
@@ -783,20 +787,20 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                 child: Container(
                   decoration: BoxDecoration(
                     color: dark
-                        ? const Color(0xFF14141E).withValues(alpha: 0.58)
-                        : Colors.white.withValues(alpha: 0.55),
+                        ? const Color(0xFF181824).withValues(alpha: 0.88)
+                        : Colors.white.withValues(alpha: 0.94),
                     borderRadius: BorderRadius.circular(30),
                     border: Border.all(
                       color: dark
-                          ? Colors.white.withValues(alpha: 0.20)
-                          : Colors.white.withValues(alpha: 0.88),
-                      width: 1.4,
+                          ? Colors.white.withValues(alpha: 0.16)
+                          : Colors.black.withValues(alpha: 0.10),
+                      width: 1.2,
                     ),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black.withValues(alpha: dark ? 0.55 : 0.16),
-                        blurRadius: 36,
-                        offset: const Offset(0, 12),
+                        color: Colors.black.withValues(alpha: dark ? 0.45 : 0.10),
+                        blurRadius: 32,
+                        offset: const Offset(0, 8),
                       ),
                     ],
                   ),
@@ -865,8 +869,10 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                           width: double.infinity,
                           child: FilledButton.icon(
                             style: FilledButton.styleFrom(
-                              backgroundColor: const Color(0xFF111114),
-                              foregroundColor: Colors.white,
+                              backgroundColor:
+                                  dark ? Colors.white : const Color(0xFF111114),
+                              foregroundColor:
+                                  dark ? const Color(0xFF111114) : Colors.white,
                               side: dark
                                   ? BorderSide(
                                       color:
@@ -926,7 +932,16 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       // first, and only pops the vault once the dashboard is showing.
       canPop: _listScope == null,
       onPopInvokedWithResult: (didPop, result) {
-        if (!didPop) _closeList();
+        if (!didPop) {
+          if (_listSearchExpanded) {
+            _searchController.clear();
+            ref.read(searchQueryProvider.notifier).state = '';
+            _searchFocusNode.unfocus();
+            setState(() => _listSearchExpanded = false);
+          } else {
+            _closeList();
+          }
+        }
       },
       child: Scaffold(
         extendBody: true,
@@ -1261,20 +1276,20 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           child: Container(
             decoration: BoxDecoration(
               color: isDark
-                  ? const Color(0xFF14141E).withValues(alpha: 0.58)
-                  : Colors.white.withValues(alpha: 0.55),
+                  ? const Color(0xFF181824).withValues(alpha: 0.82)
+                  : Colors.white.withValues(alpha: 0.90),
               borderRadius: BorderRadius.circular(22),
               border: Border.all(
                 color: isDark
-                    ? scheme.error.withValues(alpha: 0.30)
-                    : scheme.error.withValues(alpha: 0.20),
-                width: 1.4,
+                    ? scheme.error.withValues(alpha: 0.38)
+                    : scheme.error.withValues(alpha: 0.28),
+                width: 1.2,
               ),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
-                  blurRadius: 20,
-                  offset: const Offset(0, 6),
+                  color: Colors.black.withValues(alpha: isDark ? 0.38 : 0.07),
+                  blurRadius: 18,
+                  offset: const Offset(0, 4),
                 ),
               ],
             ),
@@ -1355,14 +1370,23 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     ref.read(recordTypeFilterProvider.notifier).state = scope == 'all'
         ? null
         : scope;
-    setState(() => _listScope = scope);
+    setState(() {
+      _listScope = scope;
+      _listSearchExpanded = false;
+    });
   }
 
   void _closeList() {
     // Back to the dashboard with no card scope left behind: the next card
     // opens fresh, and nothing on the dashboard is filtered.
     ref.read(recordTypeFilterProvider.notifier).state = null;
-    setState(() => _listScope = null);
+    _searchController.clear();
+    ref.read(searchQueryProvider.notifier).state = '';
+    _searchFocusNode.unfocus();
+    setState(() {
+      _listScope = null;
+      _listSearchExpanded = false;
+    });
   }
 
   /// Where the "add" button should land — a new record filed in the folder
@@ -1379,7 +1403,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     final query = ref.watch(searchQueryProvider);
     final hintColor = isDark
         ? Colors.white.withValues(alpha: 0.60)
-        : Colors.black.withValues(alpha: 0.55);
+        : const Color(0xFF4B5563);
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(AppRadius.pill),
@@ -1388,18 +1412,18 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         child: Container(
           decoration: BoxDecoration(
             color: isDark
-                ? const Color(0xFF14141E).withValues(alpha: 0.58)
-                : Colors.white.withValues(alpha: 0.60),
+                ? const Color(0xFF181824).withValues(alpha: 0.82)
+                : Colors.white.withValues(alpha: 0.90),
             borderRadius: BorderRadius.circular(AppRadius.pill),
             border: Border.all(
               color: isDark
-                  ? Colors.white.withValues(alpha: 0.18)
-                  : Colors.white.withValues(alpha: 0.90),
+                  ? Colors.white.withValues(alpha: 0.16)
+                  : Colors.black.withValues(alpha: 0.10),
               width: 1.2,
             ),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: isDark ? 0.30 : 0.08),
+                color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
                 blurRadius: 18,
                 offset: const Offset(0, 4),
               ),
@@ -1450,32 +1474,30 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
 
   // ── 1b. LIST PAGE ────────────────────────────────────────────────────────
 
-  /// The page a dashboard card opens: search, folder scope and the rows —
-  /// with nothing of the dashboard stacked above them.
+  /// The page a dashboard card opens: floating header with back button,
+  /// folder pill, and search icon floating above an infinite record list.
   Widget _buildListPage(String scope, ColorScheme scheme) {
     final query = ref.watch(searchQueryProvider);
     final records = ref
         .watch(filteredRecordsProvider)
         .where((r) => _currentFolder == null || r.folderUuid == _currentFolder)
         .toList();
+    final topPadding = MediaQuery.of(context).padding.top;
+    final headerOffset = topPadding + 64.0;
 
-    return Column(
+    return Stack(
       children: [
-        SafeArea(
-          bottom: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: Row(children: [Expanded(child: _buildSearchField())]),
-          ),
-        ),
-        _buildActiveFolderPill(scheme),
-        Expanded(
+        // 1. Records list scrolling continuously underneath the floating header
+        Positioned.fill(
           child: records.isEmpty
               ? LayoutBuilder(
                   builder: (context, constraints) => SingleChildScrollView(
                     physics: const AlwaysScrollableScrollPhysics(),
+                    padding: EdgeInsets.only(top: headerOffset, bottom: 96),
                     child: SizedBox(
-                      height: constraints.maxHeight,
+                      height: constraints.maxHeight > headerOffset
+                          ? constraints.maxHeight - headerOffset
+                          : constraints.maxHeight,
                       child: _loading || !_foldersLoaded
                           ? const Center(child: CircularProgressIndicator())
                           : _EmptyState(
@@ -1489,7 +1511,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                   ),
                 )
               : ListView.builder(
-                  padding: const EdgeInsets.only(top: 4, bottom: 96),
+                  padding: EdgeInsets.only(top: headerOffset, bottom: 96),
                   itemCount: records.length,
                   itemBuilder: (context, i) {
                     final rec = records[i];
@@ -1501,44 +1523,263 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                   },
                 ),
         ),
+
+        // 2. Floating header anchored at top
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: _buildFloatingListHeader(scope, scheme),
+            ),
+          ),
+        ),
       ],
     );
   }
 
-  Widget _buildSearchField() {
-    final scheme = Theme.of(context).colorScheme;
-    return TextField(
-      controller: _searchController,
-      // Typing is activity: keystrokes arrive from the IME's own window and
-      // never reach the root pointer listener that arms auto-lock.
-      onChanged: (q) {
-        noteUserInteraction?.call();
-        ref.read(searchQueryProvider.notifier).state = q;
-      },
-      decoration: InputDecoration(
-        hintText: 'Search your vault…',
-        prefixIcon: const Icon(Icons.search),
-        border: AppShapes.search,
-        enabledBorder: AppShapes.search,
-        focusedBorder: AppShapes.searchFocused(scheme),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 12,
+  Widget _buildFloatingListHeader(String scope, ColorScheme scheme) {
+    final isExpanded = _listSearchExpanded || _searchController.text.isNotEmpty;
+
+    return Row(
+      children: [
+        _buildFloatingGlassIconButton(
+          icon: Icons.arrow_back_rounded,
+          tooltip: isExpanded ? 'Close search' : 'Back to dashboard',
+          onTap: () {
+            if (isExpanded) {
+              _searchController.clear();
+              ref.read(searchQueryProvider.notifier).state = '';
+              _searchFocusNode.unfocus();
+              setState(() => _listSearchExpanded = false);
+            } else {
+              _closeList();
+            }
+          },
+          scheme: scheme,
         ),
-        suffixIcon: _searchController.text.isNotEmpty
-            ? IconButton(
-                icon: const Icon(Icons.clear),
-                onPressed: () {
-                  _searchController.clear();
-                  ref.read(searchQueryProvider.notifier).state = '';
-                },
-              )
-            : null,
+        const SizedBox(width: 8),
+        if (!isExpanded) ...[
+          Expanded(
+            child: Center(
+              child: _buildActiveFolderPill(scheme, compact: true),
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
+        if (isExpanded)
+          Expanded(child: _buildSearchPill(scheme, isExpanded: true))
+        else
+          _buildSearchPill(scheme, isExpanded: false),
+      ],
+    );
+  }
+
+  Widget _buildSearchPill(ColorScheme scheme, {required bool isExpanded}) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    if (!isExpanded) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(22),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+          child: Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: isDark
+                  ? const Color(0xFF181824).withValues(alpha: 0.82)
+                  : Colors.white.withValues(alpha: 0.90),
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.16)
+                    : Colors.black.withValues(alpha: 0.10),
+                width: 1.2,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
+                  blurRadius: 14,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+            ),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                SizedBox(
+                  width: 44,
+                  height: 44,
+                  child: Opacity(
+                    opacity: 0.0,
+                    child: TextField(
+                      controller: _searchController,
+                      focusNode: _searchFocusNode,
+                      onChanged: (q) {
+                        noteUserInteraction?.call();
+                        ref.read(searchQueryProvider.notifier).state = q;
+                        if (q.isNotEmpty && !_listSearchExpanded) {
+                          setState(() => _listSearchExpanded = true);
+                        }
+                      },
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.search_rounded, size: 20),
+                  color: isDark ? Colors.white : AppColors.mainBlack,
+                  tooltip: 'Search',
+                  padding: EdgeInsets.zero,
+                  onPressed: () {
+                    setState(() => _listSearchExpanded = true);
+                    _searchFocusNode.requestFocus();
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    return _buildSearchField(scheme);
+  }
+
+  Widget _buildFloatingGlassIconButton({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+    required ColorScheme scheme,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(22),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+        child: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: isDark
+                ? const Color(0xFF181824).withValues(alpha: 0.82)
+                : Colors.white.withValues(alpha: 0.90),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.16)
+                  : Colors.black.withValues(alpha: 0.10),
+              width: 1.2,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
+                blurRadius: 14,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: IconButton(
+              icon: Icon(icon, size: 20),
+              color: isDark ? Colors.white : AppColors.mainBlack,
+              tooltip: tooltip,
+              padding: EdgeInsets.zero,
+              onPressed: onTap,
+            ),
+          ),
+        ),
       ),
     );
   }
 
-  Widget _buildActiveFolderPill(ColorScheme scheme) {
+  Widget _buildSearchField(ColorScheme scheme) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(22),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+        child: Container(
+          height: 44,
+          decoration: BoxDecoration(
+            color: isDark
+                ? const Color(0xFF181824).withValues(alpha: 0.82)
+                : Colors.white.withValues(alpha: 0.90),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.16)
+                  : Colors.black.withValues(alpha: 0.10),
+              width: 1.2,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
+                blurRadius: 14,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          child: TextField(
+            controller: _searchController,
+            focusNode: _searchFocusNode,
+            textAlignVertical: TextAlignVertical.center,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+              color: isDark ? Colors.white : AppColors.mainBlack,
+            ),
+            // Typing is activity: keystrokes arrive from the IME's own window and
+            // never reach the root pointer listener that arms auto-lock.
+            onChanged: (q) {
+              noteUserInteraction?.call();
+              ref.read(searchQueryProvider.notifier).state = q;
+              if (q.isNotEmpty && !_listSearchExpanded) {
+                setState(() => _listSearchExpanded = true);
+              }
+            },
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: 'Search vault…',
+              hintStyle: TextStyle(
+                fontSize: 14,
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.50)
+                    : Colors.black.withValues(alpha: 0.45),
+              ),
+              prefixIcon: Icon(
+                Icons.search_rounded,
+                size: 20,
+                color: isDark ? Colors.white70 : Colors.black87,
+              ),
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 8,
+                vertical: 10,
+              ),
+              suffixIcon: _searchController.text.isNotEmpty
+                  ? IconButton(
+                      icon: const Icon(Icons.clear_rounded, size: 18),
+                      color: isDark ? Colors.white70 : Colors.black87,
+                      padding: EdgeInsets.zero,
+                      onPressed: () {
+                        _searchController.clear();
+                        ref.read(searchQueryProvider.notifier).state = '';
+                      },
+                    )
+                  : null,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActiveFolderPill(ColorScheme scheme, {bool compact = false}) {
     // Still reading: no chip at all beats one that claims the wrong scope.
     if (!_foldersLoaded) return const SizedBox.shrink();
 
@@ -1547,16 +1788,38 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     // No folder left: the pill is no longer a scope, it is the way to make
     // the first one.
     if (_folders.isEmpty) {
+      final chip = ActionChip(
+        avatar: const Icon(Icons.create_new_folder_outlined, size: 18),
+        label: const Text('Add folder'),
+        backgroundColor: isDark
+            ? const Color(0xFF181824).withValues(alpha: 0.82)
+            : Colors.white.withValues(alpha: 0.90),
+        side: BorderSide(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.16)
+              : Colors.black.withValues(alpha: 0.10),
+          width: 1.2,
+        ),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+        ),
+        onPressed: _createFolderFromHome,
+      );
+
+      if (compact) {
+        return Center(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: chip,
+          ),
+        );
+      }
       return Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 520),
-            child: ActionChip(
-              avatar: const Icon(Icons.create_new_folder_outlined, size: 18),
-              label: const Text('Add folder'),
-              onPressed: _createFolderFromHome,
-            ),
+            child: chip,
           ),
         ),
       );
@@ -1577,6 +1840,52 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         )
         .length;
 
+    final chip = ActionChip(
+      avatar: Icon(
+        showFavorite
+            ? Icons.folder_special_rounded
+            : Icons.folder_rounded,
+        size: 18,
+        color: showFavorite
+            ? AppColors.favorite
+            : (isDark ? Colors.white70 : Colors.black87),
+      ),
+      label: Text(
+        '$label  ·  $count',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontWeight: FontWeight.w600,
+          fontSize: 13,
+          color: isDark ? Colors.white : AppColors.mainBlack,
+        ),
+      ),
+      backgroundColor: isDark
+          ? const Color(0xFF181824).withValues(alpha: 0.82)
+          : Colors.white.withValues(alpha: 0.90),
+      side: BorderSide(
+        color: isDark
+            ? Colors.white.withValues(alpha: 0.16)
+            : Colors.black.withValues(alpha: 0.10),
+        width: 1.2,
+      ),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+      ),
+      elevation: 0,
+      pressElevation: 1,
+      onPressed: _showFolderMenu,
+    );
+
+    if (compact) {
+      return Center(
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: chip,
+        ),
+      );
+    }
+
     // Aligned with the search field above it, and never wider than it: a
     // deep path (`Work / AWS / Production`) clips rather than splitting the
     // chip across two lines.
@@ -1585,42 +1894,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 520),
-          child: ActionChip(
-            avatar: Icon(
-              showFavorite
-                  ? Icons.folder_special_rounded
-                  : Icons.folder_rounded,
-              size: 18,
-              color: showFavorite
-                  ? AppColors.favorite
-                  : (isDark ? Colors.white70 : Colors.black87),
-            ),
-            label: Text(
-              '$label  ·  $count',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-                fontSize: 13,
-                color: isDark ? Colors.white : AppColors.mainBlack,
-              ),
-            ),
-            backgroundColor: isDark
-                ? const Color(0xFF14141E).withValues(alpha: 0.58)
-                : Colors.white.withValues(alpha: 0.60),
-            side: BorderSide(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.16)
-                  : Colors.white.withValues(alpha: 0.85),
-              width: 1.2,
-            ),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
-            ),
-            elevation: 0,
-            pressElevation: 1,
-            onPressed: _showFolderMenu,
-          ),
+          child: chip,
         ),
       ),
     );
@@ -3273,18 +3547,18 @@ class _RecentCard extends StatelessWidget {
           child: Container(
             decoration: BoxDecoration(
               color: isDark
-                  ? const Color(0xFF14141E).withValues(alpha: 0.58)
-                  : Colors.white.withValues(alpha: 0.55),
+                  ? const Color(0xFF181824).withValues(alpha: 0.82)
+                  : Colors.white.withValues(alpha: 0.90),
               borderRadius: BorderRadius.circular(18),
               border: Border.all(
                 color: isDark
-                    ? Colors.white.withValues(alpha: 0.18)
-                    : Colors.white.withValues(alpha: 0.90),
+                    ? Colors.white.withValues(alpha: 0.16)
+                    : Colors.black.withValues(alpha: 0.09),
                 width: 1.2,
               ),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.06),
+                  color: Colors.black.withValues(alpha: isDark ? 0.30 : 0.06),
                   blurRadius: 14,
                   offset: const Offset(0, 4),
                 ),
@@ -3411,8 +3685,20 @@ class _VaultRecordCard extends StatelessWidget {
       _ => scheme.primary,
     };
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
     return Card(
       margin: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.12)
+              : Colors.black.withValues(alpha: 0.07),
+          width: 1.0,
+        ),
+      ),
+      elevation: isDark ? 0 : 1,
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
@@ -3539,20 +3825,20 @@ class _TypeCountCard extends StatelessWidget {
           child: Container(
             decoration: BoxDecoration(
               color: isDark
-                  ? const Color(0xFF14141E).withValues(alpha: 0.58)
-                  : Colors.white.withValues(alpha: 0.55),
+                  ? const Color(0xFF181824).withValues(alpha: 0.82)
+                  : Colors.white.withValues(alpha: 0.90),
               borderRadius: BorderRadius.circular(22),
               border: Border.all(
                 color: isDark
-                    ? Colors.white.withValues(alpha: 0.18)
-                    : Colors.white.withValues(alpha: 0.90),
-                width: 1.4,
+                    ? Colors.white.withValues(alpha: 0.16)
+                    : Colors.black.withValues(alpha: 0.09),
+                width: 1.2,
               ),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
-                  blurRadius: 20,
-                  offset: const Offset(0, 6),
+                  color: Colors.black.withValues(alpha: isDark ? 0.38 : 0.07),
+                  blurRadius: 18,
+                  offset: const Offset(0, 4),
                 ),
               ],
             ),
@@ -3645,13 +3931,16 @@ class _EmptyState extends StatelessWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(
-            needsFolder
-                ? Icons.create_new_folder_outlined
-                : Icons.lock_open_outlined,
-            size: 72,
-            color: tone,
-          ),
+          needsFolder
+              ? Icon(
+                  Icons.create_new_folder_outlined,
+                  size: 72,
+                  color: tone,
+                )
+              : AppLogo(
+                  size: 64,
+                  color: tone,
+                ),
           const SizedBox(height: 16),
           Text(
             isFiltered

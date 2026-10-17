@@ -82,16 +82,20 @@ class SaveConfirmActivity : Activity() {
          * `NEW_TASK` itself (see `NexxPassAutofillService.launchSaveConfirm`),
          * matching how the save-and-unlock prompt is launched.
          */
+        private const val KEY_VALIDATED = "com.nexxserve.nexxpass.KEY_VALIDATED"
+        private const val KEY_RESOLVED = "com.nexxserve.nexxpass.KEY_RESOLVED"
+
         fun newIntent(
             context: Context,
             confirmations: JSONArray,
             token: String = AutofillLaunchGuard.issue()
-        ): Intent =
-            Intent(context, SaveConfirmActivity::class.java).apply {
+        ): Intent {
+            SaveConfirmationStore.putConfirmations(token, confirmations)
+            return Intent(context, SaveConfirmActivity::class.java).apply {
                 action = ACTION_SAVE_CONFIRM
                 putExtra(AutofillLaunchGuard.EXTRA_TOKEN, token)
-                putExtra(EXTRA_CONFIRMATIONS, confirmations.toString())
             }
+        }
     }
 
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -105,13 +109,18 @@ class SaveConfirmActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        if (savedInstanceState == null &&
-            !AutofillLaunchGuard.consume(intent.getStringExtra(AutofillLaunchGuard.EXTRA_TOKEN))
-        ) {
-            Log.w(TAG, "Rejected launch: missing or invalid launch token")
-            finish()
-            return
+        val token = intent.getStringExtra(AutofillLaunchGuard.EXTRA_TOKEN)
+        val wasValidated = savedInstanceState?.getBoolean(KEY_VALIDATED, false) == true
+        if (!wasValidated) {
+            if (!AutofillLaunchGuard.consume(token)) {
+                Log.w(TAG, "Rejected launch: missing or invalid launch token")
+                finish()
+                return
+            }
         }
+
+        // Restore progress across activity recreation (e.g. device rotation).
+        resolved = savedInstanceState?.getInt(KEY_RESOLVED, 0) ?: 0
 
         // The payload carries a captured password — never allow screenshots.
         window.setFlags(
@@ -119,28 +128,41 @@ class SaveConfirmActivity : Activity() {
             WindowManager.LayoutParams.FLAG_SECURE
         )
 
-        queue = try {
-            val raw = intent.getStringExtra(EXTRA_CONFIRMATIONS) ?: "[]"
-            val array = JSONArray(raw)
-            (0 until array.length()).map { array.getJSONObject(it) }
-        } catch (e: Exception) {
-            Log.w(TAG, "Unreadable confirmations: ${e.javaClass.simpleName}")
-            emptyList()
-        }
-        if (queue.isEmpty()) {
+        val array = SaveConfirmationStore.getConfirmations(token)
+            ?: try {
+                val raw = intent.getStringExtra(EXTRA_CONFIRMATIONS) ?: "[]"
+                JSONArray(raw)
+            } catch (e: Exception) {
+                Log.w(TAG, "Unreadable confirmations: ${e.javaClass.simpleName}")
+                JSONArray()
+            }
+        queue = (0 until array.length()).map { array.getJSONObject(it) }
+        if (queue.isEmpty() || resolved >= queue.size) {
+            val t = intent.getStringExtra(AutofillLaunchGuard.EXTRA_TOKEN)
+            SaveConfirmationStore.removeConfirmations(t)
             finish()
             return
         }
         showNext()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_VALIDATED, true)
+        outState.putInt(KEY_RESOLVED, resolved)
+    }
+
     override fun onDestroy() {
         dialog?.dismiss()
         dialog = null
-        // Leaving before deciding must never drop a capture the user asked to
-        // save: every undecided item goes back into the pending queue.
-        for (i in resolved until queue.size) {
-            requeue(queue[i])
+        if (isFinishing) {
+            // Leaving before deciding must never drop a capture the user asked to
+            // save: every undecided item goes back into the pending queue.
+            for (i in resolved until queue.size) {
+                requeue(queue[i])
+            }
+            val token = intent.getStringExtra(AutofillLaunchGuard.EXTRA_TOKEN)
+            SaveConfirmationStore.removeConfirmations(token)
         }
         // Graceful: an in-flight write finishes (and re-queues itself on
         // failure) instead of being interrupted mid-write.
@@ -271,6 +293,8 @@ class SaveConfirmActivity : Activity() {
     private fun advance() {
         if (isFinishing || isDestroyed) return
         if (resolved >= queue.size) {
+            val token = intent.getStringExtra(AutofillLaunchGuard.EXTRA_TOKEN)
+            SaveConfirmationStore.removeConfirmations(token)
             finish()
             return
         }

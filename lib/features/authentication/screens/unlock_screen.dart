@@ -14,6 +14,7 @@ import '../../biometric/providers/biometric_providers.dart';
 import '../../autofill/autofill_bridge.dart';
 import '../../autofill/autofill_platform_service.dart';
 import '../../../widgets/filled_button_spinner.dart';
+import '../../../widgets/app_logo.dart';
 
 class UnlockScreen extends ConsumerStatefulWidget {
   const UnlockScreen({super.key});
@@ -86,13 +87,8 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
     // Do not raise the prompt mid-transition (e.g. just back from the phone
     // lock screen); wait for a stable resumed state first.
     if (!await _waitForResume()) return;
-    if (!mounted) return;
-    final isUnlocked = await VaultService.instance.isUnlockedAsync();
-    if (isUnlocked) {
-      await _onUnlocked();
-      return;
-    }
-    if (!mounted) return;
+    // A re-entry to the unlock screen requires an explicit unlock event
+    // (biometric or master password) and must never silently enter the vault.
     await refreshBiometricState(ref);
     if (!mounted) return;
     final available = ref.read(biometricAvailableProvider);
@@ -312,10 +308,8 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
               mainAxisAlignment: MainAxisAlignment.center,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  Icons.lock_outline,
-                  size: 64,
-                  color: theme.colorScheme.primary,
+                const AppLogo(
+                  size: 72,
                 ),
                 const SizedBox(height: 24),
                 Text('NexxPass', style: theme.textTheme.headlineMedium),

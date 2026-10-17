@@ -7,9 +7,9 @@ package com.nexxserve.nexxpass.autofill
  * Bitwarden keeps these as two separate limits and so does this file. They
  * answer different questions and are bounded by different things:
  *
- *  - the **dropdown** is a scrollable list the user opens deliberately, and a
- *    row is a title and an icon rather than a decrypted secret, so a longer
- *    list costs nothing in plaintext exposure;
+ *  - the **dropdown** is capped at 3 records (MAX_DROPDOWN_DATASETS) to minimize
+ *    eager plaintext exposure in Android's system_server; remaining records stay
+ *    reachable through the authenticated "Search NexxPass" row;
  *  - the **inline chips** share a single strip above the keyboard that the
  *    IME itself is willing to fill, so the spec list is the hard ceiling and a
  *    long vault makes no difference.
@@ -25,8 +25,12 @@ package com.nexxserve.nexxpass.autofill
  */
 internal object AutofillDatasetLimits {
 
-    /** Dropdown rows for vault records. Matches Bitwarden's `MAX_FILLED_PARTITIONS_COUNT`. */
-    const val MAX_DROPDOWN_DATASETS = 20
+    /**
+     * Dropdown rows for vault records. Capped at 3 to avoid eager decryption of
+     * large numbers of credentials into Android's system_server. Remaining
+     * records stay reachable through the "Search NexxPass" row.
+     */
+    const val MAX_DROPDOWN_DATASETS = 3
 
     /**
      * Keyboard suggestion chips for vault records.

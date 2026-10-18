@@ -1713,6 +1713,7 @@ pub fn unlock_vault(db_path: String, master_password: Vec<u8>) -> Result<(), Nex
     // time the vault is opened. Best-effort — a purge failure must never turn
     // a successful unlock into an error.
     let _ = purge_expired_trash();
+    warm_caches_after_unlock();
 
     Ok(())
 }
@@ -1904,9 +1905,7 @@ fn project_record_list_item(pt: &stored::RecordPlaintext) -> RecordListItem {
             })
             .unwrap_or_default()
     } else if is_authenticator {
-        authenticator_subtitle(
-            pt.login.as_ref().and_then(|l| l.totp.as_deref()),
-        )
+        authenticator_subtitle(pt.login.as_ref().and_then(|l| l.totp.as_deref()))
     } else if is_passkey {
         pt.passkey
             .as_ref()
@@ -1937,10 +1936,7 @@ fn project_record_list_item(pt: &stored::RecordPlaintext) -> RecordListItem {
             .is_some_and(|k| !k.is_empty()),
         favorite: pt.favorite,
         archived: pt.archived,
-        primary_uri: pt
-            .login
-            .as_ref()
-            .and_then(|l| primary_uri(&l.uris)),
+        primary_uri: pt.login.as_ref().and_then(|l| primary_uri(&l.uris)),
         tags: {
             let mut tags = pt.tags.clone();
             if pt.passkey.is_some() && !tags.iter().any(|t| t == "passkey") {
@@ -1973,10 +1969,7 @@ fn project_autofill_item(pt: &stored::RecordPlaintext) -> state::AutofillProject
     }
 }
 
-fn warm_session_caches(
-    session: &state::VaultSession,
-    stored: &[StoredRecord],
-) {
+fn warm_session_caches(session: &state::VaultSession, stored: &[StoredRecord]) {
     if let Ok(mut index) = session.record_index.lock() {
         index.clear();
         for item in stored {
@@ -2020,6 +2013,35 @@ fn warm_session_caches(
     if let Ok(mut guard) = session.health_cache.lock() {
         *guard = Some(health);
     }
+}
+
+/// Build the session caches now, if unlock's housekeeping left them cold.
+///
+/// Unlock ends with `purge_expired_trash()`, which warms the caches only when
+/// there was nothing to purge — when it did purge, it invalidates them
+/// instead.  Leaving them cold makes the *first* autofill query decrypt every
+/// record in the vault, and on a large vault that lands inside the autofill
+/// framework's fill budget: the suggestions arrive late or not at all, and the
+/// user has to refocus the field (or focus another one and come back) before
+/// anything shows.  Warming here moves that cost to the unlock screen, where
+/// the user is already waiting.
+fn warm_caches_after_unlock() {
+    let _ = state::with_session(|session| {
+        let cold = session
+            .autofill_cache
+            .lock()
+            .map(|guard| guard.is_none())
+            .unwrap_or(true);
+        if !cold {
+            return Ok(());
+        }
+        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        warm_session_caches(session, &stored);
+        Ok(())
+    });
 }
 
 pub fn list_records() -> Result<Vec<RecordListItem>, NexxError> {
@@ -2081,7 +2103,8 @@ fn load_plaintext_by_uuid(
         .and_then(|index| index.get(uuid).copied());
     if let Some(rid) = cached_rid {
         if let Ok(raw) = database::load_envelope(conn, rid) {
-            if let Ok(pt) = decrypt_record_v2(&session.dek, header_bytes, rid as u64, &raw.envelope) {
+            if let Ok(pt) = decrypt_record_v2(&session.dek, header_bytes, rid as u64, &raw.envelope)
+            {
                 if pt.uuid == uuid {
                     return Ok(pt);
                 }
@@ -3368,13 +3391,10 @@ pub fn unlock_with_biometric_secret(secret: Vec<u8>) -> Result<(), NexxError> {
     // Decrypt and verify the manifest + records for this format.
     verify_vault_integrity(&conn, &header, &header_bytes, &dek)?;
 
-    state::set_session(VaultSession::new(
-        dek,
-        path,
-        SessionOrigin::BiometricSecret,
-    ));
+    state::set_session(VaultSession::new(dek, path, SessionOrigin::BiometricSecret));
 
     let _ = purge_expired_trash();
+    warm_caches_after_unlock();
 
     Ok(())
 }
@@ -5436,7 +5456,6 @@ fn record_expiry_candidates(pt: &RecordPlaintext) -> Vec<state::ExpiryCandidate>
     }
     out
 }
-
 
 /// Delete every attachment row a record owns. Used by permanent purge.
 fn delete_record_attachments(

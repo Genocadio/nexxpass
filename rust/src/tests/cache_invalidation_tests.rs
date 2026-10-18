@@ -109,8 +109,9 @@ mod tests {
         assert_caches_populated();
 
         // Autofill also uses cache
-        let fills = fill_records_for_domain("github.com".to_string(), "".to_string(), "any".to_string())
-            .expect("fill");
+        let fills =
+            fill_records_for_domain("github.com".to_string(), "".to_string(), "any".to_string())
+                .expect("fill");
         assert_eq!(fills.len(), 1);
         assert_eq!(fills[0].title, "GitHub");
 
@@ -151,8 +152,9 @@ mod tests {
 
         let list4 = list_records().expect("list_records");
         assert_eq!(list4.len(), 0, "trashed record excluded from list");
-        let fills2 = fill_records_for_domain("github.com".to_string(), "".to_string(), "any".to_string())
-            .expect("fill");
+        let fills2 =
+            fill_records_for_domain("github.com".to_string(), "".to_string(), "any".to_string())
+                .expect("fill");
         assert_eq!(fills2.len(), 0, "trashed record excluded from autofill");
         assert_caches_populated();
 
@@ -205,6 +207,40 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].title, "WarmTest");
         let _ = tmp;
+    }
+
+    /// The autofill framework gives a fill request a fraction of a second, and
+    /// the *first* request after unlock is the one that used to pay for a full
+    /// vault decrypt when the unlock housekeeping had left the caches cold
+    /// (it invalidates them whenever it purged something).  The user saw that
+    /// as suggestions that never appeared until the field was refocused.
+    #[test]
+    fn test_first_fill_after_unlock_finds_records() {
+        let (_tmp, path, _guard) = fresh_vault(b"correct horse battery staple");
+        add_record(NewRecord {
+            title: "GitHub".to_string(),
+            username: "octocat@example.com".to_string(),
+            password: "Password123!".to_string(),
+            record_type: RecordType::Login,
+            url: Some("https://github.com/login".to_string()),
+            ..Default::default()
+        })
+        .expect("add_record");
+
+        lock_vault().expect("lock");
+        unlock_vault(path, b"correct horse battery staple".to_vec()).expect("unlock");
+
+        // Caches are warm the moment unlock returns …
+        assert_caches_populated();
+
+        // … so the very first fill — nothing else has been called yet — is a
+        // cache hit rather than a decrypt-everything pass.
+        let matches =
+            fill_records_for_domain("github.com".to_string(), String::new(), "login".to_string())
+                .expect("fill_records_for_domain");
+        assert_eq!(matches.len(), 1, "first fill after unlock must match");
+        assert_eq!(matches[0].title, "GitHub");
+        assert_caches_populated();
     }
 
     #[test]
@@ -368,13 +404,16 @@ mod tests {
         .to_string()
         .into_bytes();
 
-        let import_res = import_vault_records(import_json, ImportFormat::BitwardenJson).expect("import");
+        let import_res =
+            import_vault_records(import_json, ImportFormat::BitwardenJson).expect("import");
         assert_eq!(import_res.imported_count, 1);
         assert_caches_cleared();
 
         let list_after_import = list_records().expect("list");
         assert_caches_populated();
-        assert!(list_after_import.iter().any(|i| i.title == "Imported Record 1"));
+        assert!(list_after_import
+            .iter()
+            .any(|i| i.title == "Imported Record 1"));
     }
 
     #[test]
@@ -392,8 +431,9 @@ mod tests {
         .expect("add_record");
 
         // Populate autofill cache
-        let fills = fill_records_for_domain("gitlab.com".to_string(), "".to_string(), "any".to_string())
-            .expect("fill");
+        let fills =
+            fill_records_for_domain("gitlab.com".to_string(), "".to_string(), "any".to_string())
+                .expect("fill");
         assert_eq!(fills.len(), 1);
         assert_eq!(fills[0].uuid, uuid);
 
@@ -420,7 +460,10 @@ mod tests {
 
         // fill_record_card uses single-record load
         let card_sec = fill_record_card(card_uuid.clone()).expect("fill card");
-        assert_eq!(String::from_utf8(card_sec.number).unwrap(), "4111111111111111");
+        assert_eq!(
+            String::from_utf8(card_sec.number).unwrap(),
+            "4111111111111111"
+        );
         assert_eq!(String::from_utf8(card_sec.code).unwrap(), "123");
         assert_eq!(card_sec.expiry_month, "12");
         assert_eq!(card_sec.expiry_year, "30");

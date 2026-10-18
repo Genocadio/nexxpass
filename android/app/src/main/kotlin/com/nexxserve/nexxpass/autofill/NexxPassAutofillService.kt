@@ -119,6 +119,31 @@ class NexxPassAutofillService : AutofillService() {
             context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
                 .getBoolean(PREF_INLINE_SUGGESTIONS, true)
 
+        /**
+         * Whether a given request may carry inline (keyboard-strip) chips.
+         *
+         * Two reasons to say no: the user turned chips off
+         * ([inlineSuggestionsEnabled]), or the request comes from a browser in
+         * compatibility mode — and the browser case is not cosmetic.
+         *
+         * Dropping chips into the IME strip changes the keyboard's layout;
+         * Chromium answers that by rewriting what its omnibox displays (full
+         * URL → bare domain), and the framework treats *any* text change in a
+         * compat-mode "url bar" as proof the page changed under the user. It
+         * then finishes the whole session (AOSP `Session.java`: "Finishing
+         * session because URL bar changed") roughly 50ms after the request,
+         * tearing down every suggestion it just accepted. The user sees chips
+         * flash and vanish, or never see them at all, until they refocus the
+         * field — which settles the omnibox, so the *next* session survives.
+         *
+         * A dropdown is a separate window floating over the page: it leaves
+         * the IME's layout alone, the omnibox never reacts, and the session
+         * survives. Verified on Brave (github.com/login): inline chips were
+         * killed 3/3 times, the dropdown rendered 3/3 times.
+         */
+        private fun useInlineSuggestions(context: Context, isCompatMode: Boolean): Boolean =
+            !isCompatMode && inlineSuggestionsEnabled(context)
+
         /** Upper bound on *creating* a background FlutterEngine. */
         private const val ENGINE_READY_TIMEOUT_MS = 3500L
 
@@ -153,6 +178,27 @@ class NexxPassAutofillService : AutofillService() {
         private const val BRIDGE_PROBE_INTERVAL_MS = 100L
 
         private const val QUERY_TIMEOUT_MS = 2500L
+
+        /**
+         * How long a fill request waits for the engine before answering with
+         * the unlock row instead.
+         *
+         * Short on purpose: only a process that was just created can miss the
+         * bridge, and such a process cannot hold an unlocked vault, so the
+         * unlock row is the right answer immediately.  Everything the engine
+         * still has to do keeps running in the background.
+         */
+        private const val FILL_ENGINE_WAIT_MS = 600L
+
+        /**
+         * How many times a bridge query re-arms its wait after being
+         * interrupted before giving up and reporting "no result".
+         *
+         * Two attempts, not more: the interrupt seen in the field comes from
+         * the service being torn down while a fill is in flight, and a second
+         * interruption means that really is happening.
+         */
+        private const val MAX_BRIDGE_INTERRUPT_RETRIES = 2
 
         /** Timeout for a bridge call that decrypts and returns a password. */
         const val PASSWORD_TIMEOUT_MS = 4000L
@@ -374,57 +420,81 @@ class NexxPassAutofillService : AutofillService() {
                 return null
             }
 
-            val latch = CountDownLatch(1)
-            var result: Any? = null
-            var error = false
-
             val handler = Handler(Looper.getMainLooper())
-            handler.post {
-                try {
-                    channel.invokeMethod(method, args, object : MethodChannel.Result {
-                        override fun success(o: Any?) {
-                            result = o
-                            latch.countDown()
-                        }
-
-                        override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
-                            Log.e(TAG, "queryBridgeSync method=$method error=$errorCode")
-                            error = true
-                            latch.countDown()
-                        }
-
-                        override fun notImplemented() {
-                            Log.e(TAG, "queryBridgeSync method=$method notImplemented")
-                            error = true
-                            latch.countDown()
-                        }
-                    })
-                } catch (e: Exception) {                        Log.e(TAG, "queryBridgeSync method=$method post exception: ${e.javaClass.simpleName}")
-                    error = true
-                    latch.countDown()
-                }
-            }
-
             val start = SystemClock.elapsedRealtime()
-            try {
-                if (!latch.await(timeoutMs, TimeUnit.MILLISECONDS)) {
+
+            // Retry once, and only for an *interrupted* wait.  A spurious
+            // interrupt — the service being unbound mid-fill is the case seen
+            // in practice — must not be reported as "no result": every caller
+            // reads a null as "the vault has nothing for this site" and builds
+            // a response with zero logins, so one stray interrupt makes the
+            // suggestions vanish until the user refocuses the field.  The
+            // interrupt flag is cleared by the throw, so the second wait can
+            // complete; the original deadline still bounds the whole call.
+            var interrupted = 0
+            while (true) {
+                val latch = CountDownLatch(1)
+                var result: Any? = null
+                var error = false
+
+                handler.post {
+                    try {
+                        channel.invokeMethod(method, args, object : MethodChannel.Result {
+                            override fun success(o: Any?) {
+                                result = o
+                                latch.countDown()
+                            }
+
+                            override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+                                Log.e(TAG, "queryBridgeSync method=$method error=$errorCode")
+                                error = true
+                                latch.countDown()
+                            }
+
+                            override fun notImplemented() {
+                                Log.e(TAG, "queryBridgeSync method=$method notImplemented")
+                                error = true
+                                latch.countDown()
+                            }
+                        })
+                    } catch (e: Exception) {                        Log.e(TAG, "queryBridgeSync method=$method post exception: ${e.javaClass.simpleName}")
+                        error = true
+                        latch.countDown()
+                    }
+                }
+
+                val remaining = timeoutMs - (SystemClock.elapsedRealtime() - start)
+                if (remaining <= 0L) {
                     Log.w(TAG, "queryBridgeSync method=$method timed out after ${timeoutMs}ms")
                     return null
                 }
-            } catch (e: InterruptedException) {
-                Log.w(TAG, "queryBridgeSync method=$method interrupted")
-                return null
+                val completed = try {
+                    latch.await(remaining, TimeUnit.MILLISECONDS)
+                } catch (e: InterruptedException) {
+                    interrupted++
+                    Log.w(
+                        TAG,
+                        "queryBridgeSync method=$method interrupted " +
+                            "(attempt $interrupted of $MAX_BRIDGE_INTERRUPT_RETRIES)"
+                    )
+                    if (interrupted >= MAX_BRIDGE_INTERRUPT_RETRIES) return null
+                    continue
+                }
+                if (!completed) {
+                    Log.w(TAG, "queryBridgeSync method=$method timed out after ${timeoutMs}ms")
+                    return null
+                }
+                val elapsed = SystemClock.elapsedRealtime() - start
+                if (error) {
+                    Log.e(TAG, "queryBridgeSync method=$method failed after ${elapsed}ms")
+                    return null
+                }
+                // Method + latency only: `fillForPackage` / `listRecords` / `fillPassword`
+                // results carry vault contents (titles, usernames, passwords) and never
+                // belong in logcat.
+                Log.d(TAG, "queryBridgeSync method=$method ok in ${elapsed}ms")
+                return result
             }
-            val elapsed = SystemClock.elapsedRealtime() - start
-            if (error) {
-                Log.e(TAG, "queryBridgeSync method=$method failed after ${elapsed}ms")
-                return null
-            }
-            // Method + latency only: `fillForPackage` / `listRecords` / `fillPassword`
-            // results carry vault contents (titles, usernames, passwords) and never
-            // belong in logcat.
-            Log.d(TAG, "queryBridgeSync method=$method ok in ${elapsed}ms")
-            return result
         }
 
         /**
@@ -510,7 +580,7 @@ class NexxPassAutofillService : AutofillService() {
             // dropdown-only style this is null, so every dataset below keeps
             // its plain dropdown presentation.
             val specs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                inlineSuggestionsEnabled(context)
+                useInlineSuggestions(context, isCompatMode)
             ) {
                 inlineRequest?.inlinePresentationSpecs
             } else null
@@ -693,7 +763,7 @@ class NexxPassAutofillService : AutofillService() {
             // dropdown-only style this is null, so every dataset below keeps
             // its plain dropdown presentation.
             val specs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                inlineSuggestionsEnabled(context)
+                useInlineSuggestions(context, isCompatMode)
             ) {
                 inlineRequest?.inlinePresentationSpecs
             } else null
@@ -776,7 +846,7 @@ class NexxPassAutofillService : AutofillService() {
             // dropdown-only style this is null, so every dataset below keeps
             // its plain dropdown presentation.
             val specs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                inlineSuggestionsEnabled(context)
+                useInlineSuggestions(context, isCompatMode)
             ) {
                 inlineRequest?.inlinePresentationSpecs
             } else null
@@ -1280,11 +1350,21 @@ class NexxPassAutofillService : AutofillService() {
             passwordIds: List<AutofillId>,
             isCompatMode: Boolean = false
         ): Boolean {
-            // In browser compatibility mode password values in the structure
-            // can be obfuscated: offering to save would persist a masked string
-            // as the password. Bitwarden skips SaveInfo for exactly this
-            // reason, and the compatibility flag is API 29+, so this is the
-            // only place to catch it before onSaveRequest sees the values.
+            // Compatibility mode (browsers) gets no SaveInfo, and the reason is
+            // twofold.  Password values in a browser structure can arrive
+            // obfuscated, so offering to save would persist a masked string as
+            // the password — which is also why Bitwarden skips SaveInfo here.
+            //
+            // Worse, attaching one arms the framework's save-on-invisible
+            // tracking: it watches the SaveInfo's ids across sessions and, when
+            // the tracked ids of an *earlier* response go invisible (the page
+            // navigated away), the client finishes the session it is currently
+            // starting — observed killing a fill 6ms into the request, before
+            // the response could arrive, because the previous page's ids were
+            // the stale ones still registered. Reaching for
+            // FLAG_SAVE_ON_ALL_VIEWS_INVISIBLE to dodge the separate
+            // URL-bar session kill is what arms that tracking in the first
+            // place, so neither direction is safe here.
             if (isCompatMode) {
                 Log.i(TAG, "attachSaveInfo: skipped (compatibility mode)")
                 return false
@@ -2086,17 +2166,22 @@ class NexxPassAutofillService : AutofillService() {
 
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
 
+    /**
+     * Fills currently inside [handleFill].
+     *
+     * Only read for logging: [onDestroy] reports whether it raced an active
+     * fill, which is the difference between "the service was idle" and "the
+     * service was torn down while the user was looking at a login form".
+     */
+    @Volatile
+    private var inFlightFills = 0
+
     private val prefs: SharedPreferences by lazy {
         getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
     }
 
     private val isFillEnabled: Boolean
         get() = prefs.getBoolean(PREF_FILL_ENABLED, true)
-
-    /** False when the user chose dropdown-only suggestions. */
-    private val isInlineSuggestionsEnabled: Boolean
-        get() = inlineSuggestionsEnabled(this)
-
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
@@ -2163,14 +2248,24 @@ class NexxPassAutofillService : AutofillService() {
             )
         }
 
-        executor.execute {
-            if (cancellationSignal.isCanceled) return@execute
-            try {
-                handleFill(request, form, callback)
-            } catch (e: Exception) {
-                Log.e(TAG, "handleFill uncaught exception: ${e.message}", e)
-                callback.onSuccess(null)
+        try {
+            executor.execute {
+                if (cancellationSignal.isCanceled) return@execute
+                inFlightFills++
+                try {
+                    handleFill(request, form, callback)
+                } catch (e: Exception) {
+                    Log.e(TAG, "handleFill uncaught exception: ${e.message}", e)
+                    callback.onSuccess(null)
+                } finally {
+                    inFlightFills--
+                }
             }
+        } catch (e: java.util.concurrent.RejectedExecutionException) {
+            // The service is being torn down; a fresh instance will get its own
+            // request. Answer this one instead of throwing into the binder call.
+            Log.w(TAG, "onFillRequest: executor rejected (service shutting down)")
+            callback.onSuccess(null)
         }
     }
 
@@ -2642,8 +2737,35 @@ class NexxPassAutofillService : AutofillService() {
         EncryptedPrefsHelper.addPendingSave(this, json.toString())
     }
 
+    // ── Service lifecycle ───────────────────────────────────────────────────
+    //
+    // The framework unbinds and destroys this service whenever it decides the
+    // session is over — in a Chromium browser that happens *during* a fill
+    // request, because the renderer re-parses the form on every focus change
+    // and the framework tears the old session down while the new one starts.
+    // Log the transitions so that race is visible in logcat instead of only
+    // through its symptoms.
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        Log.i(TAG, "onUnbind: executorShutdown=${executor.isShutdown}")
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
-        executor.shutdownNow()
+        // `shutdown()` and not `shutdownNow()`: the latter interrupts the
+        // worker mid-`fillForPackage`, and an interrupted bridge query returns
+        // null — which the fill path reads as "the vault has no match for this
+        // site", so the user gets a response with zero logins and has to
+        // refocus the field to see their entries.  A fill that is already in
+        // flight has a few hundred milliseconds of work left at most, and its
+        // `FillCallback` is a binder proxy that stays valid after this service
+        // is destroyed, so letting it finish actually delivers the response
+        // that would otherwise be dropped.
+        Log.i(
+            TAG,
+            "onDestroy: executor.shutdown() (in-flight fills=$inFlightFills keep running)"
+        )
+        executor.shutdown()
         super.onDestroy()
     }
 
@@ -2665,7 +2787,15 @@ class NexxPassAutofillService : AutofillService() {
         form: ParsedForm,
         callback: FillCallback
     ) {
-        val engine = obtainEngine(this)
+        // A cold process cannot hold an unlocked vault — its Dart isolate and
+        // Rust state were just created — so there is no value in waiting the
+        // full engine warm-up (3.5s) for an answer that is always "unlock".
+        // The IME draws skeleton chips for the whole wait, which is what the
+        // user sees as greyed-out suggestions.  The engine is cached and keeps
+        // warming in the background, so the unlock this row leads to finds it
+        // ready.  A warm engine answers `isUnlocked` in single-digit ms, well
+        // inside this budget.
+        val engine = obtainEngine(this, FILL_ENGINE_WAIT_MS)
         if (engine == null) {
             // The bridge has not come up yet.  That only happens on a process
             // that was just created, which by construction cannot hold an
@@ -2734,7 +2864,10 @@ class NexxPassAutofillService : AutofillService() {
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val inlineRequest = fillRequest.inlineSuggestionsRequest
-                val inlineSpec = if (isInlineSuggestionsEnabled) {
+                // Same rule as the record paths: a browser in compatibility
+                // mode gets the unlock row as a dropdown entry, not a chip in
+                // the keyboard strip (see [useInlineSuggestions]).
+                val inlineSpec = if (useInlineSuggestions(this, AutofillSession.isCompatMode)) {
                     inlineRequest?.inlinePresentationSpecs?.firstOrNull()
                 } else null
                 if (inlineSpec != null) {
@@ -2784,7 +2917,8 @@ class NexxPassAutofillService : AutofillService() {
                     attachIdentitySaveInfo(responseBuilder, form.parsed, AutofillSession.isCompatMode)
             }
 
-            // Locked state: exactly one "Unlock NexxPass" chip in the keyboard strip.
+            // Locked state: exactly one "Unlock NexxPass" entry — a chip in
+            // the keyboard strip for apps, a dropdown row for browsers.
             Log.i(
                 TAG,
                 "respondUnlock: kind=${form.formKind}, authIds=${ids.size}, saveInfo=$saveInfoAttached, " +

@@ -13,6 +13,15 @@
     <compatibility-package android:name="com.sec.android.app.sbrowser.beta" android:maxLongVersionCode="10000000000" />
     <compatibility-package android:name="com.microsoft.emmx" android:maxLongVersionCode="10000000000" />
     <compatibility-package android:name="com.microsoft.emmx.beta" android:maxLongVersionCode="10000000000" />
+    <!-- Browsers stay listed for completeness, but note that Chromium-based
+         browsers request compatibility mode themselves by reporting their web
+         forms as virtual views, so removing them here does NOT take them out
+         of compat mode (verified: dumpsys still reports COMPAT_MODE=1). That
+         matters because compat mode makes the framework treat the browser's
+         omnibox as a "url bar" and finish the session the instant its text
+         changes (AOSP Session.java: "Finishing session because URL bar
+         changed"). The service therefore never attaches inline chips to a
+         compat-mode request — see `useInlineSuggestions`. -->
     <compatibility-package android:name="com.brave.browser" android:maxLongVersionCode="10000000000" />
     <compatibility-package android:name="com.brave.browser_beta" android:maxLongVersionCode="10000000000" />
     <compatibility-package android:name="com.opera.browser" android:maxLongVersionCode="10000000000" />

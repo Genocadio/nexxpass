@@ -10,4 +10,24 @@
     <color name="nexxpass_surface_dark">#121318</color>
     <!-- Seed color from lib/app/theme.dart (secure indigo/slate). -->
     <color name="nexxpass_seed">#1E3A8A</color>
+
+    <!-- Unlock popup palette (light). Values are read straight from the app's
+         generated ColorScheme (lib/app/theme.dart ColorScheme.fromSeed with the
+         #111114 obsidian seed) so the native popup is tinted identically to the
+         in-app dialogs. -->
+    <color name="nexxpass_unlock_primary">#FF111114</color>
+    <color name="nexxpass_unlock_on_primary">#FFFFFFFF</color>
+    <color name="nexxpass_unlock_secondary">#FF111114</color>
+    <!-- Dialog fill: the app paints dialogs white @95% over its #F7F7F8
+         scaffold, so the opaque equivalent is white. -->
+    <color name="nexxpass_unlock_surface">#FFFFFFFF</color>
+    <color name="nexxpass_unlock_on_surface">#FF1B1B21</color>
+    <!-- Message / supporting text: scheme.onSurfaceVariant. -->
+    <color name="nexxpass_unlock_on_surface_variant">#FF46464F</color>
+    <!-- Unfocused password-field outline: scheme.outline (the focused stroke
+         comes from colorPrimary, i.e. obsidian). -->
+    <color name="nexxpass_unlock_outline">#FF777680</color>
+    <!-- Password-field fill: Flutter's filled TextField resolves to
+         scheme.surfaceContainerHighest. -->
+    <color name="nexxpass_unlock_surface_highest">#FFE4E1E9</color>
 </resources>

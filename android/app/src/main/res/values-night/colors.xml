@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Unlock popup palette (dark). Same source as the light palette: the
+         ColorScheme AppTheme builds for Brightness.dark, plus the app's
+         dialogTheme background (#16161B @94% over the #0D0D10 scaffold). -->
+    <color name="nexxpass_unlock_primary">#FFFFFFFF</color>
+    <color name="nexxpass_unlock_on_primary">#FF111114</color>
+    <color name="nexxpass_unlock_secondary">#FFFFFFFF</color>
+    <color name="nexxpass_unlock_surface">#FF16161B</color>
+    <color name="nexxpass_unlock_on_surface">#FFE4E1E9</color>
+    <color name="nexxpass_unlock_on_surface_variant">#FFC7C5D0</color>
+    <color name="nexxpass_unlock_outline">#FF90909A</color>
+    <color name="nexxpass_unlock_surface_highest">#FF34343A</color>
+</resources>

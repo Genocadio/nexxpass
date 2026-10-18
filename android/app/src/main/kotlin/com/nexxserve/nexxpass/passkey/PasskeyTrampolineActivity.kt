@@ -1,36 +1,24 @@
 package com.nexxserve.nexxpass.passkey
 
-import android.content.DialogInterface
 import android.content.Intent
-import android.hardware.biometrics.BiometricManager
 import android.os.Build
 import android.os.Bundle
-import android.security.keystore.KeyInfo
-import android.security.keystore.KeyProperties
-import android.text.InputType
+import android.app.KeyguardManager
 import android.util.Log
 import android.view.ContextThemeWrapper
-import android.view.View
 import android.view.WindowManager
-import android.widget.FrameLayout
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.widget.AppCompatEditText
-import androidx.biometric.BiometricPrompt
-import androidx.core.content.ContextCompat
 import androidx.credentials.CreatePublicKeyCredentialRequest
 import androidx.credentials.GetPublicKeyCredentialOption
 import androidx.credentials.provider.PendingIntentHandler
 import androidx.fragment.app.FragmentActivity
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.nexxserve.nexxpass.R
 import com.nexxserve.nexxpass.autofill.AutofillSession
 import com.nexxserve.nexxpass.autofill.NexxPassAutofillService
+import com.nexxserve.nexxpass.autofill.VaultUnlockCascade
 import io.flutter.embedding.engine.FlutterEngine
-import java.security.KeyFactory
-import java.security.KeyStore
 import java.util.concurrent.Executors
-import javax.crypto.Cipher
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 /**
  * In-place translucent Activity for WebAuthn / Passkey ceremonies (`create`,
@@ -40,26 +28,33 @@ import javax.crypto.spec.GCMParameterSpec
  * `MainActivity` or switching tasks — so:
  *  1. Android's Credential Manager `PendingIntent` result stays in the caller's
  *     task and is never prematurely cancelled by a cross-task activity launch.
- *  2. Unlocking the vault (via native [BiometricPrompt], device PIN/credential,
- *     or floating Master Password dialog) happens in a **single step** right
- *     over the calling app and satisfies WebAuthn user verification (`uv`)
- *     without prompting a second time.
- *  3. When the vault is already unlocked, user verification uses a single
- *     native [BiometricPrompt] (with device PIN or floating Master Password
- *     fallback) directly over the calling app, then returns the signed
- *     credential response immediately.
+ *  2. Unlocking the vault (via the shared [VaultUnlockCascade]: biometric,
+ *     device PIN/credential, or Material master-password popup) happens in a
+ *     **single step** right over the calling app and satisfies WebAuthn user
+ *     verification (`uv`) without prompting a second time.
+ *  3. When the vault is already unlocked, user verification uses the same
+ *     cascade in verify-only mode directly over the calling app, then returns
+ *     the signed credential response immediately.
+ *  4. Saving a passkey (`create`) is refused outright when the device has no
+ *     screen lock / auth set, since such a credential would not meet WebAuthn
+ *     user-verification guarantees.
  */
 class PasskeyTrampolineActivity : FragmentActivity() {
 
     companion object {
         private const val TAG = "NexxPassPasskey"
-        private const val BIOMETRIC_ALIAS = "com.nexxserve.nexxpass.biometric_v1"
-        private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
     }
 
     private val executor = Executors.newSingleThreadExecutor()
     private var activeDialog: AlertDialog? = null
     private var activeRequest: PendingPasskeyRequest? = null
+
+    private val unlockCascade = VaultUnlockCascade(
+        activity = this,
+        executor = executor,
+        engineProvider = { obtainEngine() },
+        bridgeTimeoutMs = NexxPassAutofillService.UNLOCK_TIMEOUT_MS,
+    )
 
     private fun obtainEngine(): FlutterEngine? = NexxPassAutofillService.obtainEngine(
         this,
@@ -113,7 +108,7 @@ class PasskeyTrampolineActivity : FragmentActivity() {
      * Reads the `Provider*CredentialRequest` attached to [intent] by the
      * Android 14+ Credential Manager framework so we pick up any framework-supplied
      * `clientDataHash`, fresh `CallingAppInfo` origin, or pre-verified
-     * `BiometricPromptResult`.
+     * `BiometricPromptResult` (a framework-supplied verification result).
      */
     private fun enrichFromFrameworkIntent(
         intent: Intent?,
@@ -204,18 +199,37 @@ class PasskeyTrampolineActivity : FragmentActivity() {
         req: PendingPasskeyRequest,
         systemBiometricSucceeded: Boolean,
     ) {
+        // A passkey only meets WebAuthn user-verification guarantees if the
+        // device itself can verify a human (PIN / pattern / password /
+        // biometrics). With no screen lock set, silently minting a passkey
+        // would produce a credential anyone holding the unlocked phone can
+        // use, so refuse outright with a clear message.
+        if (req.flow is PasskeyFlow.Create && !deviceCanVerifyUser()) {
+            Log.w(TAG, "Blocking passkey save: device has no screen lock / auth set")
+            runOnUiThread {
+                PasskeyCompletionManager.completeCreateError(
+                    this,
+                    "Set a screen lock (PIN, pattern, or password) on this phone before saving passkeys.",
+                )
+            }
+            return
+        }
+
         executor.execute {
             try {
                 val engine = obtainEngine()
                 if (engine == null) {
                     runOnUiThread {
-                        showMasterPasswordDialog(
-                            req = req,
-                            rpDisplay = req.rpId,
-                            userDisplay = null,
-                            isUnlock = true,
-                            userVerification = "preferred",
-                            message = "Unlock NexxPass to continue.",
+                        unlockCascade.start(
+                            subtitle = ceremonySubtitle(req, req.rpId, null, unlock = true),
+                            defaultPasswordMessage = "Unlock NexxPass to continue.",
+                            verifyOnly = false,
+                            callback = object : VaultUnlockCascade.Callback {
+                                override fun onUnlocked() {
+                                    executor.execute { completeCeremonyAfterAuth(req) }
+                                }
+                                override fun onCanceled() = cancelCeremony(req)
+                            },
                         )
                     }
                     return@execute
@@ -282,7 +296,19 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                 if (!alreadyUnlocked) {
                     // Vault is locked: unlock in-place. Unlocking the vault
                     // satisfies user verification in a single step.
-                    startInPlaceUnlock(req, engine, rpDisplay, userDisplay, userVerification)
+                    runOnUiThread {
+                        unlockCascade.start(
+                            subtitle = ceremonySubtitle(req, rpDisplay, userDisplay, unlock = true),
+                            defaultPasswordMessage = defaultPasswordMessage(req, rpDisplay, userDisplay),
+                            verifyOnly = false,
+                            callback = object : VaultUnlockCascade.Callback {
+                                override fun onUnlocked() {
+                                    executor.execute { completeCeremonyAfterAuth(req) }
+                                }
+                                override fun onCanceled() = cancelCeremony(req)
+                            },
+                        )
+                    }
                     return@execute
                 }
 
@@ -300,11 +326,16 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                 }
 
                 runOnUiThread {
-                    showUserVerificationPrompt(
-                        req = req,
-                        rpDisplay = rpDisplay,
-                        userDisplay = userDisplay,
-                        userVerification = userVerification,
+                    unlockCascade.start(
+                        subtitle = ceremonySubtitle(req, rpDisplay, userDisplay, unlock = false),
+                        defaultPasswordMessage = defaultPasswordMessage(req, rpDisplay, userDisplay),
+                        verifyOnly = true,
+                        callback = object : VaultUnlockCascade.Callback {
+                            override fun onUnlocked() {
+                                executor.execute { completeCeremonyAfterAuth(req) }
+                            }
+                            override fun onCanceled() = cancelCeremony(req)
+                        },
                     )
                 }
             } catch (e: Exception) {
@@ -314,490 +345,46 @@ class PasskeyTrampolineActivity : FragmentActivity() {
         }
     }
 
-    /**
-     * Unlocks the vault in-place over the calling app using Keystore-backed
-     * [BiometricPrompt] (or device credential if configured on the key),
-     * falling back to the floating master-password dialog.
-     */
-    private fun startInPlaceUnlock(
-        req: PendingPasskeyRequest,
-        engine: FlutterEngine,
-        rpDisplay: String,
-        userDisplay: String?,
-        userVerification: String,
-    ) {
-        try {
-            val authInfoRaw = NexxPassAutofillService.queryBridge(
-                engine,
-                "getBiometricAuthInfo",
-                null,
-            )
-            if (authInfoRaw !is Map<*, *>) {
-                runOnUiThread {
-                    showMasterPasswordDialog(
-                        req, rpDisplay, userDisplay,
-                        isUnlock = true,
-                        userVerification = userVerification,
-                        message = null,
-                    )
-                }
-                return
-            }
+    /** True when the phone can verify a human (screen lock and/or biometrics). */
+    private fun deviceCanVerifyUser(): Boolean =
+        getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
 
-            val iv = extractByteArray(authInfoRaw["iv"])
-            val wrappedSecret = extractByteArray(authInfoRaw["wrappedSecret"])
-            val backing = authInfoRaw["backing"] as? String ?: ""
-            if (iv == null || wrappedSecret == null) {
-                runOnUiThread {
-                    showMasterPasswordDialog(
-                        req, rpDisplay, userDisplay,
-                        isUnlock = true,
-                        userVerification = userVerification,
-                        message = null,
-                    )
-                }
-                return
-            }
-
-            val keystore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-            if (!keystore.containsAlias(BIOMETRIC_ALIAS)) {
-                runOnUiThread {
-                    showMasterPasswordDialog(
-                        req, rpDisplay, userDisplay,
-                        isUnlock = true,
-                        userVerification = userVerification,
-                        message = null,
-                    )
-                }
-                return
-            }
-            val key = keystore.getKey(BIOMETRIC_ALIAS, null) as? SecretKey
-            if (key == null) {
-                runOnUiThread {
-                    showMasterPasswordDialog(
-                        req, rpDisplay, userDisplay,
-                        isUnlock = true,
-                        userVerification = userVerification,
-                        message = null,
-                    )
-                }
-                return
-            }
-
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
-            val allowDeviceCredential = isDeviceCredentialAllowed(key, backing)
-            runOnUiThread {
-                showUnlockBiometricPrompt(
-                    req = req,
-                    rpDisplay = rpDisplay,
-                    userDisplay = userDisplay,
-                    userVerification = userVerification,
-                    cipher = cipher,
-                    wrappedSecret = wrappedSecret,
-                    allowDeviceCredential = allowDeviceCredential,
-                )
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Biometric init fell back to password: ${e.javaClass.simpleName}")
-            runOnUiThread {
-                showMasterPasswordDialog(
-                    req, rpDisplay, userDisplay,
-                    isUnlock = true,
-                    userVerification = userVerification,
-                    message = null,
-                )
-            }
-        }
-    }
-
-    private fun isDeviceCredentialAllowed(key: SecretKey, backing: String): Boolean {
-        if (backing == "device_credential") return true
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                val factory = KeyFactory.getInstance(key.algorithm, KEYSTORE_PROVIDER)
-                val info = factory.getKeySpec(key, KeyInfo::class.java)
-                if ((info.userAuthenticationType and KeyProperties.AUTH_DEVICE_CREDENTIAL) != 0) {
-                    return true
-                }
-            } catch (_: Exception) {}
-        }
-        return false
-    }
-
-    private fun showUnlockBiometricPrompt(
+    /** Subtitle shown on the biometric / verification prompt. */
+    private fun ceremonySubtitle(
         req: PendingPasskeyRequest,
         rpDisplay: String,
         userDisplay: String?,
-        userVerification: String,
-        cipher: Cipher,
-        wrappedSecret: ByteArray,
-        allowDeviceCredential: Boolean,
-    ) {
-        if (isFinishing || isDestroyed) return
-        val promptExecutor = ContextCompat.getMainExecutor(this)
-        val prompt = BiometricPrompt(
-            this,
-            promptExecutor,
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    super.onAuthenticationError(errorCode, errString)
-                    if (errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
-                        errorCode == BiometricPrompt.ERROR_CANCELED
-                    ) {
-                        cancelCeremony(req)
-                    } else {
-                        // Negative button ("Use Master Password"), lockout, no biometrics,
-                        // or hardware issue: seamlessly fall back to floating password dialog.
-                        showMasterPasswordDialog(
-                            req = req,
-                            rpDisplay = rpDisplay,
-                            userDisplay = userDisplay,
-                            isUnlock = true,
-                            userVerification = userVerification,
-                            message = null,
-                        )
-                    }
-                }
-
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    super.onAuthenticationSucceeded(result)
-                    val successCipher = result.cryptoObject?.cipher ?: cipher
-                    executor.execute {
-                        try {
-                            val secret = successCipher.doFinal(wrappedSecret)
-                            val engine = obtainEngine()
-                            val unlocked = engine?.let {
-                                NexxPassAutofillService.queryBridge(
-                                    it,
-                                    "unlockBiometric",
-                                    mapOf("secret" to secret),
-                                    NexxPassAutofillService.UNLOCK_TIMEOUT_MS,
-                                )
-                            } == true
-                            secret.fill(0)
-                            if (unlocked) {
-                                // Single-step: biometric unlock already verified the user!
-                                completeCeremonyAfterAuth(req)
-                            } else {
-                                runOnUiThread {
-                                    showMasterPasswordDialog(
-                                        req = req,
-                                        rpDisplay = rpDisplay,
-                                        userDisplay = userDisplay,
-                                        isUnlock = true,
-                                        userVerification = userVerification,
-                                        message = "Biometric unlock failed. Enter your master password.",
-                                    )
-                                }
-                            }
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Biometric unwrap failed: ${e.javaClass.simpleName}")
-                            runOnUiThread {
-                                showMasterPasswordDialog(
-                                    req = req,
-                                    rpDisplay = rpDisplay,
-                                    userDisplay = userDisplay,
-                                    isUnlock = true,
-                                    userVerification = userVerification,
-                                    message = "Biometric unlock failed. Enter your master password.",
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-        )
-
-        val subtitle = when (req.flow) {
+        unlock: Boolean,
+    ): String {
+        val action = if (unlock) "Unlock to" else "Confirm to"
+        return when (req.flow) {
             is PasskeyFlow.Create ->
                 if (!userDisplay.isNullOrEmpty()) {
                     "Create passkey for $userDisplay on $rpDisplay"
                 } else {
-                    "Unlock to create passkey for $rpDisplay"
+                    "$action create passkey for $rpDisplay"
                 }
-            is PasskeyFlow.GetAssertion -> "Unlock to sign in to $rpDisplay"
-            is PasskeyFlow.GetUnlockRelay -> "Unlock to view passkeys for $rpDisplay"
-        }
-
-        val builder = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("NexxPass")
-            .setSubtitle(subtitle)
-            .setConfirmationRequired(false)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && allowDeviceCredential) {
-            builder.setAllowedAuthenticators(
-                BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                    BiometricManager.Authenticators.DEVICE_CREDENTIAL,
-            )
-        } else {
-            builder.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            builder.setNegativeButtonText("Use Master Password")
-        }
-
-        try {
-            prompt.authenticate(builder.build(), BiometricPrompt.CryptoObject(cipher))
-        } catch (e: Exception) {
-            Log.w(TAG, "prompt.authenticate failed: ${e.javaClass.simpleName}")
-            showMasterPasswordDialog(
-                req = req,
-                rpDisplay = rpDisplay,
-                userDisplay = userDisplay,
-                isUnlock = true,
-                userVerification = userVerification,
-                message = null,
-            )
+            is PasskeyFlow.GetAssertion -> "$action sign in to $rpDisplay"
+            is PasskeyFlow.GetUnlockRelay -> "$action view passkeys for $rpDisplay"
         }
     }
 
-    /**
-     * Single-step user verification over the calling app when the vault is
-     * already unlocked.
-     *
-     * Supports fingerprint, face, or device PIN/credential natively in a single
-     * prompt, falling back to the floating master-password dialog if biometric
-     * hardware is unavailable or the user chooses master password.
-     */
-    private fun showUserVerificationPrompt(
+    /** Default body copy for the master-password dialog of a ceremony. */
+    private fun defaultPasswordMessage(
         req: PendingPasskeyRequest,
         rpDisplay: String,
         userDisplay: String?,
-        userVerification: String,
-    ) {
-        if (isFinishing || isDestroyed) return
-
-        val bm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            getSystemService(BiometricManager::class.java)
-        } else null
-
-        val canUseDeviceCred = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-            bm?.canAuthenticate(
-                BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                    BiometricManager.Authenticators.BIOMETRIC_WEAK or
-                    BiometricManager.Authenticators.DEVICE_CREDENTIAL,
-            ) == BiometricManager.BIOMETRIC_SUCCESS
-
-        val canUseBiometric = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-            bm?.canAuthenticate(
-                BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                    BiometricManager.Authenticators.BIOMETRIC_WEAK,
-            ) == BiometricManager.BIOMETRIC_SUCCESS
-
-        if (!canUseDeviceCred && !canUseBiometric) {
-            // No biometric or device PIN configured on device: verify via
-            // floating master password dialog (or proceed directly if preferred).
-            showMasterPasswordDialog(
-                req = req,
-                rpDisplay = rpDisplay,
-                userDisplay = userDisplay,
-                isUnlock = false,
-                userVerification = userVerification,
-                message = null,
-            )
-            return
-        }
-
-        val promptExecutor = ContextCompat.getMainExecutor(this)
-        val prompt = BiometricPrompt(
-            this,
-            promptExecutor,
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    super.onAuthenticationError(errorCode, errString)
-                    if (errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
-                        errorCode == BiometricPrompt.ERROR_CANCELED
-                    ) {
-                        cancelCeremony(req)
-                    } else {
-                        showMasterPasswordDialog(
-                            req = req,
-                            rpDisplay = rpDisplay,
-                            userDisplay = userDisplay,
-                            isUnlock = false,
-                            userVerification = userVerification,
-                            message = null,
-                        )
-                    }
-                }
-
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    super.onAuthenticationSucceeded(result)
-                    executor.execute { completeCeremonyAfterAuth(req) }
-                }
-            },
-        )
-
-        val subtitle = when (req.flow) {
-            is PasskeyFlow.Create ->
-                if (!userDisplay.isNullOrEmpty()) {
-                    "Create passkey for $userDisplay on $rpDisplay"
-                } else {
-                    "Confirm to create passkey for $rpDisplay"
-                }
-            is PasskeyFlow.GetAssertion -> "Confirm to sign in to $rpDisplay"
-            is PasskeyFlow.GetUnlockRelay -> "Confirm to continue with $rpDisplay"
-        }
-
-        val builder = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("NexxPass")
-            .setSubtitle(subtitle)
-            .setConfirmationRequired(false)
-
-        if (canUseDeviceCred) {
-            builder.setAllowedAuthenticators(
-                BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                    BiometricManager.Authenticators.BIOMETRIC_WEAK or
-                    BiometricManager.Authenticators.DEVICE_CREDENTIAL,
-            )
-        } else {
-            builder.setAllowedAuthenticators(
-                BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                    BiometricManager.Authenticators.BIOMETRIC_WEAK,
-            )
-            builder.setNegativeButtonText("Use Master Password")
-        }
-
-        try {
-            prompt.authenticate(builder.build())
-        } catch (e: Exception) {
-            Log.w(TAG, "UV prompt failed, falling back to password: ${e.javaClass.simpleName}")
-            showMasterPasswordDialog(
-                req = req,
-                rpDisplay = rpDisplay,
-                userDisplay = userDisplay,
-                isUnlock = false,
-                userVerification = userVerification,
-                message = null,
-            )
-        }
-    }
-
-    /**
-     * Floating master-password dialog shown right over the calling app when
-     * biometrics are not set up, fail, or the user taps "Use Master Password".
-     */
-    private fun showMasterPasswordDialog(
-        req: PendingPasskeyRequest,
-        rpDisplay: String,
-        userDisplay: String?,
-        isUnlock: Boolean,
-        userVerification: String,
-        message: String?,
-    ) {
-        if (isFinishing || isDestroyed) return
-        activeDialog?.dismiss()
-
-        val dialogContext = ContextThemeWrapper(this, R.style.Theme_NexxPass_AutofillDialog)
-        val pad = (24 * resources.displayMetrics.density).toInt()
-        val input = AppCompatEditText(dialogContext).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-            hint = "Master password"
-        }
-        val container = FrameLayout(dialogContext).apply {
-            setPadding(pad, pad / 2, pad, 0)
-            addView(input)
-        }
-
-        val defaultMessage = when (req.flow) {
-            is PasskeyFlow.Create ->
-                if (!userDisplay.isNullOrEmpty()) {
-                    "Enter your master password to create a passkey for $userDisplay on $rpDisplay."
-                } else {
-                    "Enter your master password to create a passkey for $rpDisplay."
-                }
-            is PasskeyFlow.GetAssertion ->
-                "Enter your master password to sign in to $rpDisplay."
-            is PasskeyFlow.GetUnlockRelay ->
-                "Enter your master password to view passkeys for $rpDisplay."
-        }
-
-        val positiveLabel = if (isUnlock) "Unlock" else "Verify"
-        activeDialog = AlertDialog.Builder(dialogContext)
-            .setTitle(if (isUnlock) "Unlock NexxPass" else "Verify NexxPass")
-            .setMessage(message ?: defaultMessage)
-            .setView(container)
-            .setCancelable(true)
-            .setNegativeButton("Cancel") { _, _ -> cancelCeremony(req) }
-            .setPositiveButton(positiveLabel, null)
-            .setOnCancelListener { cancelCeremony(req) }
-            .create()
-
-        activeDialog?.setOnShowListener {
-            activeDialog?.getButton(DialogInterface.BUTTON_POSITIVE)?.setOnClickListener {
-                val password = input.text?.toString().orEmpty()
-                if (password.isEmpty()) {
-                    input.error = "Required"
-                    return@setOnClickListener
-                }
-                activeDialog?.getButton(DialogInterface.BUTTON_POSITIVE)?.isEnabled = false
-                submitMasterPassword(
-                    req = req,
-                    rpDisplay = rpDisplay,
-                    userDisplay = userDisplay,
-                    isUnlock = isUnlock,
-                    userVerification = userVerification,
-                    password = password,
-                )
-                input.text?.clear()
+    ): String = when (req.flow) {
+        is PasskeyFlow.Create ->
+            if (!userDisplay.isNullOrEmpty()) {
+                "Enter your master password to create a passkey for $userDisplay on $rpDisplay."
+            } else {
+                "Enter your master password to create a passkey for $rpDisplay."
             }
-        }
-        activeDialog?.show()
-    }
-
-    private fun submitMasterPassword(
-        req: PendingPasskeyRequest,
-        rpDisplay: String,
-        userDisplay: String?,
-        isUnlock: Boolean,
-        userVerification: String,
-        password: String,
-    ) {
-        executor.execute {
-            try {
-                val engine = obtainEngine()
-                val method = if (isUnlock) "unlockWithPassword" else "verifyMasterPassword"
-                val result = engine?.let {
-                    NexxPassAutofillService.queryBridge(
-                        it,
-                        method,
-                        mapOf("password" to password),
-                        NexxPassAutofillService.UNLOCK_TIMEOUT_MS,
-                    )
-                }
-                val ok = result == true || (result is Map<*, *> && result["success"] == true)
-                if (ok) {
-                    runOnUiThread {
-                        activeDialog?.dismiss()
-                        activeDialog = null
-                    }
-                    completeCeremonyAfterAuth(req)
-                } else {
-                    runOnUiThread {
-                        showMasterPasswordDialog(
-                            req = req,
-                            rpDisplay = rpDisplay,
-                            userDisplay = userDisplay,
-                            isUnlock = isUnlock,
-                            userVerification = userVerification,
-                            message = "Incorrect password. Please try again.",
-                        )
-                    }
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Master password check failed: ${e.javaClass.simpleName}")
-                runOnUiThread {
-                    showMasterPasswordDialog(
-                        req = req,
-                        rpDisplay = rpDisplay,
-                        userDisplay = userDisplay,
-                        isUnlock = isUnlock,
-                        userVerification = userVerification,
-                        message = "Verification failed. Please try again.",
-                    )
-                }
-            }
-        }
+        is PasskeyFlow.GetAssertion ->
+            "Enter your master password to sign in to $rpDisplay."
+        is PasskeyFlow.GetUnlockRelay ->
+            "Enter your master password to view passkeys for $rpDisplay."
     }
 
     /**
@@ -909,7 +496,9 @@ class PasskeyTrampolineActivity : FragmentActivity() {
         if (isFinishing || isDestroyed) return
         activeDialog?.dismiss()
 
-        val dialogContext = ContextThemeWrapper(this, R.style.Theme_NexxPass_AutofillDialog)
+        // Same Material popup theme as the unlock dialog: this chooser also
+        // floats over the calling app during a passkey save.
+        val dialogContext = ContextThemeWrapper(this, R.style.Theme_NexxPass_UnlockDialog)
         val labels = buildList {
             for ((_, title, username) in candidates) {
                 if (username.isNotEmpty()) {
@@ -921,7 +510,7 @@ class PasskeyTrampolineActivity : FragmentActivity() {
             add("Save as new passkey entry")
         }.toTypedArray()
 
-        activeDialog = AlertDialog.Builder(dialogContext)
+        activeDialog = MaterialAlertDialogBuilder(dialogContext)
             .setTitle("Save passkey for $rpDisplay")
             .setItems(labels) { dialog, which ->
                 dialog.dismiss()
@@ -1010,20 +599,6 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                 PasskeyCompletionManager.completeAssertionCancelled(this)
             else ->
                 PasskeyCompletionManager.completeGetCancelled(this)
-        }
-    }
-
-    private fun extractByteArray(raw: Any?): ByteArray? {
-        return when (raw) {
-            is ByteArray -> raw
-            is List<*> -> {
-                val bytes = ByteArray(raw.size)
-                for (i in raw.indices) {
-                    bytes[i] = (raw[i] as? Number)?.toByte() ?: 0
-                }
-                bytes
-            }
-            else -> null
         }
     }
 }

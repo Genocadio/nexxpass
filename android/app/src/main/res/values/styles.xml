@@ -74,4 +74,55 @@
         <item name="colorPrimary">@color/nexxpass_seed</item>
         <item name="colorPrimaryDark">@color/nexxpass_seed</item>
     </style>
+
+    <!-- Unlock popup (master password) shown over other apps.
+
+         Material 3, derived from the same obsidian seed the Flutter app uses
+         (lib/app/theme.dart: primary is white in dark / #111114 in light, 22dp
+         dialog corners, white / #16161B dialog surface, 18sp bold title).
+         Used by UnlockUi for the autofill fill unlock, autofill save unlock,
+         and passkey ceremony unlock/verify prompts, so the popup that appears
+         over Brave/other apps reads as the same product as the app rather than
+         the old indigo AppCompat alert.
+
+         Two attributes are easy to get wrong and are called out below:
+          * the Material alert dialog fills itself from
+            `colorSurfaceContainerHigh` (m3_comp_dialog_container_color), not
+            `colorSurface`, and rounds via `shapeAppearanceCornerExtraLarge`
+            (28dp by default) — override both or the popup renders in the
+            Material baseline lavender with the wrong corner radius;
+          * its title/text appearances resolve through
+            `textAppearanceHeadlineSmall` / `colorOnSurfaceVariant`, so those
+            carry the app's 18sp bold title and neutral message grey. -->
+    <style name="Theme.NexxPass.UnlockDialog" parent="Theme.Material3.DayNight.Dialog.Alert">
+        <item name="colorPrimary">@color/nexxpass_unlock_primary</item>
+        <item name="colorOnPrimary">@color/nexxpass_unlock_on_primary</item>
+        <item name="colorSecondary">@color/nexxpass_unlock_secondary</item>
+        <item name="colorSurface">@color/nexxpass_unlock_surface</item>
+        <item name="colorOnSurface">@color/nexxpass_unlock_on_surface</item>
+        <item name="colorSurfaceContainerHigh">@color/nexxpass_unlock_surface</item>
+        <item name="colorOnSurfaceVariant">@color/nexxpass_unlock_on_surface_variant</item>
+        <!-- Password field: unfocused outline / focused primary stroke and the
+             filled box behind the text, mirroring the app's TextField. -->
+        <item name="colorOutline">@color/nexxpass_unlock_outline</item>
+        <item name="colorSurfaceContainerHighest">@color/nexxpass_unlock_surface_highest</item>
+        <item name="android:windowBackground">@color/nexxpass_unlock_surface</item>
+        <!-- Match the app's 22dp rounded dialogs (Material ships 28dp here). -->
+        <item name="shapeAppearanceCornerExtraLarge">@style/ShapeAppearance.NexxPass.Dialog</item>
+        <!-- Match the app's dialogTheme title: 18sp bold, onSurface. -->
+        <item name="textAppearanceHeadlineSmall">@style/TextAppearance.NexxPass.UnlockDialog.Title</item>
+    </style>
+
+    <style name="ShapeAppearance.NexxPass.Dialog" parent="ShapeAppearance.Material3.Corner.ExtraLarge">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">22dp</item>
+    </style>
+
+    <style
+        name="TextAppearance.NexxPass.UnlockDialog.Title"
+        parent="TextAppearance.Material3.HeadlineSmall">
+        <item name="android:textSize">18sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">?attr/colorOnSurface</item>
+    </style>
 </resources>

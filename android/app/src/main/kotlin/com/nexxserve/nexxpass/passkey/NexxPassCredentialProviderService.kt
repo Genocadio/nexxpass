@@ -1,5 +1,6 @@
 package com.nexxserve.nexxpass.passkey
 
+import android.app.KeyguardManager
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.CancellationSignal
@@ -83,6 +84,23 @@ class NexxPassCredentialProviderService : CredentialProviderService() {
             // password-credential request is a framework bug or a spoof.
             Log.w(TAG, "onBeginCreateCredentialRequest: non-public-key request")
             callback.onError(CreateCredentialUnknownException("Only passkeys are supported"))
+            return
+        }
+
+        // A passkey only meets WebAuthn user-verification guarantees if the
+        // device itself can verify a human (PIN / pattern / password /
+        // biometrics). On a phone with no screen lock there is nothing to bind
+        // the credential to — anyone holding the unlocked phone could use it —
+        // so don't even offer NexxPass as a save target. Assertion (sign-in)
+        // is deliberately not gated: reading an existing passkey is not a
+        // new capability being minted.
+        if (getSystemService(KeyguardManager::class.java)?.isDeviceSecure != true) {
+            Log.w(TAG, "onBeginCreateCredentialRequest: device has no screen lock / auth set")
+            callback.onError(
+                CreateCredentialUnknownException(
+                    "Set a screen lock (PIN, pattern, or password) on this phone before saving passkeys.",
+                ),
+            )
             return
         }
 

@@ -85,6 +85,11 @@ dependencies {
     // this their dialogs and text fields render in the old black-and-white
     // Holo style).
     implementation("androidx.appcompat:appcompat:1.7.0")
+    // Material Components: the unlock popup shown over other apps
+    // (autofill fill, autofill save, passkey ceremony) uses
+    // MaterialAlertDialogBuilder so it matches the app's Material 3 look
+    // instead of the dated AppCompat alert.
+    implementation("com.google.android.material:material:1.12.0")
     // Android Autofill Inline Suggestions (Keyboard strip).
     implementation("androidx.autofill:autofill:1.1.0")
     // EncryptedSharedPreferences for securing pending autofill saves at rest.

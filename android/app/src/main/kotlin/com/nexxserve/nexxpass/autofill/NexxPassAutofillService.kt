@@ -5,6 +5,7 @@ import android.app.assist.AssistStructure
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
 import android.content.SharedPreferences
 import android.graphics.drawable.Icon
 import android.os.Build
@@ -43,6 +44,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.regex.Pattern
 
 /**
  * NexxPass Autofill Service.
@@ -96,6 +98,25 @@ class NexxPassAutofillService : AutofillService() {
          * it was produced.
          */
         private const val GENERATED_PASSWORD_LENGTH = 20
+
+        /**
+         * Regex attached to every dataset field so the framework's text filter
+         * can never empty the list.
+         *
+         * `FillUi` re-filters the dropdown whenever *any* tracked view's text
+         * changes and hides it once no dataset matches ("No dataset matches
+         * filter..."). A browser's omnibox is such a view, and its URL is
+         * rewritten mid-session by redirects — text like "github.com/login"
+         * that no credential value is a prefix of. A service-set regex is the
+         * only lever the framework offers against that branch (Bitwarden
+         * leaves its rows unfiltered for the same reason); the *other* branch,
+         * the framework's three-character input cap, has no service-side
+         * escape at all — it is why a browser's underfield dropdown can still
+         * be hidden by a late omnibox rewrite, and why the keyboard's inline
+         * chips (re-filtered only on the focused field) are the stable
+         * surface in browsers.
+         */
+        private val MATCH_ANY_TEXT: Pattern = Pattern.compile(".*")
 
         const val PREF_FILE = "nexxpass_autofill"
         const val PREF_FILL_ENABLED = "fill_enabled"
@@ -689,7 +710,7 @@ class NexxPassAutofillService : AutofillService() {
             )
 
             for (id in usernameIds) {
-                builder.setValue(id, AutofillValue.forText(username))
+                builder.setValue(id, AutofillValue.forText(username), MATCH_ANY_TEXT)
             }
 
             if (passwordIds.isNotEmpty()) {
@@ -697,7 +718,7 @@ class NexxPassAutofillService : AutofillService() {
                 Log.i(TAG, "buildDataset: hasPw=${password.isNotEmpty()}, pwFieldsCount=${passwordIds.size}")
                 if (password.isNotEmpty()) {
                     for (id in passwordIds) {
-                        builder.setValue(id, AutofillValue.forText(password))
+                        builder.setValue(id, AutofillValue.forText(password), MATCH_ANY_TEXT)
                     }
                 }
             }
@@ -931,7 +952,7 @@ class NexxPassAutofillService : AutofillService() {
             var filled = 0
             for ((id, target) in identity.targets) {
                 val value = identityValueFor(target, secrets) ?: continue
-                builder.setValue(id, value)
+                builder.setValue(id, value, MATCH_ANY_TEXT)
                 filled++
             }
             // Field *counts* only. A record's title, name, address and
@@ -1035,7 +1056,7 @@ class NexxPassAutofillService : AutofillService() {
             var filled = 0
             for ((id, target) in card.targets) {
                 val value = cardValueFor(target, secrets, number) ?: continue
-                builder.setValue(id, value)
+                builder.setValue(id, value, MATCH_ANY_TEXT)
                 filled++
             }
             // Field *counts* only. A card's title, number, code and holder name
@@ -1193,7 +1214,7 @@ class NexxPassAutofillService : AutofillService() {
             // picked a record, and never committed if the activity is
             // cancelled (the framework cancels the fill in that case).
             for (id in fillableIds) {
-                builder.setValue(id, AutofillValue.forText(""), presentation)
+                builder.setValue(id, AutofillValue.forText(""), MATCH_ANY_TEXT, presentation)
             }
             return builder.build()
         }
@@ -1254,7 +1275,7 @@ class NexxPassAutofillService : AutofillService() {
                 }
 
                 for (id in passwordIds) {
-                    builder.setValue(id, AutofillValue.forText(password))
+                    builder.setValue(id, AutofillValue.forText(password), MATCH_ANY_TEXT)
                 }
                 Log.i(TAG, "buildGenerateDataset: len=${password.length}, pwFields=${passwordIds.size}")
                 builder.build()
@@ -1350,10 +1371,13 @@ class NexxPassAutofillService : AutofillService() {
             passwordIds: List<AutofillId>,
             isCompatMode: Boolean = false
         ): Boolean {
-            // Compatibility mode (browsers) gets no SaveInfo, and the reason is
-            // twofold.  Password values in a browser structure can arrive
+            // Compatibility mode gets no SaveInfo, and the reason is
+            // twofold.  Password values in a legacy/compat structure can arrive
             // obfuscated, so offering to save would persist a masked string as
-            // the password — which is also why Bitwarden skips SaveInfo here.
+            // the password — which is also why Bitwarden skips SaveInfo for
+            // the login partition in compat mode.  (Modern Brave/Chrome/
+            // Firefox are capped out of compat mode — see the version caps in
+            // autofill_service_config.xml — so they take this native path.)
             //
             // Worse, attaching one arms the framework's save-on-invisible
             // tracking: it watches the SaveInfo's ids across sessions and, when
@@ -1913,6 +1937,16 @@ class NexxPassAutofillService : AutofillService() {
             }
             if (node.visibility == android.view.View.VISIBLE) {
                 val autofillId = node.autofillId
+                if (autofillId != null) {
+                    // Record every visible id, field or not.  Only ids the
+                    // parsers recognise become fields, but the *rest* must
+                    // still reach `ignoredIds` on the response: a browser
+                    // reports its omnibox as an autofillable view, rewrites
+                    // that text mid-session, and the framework otherwise hides
+                    // the freshly shown dropdown to "re-filter" it (Bitwarden
+                    // ignores every non-fillable id for the same reason).
+                    idsByKey.putIfAbsent(autofillId.toString(), autofillId)
+                }
                 // Spinners (month/year pickers) are not text entries but are
                 // card fields, and only reachable through autofillOptions.
                 if (autofillId != null && (isTextEntry(node) || isListEntry(node))) {
@@ -2823,6 +2857,38 @@ class NexxPassAutofillService : AutofillService() {
     }
 
     /**
+     * The locked-state row as an *authentication dataset*.
+     *
+     * A response-level `setAuthentication` gets no dataset adapter in
+     * `FillUi`, and `setFilterText` hides such a UI on the first non-empty
+     * text reported for any tracked view — which a browser reports for its
+     * omnibox ~40ms after the row appears, as the redirect rewrites the URL
+     * bar. An auth dataset is adapter-backed and carries the match-any
+     * filter, so the row follows the same filter path as the record rows;
+     * its own presentation shows before the tap, and the unlocked
+     * `FillResponse` replaces it afterwards. Bitwarden ships its locked
+     * rows the same way. Tapping it starts [AutofillAuthActivity], which
+     * returns that response through
+     * `AutofillManager.EXTRA_AUTHENTICATION_RESULT` — the same
+     * result contract as the response-level path, which
+     * `Session.setAuthenticationResultLocked` accepts either way.
+     */
+    private fun buildUnlockDataset(
+        presentation: RemoteViews,
+        sender: IntentSender,
+        ids: Array<AutofillId>
+    ): Dataset {
+        val builder = Dataset.Builder(presentation).setAuthentication(sender)
+        for (id in ids) {
+            // The field ids make the row eligible for the focused field. The
+            // empty values are placeholders: the FillResponse the unlock
+            // activity returns replaces this dataset outright.
+            builder.setValue(id, AutofillValue.forText(""), MATCH_ANY_TEXT)
+        }
+        return builder.build()
+    }
+
+    /**
      * Return a fill response with no credentials but an "Unlock NexxPass"
      * authentication row, plus SaveInfo so a submitted form can still be
      * captured.
@@ -2862,6 +2928,15 @@ class NexxPassAutofillService : AutofillService() {
             val responseBuilder = FillResponse.Builder()
             var inlineAttached = false
 
+            // The dropdown row is an *authentication dataset* rather than a
+            // response-level `setAuthentication` — the difference decides
+            // whether it survives a browser's mid-session omnibox rewrite (see
+            // [buildUnlockDataset]). The one exception is the inline chip
+            // below: only response-level auth can carry it, and chips live
+            // inside the IME where another view's text changes never reach
+            // them, so that path is not exposed to the race.
+            val unlockDataset = buildUnlockDataset(presentation, sender, ids)
+
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val inlineRequest = fillRequest.inlineSuggestionsRequest
                 // Same rule as the record paths: a browser in compatibility
@@ -2893,13 +2968,22 @@ class NexxPassAutofillService : AutofillService() {
                         responseBuilder.setAuthentication(ids, sender, presentation, inlinePresentation)
                         inlineAttached = true
                     } else {
-                        responseBuilder.setAuthentication(ids, sender, presentation)
+                        responseBuilder.addDataset(unlockDataset)
                     }
                 } else {
-                    responseBuilder.setAuthentication(ids, sender, presentation)
+                    responseBuilder.addDataset(unlockDataset)
                 }
             } else {
-                responseBuilder.setAuthentication(ids, sender, presentation)
+                responseBuilder.addDataset(unlockDataset)
+            }
+
+            // Declaring the rest of the screen ignored (mirroring the record
+            // paths, and Bitwarden) stops the framework from reacting to value
+            // changes on views this form does not use — above all the browser
+            // omnibox, whose mid-session URL rewrite would otherwise hide this
+            // row the moment it appears.
+            if (form.ignoredIds.isNotEmpty()) {
+                responseBuilder.setIgnoredIds(*form.ignoredIds.toTypedArray())
             }
 
             // SaveInfo describes the kind of record this form submits, so the

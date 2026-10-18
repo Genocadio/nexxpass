@@ -2,27 +2,31 @@
 <autofill-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:settingsActivity="com.nexxserve.nexxpass.MainActivity"
     android:supportsInlineSuggestions="true">
-    <compatibility-package android:name="com.android.chrome" android:maxLongVersionCode="10000000000" />
-    <compatibility-package android:name="com.chrome.beta" android:maxLongVersionCode="10000000000" />
-    <compatibility-package android:name="com.chrome.dev" android:maxLongVersionCode="10000000000" />
-    <compatibility-package android:name="com.chrome.canary" android:maxLongVersionCode="10000000000" />
-    <compatibility-package android:name="org.mozilla.firefox" android:maxLongVersionCode="10000000000" />
-    <compatibility-package android:name="org.mozilla.firefox_beta" android:maxLongVersionCode="10000000000" />
+    <compatibility-package android:name="com.android.chrome" android:maxLongVersionCode="711900039" />
+    <compatibility-package android:name="com.chrome.beta" android:maxLongVersionCode="711900039" />
+    <compatibility-package android:name="com.chrome.dev" android:maxLongVersionCode="711900039" />
+    <compatibility-package android:name="com.chrome.canary" android:maxLongVersionCode="711900039" />
+    <compatibility-package android:name="org.mozilla.firefox" android:maxLongVersionCode="2015836711" />
+    <compatibility-package android:name="org.mozilla.firefox_beta" android:maxLongVersionCode="2015849447" />
     <compatibility-package android:name="org.mozilla.fenix" android:maxLongVersionCode="10000000000" />
     <compatibility-package android:name="com.sec.android.app.sbrowser" android:maxLongVersionCode="10000000000" />
     <compatibility-package android:name="com.sec.android.app.sbrowser.beta" android:maxLongVersionCode="10000000000" />
     <compatibility-package android:name="com.microsoft.emmx" android:maxLongVersionCode="10000000000" />
     <compatibility-package android:name="com.microsoft.emmx.beta" android:maxLongVersionCode="10000000000" />
-    <!-- Browsers stay listed for completeness, but note that Chromium-based
-         browsers request compatibility mode themselves by reporting their web
-         forms as virtual views, so removing them here does NOT take them out
-         of compat mode (verified: dumpsys still reports COMPAT_MODE=1). That
-         matters because compat mode makes the framework treat the browser's
-         omnibox as a "url bar" and finish the session the instant its text
-         changes (AOSP Session.java: "Finishing session because URL bar
-         changed"). The service therefore never attaches inline chips to a
-         compat-mode request — see `useInlineSuggestions`. -->
-    <compatibility-package android:name="com.brave.browser" android:maxLongVersionCode="10000000000" />
+    <!-- Browser version caps mirror Bitwarden's autofill_service_configuration
+        .xml: builds at or below the cap keep compatibility mode, newer builds
+         run natively.  This list is the ONLY source of compat sessions — it
+         feeds AutofillCompatState (with urlBarResourceIds such as url_bar),
+         which makes each client create its CompatibilityBridge, after which
+         Session.java finishes the session the instant the omnibox text
+         changes ("Finishing session because URL bar changed"), killing the
+         dropdown on the first focus in Brave whenever Chromium rewrites the
+         URL.  Modern Chromium/Gecko report complete native structures above
+         these versions, so excluding them keeps sessions native (how Google
+         Password Manager and current Bitwarden operate with the same
+         browsers).  Keep FLAG_SAVE_ON_ALL_VIEWS_INVISIBLE off the response —
+         see attachSaveInfo in NexxPassAutofillService.kt. -->
+    <compatibility-package android:name="com.brave.browser" android:maxLongVersionCode="427912623" />
     <compatibility-package android:name="com.brave.browser_beta" android:maxLongVersionCode="10000000000" />
     <compatibility-package android:name="com.opera.browser" android:maxLongVersionCode="10000000000" />
     <compatibility-package android:name="com.opera.browser.beta" android:maxLongVersionCode="10000000000" />

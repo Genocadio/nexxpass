@@ -76,70 +76,116 @@ pub struct ImportSummary {
     pub errors: Vec<String>,
 }
 
-fn custom_field(name: impl Into<String>, value: CustomFieldValue, source: &str) -> CustomField {
-    CustomField {
-        name: name.into(),
-        value,
-        section: None,
-        sort_order: 0,
-        source_type: Some(source.to_string()),
-        raw_value_json: None,
-    }
-}
+// ── Field helpers (shared by the JSON importers) ───────────────────────────
 
-fn json_custom_fields(value: &serde_json::Value, source: &str) -> Vec<CustomField> {
-    let Some(fields) = value.as_array() else {
-        return Vec::new();
-    };
-    fields
-        .iter()
-        .filter_map(|field| {
-            let name = field
-                .get("name")
-                .or_else(|| field.get("label"))
-                .or_else(|| field.get("id"))
-                .and_then(|v| v.as_str())
-                .filter(|name| !name.trim().is_empty())?;
-            let raw = field.get("value").or_else(|| field.get("v"))?;
-            let field_type_int = field.get("type").and_then(|v| v.as_u64());
-            let custom_value = if field_type_int == Some(2) {
-                CustomFieldValue::Boolean(
-                    raw.as_bool()
-                        .or_else(|| raw.as_str().and_then(|s| s.parse().ok()))
-                        .unwrap_or(false),
-                )
-            } else if raw.as_bool().is_some() {
-                CustomFieldValue::Boolean(raw.as_bool().unwrap_or(false))
-            } else if raw.as_i64().is_some() {
-                CustomFieldValue::Number(raw.to_string())
-            } else {
-                let text = raw
-                    .as_str()
-                    .map(str::to_string)
-                    .unwrap_or_else(|| raw.to_string());
-                let field_type = field
-                    .get("type")
-                    .or_else(|| field.get("k"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                if field_type_int == Some(1)
-                    || field_type.contains("password")
-                    || field_type.contains("secret")
-                    || field_type.contains("concealed")
-                {
-                    CustomFieldValue::Secret(text)
-                } else if text.starts_with("http://") || text.starts_with("https://") {
-                    CustomFieldValue::Url(text)
-                } else {
-                    CustomFieldValue::Text(text)
-                }
-            };
-            Some(custom_field(name, custom_value, source))
-        })
+/// Lowercased, punctuation-stripped spelling of a name, so "Exp Date",
+/// "exp_date" and "expdate" all compare as one field.
+fn norm(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
         .collect()
 }
 
+/// One source field, together with the section it sat under.
+///
+/// 1Password groups fields into titled `sections`; Bitwarden does not, so
+/// `section` stays `None` there.
+#[derive(Debug, Clone, Copy)]
+struct SourceField<'a> {
+    field: &'a serde_json::Value,
+    section: Option<&'a str>,
+}
+
+impl<'a> SourceField<'a> {
+    /// The machine id the source assigned the field.
+    fn id(&self) -> &'a str {
+        for key in ["id", "name", "t"] {
+            if let Some(s) = self
+                .field
+                .get(key)
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return s;
+            }
+        }
+        ""
+    }
+
+    /// The human title the source gave the field, when it has one.
+    fn title(&self) -> Option<&'a str> {
+        for key in ["t", "title", "name", "label"] {
+            if let Some(s) = self
+                .field
+                .get(key)
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return Some(s);
+            }
+        }
+        None
+    }
+
+    /// The name a custom field should show: the title when the export
+    /// bothered to write one, otherwise the raw id.
+    fn name(&self) -> String {
+        self.title().unwrap_or_else(|| self.id()).to_string()
+    }
+
+    /// Lowercased kind/type of the field: 1PUX `k`, Bitwarden's numeric
+    /// `type` (1 = hidden, 2 = boolean), or 1Password JSON's `type` string.
+    fn kind(&self) -> String {
+        if let Some(k) = self.field.get("k").and_then(|v| v.as_str()) {
+            return k.to_ascii_lowercase();
+        }
+        match self.field.get("type") {
+            Some(serde_json::Value::String(s)) => s.to_ascii_lowercase(),
+            Some(serde_json::Value::Number(n)) => n.to_string(),
+            _ => String::new(),
+        }
+    }
+
+    /// (display text, raw JSON) for the field's value. See [`field_value`].
+    fn value(&self) -> (Option<String>, Option<String>) {
+        self.field
+            .get("value")
+            .or_else(|| self.field.get("v"))
+            .map(field_value)
+            .unwrap_or_default()
+    }
+
+    /// True when the field's id or title is one of `names`, compared
+    /// punctuation-insensitively so "Exp Date" matches "expirydate".
+    fn matches(&self, names: &[&str]) -> bool {
+        let id = norm(self.id());
+        let title = norm(self.title().unwrap_or(""));
+        names.iter().any(|name| {
+            let want = norm(name);
+            !want.is_empty() && (id == want || title == want)
+        })
+    }
+
+    /// True when the field looks like an authenticator secret: the kind says
+    /// so (1PUX `k: "totp"`), or its name mentions a one-time password.
+    fn is_totp(&self) -> bool {
+        if self.kind().contains("totp") {
+            return true;
+        }
+        let name = norm(&self.name());
+        name.contains("totp")
+            || name.contains("otp")
+            || name.contains("onetimepassword")
+            || name.contains("2fa")
+    }
+}
+
+/// The display text of a 1Password *typed* value object:
+/// `{"string": "…"}`, `{"concealed": "…"}`, `{"monthYear": 202812}`,
+/// `{"creditCardNumber": "…"}` …
 fn typed_value_text(value: &serde_json::Value) -> Option<String> {
     if let Some(text) = value.as_str() {
         return Some(text.to_string());
@@ -149,55 +195,466 @@ fn typed_value_text(value: &serde_json::Value) -> Option<String> {
         "concealed",
         "totp",
         "url",
+        "URL",
         "phone",
+        "email_address",
+        "email",
         "creditCardNumber",
         "creditCardType",
-        "email_address",
+        "date",
+        "monthYear",
+        "boolean",
     ] {
-        if let Some(text) = value.get(key).and_then(|v| v.as_str()) {
-            return Some(text.to_string());
+        match value.get(key) {
+            Some(serde_json::Value::String(s)) => return Some(s.clone()),
+            Some(serde_json::Value::Number(n)) => return Some(n.to_string()),
+            Some(serde_json::Value::Bool(b)) => return Some(b.to_string()),
+            _ => {}
         }
     }
-    value
-        .get("monthYear")
-        .and_then(|v| v.as_i64())
-        .map(|number| number.to_string())
+    None
 }
 
-fn one_password_fields(details: Option<&serde_json::Value>) -> serde_json::Value {
-    let mut fields = Vec::new();
-    if let Some(details) = details {
-        if let Some(sections) = details.get("sections").and_then(|v| v.as_array()) {
-            for section in sections {
-                if let Some(section_fields) = section.get("fields").and_then(|v| v.as_array()) {
-                    fields.extend(section_fields.iter().cloned());
-                }
+/// (display text, raw JSON) for any field value.
+///
+/// An object the importer does not understand is never flattened into the
+/// display text: writing `{"creditCardNumber":"4111…"}` into a password or
+/// a custom field is exactly the "imported as plain JSON" failure these
+/// helpers exist to prevent. Such a value comes back as raw JSON for
+/// [`CustomField::raw_value_json`], with no display text at all.
+fn field_value(value: &serde_json::Value) -> (Option<String>, Option<String>) {
+    match value {
+        serde_json::Value::Null => (None, None),
+        serde_json::Value::Bool(b) => (Some(b.to_string()), None),
+        serde_json::Value::Number(n) => (Some(n.to_string()), None),
+        serde_json::Value::String(s) => (Some(s.clone()), None),
+        other => match typed_value_text(other) {
+            Some(text) => (Some(text), None),
+            None => (None, Some(other.to_string())),
+        },
+    }
+}
+
+/// Fields whose value is a secret, in whichever spelling the source used:
+/// Bitwarden's numeric type 1, 1PUX's `concealed`, or a name that can only
+/// mean one ("PIN", "CVV", "API Key").
+fn is_secret_field(field: &SourceField<'_>) -> bool {
+    let kind = field.kind();
+    if kind == "1"
+        || kind.contains("concealed")
+        || kind.contains("secret")
+        || kind.contains("password")
+    {
+        return true;
+    }
+    const SECRET_NAMES: &[&str] = &[
+        "pin",
+        "cvv",
+        "cvc",
+        "cvv2",
+        "cvc2",
+        "securitycode",
+        "secret",
+        "password",
+        "passphrase",
+        "token",
+        "apikey",
+        "privatekey",
+        "clientsecret",
+        "refreshtoken",
+        "masterpassword",
+        "key",
+    ];
+    SECRET_NAMES.contains(&norm(&field.name()).as_str())
+}
+
+/// Types a field's value into the vault's custom-field kind.
+fn classify_field_value(field: &SourceField<'_>, text: Option<&str>) -> CustomFieldValue {
+    use serde_json::Value;
+    let raw = field.field.get("value").or_else(|| field.field.get("v"));
+    let text = text.unwrap_or_default().to_string();
+
+    if matches!(raw, Some(Value::Bool(_)))
+        || matches!(raw, Some(Value::Object(o)) if o.contains_key("boolean"))
+    {
+        return CustomFieldValue::Boolean(text.parse().unwrap_or(false));
+    }
+    if matches!(raw, Some(Value::Number(_))) {
+        return CustomFieldValue::Number(text);
+    }
+    if is_secret_field(field) {
+        return CustomFieldValue::Secret(text);
+    }
+    let kind = field.kind();
+    if kind.contains("date") && !kind.contains("monthyear") {
+        return CustomFieldValue::Date(text);
+    }
+    if kind.contains("email") {
+        return CustomFieldValue::Email(text);
+    }
+    if kind.contains("phone") {
+        return CustomFieldValue::Phone(text);
+    }
+    if text.starts_with("http://") || text.starts_with("https://") {
+        return CustomFieldValue::Url(text);
+    }
+    CustomFieldValue::Text(text)
+}
+
+/// Turns source fields into vault custom fields, dropping any the caller has
+/// already filed into a typed payload (`consumed`) and any it cannot read.
+///
+/// A value that is an object the importer does not understand is kept in
+/// [`CustomField::raw_value_json`] instead of being stringified into the
+/// field itself.
+fn fields_to_custom_fields<'a>(
+    fields: impl IntoIterator<Item = SourceField<'a>>,
+    consumed: &[&str],
+    source: &str,
+) -> Vec<CustomField> {
+    let mut out = Vec::new();
+    let mut sort_order = 0u32;
+    for field in fields {
+        if field.matches(consumed) {
+            continue;
+        }
+        let name = field.name();
+        if name.trim().is_empty() {
+            continue;
+        }
+        let (text, raw_json) = field.value();
+        let text = text.filter(|t| !t.trim().is_empty());
+        // Neither display text nor raw JSON means there is nothing to keep.
+        if text.is_none() && raw_json.is_none() {
+            continue;
+        }
+        out.push(CustomField {
+            name,
+            value: classify_field_value(&field, text.as_deref()),
+            section: field.section.map(str::to_string),
+            sort_order,
+            source_type: Some(source.to_string()),
+            raw_value_json: raw_json,
+        });
+        sort_order += 1;
+    }
+    out
+}
+
+/// Bitwarden's `fields[]` → custom fields (that format has no sections).
+fn json_custom_fields(value: &serde_json::Value, source: &str) -> Vec<CustomField> {
+    let empty = Vec::new();
+    let fields = value.as_array().unwrap_or(&empty);
+    fields_to_custom_fields(
+        fields.iter().map(|f| SourceField {
+            field: f,
+            section: None,
+        }),
+        &[],
+        source,
+    )
+}
+
+/// Every field of a 1Password item, in export order: the titled `sections`,
+/// then the legacy `details.fields`, then `details.loginFields`.
+fn one_password_fields<'a>(details: Option<&'a serde_json::Value>) -> Vec<SourceField<'a>> {
+    let mut out = Vec::new();
+    let Some(details) = details else {
+        return out;
+    };
+    if let Some(sections) = details.get("sections").and_then(|v| v.as_array()) {
+        for section in sections {
+            let title = section
+                .get("title")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|t| !t.is_empty());
+            if let Some(section_fields) = section.get("fields").and_then(|v| v.as_array()) {
+                out.extend(section_fields.iter().map(|f| SourceField {
+                    field: f,
+                    section: title,
+                }));
             }
         }
-        if let Some(legacy) = details.get("fields").and_then(|v| v.as_array()) {
-            fields.extend(legacy.iter().cloned());
+    }
+    for key in ["fields", "loginFields"] {
+        if let Some(fields) = details.get(key).and_then(|v| v.as_array()) {
+            out.extend(fields.iter().map(|f| SourceField {
+                field: f,
+                section: None,
+            }));
         }
     }
-    serde_json::Value::Array(fields)
+    out
 }
 
-fn field_text(fields: Option<&serde_json::Value>, names: &[&str]) -> Option<String> {
-    fields?.as_array()?.iter().find_map(|field| {
-        let id = field
-            .get("id")
-            .or_else(|| field.get("name"))
-            .or_else(|| field.get("designation"))
-            .and_then(|v| v.as_str())?
-            .to_ascii_lowercase();
-        if names.iter().any(|name| id == *name) {
-            field
-                .get("value")
-                .or_else(|| field.get("v"))
-                .and_then(typed_value_text)
+/// The text of the first field named in `names`.
+fn field_text(fields: &[SourceField<'_>], names: &[&str]) -> Option<String> {
+    fields
+        .iter()
+        .find(|f| f.matches(names))
+        .and_then(|f| f.value().0)
+}
+
+/// Parses a card expiry / valid-from ("202812", "12/28", "12/2028",
+/// "2028-12") into `(month, year)`. Anything unparseable yields
+/// `(None, None)` rather than a plausible-but-wrong date.
+fn parse_expiry(text: &str) -> (Option<u32>, Option<u32>) {
+    let t = text.trim();
+    let (month, year) = if t.len() == 6 && t.bytes().all(|b| b.is_ascii_digit()) {
+        // 1Password's monthYear: YYYYMM.
+        let (year, month) = t.split_at(4);
+        (month.to_string(), year.to_string())
+    } else if let Some((month, year)) = t.split_once('/') {
+        (month.trim().to_string(), year.trim().to_string())
+    } else if let Some((year, month)) = t.split_once('-') {
+        if year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit()) {
+            (month.trim().to_string(), year.trim().to_string())
         } else {
-            None
+            return (None, None);
         }
-    })
+    } else {
+        return (None, None);
+    };
+
+    let Ok(month) = month.parse::<u32>() else {
+        return (None, None);
+    };
+    let Ok(mut year) = year.parse::<u32>() else {
+        return (None, None);
+    };
+    if !(1..=12).contains(&month) || year > 9999 {
+        return (None, None);
+    }
+    if year < 100 {
+        year += 2000;
+    }
+    (Some(month), Some(year))
+}
+
+/// Reads bytes `[from, to)` of a mostly-ASCII timestamp as an integer, never
+/// panicking on a multi-byte character at a boundary.
+fn be_i64(bytes: &[u8], from: usize, to: usize) -> Option<i64> {
+    std::str::from_utf8(bytes.get(from..to)?)
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// RFC-3339 timestamp → Unix seconds. Only the shapes real exports emit
+/// (`…Z`, `…±HH:MM`, optional fractional seconds); anything else is `None`,
+/// so a malformed date never becomes a plausible-but-wrong one.
+fn parse_rfc3339_unix(raw: &str) -> Option<i64> {
+    let s = raw.trim();
+    let b = s.as_bytes();
+    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' {
+        return None;
+    }
+    if !matches!(b[10], b'T' | b't' | b' ') || b[13] != b':' || b[16] != b':' {
+        return None;
+    }
+    let year = be_i64(b, 0, 4)?;
+    let month = be_i64(b, 5, 7)?;
+    let day = be_i64(b, 8, 10)?;
+    let hour = be_i64(b, 11, 13)?;
+    let minute = be_i64(b, 14, 16)?;
+    let second = be_i64(b, 17, 19)?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
+        return None;
+    }
+
+    let mut rest = &s[19..];
+    if let Some(after) = rest.strip_prefix('.') {
+        let digits = after.bytes().take_while(|b| b.is_ascii_digit()).count();
+        rest = &after[digits..];
+    }
+    let offset_minutes = if rest.is_empty() || rest.eq_ignore_ascii_case("Z") {
+        0
+    } else {
+        let ob = rest.as_bytes();
+        if ob.len() != 6 || ob[3] != b':' {
+            return None;
+        }
+        let sign = match ob[0] {
+            b'+' => 1,
+            b'-' => -1,
+            _ => return None,
+        };
+        let hours = be_i64(ob, 1, 3)?;
+        let minutes = be_i64(ob, 4, 6)?;
+        if hours > 23 || minutes > 59 {
+            return None;
+        }
+        sign * (hours * 60 + minutes)
+    };
+
+    Some(
+        days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second
+            - offset_minutes * 60,
+    )
+}
+
+/// Days since 1970-01-01 for a proleptic Gregorian date
+/// (Howard Hinnant's `days_from_civil`).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// `details.passwordHistory` — 1Password's own record of a login's previous
+/// passwords, which used to be dropped on the floor.
+fn one_password_password_history(details: Option<&serde_json::Value>) -> Vec<PasswordHistoryEntry> {
+    let Some(entries) = details
+        .and_then(|d| d.get("passwordHistory"))
+        .and_then(|v| v.as_array())
+    else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let password = entry.get("password").and_then(|v| v.as_str())?;
+            if password.is_empty() {
+                return None;
+            }
+            let changed_at = entry
+                .get("time")
+                .and_then(|v| v.as_str())
+                .and_then(parse_rfc3339_unix)
+                .unwrap_or(0);
+            Some(PasswordHistoryEntry {
+                password: password.to_string(),
+                changed_at,
+            })
+        })
+        .collect()
+}
+
+/// Security questions 1Password stored as a question/answer pair of custom
+/// fields. Only a field naming a question that is actually followed (within
+/// three fields) by one naming an answer is paired; anything less certain
+/// stays an ordinary custom field, because a mis-pairing would silently
+/// swallow the user's own text.
+///
+/// Returns the pairs and the ids of the fields they consumed.
+fn one_password_security_questions<'a>(
+    fields: &'a [SourceField<'_>],
+) -> (Vec<SecurityQuestion>, Vec<&'a str>) {
+    let mut pairs = Vec::new();
+    let mut consumed: Vec<&str> = Vec::new();
+    for (i, field) in fields.iter().enumerate() {
+        if pairs.len() >= 8 {
+            break;
+        }
+        if !norm(&field.name()).contains("question") {
+            continue;
+        }
+        let Some(question) = field.value().0 else {
+            continue;
+        };
+        if question.trim().is_empty() {
+            continue;
+        }
+        let Some(offset) = fields
+            .iter()
+            .skip(i + 1)
+            .take(3)
+            .position(|next| norm(&next.name()).contains("answer"))
+        else {
+            continue;
+        };
+        let answer_field = &fields[i + 1 + offset];
+        let Some(answer) = answer_field.value().0 else {
+            continue;
+        };
+        consumed.push(field.id());
+        consumed.push(answer_field.id());
+        pairs.push(SecurityQuestion { question, answer });
+    }
+    (pairs, consumed)
+}
+
+/// Everything an item carries that this importer does not model, flattened
+/// into readable fields. Used for source item types with no dedicated
+/// payload — the old behaviour dumped the whole item as JSON into the note
+/// body, which is unreadable in the app and impossible to fill from.
+fn flattened_custom_fields(item: &serde_json::Value, source: &str) -> Vec<CustomField> {
+    const STRUCTURED: &[&str] = &[
+        "id",
+        "uuid",
+        "organizationId",
+        "folderId",
+        "collectionIds",
+        "type",
+        "category",
+        "categoryUuid",
+        "name",
+        "notes",
+        "notesPlain",
+        "favorite",
+        "favIndex",
+        "state",
+        "reprompt",
+        "fields",
+        "sections",
+        "loginFields",
+        "passwordHistory",
+        "creationDate",
+        "revisionDate",
+        "deletedDate",
+        "createdAt",
+        "updatedAt",
+        "key",
+        "overview",
+        "details",
+        "attachments",
+        "uris",
+        "tags",
+    ];
+    let Some(map) = item.as_object() else {
+        return Vec::new();
+    };
+    // Built as owned values first: the SourceField view below borrows them.
+    let mut owned: Vec<serde_json::Value> = Vec::new();
+    for (key, value) in map {
+        if STRUCTURED.contains(&key.as_str()) {
+            continue;
+        }
+        match value {
+            serde_json::Value::Object(nested) => {
+                for (nested_key, nested_value) in nested {
+                    if matches!(
+                        nested_value,
+                        serde_json::Value::Object(_) | serde_json::Value::Array(_)
+                    ) {
+                        continue;
+                    }
+                    owned.push(serde_json::json!({ "name": nested_key, "value": nested_value }));
+                }
+            }
+            serde_json::Value::Array(_) => {}
+            _ => owned.push(serde_json::json!({ "name": key, "value": value })),
+        }
+    }
+    fields_to_custom_fields(
+        owned.iter().map(|f| SourceField {
+            field: f,
+            section: None,
+        }),
+        &[],
+        source,
+    )
 }
 
 /// Parses raw input bytes according to the specified or auto-detected format.
@@ -453,15 +910,27 @@ fn parse_bitwarden_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
             .and_then(|v| v.as_str())
             .and_then(|id| folder_names.get(id))
             .cloned();
+        let created_at = item
+            .get("creationDate")
+            .and_then(|v| v.as_str())
+            .and_then(parse_rfc3339_unix);
+        let updated_at = item
+            .get("revisionDate")
+            .and_then(|v| v.as_str())
+            .and_then(parse_rfc3339_unix);
+        let password_history = bitwarden_password_history(item);
+        let item_fields = || {
+            json_custom_fields(
+                item.get("fields").unwrap_or(&serde_json::Value::Null),
+                "bitwarden",
+            )
+        };
 
         match item_type {
             1 => {
                 // Login
                 let login = item.get("login");
-                let custom_fields = json_custom_fields(
-                    item.get("fields").unwrap_or(&serde_json::Value::Null),
-                    "bitwarden",
-                );
+                let custom_fields = item_fields();
                 let username = login
                     .and_then(|l| l.get("username"))
                     .and_then(|v| v.as_str())
@@ -525,6 +994,7 @@ fn parse_bitwarden_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                     uris,
                     passkey,
                     custom_fields,
+                    password_history: password_history.clone(),
                     ..Default::default()
                 });
             }
@@ -547,10 +1017,7 @@ fn parse_bitwarden_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                         body,
                         format: SecureNoteFormat::PlainText,
                     }),
-                    custom_fields: json_custom_fields(
-                        item.get("fields").unwrap_or(&serde_json::Value::Null),
-                        "bitwarden",
-                    ),
+                    custom_fields: item_fields(),
                     ..Default::default()
                 });
             }
@@ -567,14 +1034,10 @@ fn parse_bitwarden_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_string();
-                let exp_month = card
-                    .and_then(|c| c.get("expMonth"))
-                    .and_then(|v| v.as_str())
-                    .and_then(|s| s.parse::<u32>().ok());
-                let exp_year = card
-                    .and_then(|c| c.get("expYear"))
-                    .and_then(|v| v.as_str())
-                    .and_then(|s| s.parse::<u32>().ok());
+                // Bitwarden writes these as strings, but hand-edited files and
+                // some third-party exporters write numbers — accept both.
+                let exp_month = card.and_then(|c| c.get("expMonth")).and_then(json_u32);
+                let exp_year = card.and_then(|c| c.get("expYear")).and_then(json_u32);
                 let code = card
                     .and_then(|c| c.get("code"))
                     .and_then(|v| v.as_str())
@@ -584,6 +1047,11 @@ fn parse_bitwarden_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                     .and_then(|c| c.get("brand"))
                     .and_then(|v| v.as_str())
                     .map(|s| s.to_string());
+                let pin = card
+                    .and_then(|c| c.get("pin"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
 
                 out.push(ImportedRecord {
                     title,
@@ -601,7 +1069,7 @@ fn parse_bitwarden_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                         exp_year,
                         code,
                         brand,
-                        pin: String::new(),
+                        pin,
                         valid_from_month: None,
                         valid_from_year: None,
                         card_type: String::new(),
@@ -615,98 +1083,43 @@ fn parse_bitwarden_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                     }),
                     identity: None,
                     uris: Vec::new(),
-                    custom_fields: json_custom_fields(
-                        item.get("fields").unwrap_or(&serde_json::Value::Null),
-                        "bitwarden",
-                    ),
+                    custom_fields: item_fields(),
                     ..Default::default()
                 });
             }
             4 => {
                 // Identity
                 let id = item.get("identity");
-                let first = id
-                    .and_then(|i| i.get("firstName"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                let middle = id
-                    .and_then(|i| i.get("middleName"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                let last = id
-                    .and_then(|i| i.get("lastName"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                let prefix = id
-                    .and_then(|i| i.get("title"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
+                let get = |keys: &[&str]| -> String {
+                    keys.iter()
+                        .find_map(|k| id.and_then(|i| i.get(*k)).and_then(|v| v.as_str()))
+                        .unwrap_or("")
+                        .to_string()
+                };
+                let first = get(&["firstName"]);
+                let middle = get(&["middleName"]);
+                let last = get(&["lastName"]);
+                let prefix = get(&["title"]);
                 let full_name = format!("{first} {middle} {last}")
                     .split_whitespace()
                     .collect::<Vec<_>>()
                     .join(" ");
 
-                let street1 = id
-                    .and_then(|i| i.get("address1"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let street2 = id
-                    .and_then(|i| i.get("address2"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let city = id
-                    .and_then(|i| i.get("city"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let region = id
-                    .and_then(|i| i.get("state"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let postal_code = id
-                    .and_then(|i| i.get("postalCode"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let country = id
-                    .and_then(|i| i.get("country"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let company = id
-                    .and_then(|i| i.get("company"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let email = id
-                    .and_then(|i| i.get("email"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let phone = id
-                    .and_then(|i| i.get("phone"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let ssn = id
-                    .and_then(|i| i.get("ssn"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let passport_number = id
-                    .and_then(|i| i.get("passportNumber"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let license_number = id
-                    .and_then(|i| i.get("licenseNumber"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
+                let street1 = get(&["address1"]);
+                let street2 = get(&["address2"]);
+                let street3 = get(&["address3"]);
+                let city = get(&["city"]);
+                let region = get(&["state"]);
+                let postal_code = get(&["postalCode"]);
+                let country = get(&["country"]);
+                let company = get(&["company"]);
+                let email = get(&["email"]);
+                let phone = get(&["phone"]);
+                let ssn = get(&["ssn"]);
+                let passport_number = get(&["passportNumber"]);
+                let passport_expiry = get(&["passportExpiryDate"]);
+                let license_number = get(&["licenseNumber"]);
+                let license_expiry = get(&["licenseExpiryDate"]);
 
                 let emails = if email.is_empty() {
                     Vec::new()
@@ -734,12 +1147,12 @@ fn parse_bitwarden_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                         emails,
                         prefix,
                         full_name,
-                        given_name: first.to_string(),
-                        middle_name: middle.to_string(),
-                        family_name: last.to_string(),
+                        given_name: first,
+                        middle_name: middle,
+                        family_name: last,
                         street_address: street1,
                         extended_address: street2,
-                        address_line3: String::new(),
+                        address_line3: street3,
                         full_address: String::new(),
                         locality: city,
                         region,
@@ -752,107 +1165,152 @@ fn parse_bitwarden_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                         passport_number,
                         license_number,
                         linked_card_uuid: None,
-                        date_of_birth: String::new(),
-                        gender: String::new(),
+                        date_of_birth: get(&["dateOfBirth", "birthdate"]),
+                        gender: get(&["gender"]),
                         pronouns: String::new(),
                         passport_issuing_country: String::new(),
                         passport_issuing_authority: String::new(),
                         passport_issue_date: String::new(),
-                        passport_expiry_date: String::new(),
+                        passport_expiry_date: passport_expiry,
                         license_issuing_region: String::new(),
                         license_issue_date: String::new(),
-                        license_expiry_date: String::new(),
+                        license_expiry_date: license_expiry,
                         tax_id: String::new(),
                         emergency_contact_name: String::new(),
                         emergency_contact_relationship: String::new(),
                         emergency_contact_phone: String::new(),
                     }),
                     uris: Vec::new(),
-                    custom_fields: json_custom_fields(
-                        item.get("fields").unwrap_or(&serde_json::Value::Null),
-                        "bitwarden",
-                    ),
+                    custom_fields: item_fields(),
                     ..Default::default()
                 });
             }
             5 => {
                 let ssh = item.get("sshKey");
-                out.push(ImportedRecord {
-                    title,
-                    notes,
-                    record_type: RecordType::SshKey,
-                    ssh_key: Some(SshKeyData {
-                        private_key: ssh
-                            .and_then(|v| v.get("privateKey"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                        public_key: ssh
-                            .and_then(|v| v.get("publicKey"))
-                            .and_then(|v| v.as_str())
-                            .map(str::to_string),
-                        fingerprint: ssh
-                            .and_then(|v| v.get("fingerprint"))
-                            .and_then(|v| v.as_str())
-                            .map(str::to_string),
-                        key_type: ssh
-                            .and_then(|v| v.get("keyType"))
-                            .and_then(|v| v.as_str())
-                            .map(str::to_string),
-                        comment: ssh
-                            .and_then(|v| v.get("comment"))
-                            .and_then(|v| v.as_str())
-                            .map(str::to_string),
-                        passphrase: ssh
-                            .and_then(|v| v.get("passphrase"))
-                            .and_then(|v| v.as_str())
-                            .map(str::to_string),
-                    }),
-                    custom_fields: json_custom_fields(
-                        item.get("fields").unwrap_or(&serde_json::Value::Null),
-                        "bitwarden",
-                    ),
-                    ..Default::default()
-                });
+                if ssh.is_none() {
+                    // A type-5 item without key material still has to survive.
+                    push_as_note(&mut out, title, notes, item);
+                } else {
+                    out.push(ImportedRecord {
+                        title,
+                        notes,
+                        record_type: RecordType::SshKey,
+                        ssh_key: Some(SshKeyData {
+                            private_key: ssh
+                                .and_then(|v| v.get("privateKey"))
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            public_key: ssh
+                                .and_then(|v| v.get("publicKey"))
+                                .and_then(|v| v.as_str())
+                                .map(str::to_string),
+                            fingerprint: ssh
+                                .and_then(|v| v.get("fingerprint"))
+                                .and_then(|v| v.as_str())
+                                .map(str::to_string),
+                            key_type: ssh
+                                .and_then(|v| v.get("keyType"))
+                                .and_then(|v| v.as_str())
+                                .map(str::to_string),
+                            comment: ssh
+                                .and_then(|v| v.get("comment"))
+                                .and_then(|v| v.as_str())
+                                .map(str::to_string),
+                            passphrase: ssh
+                                .and_then(|v| v.get("passphrase"))
+                                .and_then(|v| v.as_str())
+                                .map(str::to_string),
+                        }),
+                        custom_fields: item_fields(),
+                        ..Default::default()
+                    });
+                }
             }
-            6..=8 => {
-                let body = serde_json::to_string_pretty(item).unwrap_or_default();
-                out.push(ImportedRecord {
-                    title,
-                    notes: Some(body.clone()),
-                    record_type: RecordType::SecureNote,
-                    secure_note: Some(SecureNoteData {
-                        body,
-                        format: SecureNoteFormat::PlainText,
-                    }),
-                    custom_fields: json_custom_fields(
-                        item.get("fields").unwrap_or(&serde_json::Value::Null),
-                        "bitwarden",
-                    ),
-                    ..Default::default()
-                });
-            }
-            _ => {
-                let body = serde_json::to_string_pretty(item).unwrap_or_default();
-                out.push(ImportedRecord {
-                    title,
-                    notes: Some(body.clone()),
-                    record_type: RecordType::SecureNote,
-                    secure_note: Some(SecureNoteData {
-                        body,
-                        format: SecureNoteFormat::PlainText,
-                    }),
-                    ..Default::default()
-                });
-            }
+            // Item types this importer has no payload for (licenses,
+            // anything a newer Bitwarden invents) arrive as a secure note
+            // holding the item's own note plus every field it carried —
+            // never the raw JSON blob this used to write into the note body.
+            _ => push_as_note(&mut out, title, notes, item),
         }
-        for record in &mut out[item_start..] {
-            record.favorite = favorite;
-            record.folder_name = folder_name.clone();
+        let record = &mut out[item_start];
+        record.favorite = favorite;
+        record.folder_name = folder_name.clone();
+        if created_at.is_some() {
+            record.created_at = created_at;
+        }
+        if updated_at.is_some() {
+            record.updated_at = updated_at;
+        }
+        if record.password_history.is_empty() {
+            record.password_history = password_history.clone();
         }
     }
 
     Ok(out)
+}
+
+/// Files an item this importer cannot model as a secure note, keeping its
+/// note text and flattening everything else into custom fields.
+fn push_as_note(
+    out: &mut Vec<ImportedRecord>,
+    title: String,
+    notes: Option<String>,
+    item: &serde_json::Value,
+) {
+    let mut custom_fields = json_custom_fields(
+        item.get("fields").unwrap_or(&serde_json::Value::Null),
+        "bitwarden",
+    );
+    custom_fields.extend(flattened_custom_fields(item, "bitwarden"));
+    let body = notes.clone().unwrap_or_default();
+    out.push(ImportedRecord {
+        title,
+        notes,
+        record_type: RecordType::SecureNote,
+        secure_note: Some(SecureNoteData {
+            body,
+            format: SecureNoteFormat::PlainText,
+        }),
+        custom_fields,
+        ..Default::default()
+    });
+}
+
+/// Bitwarden writes card expiry months/years as strings, but hand-edited
+/// files and some third-party exporters write numbers — accept both.
+fn json_u32(value: &serde_json::Value) -> Option<u32> {
+    match value {
+        serde_json::Value::Number(n) => n.as_u64().map(|n| n as u32),
+        serde_json::Value::String(s) => s.trim().parse::<u32>().ok(),
+        _ => None,
+    }
+}
+
+/// `item.passwordHistory` — the previous passwords Bitwarden kept for a
+/// login, dropped by the importer until now.
+fn bitwarden_password_history(item: &serde_json::Value) -> Vec<PasswordHistoryEntry> {
+    let Some(entries) = item.get("passwordHistory").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let password = entry.get("password").and_then(|v| v.as_str())?;
+            if password.is_empty() {
+                return None;
+            }
+            let changed_at = entry
+                .get("lastUsedDate")
+                .and_then(|v| v.as_str())
+                .and_then(parse_rfc3339_unix)
+                .unwrap_or(0);
+            Some(PasswordHistoryEntry {
+                password: password.to_string(),
+                changed_at,
+            })
+        })
+        .collect()
 }
 
 /// Bitwarden files passkeys under `login.fido2Credentials` (plaintext JSON
@@ -970,6 +1428,9 @@ fn parse_universal_csv(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
     let mut password_idx = None;
     let mut notes_idx = None;
     let mut totp_idx = None;
+    let mut folder_idx = None;
+    let mut tags_idx = None;
+    let mut favorite_idx = None;
 
     for (i, h) in headers.iter().enumerate() {
         let name = h.trim().to_lowercase();
@@ -1006,13 +1467,25 @@ fn parse_universal_csv(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
         {
             notes_idx = Some(i);
         } else if totp_idx.is_none()
-            && (name == "totp"
-                || name == "otp"
+            && (name.contains("totp")
+                || name.contains("otp")
                 || name == "2fa"
+                || name == "2fa code"
                 || name == "authenticator"
                 || name == "secret")
         {
+            // `contains`, not equality: Bitwarden's own CSV names the column
+            // `login_totp`, and 1Password's `OTPAuth` — exact matching used
+            // to drop every 2FA code those exports carried.
             totp_idx = Some(i);
+        } else if folder_idx.is_none() && (name == "folder" || name == "collection") {
+            folder_idx = Some(i);
+        } else if tags_idx.is_none() && (name == "tags" || name == "tag") {
+            tags_idx = Some(i);
+        } else if favorite_idx.is_none()
+            && (name == "favorite" || name == "favourite" || name == "fav")
+        {
+            favorite_idx = Some(i);
         }
     }
     if title_idx.is_none()
@@ -1054,6 +1527,26 @@ fn parse_universal_csv(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
             .and_then(|i| record.get(i))
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+        let folder_name = folder_idx
+            .and_then(|i| record.get(i))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let tags = tags_idx
+            .and_then(|i| record.get(i))
+            .map(|s| {
+                s.split([',', ';'])
+                    .map(|t| t.trim().to_string())
+                    .filter(|t| !t.is_empty())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let favorite = favorite_idx
+            .and_then(|i| record.get(i))
+            .map(|s| {
+                let v = s.trim().to_lowercase();
+                v == "1" || v == "true" || v == "yes"
+            })
+            .unwrap_or(false);
 
         let title = if raw_title.is_empty() {
             if let Some(u) = &url {
@@ -1084,7 +1577,9 @@ fn parse_universal_csv(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
             url,
             notes,
             totp_secret,
-            tags: Vec::new(),
+            tags,
+            folder_name,
+            favorite,
             record_type: RecordType::Login,
             card: None,
             identity: None,
@@ -1195,6 +1690,9 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
             "100" | "101" | "103" | "104" | "105" | "106" | "107" | "108" | "113" | "115" => {
                 "SECURE_NOTE"
             }
+            // Anything else still has to survive the import. It lands as a
+            // secure note carrying every field the export held, rather than
+            // the old empty Login, which silently threw the item away.
             _ => "SECURE_NOTE",
         };
 
@@ -1250,12 +1748,19 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
             }
         }
 
+        // Older interchange exports carry the note in `overview.notes`;
+        // 1PUX puts it in `details.notesPlain`. Accept either.
         let notes = details
             .and_then(|d| d.get("notesPlain"))
             .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
+            .or_else(|| {
+                overview
+                    .and_then(|o| o.get("notes"))
+                    .and_then(|v| v.as_str())
+            })
+            .map(str::to_string);
+
         let fields = one_password_fields(details);
-        let fields_ref = Some(&fields);
 
         let favorite = item
             .get("favIndex")
@@ -1277,221 +1782,295 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
+        let created_at = item
+            .get("createdAt")
+            .and_then(|v| v.as_str())
+            .and_then(parse_rfc3339_unix);
+        let updated_at = item
+            .get("updatedAt")
+            .and_then(|v| v.as_str())
+            .and_then(parse_rfc3339_unix);
+        let password_history = one_password_password_history(details);
+        let (security_questions, question_field_ids) = one_password_security_questions(&fields);
+
+        // Fields already filed into a typed payload must not reappear as
+        // custom fields — that is what used to leave a card holding a second,
+        // raw-JSON copy of its own number and expiry.
+        let consumed: Vec<&str> = question_field_ids;
 
         match category {
             "SECURE_NOTE" | "NOTE" => {
+                let body = notes.clone().unwrap_or_default();
                 out.push(ImportedRecord {
                     title,
                     notes: notes.clone(),
                     record_type: RecordType::SecureNote,
                     secure_note: Some(SecureNoteData {
-                        body: notes.unwrap_or_default(),
+                        body,
                         format: SecureNoteFormat::PlainText,
                     }),
-                    custom_fields: json_custom_fields(&fields, "1password"),
+                    custom_fields: fields_to_custom_fields(
+                        fields.iter().copied(),
+                        &consumed,
+                        "1password",
+                    ),
+                    security_questions,
                     ..Default::default()
                 });
             }
             "API_CREDENTIAL" | "API_KEY" | "API_TOKEN" => {
+                const API_FIELDS: &[&str] = &[
+                    "authtype",
+                    "type",
+                    "baseurl",
+                    "base_url",
+                    "url",
+                    "header",
+                    "headername",
+                    "header_name",
+                    "scheme",
+                    "keyname",
+                    "key_name",
+                    "name",
+                    "key",
+                    "keyvalue",
+                    "key_value",
+                    "username",
+                    "user",
+                    "password",
+                    "token",
+                    "apikey",
+                    "api_key",
+                    "clientid",
+                    "client_id",
+                    "clientsecret",
+                    "client_secret",
+                    "refreshtoken",
+                    "refresh_token",
+                    "scope",
+                    "scopes",
+                    "audience",
+                    "tokenurl",
+                    "token_url",
+                ];
                 let api = ApiCredentialData {
-                    auth_type: field_text(fields_ref, &["authtype", "auth_type", "type"])
+                    auth_type: field_text(&fields, &["authtype", "type"])
                         .unwrap_or_else(|| category.to_ascii_lowercase()),
-                    base_url: field_text(fields_ref, &["baseurl", "base_url", "url"]),
-                    header_name: field_text(fields_ref, &["header", "headername", "header_name"]),
-                    scheme: field_text(fields_ref, &["scheme"]),
-                    key_name: field_text(fields_ref, &["keyname", "key_name", "name"]),
-                    key_value: field_text(fields_ref, &["key", "keyvalue", "key_value"]),
-                    username: field_text(fields_ref, &["username", "user"]),
-                    password: field_text(fields_ref, &["password"]),
-                    token: field_text(fields_ref, &["token", "apikey", "api_key"]),
-                    client_id: field_text(fields_ref, &["clientid", "client_id"]),
-                    client_secret: field_text(fields_ref, &["clientsecret", "client_secret"]),
-                    refresh_token: field_text(fields_ref, &["refreshtoken", "refresh_token"]),
-                    scopes: field_text(fields_ref, &["scope", "scopes"])
+                    base_url: field_text(&fields, &["baseurl", "base_url", "url"]),
+                    header_name: field_text(&fields, &["header", "headername", "header_name"]),
+                    scheme: field_text(&fields, &["scheme"]),
+                    key_name: field_text(&fields, &["keyname", "key_name", "name"]),
+                    key_value: field_text(&fields, &["key", "keyvalue", "key_value"]),
+                    username: field_text(&fields, &["username", "user"]),
+                    password: field_text(&fields, &["password"]),
+                    token: field_text(&fields, &["token", "apikey", "api_key"]),
+                    client_id: field_text(&fields, &["clientid", "client_id"]),
+                    client_secret: field_text(&fields, &["clientsecret", "client_secret"]),
+                    refresh_token: field_text(&fields, &["refreshtoken", "refresh_token"]),
+                    scopes: field_text(&fields, &["scope", "scopes"])
                         .map(|v| v.split(',').map(|s| s.trim().to_string()).collect())
                         .unwrap_or_default(),
-                    audience: field_text(fields_ref, &["audience"]),
-                    token_url: field_text(fields_ref, &["tokenurl", "token_url"]),
+                    audience: field_text(&fields, &["audience"]),
+                    token_url: field_text(&fields, &["tokenurl", "token_url"]),
                     expires_at: None,
                 };
+                let mut all: Vec<&str> = API_FIELDS.to_vec();
+                all.extend_from_slice(&consumed);
                 out.push(ImportedRecord {
                     title,
                     notes,
                     record_type: RecordType::ApiCredential,
                     api_credential: Some(api),
-                    custom_fields: json_custom_fields(&fields, "1password"),
+                    custom_fields: fields_to_custom_fields(
+                        fields.iter().copied(),
+                        &all,
+                        "1password",
+                    ),
+                    security_questions,
                     ..Default::default()
                 });
             }
             "SSH_KEY" | "SSH" => {
-                let private_key =
-                    field_text(fields_ref, &["privatekey", "private_key", "private key"])
-                        .or_else(|| notes.clone())
-                        .unwrap_or_default();
+                const SSH_FIELDS: &[&str] = &[
+                    "privatekey",
+                    "publickey",
+                    "fingerprint",
+                    "keytype",
+                    "type",
+                    "comment",
+                    "username",
+                    "passphrase",
+                    "password",
+                ];
+                let private_key = field_text(&fields, &["privatekey"])
+                    .or_else(|| notes.clone())
+                    .unwrap_or_default();
+                let mut all: Vec<&str> = SSH_FIELDS.to_vec();
+                all.extend_from_slice(&consumed);
                 out.push(ImportedRecord {
                     title,
                     notes,
                     record_type: RecordType::SshKey,
                     ssh_key: Some(SshKeyData {
                         private_key,
-                        public_key: field_text(
-                            fields_ref,
-                            &["publickey", "public_key", "public key"],
-                        ),
-                        fingerprint: field_text(fields_ref, &["fingerprint"]),
-                        key_type: field_text(fields_ref, &["keytype", "key_type", "type"]),
-                        comment: field_text(fields_ref, &["comment", "username"]),
-                        passphrase: field_text(fields_ref, &["passphrase", "password"]),
+                        public_key: field_text(&fields, &["publickey"]),
+                        fingerprint: field_text(&fields, &["fingerprint"]),
+                        key_type: field_text(&fields, &["keytype", "type"]),
+                        comment: field_text(&fields, &["comment", "username"]),
+                        passphrase: field_text(&fields, &["passphrase", "password"]),
                     }),
-                    custom_fields: json_custom_fields(&fields, "1password"),
+                    custom_fields: fields_to_custom_fields(
+                        fields.iter().copied(),
+                        &all,
+                        "1password",
+                    ),
+                    security_questions,
                     ..Default::default()
                 });
             }
             "DATABASE" | "DATABASE_CREDENTIAL" | "DATABASE_SERVER" => {
+                const DB_FIELDS: &[&str] = &[
+                    "engine",
+                    "type",
+                    "database_type",
+                    "host",
+                    "server",
+                    "port",
+                    "database",
+                    "dbname",
+                    "database_name",
+                    "username",
+                    "user",
+                    "password",
+                    "socket",
+                    "socket_path",
+                    "ssl",
+                    "sslmode",
+                    "ssl_mode",
+                    "connectionstring",
+                    "connection_string",
+                    "connection",
+                ];
                 let database = DatabaseData {
-                    engine: field_text(fields_ref, &["engine", "type", "database_type"])
+                    engine: field_text(&fields, &["engine", "type", "database_type"])
                         .unwrap_or_else(|| "unknown".to_string()),
-                    host: field_text(fields_ref, &["host", "server"]),
-                    port: field_text(fields_ref, &["port"]).and_then(|v| v.parse().ok()),
-                    database: field_text(fields_ref, &["database", "dbname", "database_name"]),
-                    username: field_text(fields_ref, &["username", "user"]),
-                    password: field_text(fields_ref, &["password"]),
-                    socket_path: field_text(fields_ref, &["socket", "socket_path"]),
-                    ssl_mode: field_text(fields_ref, &["ssl", "sslmode", "ssl_mode"]),
+                    host: field_text(&fields, &["host", "server"]),
+                    port: field_text(&fields, &["port"]).and_then(|v| v.parse().ok()),
+                    database: field_text(&fields, &["database", "dbname", "database_name"]),
+                    username: field_text(&fields, &["username", "user"]),
+                    password: field_text(&fields, &["password"]),
+                    socket_path: field_text(&fields, &["socket", "socket_path"]),
+                    ssl_mode: field_text(&fields, &["ssl", "sslmode", "ssl_mode"]),
                     connection_string: field_text(
-                        fields_ref,
+                        &fields,
                         &["connectionstring", "connection_string", "connection"],
                     ),
                     options: Vec::new(),
                 };
+                let mut all: Vec<&str> = DB_FIELDS.to_vec();
+                all.extend_from_slice(&consumed);
                 out.push(ImportedRecord {
                     title,
                     notes,
                     record_type: RecordType::Database,
                     database: Some(database),
-                    custom_fields: json_custom_fields(&fields, "1password"),
+                    custom_fields: fields_to_custom_fields(
+                        fields.iter().copied(),
+                        &all,
+                        "1password",
+                    ),
+                    security_questions,
                     ..Default::default()
                 });
             }
             "WIFI" | "WI_FI" | "WIRELESS_ROUTER" => {
+                const WIFI_FIELDS: &[&str] = &[
+                    "ssid",
+                    "network",
+                    "network_name",
+                    "security",
+                    "encryption",
+                    "type",
+                    "password",
+                    "passphrase",
+                    "key",
+                    "eap",
+                    "eap_method",
+                    "phase2",
+                    "phase2_method",
+                    "identity",
+                    "username",
+                    "anonymous_identity",
+                    "hidden",
+                ];
                 let wifi = WifiData {
-                    ssid: field_text(fields_ref, &["ssid", "network", "network_name"])
+                    ssid: field_text(&fields, &["ssid", "network", "network_name"])
                         .unwrap_or_else(|| title.clone()),
-                    security: field_text(fields_ref, &["security", "encryption", "type"])
+                    security: field_text(&fields, &["security", "encryption", "type"])
                         .unwrap_or_else(|| "unknown".to_string()),
-                    password: field_text(fields_ref, &["password", "passphrase", "key"]),
+                    password: field_text(&fields, &["password", "passphrase", "key"]),
                     hidden: false,
-                    eap_method: field_text(fields_ref, &["eap", "eap_method"]),
-                    phase2_method: field_text(fields_ref, &["phase2", "phase2_method"]),
-                    identity: field_text(fields_ref, &["identity", "username"]),
-                    anonymous_identity: field_text(fields_ref, &["anonymous_identity"]),
+                    eap_method: field_text(&fields, &["eap", "eap_method"]),
+                    phase2_method: field_text(&fields, &["phase2", "phase2_method"]),
+                    identity: field_text(&fields, &["identity", "username"]),
+                    anonymous_identity: field_text(&fields, &["anonymous_identity"]),
                     ca_certificate_attachment_uuid: None,
                     client_certificate_attachment_uuid: None,
                     private_key_attachment_uuid: None,
                 };
+                let mut all: Vec<&str> = WIFI_FIELDS.to_vec();
+                all.extend_from_slice(&consumed);
                 out.push(ImportedRecord {
                     title,
                     notes,
                     record_type: RecordType::Wifi,
                     wifi: Some(wifi),
-                    custom_fields: json_custom_fields(&fields, "1password"),
+                    custom_fields: fields_to_custom_fields(
+                        fields.iter().copied(),
+                        &all,
+                        "1password",
+                    ),
+                    security_questions,
                     ..Default::default()
                 });
             }
-            "LOGIN" | "PASSWORD" => {
+            "LOGIN" | "PASSWORD" | "EMAIL_ACCOUNT" => {
+                // One pass over the whole field pool: `loginFields` (1PUX),
+                // `details.fields` (legacy interchange) and any section field
+                // all carry the same `designation` / `id` markers.
                 let mut username = String::new();
                 let mut password = String::new();
                 let mut totp_secret = None;
 
-                if let Some(login_fields) = details
-                    .and_then(|d| d.get("loginFields"))
-                    .and_then(|v| v.as_array())
-                {
-                    for f in login_fields {
-                        let designation =
-                            f.get("designation").and_then(|v| v.as_str()).unwrap_or("");
-                        let val = f
-                            .get("value")
-                            .and_then(typed_value_text)
-                            .unwrap_or_default();
-                        if designation == "username" && username.is_empty() {
-                            username = val.to_string();
-                        } else if designation == "password" && password.is_empty() {
-                            password = val.to_string();
+                for f in &fields {
+                    let designation = f
+                        .field
+                        .get("designation")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    let Some(val) = f.value().0 else { continue };
+                    match designation.as_str() {
+                        "username" if username.is_empty() => username = val,
+                        "password" if password.is_empty() => password = val,
+                        "totp" | "otp" | "one-time password" if totp_secret.is_none() => {
+                            totp_secret = Some(val)
                         }
-                    }
-                }
-
-                if let Some(fields_arr) = fields.as_array() {
-                    for f in fields_arr {
-                        let id = f
-                            .get("id")
-                            .or_else(|| f.get("name"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("");
-                        let designation =
-                            f.get("designation").and_then(|v| v.as_str()).unwrap_or("");
-                        if (designation == "username" || id == "username") && username.is_empty() {
-                            if let Some(v) = f.get("value").and_then(typed_value_text) {
-                                username = v.to_string();
-                            }
-                        } else if (designation == "password" || id == "password")
-                            && password.is_empty()
-                        {
-                            if let Some(v) = f.get("value").and_then(typed_value_text) {
-                                password = v.to_string();
-                            }
-                        } else if id == "totp" || id == "one-time password" || id == "OTP" {
-                            if let Some(v) = f.get("value").and_then(typed_value_text) {
-                                totp_secret = Some(v.to_string());
-                            } else if let Some(totp_obj) = f
-                                .get("value")
-                                .and_then(|v| v.get("totp"))
-                                .and_then(|v| v.as_str())
-                            {
-                                totp_secret = Some(totp_obj.to_string());
-                            }
-                        }
-                    }
-                }
-
-                if let Some(sections) = details
-                    .and_then(|d| d.get("sections"))
-                    .and_then(|v| v.as_array())
-                {
-                    for sec in sections {
-                        if let Some(fields) = sec.get("fields").and_then(|v| v.as_array()) {
-                            for f in fields {
-                                let id = f
-                                    .get("id")
-                                    .or_else(|| f.get("t"))
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("");
-                                if id.to_lowercase().contains("one-time")
-                                    || id.to_lowercase() == "totp"
-                                    || id.to_lowercase() == "otp"
-                                {
-                                    if let Some(v) = f
-                                        .get("v")
-                                        .or_else(|| f.get("value"))
-                                        .and_then(|v| v.as_str())
-                                    {
-                                        totp_secret = Some(v.to_string());
-                                    } else if let Some(v) = f
-                                        .get("v")
-                                        .or_else(|| f.get("value"))
-                                        .and_then(|v| v.get("totp"))
-                                        .and_then(|v| v.as_str())
-                                    {
-                                        totp_secret = Some(v.to_string());
-                                    }
-                                }
+                        _ => {
+                            if f.matches(&["username"]) && username.is_empty() {
+                                username = val;
+                            } else if f.matches(&["password"]) && password.is_empty() {
+                                password = val;
+                            } else if f.is_totp() && totp_secret.is_none() {
+                                totp_secret = Some(val);
                             }
                         }
                     }
                 }
 
                 let primary_url = uris.first().map(|u| u.uri.clone());
+                let mut all: Vec<&str> = vec!["username", "password", "totp", "otp"];
+                all.extend_from_slice(&consumed);
 
                 out.push(ImportedRecord {
                     title,
@@ -1505,7 +2084,13 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                     card: None,
                     identity: None,
                     uris,
-                    custom_fields: json_custom_fields(&fields, "1password"),
+                    custom_fields: fields_to_custom_fields(
+                        fields.iter().copied(),
+                        &all,
+                        "1password",
+                    ),
+                    security_questions,
+                    password_history: password_history.clone(),
                     ..Default::default()
                 });
             }
@@ -1516,43 +2101,71 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                 let mut exp_year = None;
                 let mut code = String::new();
                 let mut brand = None;
+                let mut pin = String::new();
+                let mut valid_from_month = None;
+                let mut valid_from_year = None;
 
-                if let Some(fields_arr) = fields.as_array() {
-                    for f in fields_arr {
-                        let id = f
-                            .get("id")
-                            .or_else(|| f.get("name"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("");
-                        let val = f
-                            .get("value")
-                            .and_then(typed_value_text)
-                            .unwrap_or_default();
-                        if id == "cardholder" || id == "cardholderName" {
-                            cardholder_name = val.to_string();
-                        } else if id == "ccnum" || id == "number" {
-                            number = val.to_string();
-                        } else if id == "cvv" || id == "code" {
-                            code = val.to_string();
-                        } else if id == "type" || id == "brand" {
-                            brand = Some(val.to_string());
-                        } else if id == "expiry" || id == "exp" {
-                            // 1Password often formats expiry as YYYYMM or MM/YY or MM/YYYY
-                            if val.len() == 6 && val.chars().all(|c| c.is_ascii_digit()) {
-                                exp_year = val[0..4].parse::<u32>().ok();
-                                exp_month = val[4..6].parse::<u32>().ok();
-                            } else if val.contains('/') {
-                                let parts: Vec<&str> = val.split('/').collect();
-                                if parts.len() == 2 {
-                                    exp_month = parts[0].trim().parse::<u32>().ok();
-                                    if let Ok(y) = parts[1].trim().parse::<u32>() {
-                                        exp_year = Some(if y < 100 { 2000 + y } else { y });
-                                    }
-                                }
-                            }
-                        }
+                for f in &fields {
+                    let Some(val) = f.value().0 else { continue };
+                    if f.matches(&["cardholder", "cardholdername"]) && cardholder_name.is_empty() {
+                        cardholder_name = val;
+                    } else if f.matches(&["ccnum", "number", "cardnumber"]) && number.is_empty() {
+                        number = val;
+                    } else if f.matches(&["cvv", "cvc", "code", "cid", "securitycode"])
+                        && code.is_empty()
+                    {
+                        code = val;
+                    } else if f.matches(&["type", "brand", "cardtype"]) && brand.is_none() {
+                        brand = Some(val);
+                    } else if f.matches(&["pin"]) && pin.is_empty() {
+                        pin = val;
+                    } else if f.matches(&["validfrom", "starts", "startdate"]) {
+                        let (m, y) = parse_expiry(&val);
+                        valid_from_month = m;
+                        valid_from_year = y;
+                    } else if f.matches(&[
+                        "expiry",
+                        "exp",
+                        "expirydate",
+                        "expiration",
+                        "expirationdate",
+                        "validuntil",
+                    ]) && exp_month.is_none()
+                        && exp_year.is_none()
+                    {
+                        let (m, y) = parse_expiry(&val);
+                        exp_month = m;
+                        exp_year = y;
                     }
                 }
+
+                const CARD_FIELDS: &[&str] = &[
+                    "cardholder",
+                    "cardholdername",
+                    "ccnum",
+                    "number",
+                    "cardnumber",
+                    "cvv",
+                    "cvc",
+                    "code",
+                    "cid",
+                    "securitycode",
+                    "type",
+                    "brand",
+                    "cardtype",
+                    "pin",
+                    "validfrom",
+                    "starts",
+                    "startdate",
+                    "expiry",
+                    "exp",
+                    "expirydate",
+                    "expiration",
+                    "expirationdate",
+                    "validuntil",
+                ];
+                let mut all: Vec<&str> = CARD_FIELDS.to_vec();
+                all.extend_from_slice(&consumed);
 
                 out.push(ImportedRecord {
                     title,
@@ -1570,9 +2183,9 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                         exp_year,
                         code,
                         brand,
-                        pin: String::new(),
-                        valid_from_month: None,
-                        valid_from_year: None,
+                        pin,
+                        valid_from_month,
+                        valid_from_year,
                         card_type: String::new(),
                         billing_identity_uuid: None,
                         billing_address_line1: String::new(),
@@ -1584,7 +2197,12 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                     }),
                     identity: None,
                     uris: uris.clone(),
-                    custom_fields: json_custom_fields(&fields, "1password"),
+                    custom_fields: fields_to_custom_fields(
+                        fields.iter().copied(),
+                        &all,
+                        "1password",
+                    ),
+                    security_questions,
                     ..Default::default()
                 });
             }
@@ -1594,6 +2212,8 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                 let mut last = String::new();
                 let mut prefix = String::new();
                 let mut street1 = String::new();
+                let mut street2 = String::new();
+                let mut street3 = String::new();
                 let mut city = String::new();
                 let mut state = String::new();
                 let mut zip = String::new();
@@ -1601,38 +2221,106 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                 let mut company = String::new();
                 let mut emails = Vec::new();
                 let mut phones = Vec::new();
+                let mut ssn = String::new();
+                let mut passport_number = String::new();
+                let mut passport_expiry = String::new();
+                let mut license_number = String::new();
+                let mut license_expiry = String::new();
+                let mut date_of_birth = String::new();
+                let mut gender = String::new();
+                let mut tax_id = String::new();
 
-                if let Some(fields_arr) = fields.as_array() {
-                    for f in fields_arr {
-                        let id = f
-                            .get("id")
-                            .or_else(|| f.get("name"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("");
-                        let val = f
-                            .get("value")
-                            .and_then(typed_value_text)
-                            .unwrap_or_default();
-                        if val.is_empty() {
-                            continue;
+                for f in &fields {
+                    let Some(val) = f.value().0 else { continue };
+                    if f.matches(&["firstname", "first_name"]) && first.is_empty() {
+                        first = val;
+                    } else if f.matches(&["initial", "middlename", "middle_name"])
+                        && middle.is_empty()
+                    {
+                        middle = val;
+                    } else if f.matches(&["lastname", "last_name"]) && last.is_empty() {
+                        last = val;
+                    } else if f.matches(&["title", "prefix"]) && prefix.is_empty() {
+                        prefix = val;
+                    } else if f.matches(&["street", "address", "address1"]) && street1.is_empty() {
+                        street1 = val;
+                    } else if f.matches(&[
+                        "address2",
+                        "address_2",
+                        "addressline2",
+                        "extendedaddress",
+                    ]) && street2.is_empty()
+                    {
+                        street2 = val;
+                    } else if f.matches(&["address3", "addressline3"]) && street3.is_empty() {
+                        street3 = val;
+                    } else if f.matches(&["city", "locality"]) && city.is_empty() {
+                        city = val;
+                    } else if f.matches(&["state", "province", "region"]) && state.is_empty() {
+                        state = val;
+                    } else if f.matches(&["zip", "postalcode", "postal_code", "zipcode"])
+                        && zip.is_empty()
+                    {
+                        zip = val;
+                    } else if f.matches(&["country"]) && country.is_empty() {
+                        country = val;
+                    } else if f.matches(&["company", "org", "organisation", "organization"])
+                        && company.is_empty()
+                    {
+                        company = val;
+                    } else if f.matches(&["email", "email_address"]) {
+                        if emails.len() < 8 && !emails.contains(&val) {
+                            emails.push(val);
                         }
-                        match id {
-                            "firstname" | "first_name" => first = val.to_string(),
-                            "initial" | "middle_name" => middle = val.to_string(),
-                            "lastname" | "last_name" => last = val.to_string(),
-                            "title" | "prefix" => prefix = val.to_string(),
-                            "street" | "address" => street1 = val.to_string(),
-                            "city" => city = val.to_string(),
-                            "state" | "province" => state = val.to_string(),
-                            "zip" | "postal_code" => zip = val.to_string(),
-                            "country" => country = val.to_string(),
-                            "company" | "org" => company = val.to_string(),
-                            "email" | "email_address" => emails.push(val.to_string()),
-                            "phone" | "defphone" | "cellphone" | "homephone" | "workphone" => {
-                                phones.push(val.to_string())
-                            }
-                            _ => {}
+                    } else if f.matches(&[
+                        "phone",
+                        "defphone",
+                        "cellphone",
+                        "homephone",
+                        "workphone",
+                        "mobilephone",
+                        "facsimile",
+                        "fax",
+                    ]) {
+                        if phones.len() < 8 && !phones.contains(&val) {
+                            phones.push(val);
                         }
+                    } else if f.matches(&["ssn", "socialsecurity", "social_security"])
+                        && ssn.is_empty()
+                    {
+                        ssn = val;
+                    } else if f.matches(&["tax", "taxid", "tax_id", "ein"]) && tax_id.is_empty() {
+                        tax_id = val;
+                    } else if f.matches(&["passport", "passportnumber", "passport_number"])
+                        && passport_number.is_empty()
+                    {
+                        passport_number = val;
+                    } else if f.matches(&[
+                        "passportexpiry",
+                        "passportexpirydate",
+                        "passport_expiry",
+                        "passportexpires",
+                    ]) && passport_expiry.is_empty()
+                    {
+                        passport_expiry = val;
+                    } else if f.matches(&["license", "licensenumber", "licence", "drivinglicense"])
+                        && license_number.is_empty()
+                    {
+                        license_number = val;
+                    } else if f.matches(&[
+                        "licenseexpiry",
+                        "licenseexpirydate",
+                        "licenceexpiry",
+                        "licenseexpirydate",
+                    ]) && license_expiry.is_empty()
+                    {
+                        license_expiry = val;
+                    } else if f.matches(&["birthday", "dateofbirth", "dob", "birthdate"])
+                        && date_of_birth.is_empty()
+                    {
+                        date_of_birth = val;
+                    } else if f.matches(&["sex", "gender"]) && gender.is_empty() {
+                        gender = val;
                     }
                 }
 
@@ -1642,6 +2330,80 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                     .join(" ");
                 let primary_email = emails.first().cloned().unwrap_or_default();
                 let primary_phone = phones.first().cloned().unwrap_or_default();
+
+                const IDENTITY_FIELDS: &[&str] = &[
+                    "firstname",
+                    "first_name",
+                    "initial",
+                    "middlename",
+                    "middle_name",
+                    "lastname",
+                    "last_name",
+                    "title",
+                    "prefix",
+                    "street",
+                    "address",
+                    "address1",
+                    "address2",
+                    "address_2",
+                    "addressline2",
+                    "extendedaddress",
+                    "address3",
+                    "addressline3",
+                    "city",
+                    "locality",
+                    "state",
+                    "province",
+                    "region",
+                    "zip",
+                    "postalcode",
+                    "postal_code",
+                    "zipcode",
+                    "country",
+                    "company",
+                    "org",
+                    "organisation",
+                    "organization",
+                    "email",
+                    "email_address",
+                    "phone",
+                    "defphone",
+                    "cellphone",
+                    "homephone",
+                    "workphone",
+                    "mobilephone",
+                    "facsimile",
+                    "fax",
+                    "ssn",
+                    "socialsecurity",
+                    "social_security",
+                    "tax",
+                    "taxid",
+                    "tax_id",
+                    "ein",
+                    "passport",
+                    "passportnumber",
+                    "passport_number",
+                    "passportexpiry",
+                    "passportexpirydate",
+                    "passport_expiry",
+                    "passportexpires",
+                    "license",
+                    "licensenumber",
+                    "licence",
+                    "drivinglicense",
+                    "licenseexpiry",
+                    "licenseexpirydate",
+                    "licenceexpiry",
+                    "birthday",
+                    "dateofbirth",
+                    "dob",
+                    "birthdate",
+                    "sex",
+                    "gender",
+                ];
+                let mut all: Vec<&str> = IDENTITY_FIELDS.to_vec();
+                all.extend_from_slice(&consumed);
 
                 out.push(ImportedRecord {
                     title,
@@ -1662,8 +2424,8 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                         middle_name: middle,
                         family_name: last,
                         street_address: street1,
-                        extended_address: String::new(),
-                        address_line3: String::new(),
+                        extended_address: street2,
+                        address_line3: street3,
                         full_address: String::new(),
                         locality: city,
                         region: state,
@@ -1672,42 +2434,55 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
                         phone: primary_phone,
                         phones,
                         company,
-                        ssn: String::new(),
-                        passport_number: String::new(),
-                        license_number: String::new(),
+                        ssn,
+                        passport_number,
+                        license_number,
                         linked_card_uuid: None,
-                        date_of_birth: String::new(),
-                        gender: String::new(),
+                        date_of_birth,
+                        gender,
                         pronouns: String::new(),
                         passport_issuing_country: String::new(),
                         passport_issuing_authority: String::new(),
                         passport_issue_date: String::new(),
-                        passport_expiry_date: String::new(),
+                        passport_expiry_date: passport_expiry,
                         license_issuing_region: String::new(),
                         license_issue_date: String::new(),
-                        license_expiry_date: String::new(),
-                        tax_id: String::new(),
+                        license_expiry_date: license_expiry,
+                        tax_id,
                         emergency_contact_name: String::new(),
                         emergency_contact_relationship: String::new(),
                         emergency_contact_phone: String::new(),
                     }),
                     uris: uris.clone(),
+                    custom_fields: fields_to_custom_fields(
+                        fields.iter().copied(),
+                        &all,
+                        "1password",
+                    ),
+                    security_questions,
                     ..Default::default()
                 });
             }
-            _ => {
+            // Unreachable today — the category is normalised to one of the
+            // arms above — but a new mapping must never fall through to an
+            // empty record and lose the item's fields.
+            other => {
+                debug_eprintln!("[1pux] unhandled category {other:?}, filing as a secure note");
+                let body = notes.clone().unwrap_or_default();
                 out.push(ImportedRecord {
                     title,
-                    username: String::new(),
-                    password: String::new(),
-                    url: None,
-                    notes: notes.or_else(|| Some(String::new())),
-                    totp_secret: None,
-                    tags: Vec::new(),
-                    record_type: RecordType::Login,
-                    card: None,
-                    identity: None,
-                    uris: Vec::new(),
+                    notes: notes.clone(),
+                    record_type: RecordType::SecureNote,
+                    secure_note: Some(SecureNoteData {
+                        body,
+                        format: SecureNoteFormat::PlainText,
+                    }),
+                    custom_fields: fields_to_custom_fields(
+                        fields.iter().copied(),
+                        &consumed,
+                        "1password",
+                    ),
+                    security_questions,
                     ..Default::default()
                 });
             }
@@ -1717,6 +2492,15 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
             record.archived = archived;
             record.tags = tags.clone();
             record.folder_name = folder_name.clone();
+            if created_at.is_some() {
+                record.created_at = created_at;
+            }
+            if updated_at.is_some() {
+                record.updated_at = updated_at;
+            }
+            if record.password_history.is_empty() {
+                record.password_history = password_history.clone();
+            }
         }
     }
 
@@ -2298,5 +3082,528 @@ Netflix,https://netflix.com,netflix_fan,stream99,,
         assert_eq!(records.len(), 1);
         assert!(records[0].passkey.is_none());
         assert_eq!(records[0].password, "pw");
+    }
+
+    // ── Import fidelity: typed payloads must not leak back as raw JSON ──────
+
+    /// Collects every custom-field value as text, so a test can assert none
+    /// of them is a stringified JSON object.
+    fn custom_field_values(records: &[ImportedRecord]) -> Vec<String> {
+        records
+            .iter()
+            .flat_map(|r| r.custom_fields.iter())
+            .map(|f| match &f.value {
+                CustomFieldValue::Text(v)
+                | CustomFieldValue::Secret(v)
+                | CustomFieldValue::Url(v)
+                | CustomFieldValue::Email(v)
+                | CustomFieldValue::Date(v)
+                | CustomFieldValue::Phone(v)
+                | CustomFieldValue::Number(v) => v.clone(),
+                CustomFieldValue::Boolean(v) => v.to_string(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_1pux_card_does_not_duplicate_itself_as_raw_json() {
+        // The exact shape a real 1PUX export writes: typed value objects,
+        // field ids that are not human names, and titled sections.
+        let json = br#"{
+            "accounts": [{
+                "vaults": [{
+                    "name": "Private",
+                    "items": [{
+                        "categoryUuid": "002",
+                        "overview": {"title": "Corporate Visa"},
+                        "details": {
+                            "notesPlain": "shared team card",
+                            "sections": [
+                                {
+                                    "id": "1",
+                                    "title": "card details",
+                                    "fields": [
+                                        {"id": "cardholder", "t": "cardholder", "v": {"string": "Ada Lovelace"}, "k": "string"},
+                                        {"id": "ccnum", "t": "number", "v": {"creditCardNumber": "4111111111111111"}, "k": "creditCardNumber"},
+                                        {"id": "exp", "t": "expiry", "v": {"monthYear": 202812}, "k": "monthYear"},
+                                        {"id": "cvv", "t": "CVV", "v": {"concealed": "123"}, "k": "concealed"},
+                                        {"id": "type", "t": "type", "v": {"creditCardType": "visa"}, "k": "creditCardType"}
+                                    ]
+                                },
+                                {
+                                    "id": "2",
+                                    "title": "billing",
+                                    "fields": [
+                                        {"id": "address", "t": "billing address", "v": {"string": "1 Infinite Loop"}, "k": "string"},
+                                        {"id": "weird", "t": "weird", "v": {"blob": {"a": 1}}, "k": "string"}
+                                    ]
+                                }
+                            ]
+                        }
+                    }]
+                }]
+            }]
+        }"#;
+
+        let records = parse_1password_json(json).expect("1PUX card parse failed");
+        assert_eq!(records.len(), 1);
+        let card = records[0].card.as_ref().expect("card payload");
+        assert_eq!(card.cardholder_name, "Ada Lovelace");
+        assert_eq!(card.number, "4111111111111111");
+        assert_eq!(card.exp_month, Some(12));
+        assert_eq!(card.exp_year, Some(2028));
+        assert_eq!(card.code, "123");
+        assert_eq!(card.brand.as_deref(), Some("visa"));
+        assert_eq!(records[0].notes.as_deref(), Some("shared team card"));
+        assert_eq!(records[0].folder_name.as_deref(), Some("Private"));
+
+        // The card's own fields must not reappear as custom fields…
+        let names: Vec<String> = records[0]
+            .custom_fields
+            .iter()
+            .map(|f| norm(&f.name))
+            .collect();
+        for consumed in ["cardholder", "number", "cvv", "expiry", "type"] {
+            assert!(
+                !names.contains(&norm(consumed)),
+                "card field {consumed:?} leaked into custom fields: {names:?}"
+            );
+        }
+
+        // …and the one field that is *not* card data survives, named by its
+        // human title and filed under its section.
+        assert_eq!(records[0].custom_fields.len(), 2);
+        let address = records[0]
+            .custom_fields
+            .iter()
+            .find(|f| f.name == "billing address")
+            .expect("billing address custom field");
+        assert_eq!(address.section.as_deref(), Some("billing"));
+        assert!(matches!(address.value, CustomFieldValue::Text(ref v) if v == "1 Infinite Loop"));
+
+        // An object the importer cannot read is kept as raw JSON metadata —
+        // never stringified into the field a user would read or copy.
+        let weird = records[0]
+            .custom_fields
+            .iter()
+            .find(|f| f.name == "weird")
+            .expect("unrecognised object field");
+        assert!(weird
+            .raw_value_json
+            .as_deref()
+            .is_some_and(|r| r.contains("blob")));
+
+        // Nothing anywhere in this record may read as a JSON blob.
+        for value in custom_field_values(&records) {
+            assert!(
+                !value.trim_start().starts_with('{') && !value.trim_start().starts_with('['),
+                "custom field value is raw JSON: {value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_1pux_login_keeps_totp_history_and_section_fields() {
+        let json = br#"{
+            "items": [{
+                "category": "LOGIN",
+                "overview": {"title": "GitHub", "url": "https://github.com"},
+                "details": {
+                    "loginFields": [
+                        {"id": "username", "designation": "username", "type": "T", "value": {"string": "ada@example.com"}},
+                        {"id": "password", "designation": "password", "type": "P", "value": {"concealed": "hunter2"}},
+                        {"id": "totp", "designation": "otp", "type": "concealed", "value": {"totp": "JBSWY3DPEHPK3PXP"}}
+                    ],
+                    "sections": [{
+                        "id": "s1",
+                        "title": "work details",
+                        "fields": [{"id": "team", "t": "team", "v": {"string": "platform"}, "k": "string"}]
+                    }],
+                    "passwordHistory": [
+                        {"time": "2024-03-01T12:30:00Z", "password": "old-pw"},
+                        {"time": "not-a-date", "password": "older-pw"}
+                    ]
+                }
+            }]
+        }"#;
+
+        let records = parse_1password_json(json).expect("1PUX login parse failed");
+        let login = &records[0];
+        assert_eq!(login.username, "ada@example.com");
+        assert_eq!(login.password, "hunter2");
+        assert_eq!(login.totp_secret.as_deref(), Some("JBSWY3DPEHPK3PXP"));
+
+        // Previous passwords are imported, and an unparseable timestamp
+        // becomes 0 rather than a wrong-but-plausible date.
+        assert_eq!(login.password_history.len(), 2);
+        assert_eq!(login.password_history[0].password, "old-pw");
+        assert!(login.password_history[0].changed_at > 1_700_000_000);
+        assert_eq!(login.password_history[1].password, "older-pw");
+        assert_eq!(login.password_history[1].changed_at, 0);
+
+        // Credentials are consumed; the section field survives with its title
+        // and its section name.
+        let field = login
+            .custom_fields
+            .iter()
+            .find(|f| f.name == "team")
+            .expect("team custom field");
+        assert_eq!(field.section.as_deref(), Some("work details"));
+        assert!(matches!(field.value, CustomFieldValue::Text(ref v) if v == "platform"));
+        let names: Vec<String> = login.custom_fields.iter().map(|f| norm(&f.name)).collect();
+        for consumed in ["username", "password", "totp"] {
+            assert!(
+                !names.contains(&norm(consumed)),
+                "{consumed} leaked: {names:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_1pux_unknown_category_keeps_its_fields() {
+        let json = br#"{
+            "items": [{
+                "categoryUuid": "199",
+                "overview": {"title": "Loyalty card"},
+                "details": {
+                    "notesPlain": "points balance 1200",
+                    "sections": [{
+                        "id": "1",
+                        "title": "reward",
+                        "fields": [{"id": "member", "t": "member number", "v": {"string": "NL-42"}, "k": "string"}]
+                    }]
+                }
+            }]
+        }"#;
+
+        let records = parse_1password_json(json).expect("unknown category parse failed");
+        assert_eq!(records[0].record_type, RecordType::SecureNote);
+        assert_eq!(records[0].notes.as_deref(), Some("points balance 1200"));
+        assert_eq!(
+            records[0].secure_note.as_ref().map(|n| n.body.as_str()),
+            Some("points balance 1200")
+        );
+        assert!(
+            records[0]
+                .custom_fields
+                .iter()
+                .any(|f| f.name == "member number"
+                    && matches!(f.value, CustomFieldValue::Text(ref v) if v == "NL-42")),
+            "unknown-category item lost its fields: {:?}",
+            records[0].custom_fields
+        );
+    }
+
+    #[test]
+    fn test_1pux_security_questions_are_paired_not_dumped() {
+        let json = br#"{
+            "items": [{
+                "category": "LOGIN",
+                "overview": {"title": "Bank"},
+                "details": {
+                    "loginFields": [
+                        {"id": "username", "designation": "username", "value": {"string": "ada"}},
+                        {"id": "password", "designation": "password", "value": {"concealed": "pw"}}
+                    ],
+                    "sections": [{
+                        "id": "1",
+                        "title": "security",
+                        "fields": [
+                            {"id": "sec1", "t": "Question 1", "v": {"string": "First school?"}, "k": "string"},
+                            {"id": "sec2", "t": "Answer 1", "v": {"concealed": "St Marys"}, "k": "concealed"}
+                        ]
+                    }]
+                }
+            }]
+        }"#;
+
+        let records = parse_1password_json(json).expect("security question parse failed");
+        assert_eq!(records[0].security_questions.len(), 1);
+        assert_eq!(records[0].security_questions[0].question, "First school?");
+        assert_eq!(records[0].security_questions[0].answer, "St Marys");
+        let names: Vec<String> = records[0]
+            .custom_fields
+            .iter()
+            .map(|f| norm(&f.name))
+            .collect();
+        assert!(!names.contains(&"question1".to_string()), "{names:?}");
+        assert!(!names.contains(&"answer1".to_string()), "{names:?}");
+    }
+
+    #[test]
+    fn test_1pux_created_and_updated_timestamps_are_imported() {
+        let json = br#"{
+            "items": [{
+                "category": "SECURE_NOTE",
+                "createdAt": "2023-05-04T10:20:30Z",
+                "updatedAt": "2024-06-05T11:22:33Z",
+                "overview": {"title": "Note"},
+                "details": {"notesPlain": "body"}
+            }]
+        }"#;
+
+        let records = parse_1password_json(json).expect("timestamp parse failed");
+        let created = records[0].created_at.expect("created_at");
+        let updated = records[0].updated_at.expect("updated_at");
+        assert!(
+            created > 1_680_000_000 && created < 1_700_000_000,
+            "{created}"
+        );
+        assert!(
+            updated > 1_717_000_000 && updated < 1_720_000_000,
+            "{updated}"
+        );
+    }
+
+    // ── Bitwarden fidelity ──────────────────────────────────────────────────
+
+    #[test]
+    fn test_bitwarden_card_keeps_pin_and_numeric_expiry() {
+        let json = br#"{
+            "encrypted": false,
+            "items": [{
+                "type": 3,
+                "name": "Team Visa",
+                "card": {
+                    "cardholderName": "Ada Lovelace",
+                    "number": "4111111111111111",
+                    "expMonth": 12,
+                    "expYear": 2030,
+                    "code": "987",
+                    "brand": "Visa",
+                    "pin": "4321"
+                }
+            }]
+        }"#;
+
+        let records = parse_bitwarden_json(json).expect("bitwarden card parse failed");
+        let card = records[0].card.as_ref().expect("card payload");
+        assert_eq!(card.exp_month, Some(12));
+        assert_eq!(card.exp_year, Some(2030));
+        assert_eq!(card.pin, "4321");
+        assert_eq!(card.brand.as_deref(), Some("Visa"));
+    }
+
+    #[test]
+    fn test_bitwarden_card_string_expiry_still_parses() {
+        let json = br#"{
+            "encrypted": false,
+            "items": [{
+                "type": 3,
+                "name": "Card",
+                "card": {"number": "4111", "expMonth": "3", "expYear": "2031"}
+            }]
+        }"#;
+        let records = parse_bitwarden_json(json).expect("bitwarden card parse failed");
+        let card = records[0].card.as_ref().expect("card payload");
+        assert_eq!(card.exp_month, Some(3));
+        assert_eq!(card.exp_year, Some(2031));
+    }
+
+    #[test]
+    fn test_bitwarden_identity_keeps_third_address_line_and_expiry_dates() {
+        let json = br#"{
+            "encrypted": false,
+            "items": [{
+                "type": 4,
+                "name": "Ada Lovelace",
+                "identity": {
+                    "firstName": "Ada",
+                    "lastName": "Lovelace",
+                    "address1": "1 Main St",
+                    "address2": "Apt 4",
+                    "address3": "Block C",
+                    "city": "London",
+                    "state": "Greater London",
+                    "postalCode": "N1 7GU",
+                    "country": "GB",
+                    "email": "ada@example.com",
+                    "phone": "555-0100",
+                    "passportNumber": "P1234567",
+                    "passportExpiryDate": "2030-01-31",
+                    "licenseNumber": "L9876",
+                    "licenseExpiryDate": "2029-12-31",
+                    "dateOfBirth": "1815-12-10"
+                }
+            }]
+        }"#;
+
+        let records = parse_bitwarden_json(json).expect("bitwarden identity parse failed");
+        let id = records[0].identity.as_ref().expect("identity payload");
+        assert_eq!(id.address_line3, "Block C");
+        assert_eq!(id.extended_address, "Apt 4");
+        assert_eq!(id.passport_expiry_date, "2030-01-31");
+        assert_eq!(id.license_expiry_date, "2029-12-31");
+        assert_eq!(id.date_of_birth, "1815-12-10");
+    }
+
+    #[test]
+    fn test_bitwarden_unknown_type_keeps_fields_without_json_blob() {
+        let json = br#"{
+            "encrypted": false,
+            "items": [{
+                "type": 9,
+                "name": "Loyalty card",
+                "notes": "keep this note",
+                "favorite": true,
+                "fields": [{"name": "tier", "value": "gold", "type": 0}],
+                "license": {"licenseKey": "ABCD-1234", "productVersion": "2.0"}
+            }]
+        }"#;
+
+        let records = parse_bitwarden_json(json).expect("bitwarden unknown type parse failed");
+        let rec = &records[0];
+        assert_eq!(rec.record_type, RecordType::SecureNote);
+        assert_eq!(rec.notes.as_deref(), Some("keep this note"));
+        assert_eq!(
+            rec.secure_note.as_ref().map(|n| n.body.as_str()),
+            Some("keep this note")
+        );
+        assert!(rec.favorite, "favorite flag lost on the fallback record");
+
+        let field = |name: &str| {
+            rec.custom_fields
+                .iter()
+                .find(|f| f.name == name)
+                .unwrap_or_else(|| panic!("{name} missing from {:?}", rec.custom_fields))
+        };
+        assert!(matches!(field("tier").value, CustomFieldValue::Text(ref v) if v == "gold"));
+        assert!(
+            matches!(field("licenseKey").value, CustomFieldValue::Text(ref v) if v == "ABCD-1234")
+        );
+        assert!(
+            matches!(field("productVersion").value, CustomFieldValue::Text(ref v) if v == "2.0")
+        );
+
+        // The old behaviour dumped the whole item into the note body.
+        assert!(!rec.notes.as_deref().unwrap_or("").contains("\"type\": 9"));
+        for value in custom_field_values(&records) {
+            assert!(!value.trim_start().starts_with('{'), "raw JSON: {value:?}");
+        }
+    }
+
+    #[test]
+    fn test_bitwarden_password_history_and_timestamps_are_imported() {
+        let json = br#"{
+            "encrypted": false,
+            "items": [{
+                "type": 1,
+                "name": "Site",
+                "creationDate": "2023-01-02T03:04:05.000Z",
+                "revisionDate": "2024-02-03T04:05:06+02:00",
+                "login": {"username": "ada", "password": "current"},
+                "passwordHistory": [
+                    {"lastUsedDate": "2023-06-01T00:00:00Z", "password": "previous"},
+                    {"lastUsedDate": "broken", "password": "ancient"}
+                ]
+            }]
+        }"#;
+
+        let records = parse_bitwarden_json(json).expect("bitwarden history parse failed");
+        let rec = &records[0];
+        assert!(rec.created_at.is_some(), "creationDate dropped");
+        assert!(rec.updated_at.is_some(), "revisionDate dropped");
+        assert!(rec.created_at.unwrap() < rec.updated_at.unwrap());
+        assert_eq!(rec.password_history.len(), 2);
+        assert_eq!(rec.password_history[0].password, "previous");
+        assert!(rec.password_history[0].changed_at > 1_680_000_000);
+        assert_eq!(rec.password_history[1].changed_at, 0);
+    }
+
+    #[test]
+    fn test_bitwarden_ssh_item_without_key_material_becomes_a_note() {
+        let json = br#"{
+            "encrypted": false,
+            "items": [{
+                "type": 5,
+                "name": "Broken SSH item",
+                "notes": "exported without keys",
+                "favorite": true
+            }]
+        }"#;
+        let records = parse_bitwarden_json(json).expect("parse");
+        assert_eq!(records[0].record_type, RecordType::SecureNote);
+        assert!(records[0].ssh_key.is_none());
+        assert!(records[0].secure_note.is_some());
+        assert!(records[0].favorite, "favorite flag dropped by the fallback");
+        assert_eq!(records[0].notes.as_deref(), Some("exported without keys"));
+    }
+
+    // ── CSV fidelity ────────────────────────────────────────────────────────
+
+    #[test]
+    fn test_csv_imports_bitwarden_columns() {
+        // Bitwarden's own CSV export: `login_totp` (not `totp`), a folder
+        // column, tags and a favourite flag — all three used to be dropped.
+        let csv = "folder,favorite,type,name,notes,login_uri,login_username,login_password,login_totp,tags\r\n\
+                   Work,1,1,GitHub,work account,https://github.com,ada@example.com,hunter2,JBSWY3DPEHPK3PXP,\"work;dev\"\r\n";
+
+        let records = parse_universal_csv(csv.as_bytes()).expect("bitwarden csv parse failed");
+        assert_eq!(records.len(), 1);
+        let rec = &records[0];
+        assert_eq!(rec.title, "GitHub");
+        assert_eq!(rec.totp_secret.as_deref(), Some("JBSWY3DPEHPK3PXP"));
+        assert_eq!(rec.folder_name.as_deref(), Some("Work"));
+        assert!(rec.favorite);
+        assert_eq!(rec.tags, vec!["work", "dev"]);
+    }
+
+    #[test]
+    fn test_csv_imports_1password_columns() {
+        // 1Password's CSV export: `OTPAuth` for 2FA, plus folder/tags.
+        let csv = "Title,Url,Username,Password,OTPAuth,Notes,Folder,Tags,Favorite\n\
+                   Bank,https://bank.example,ada,secret,otpauth://totp/Bank:ada?secret=JBSWY3DPEHPK3PXP,n,Finance,finance,true\n";
+
+        let records = parse_universal_csv(csv.as_bytes()).expect("1password csv parse failed");
+        let rec = &records[0];
+        assert!(rec.totp_secret.is_some(), "OTPAuth column dropped");
+        assert_eq!(rec.folder_name.as_deref(), Some("Finance"));
+        assert!(rec.favorite);
+        assert_eq!(rec.tags, vec!["finance"]);
+    }
+
+    // ── Low-level import helpers ────────────────────────────────────────────
+
+    #[test]
+    fn test_parse_expiry_accepts_every_shape_exports_use() {
+        assert_eq!(parse_expiry("202812"), (Some(12), Some(2028)));
+        assert_eq!(parse_expiry("12/28"), (Some(12), Some(2028)));
+        assert_eq!(parse_expiry("12/2028"), (Some(12), Some(2028)));
+        assert_eq!(parse_expiry("2028-12"), (Some(12), Some(2028)));
+        assert_eq!(parse_expiry(" 12 / 2028 "), (Some(12), Some(2028)));
+        // Nonsense must not become a plausible-but-wrong date.
+        assert_eq!(parse_expiry("13/2028"), (None, None));
+        assert_eq!(parse_expiry("soon"), (None, None));
+        assert_eq!(parse_expiry(""), (None, None));
+    }
+
+    #[test]
+    fn test_parse_rfc3339_unix_shapes() {
+        // 2024-03-01T00:00:00Z is 1709251200.
+        assert_eq!(
+            parse_rfc3339_unix("2024-03-01T00:00:00Z"),
+            Some(1_709_251_200)
+        );
+        assert_eq!(
+            parse_rfc3339_unix("2024-03-01T00:00:00.000Z"),
+            Some(1_709_251_200)
+        );
+        assert_eq!(
+            parse_rfc3339_unix("2024-03-01T02:00:00+02:00"),
+            Some(1_709_251_200)
+        );
+        assert_eq!(
+            parse_rfc3339_unix("2024-02-29T23:00:00-01:00"),
+            Some(1_709_251_200)
+        );
+        assert_eq!(parse_rfc3339_unix("not-a-date"), None);
+        assert_eq!(parse_rfc3339_unix("2024-13-01T00:00:00Z"), None);
+        assert_eq!(parse_rfc3339_unix("2024-03-01"), None);
+        // Must never panic on short or multi-byte input.
+        assert_eq!(parse_rfc3339_unix("2024-03-01T00:00:00"), None);
+        assert_eq!(
+            parse_rfc3339_unix("日本日本日本日本日本日本日本日本日本日本"),
+            None
+        );
     }
 }

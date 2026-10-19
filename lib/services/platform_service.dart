@@ -83,4 +83,36 @@ class PlatformService {
       return null;
     }
   }
+
+  /// Runs an Android credential transfer (CXP/CXF) *into* NexxPass: the
+  /// system selector offers every installed provider that registered an
+  /// export, and the chosen one hands back a FIDO Credential Exchange
+  /// Format document for the import pipeline.
+  ///
+  /// Returns null when the user cancels the selector or no provider offers
+  /// an export; a genuine failure throws [PlatformException] with a
+  /// user-readable message.
+  static Future<String?> importFromProvider() async {
+    try {
+      return await _channel.invokeMethod<String>('importFromProvider');
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// Registers NexxPass with the system as a credential-transfer *export*
+  /// source (the `registerExport()` role of the Credentials Transfer API),
+  /// so other password managers can pull credentials out of NexxPass. The
+  /// export itself stays gated behind unlock + confirmation; see
+  /// `CredentialExportActivity`. Idempotent and best-effort — a system
+  /// refusal leaves the transfer entry absent without breaking anything.
+  static Future<void> registerCredentialExport() async {
+    try {
+      await _channel.invokeMethod<void>('registerCredentialExport');
+    } on PlatformException {
+      // Unsupported OS tier or system refusal — ignore.
+    } on MissingPluginException {
+      // Channel not registered (tests/other platforms) — ignore.
+    }
+  }
 }

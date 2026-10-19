@@ -64,6 +64,9 @@ pub enum ImportFormat {
     OnePassword1Pux,
     OnePasswordJson,
     NexxPassJson,
+    /// FIDO Credential Exchange Format (CXF 1.0) — Android credential
+    /// transfer documents; see `crate::vault::cxf`.
+    Cxf,
 }
 
 /// Result summary of an import operation.
@@ -5756,6 +5759,7 @@ fn to_stored_format(format: ImportFormat) -> crate::vault::importers::ImportForm
         ImportFormat::OnePassword1Pux => StoredImportFormat::OnePassword1Pux,
         ImportFormat::OnePasswordJson => StoredImportFormat::OnePasswordJson,
         ImportFormat::NexxPassJson => StoredImportFormat::NexxPassJson,
+        ImportFormat::Cxf => StoredImportFormat::Cxf,
     }
 }
 
@@ -6585,6 +6589,27 @@ pub fn export_vault_json() -> Result<String, NexxError> {
 
         serde_json::to_string_pretty(&payload)
             .map_err(|e| NexxError::CryptoError(format!("JSON serialization error: {e}")))
+    })
+}
+
+/// Serializes the unlocked vault as a FIDO Credential Exchange Format (CXF
+/// 1.0) document — the payload Android's Credentials Transfer API hands a
+/// peer credential provider when the user moves credentials *out of*
+/// NexxPass. Logins, passkeys, authenticators, notes, cards and identities
+/// are included; record types CXF cannot express here (SSH keys, Wi-Fi,
+/// databases, API credentials) and trashed records are left out. See
+/// `vault::cxf` for the mapping rules.
+pub fn build_cxf_export() -> Result<String, NexxError> {
+    state::with_session(|session| {
+        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        let mut stored_records = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        stored_records.retain(|r| r.plaintext.trashed_at.is_none());
+        let records: Vec<stored::RecordPlaintext> =
+            stored_records.into_iter().map(|r| r.plaintext).collect();
+        crate::vault::cxf::build(&records, now_unix())
+            .map_err(|e| NexxError::CryptoError(format!("CXF export error: {e}")))
     })
 }
 

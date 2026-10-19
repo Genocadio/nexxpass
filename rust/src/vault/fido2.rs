@@ -116,6 +116,59 @@ pub fn cose_from_scalar(scalar: &[u8]) -> Result<Vec<u8>, NexxError> {
     cose_ec2_public_key(&bytes[1..33], &bytes[33..65])
 }
 
+/// Wraps a raw 32-byte P-256 scalar in an unencrypted PKCS#8 `ECPrivateKey`
+/// DER structure — the encoding the FIDO Credential Exchange Format
+/// mandates for passkey `key` fields (`b64url(PKCS#8 DER)`), so credentials
+/// exported from NexxPass import into Bitwarden, 1Password, Google
+/// Password Manager and the rest unchanged. The inverse of
+/// [`import_p256_scalar`].
+pub fn pkcs8_from_scalar(scalar: &[u8]) -> Result<Vec<u8>, NexxError> {
+    let secret = SecretKey::from_slice(scalar)
+        .map_err(|e| NexxError::CryptoError(format!("p256 load: {e}")))?;
+    let signing_key = SigningKey::from(secret);
+    let encoded = signing_key.verifying_key().to_encoded_point(false);
+
+    let mut ec_key = vec![0x02, 0x01, 0x00]; // version INTEGER 0
+    ec_key.extend(der_tlv(0x04, scalar)); // OCTET STRING privateKey
+    let mut bit_string = vec![0x00]; // zero unused bits
+    bit_string.extend_from_slice(encoded.as_bytes()); // 0x04 ‖ x ‖ y
+    let mut key_bit_string = der_tlv(0x03, &bit_string);
+    let mut public_key_ctx = vec![0xa0];
+    public_key_ctx.extend(der_len(key_bit_string.len()));
+    public_key_ctx.append(&mut key_bit_string);
+    ec_key.append(&mut public_key_ctx);
+    let inner = der_tlv(0x30, &ec_key);
+
+    let algorithm_id = der_tlv(
+        0x30,
+        &[
+            0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, // id-ecPublicKey
+            0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, // prime256v1
+        ],
+    );
+    let mut content = vec![0x02, 0x01, 0x00];
+    content.extend(algorithm_id);
+    content.extend(der_tlv(0x04, &inner));
+    Ok(der_tlv(0x30, &content))
+}
+
+/// DER length encoding. A P-256 PKCS#8 structure is ~138 bytes, so both the
+/// short and the single-byte long form occur.
+fn der_len(n: usize) -> Vec<u8> {
+    if n < 128 {
+        vec![n as u8]
+    } else {
+        vec![0x81, n as u8]
+    }
+}
+
+fn der_tlv(tag: u8, contents: &[u8]) -> Vec<u8> {
+    let mut v = vec![tag];
+    v.extend(der_len(contents.len()));
+    v.extend_from_slice(contents);
+    v
+}
+
 fn validate_scalar(candidate: &[u8]) -> Result<Vec<u8>, NexxError> {
     SecretKey::from_slice(candidate)
         .map(|_| candidate.to_vec())

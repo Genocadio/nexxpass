@@ -476,7 +476,8 @@ payload (`InvalidRecord` otherwise), so a record cannot be half-typed:
   before producing either file, so an unattended unlocked session is not enough
   to walk off with the vault
 - **Import formats** — Bitwarden JSON, Chrome/browser universal CSV,
-  1Password `.1pux`, 1Password JSON, and NexxPass JSON, with auto-detect. The
+  1Password `.1pux`, 1Password JSON, NexxPass JSON, and FIDO CXF (the
+  credential-transfer document), with auto-detect. The
   importer is two-phase: `scanImport` returns a plan (each entry with what it
   will become and any per-item error) for review, and `applyImport` commits it
 - **Merge, not duplicate** — a record that matches an existing twin is folded
@@ -488,6 +489,19 @@ payload (`InvalidRecord` otherwise), so a record cannot be half-typed:
   the dialog's warnings list and are never logged. Import runs inside the
   vault's encrypted-record path, so imported items are indistinguishable from
   native ones afterwards
+- **Credential transfer with other apps (CXP/CXF)** — Android's system-mediated
+  Credentials Transfer API in both roles. *Import:* **From Another App** in the
+  import dialog runs the system selector (every installed provider with a
+  registered export — Bitwarden, 1Password, Google Password Manager, …) and
+  feeds the returned FIDO CXF document through the same scan/review/apply
+  pipeline as a file. *Export:* NexxPass registers an export entry at app
+  start, and the transfer activity that peers launch is gated behind a
+  Keystore-persisted nonce check, a confirmation dialog naming the destination
+  app, and an in-place unlock (biometric → device credential → master
+  password) before any credential leaves the vault. CXF v1 covers logins,
+  passkeys, TOTP, notes, cards and identities — exact mapping, composition
+  rules and deliberate losses in `docs/credential-transfer.md`; 15 Rust tests
+  plus a Flutter dialog test cover the codec and the import flow
 
 ### Password Health (analytics)
 - **The audit never returns a password** — `password_health()` returns
@@ -690,7 +704,7 @@ These features are designed but not yet built.
 
 ## 🧪 Test Coverage
 
-### Rust (219 tests)
+### Rust (255 tests)
 | Category | Tests | Status |
 |---|---|---|
 | Vault create/unlock + record CRUD (`vault_roundtrip.rs`) | 7 | ✅ All pass |
@@ -698,7 +712,7 @@ These features are designed but not yet built.
 | Biometric unlock (`biometric_tests.rs`) | 11 | ✅ All pass |
 | Unlock-attempt throttling (`throttle_tests.rs`) | 18 | ✅ All pass |
 | Autofill matching & ranking — favourite tie-break, record-type allow-list (`autofill_tests.rs`) | 47 | ✅ All pass |
-| Passkeys / WebAuthn (`fido2_tests.rs`) | 17 | ✅ All pass |
+| Passkeys / WebAuthn (`fido2_tests.rs`) | 18 | ✅ All pass |
 | Crypto known-answer (KAT) (`crypto_kats.rs`) | 6 | ✅ All pass |
 | Password generator (`generator_tests.rs`) | 20 | ✅ All pass |
 | Format v2 — header/padding/envelope (`v2_format_tests.rs`) | 7 | ✅ All pass |
@@ -707,7 +721,9 @@ These features are designed but not yet built.
 | Organization — folders, attachments, trash, expiry (`organization_tests.rs`) | 14 | ✅ All pass |
 | Export / `.nxp` round-trip (`export_tests.rs`) | 3 | ✅ All pass |
 | Import fixtures — 1PUX, Bitwarden JSON, CSV, 1Password JSON (`import_fixture_tests.rs`) | 4 | ✅ All pass |
-| Importer units (`vault/importers.rs`) | 11 | ✅ All pass |
+| Importer units (`vault/importers.rs`) | 27 | ✅ All pass |
+| Credential transfer — CXF parse/build, composition, round-trip (`vault/cxf.rs`) | 14 | ✅ All pass |
+| Cache invalidation (`cache_invalidation_tests.rs`) | 6 | ✅ All pass |
 | Password health — weak/reuse/2FA, no secret crosses the bridge (`health_tests.rs`) | 3 | ✅ All pass |
 | Public API units (`api/core.rs`) | 8 | ✅ All pass |
 | Star writes — narrow `update_record_tags` keeps every other field (`update_record_tags_tests.rs`) | 7 | ✅ All pass |
@@ -717,7 +733,7 @@ Counts are per test file (`grep -c '#\[test\]'`), plus the in-module tests at th
 bottom of `api/core.rs`, `vault/importers.rs`, and `vault/state.rs`; they total exactly what
 `cargo test` reports.
 
-### Flutter (298 tests)
+### Flutter (304 tests)
 | Category | Tests | Status |
 |---|---|---|
 | UI, navigation, vault flow, clipboard, settings persistence (`widget_test.dart`) | 20 | ✅ All pass |
@@ -729,7 +745,7 @@ bottom of `api/core.rs`, `vault/importers.rs`, and `vault/state.rs`; they total 
 | Authenticator display — detail code tile, list clock-ring copy, code widget countdown | 17 | ✅ All pass |
 | Passkeys — ceremony engine, overlay, flow, vault scope, detail, editor | 46 | ✅ All pass |
 | Autofill — save, identity save, card conflict, conflict dialog, generate-password, settings | 41 | ✅ All pass |
-| Settings — export dialog and import (dialog + pasted text) | 20 | ✅ All pass |
+| Settings — export dialog and import (dialog + pasted text + credential transfer) | 21 | ✅ All pass |
 | Password health screen — weak/reuse/2FA + empty states | 4 | ✅ All pass |
 | Password generator screen — copy + failure path | 2 | ✅ All pass |
 | Favicon / record-list widgets | 13 | ✅ All pass |

@@ -8,4 +8,15 @@
     <string name="passkey_unlock_title">Unlock NexxPass</string>
     <string name="accessibility_fill_label">NexxPass autofill fallback</string>
     <string name="accessibility_fill_description">Lets NexxPass see forms that apps draw themselves, which the Android autofill service cannot read. Off by default: it can read the text of any screen on this device. Nothing is ever filled until you pick a record from your vault.</string>
+    <!-- Credential transfer (CXP/CXF): what the system selector shows as
+         our export entry, and what the in-place export activity asks
+         before any credential leaves the vault. -->
+    <string name="cxp_export_activity_label">Export from NexxPass</string>
+    <string name="cxp_account_display_name">NexxPass vault</string>
+    <string name="cxp_user_display_name">This device</string>
+    <string name="cxp_export_dialog_title">Export credentials?</string>
+    <string name="cxp_export_dialog_message">Send your NexxPass credentials (logins, passkeys, and 2FA secrets) to %1$s?\n\nOnly the credentials stored in this vault are included, and %1$s receives them directly — nothing passes through Google or any other service.</string>
+    <string name="cxp_export_confirm">Export</string>
+    <string name="cxp_unlock_subtitle">Confirm to export your credentials</string>
+    <string name="cxp_unlock_message">Enter your master password to export your credentials.</string>
 </resources>

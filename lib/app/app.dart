@@ -40,6 +40,10 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
     unawaited(
       PlatformService.setSecureFlag(ref.read(flagSecureEnabledProvider)),
     );
+    // Register NexxPass with the system as a credential-transfer export
+    // source (Android 16+), so other password managers can pull credentials
+    // out. The actual export stays gated behind unlock + confirmation.
+    unawaited(PlatformService.registerCredentialExport());
     // Register the vault path with the Rust core (locked-state biometric
     // queries run before any session) and probe biometric availability.
     unawaited(() async {

@@ -319,6 +319,12 @@ abstract class VaultService {
   /// Protected by Argon2id + XChaCha20-Poly1305 with the specified export password.
   Future<Uint8List> exportVaultEncrypted({required String exportPassword});
 
+  /// Serializes the unlocked vault as a FIDO Credential Exchange Format
+  /// (CXF 1.0) document — the payload Android's Credentials Transfer API
+  /// hands a peer credential provider when the user moves credentials out
+  /// of NexxPass. See `rust/src/vault/cxf.rs` for what is included.
+  Future<String> buildCxfExport();
+
   /// Decrypts an encrypted `.nxp` backup file into its JSON plaintext string.
   Future<String> decryptNxpExport({
     required List<int> payload,
@@ -1074,6 +1080,15 @@ class RustVaultService extends VaultService {
   }) async {
     try {
       return await rust.exportVaultEncrypted(exportPassword: exportPassword);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<String> buildCxfExport() async {
+    try {
+      return await rust.buildCxfExport();
     } catch (e) {
       throw _mapError(e);
     }

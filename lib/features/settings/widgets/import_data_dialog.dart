@@ -1,15 +1,16 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/rust/api/core.dart' as rust;
 import '../../../../app/tokens.dart';
 import '../../../core/errors/vault_errors.dart';
+import '../../../services/platform_service.dart';
 import '../../../services/vault_service.dart';
 import '../../../widgets/filled_button_spinner.dart';
 import '../../../widgets/new_folder_dialog.dart';
@@ -95,6 +96,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
   Uint8List? _selectedFileBytes;
   bool _loading = false;
   bool _pickerOpening = false;
+  bool _transferOpening = false;
   String? _errorMessage;
   rust.ImportResult? _importResult;
 
@@ -213,6 +215,47 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
         });
       }
     }
+  }
+
+  /// Pulls a FIDO Credential Exchange (CXF) document straight out of another
+  /// installed credential manager via Android's system-mediated transfer,
+  /// then feeds it through the exact same scan/review/apply pipeline as a
+  /// picked file — only the transport differs (a platform URI grant instead
+  /// of the file picker).
+  ///
+  /// Null from the channel means the user dismissed the system selector or
+  /// no provider offers an export: not an error, so nothing is surfaced.
+  Future<void> _importFromApp() async {
+    if (_loading || _pickerOpening || _transferOpening) return;
+    setState(() {
+      _errorMessage = null;
+      _importResult = null;
+      _transferOpening = true;
+    });
+
+    String? cxf;
+    try {
+      cxf = await PlatformService.importFromProvider();
+    } on PlatformException catch (e) {
+      if (mounted) {
+        setState(() {
+          _transferOpening = false;
+          _errorMessage = e.message ?? 'Credential transfer failed.';
+        });
+      }
+      return;
+    }
+    if (mounted) setState(() => _transferOpening = false);
+
+    final cxfDoc = cxf;
+    if (cxfDoc == null || cxfDoc.isEmpty) return;
+    if (!mounted) return;
+    setState(() {
+      _selectedFileName = 'Credential transfer';
+      _selectedFilePath = null;
+      _selectedFileBytes = Uint8List.fromList(utf8.encode(cxfDoc));
+    });
+    await _onImportFromFile();
   }
 
   Future<void> _onImportFromFile() async {
@@ -1460,7 +1503,10 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 FilledButton.icon(
-                  onPressed: _loading || _pickerOpening ? null : _pickFile,
+                  onPressed:
+                      _loading || _pickerOpening || _transferOpening
+                          ? null
+                          : _pickFile,
                   icon: _pickerOpening
                       ? const FilledButtonSpinner(size: 18)
                       : const Icon(Icons.file_open_outlined, size: 20),
@@ -1488,9 +1534,34 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                     ),
                   ),
                 ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed:
+                      _loading || _pickerOpening || _transferOpening
+                          ? null
+                          : _importFromApp,
+                  icon: _transferOpening
+                      ? const FilledButtonSpinner(size: 18)
+                      : const Icon(Icons.swap_horiz, size: 20),
+                  label: Text(
+                    _transferOpening
+                        ? 'Waiting for app…'
+                        : 'From Another App',
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 28,
+                      vertical: 16,
+                    ),
+                  ),
+                ),
                 const SizedBox(height: 16),
                 Text(
-                  'Bitwarden JSON, Google Chrome/Edge CSV, 1Password JSON, or 1PUX',
+                  'Bitwarden JSON, Google Chrome/Edge CSV, 1Password JSON, or '
+                  '1PUX — or transfer directly from another password manager',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: colorScheme.onSurfaceVariant,

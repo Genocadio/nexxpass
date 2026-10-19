@@ -31,6 +31,10 @@ pub enum ImportFormat {
     OnePassword1Pux,
     OnePasswordJson,
     NexxPassJson,
+    /// FIDO Credential Exchange Format (CXF 1.0) — the document Android's
+    /// Credentials Transfer APIs move between credential providers. Also
+    /// accepted as a plain file, since the shape is the published spec.
+    Cxf,
 }
 
 /// Parsed record ready for batch vault insertion.
@@ -686,6 +690,7 @@ pub fn parse_import_payload(
         ImportFormat::OnePassword1Pux => parse_1password_1pux(payload)?,
         ImportFormat::OnePasswordJson => parse_1password_json(payload)?,
         ImportFormat::NexxPassJson => parse_nexxpass_json(payload)?,
+        ImportFormat::Cxf => crate::vault::cxf::parse(payload)?,
         ImportFormat::AutoDetect => unreachable!(),
     };
     debug_eprintln!("[import] parser produced {} records", records.len());
@@ -722,6 +727,11 @@ fn detect_format(payload: &[u8]) -> Result<ImportFormat, String> {
                     || (v.get("records").is_some() && v.get("folders").is_some())
                 {
                     return Ok(ImportFormat::NexxPassJson);
+                }
+                // CXF first: it shares the top-level `accounts` array with
+                // 1Password JSON, but only CXF has the exporter header.
+                if crate::vault::cxf::looks_like_cxf(&v) {
+                    return Ok(ImportFormat::Cxf);
                 }
                 if v.get("accounts").is_some()
                     || v.get("vaults")
@@ -1390,11 +1400,12 @@ fn str_opt(v: &serde_json::Value, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Re-expresses an id Bitwarden exported as standard base64 into the
-/// canonical base64url the vault stores — both alphabets decode to the same
-/// bytes, but every consumer compares the encoded form. Anything that is
-/// not base64 in either alphabet passes through untouched.
-fn normalize_b64_to_b64u(raw: &str) -> String {
+/// Re-expresses an id exported as standard base64 (Bitwarden, CXF producers
+/// that stray from the spec) into the canonical base64url the vault stores —
+/// both alphabets decode to the same bytes, but every consumer compares the
+/// encoded form. Anything that is not base64 in either alphabet passes
+/// through untouched.
+pub(crate) fn normalize_b64_to_b64u(raw: &str) -> String {
     use base64::engine::general_purpose::STANDARD_NO_PAD;
     use base64::Engine as _;
     let t = raw.trim();
@@ -2858,6 +2869,35 @@ Netflix,https://netflix.com,netflix_fan,stream99,,
     }
 
     #[test]
+    fn test_detect_format_tells_cxf_from_1password_json() {
+        // Both documents carry a top-level `accounts` array; only CXF has
+        // the exporter header, and the CXF probe must run first.
+        let cxf = br#"{
+            "version": { "major": 1, "minor": 0 },
+            "exporterRpId": "source.example.com",
+            "exporterDisplayName": "Source Manager",
+            "timestamp": 1705228800,
+            "accounts": [{ "id": "abc", "username": "", "email": "", "items": [] }]
+        }"#;
+        assert_eq!(detect_format(cxf), Ok(ImportFormat::Cxf));
+
+        let one_password = br#"{
+            "accounts": [{ "vaults": [] }],
+            "encrypted": false
+        }"#;
+        assert_eq!(
+            detect_format(one_password),
+            Ok(ImportFormat::OnePasswordJson)
+        );
+
+        // And the dispatch runs the CXF parser, not the 1Password one.
+        let (records, detected) =
+            parse_import_payload(cxf, ImportFormat::AutoDetect).expect("cxf parse");
+        assert_eq!(detected, ImportFormat::Cxf);
+        assert!(records.is_empty());
+    }
+
+    #[test]
     fn test_parse_realistic_1password_category_and_typed_fields() {
         let json = br#"{
             "accounts": [{
@@ -2901,52 +2941,12 @@ Netflix,https://netflix.com,netflix_fan,stream99,,
 
     // ── Bitwarden passkeys (fido2Credentials) ────────────────────────────────
 
-    fn der_len(n: usize) -> Vec<u8> {
-        if n < 128 {
-            vec![n as u8]
-        } else {
-            vec![0x81, n as u8]
-        }
-    }
-
-    fn der_tlv(tag: u8, contents: &[u8]) -> Vec<u8> {
-        let mut v = vec![tag];
-        v.extend(der_len(contents.len()));
-        v.extend_from_slice(contents);
-        v
-    }
-
     /// A real unencrypted PKCS8 `ECPrivateKey` (P-256) around `scalar` —
     /// the shape WebAuthn's `exportKey("pkcs8")` produces and Bitwarden's
-    /// plaintext exports carry as `keyValue`.
+    /// plaintext exports carry as `keyValue`. Delegates to the production
+    /// encoder so the two can never drift.
     fn pkcs8_p256(scalar: &[u8]) -> Vec<u8> {
-        let sk = p256::SecretKey::from_slice(scalar).expect("scalar");
-        let signing_key = p256::ecdsa::SigningKey::from(sk);
-        let verifying_key = signing_key.verifying_key();
-        let point = verifying_key.to_encoded_point(false);
-
-        let mut ec_key = vec![0x02, 0x01, 0x00];
-        ec_key.extend(der_tlv(0x04, scalar));
-        let mut bit_string = vec![0x00]; // zero unused bits
-        bit_string.extend_from_slice(point.as_bytes());
-        let mut key_bit_string = der_tlv(0x03, &bit_string);
-        let mut public_key_ctx = vec![0xa0];
-        public_key_ctx.extend(der_len(key_bit_string.len()));
-        public_key_ctx.append(&mut key_bit_string);
-        ec_key.append(&mut public_key_ctx);
-        let inner = der_tlv(0x30, &ec_key);
-
-        let algorithm_id = der_tlv(
-            0x30,
-            &[
-                0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, // id-ecPublicKey
-                0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, // prime256v1
-            ],
-        );
-        let mut content = vec![0x02, 0x01, 0x00];
-        content.extend(algorithm_id);
-        content.extend(der_tlv(0x04, &inner));
-        der_tlv(0x30, &content)
+        crate::vault::fido2::pkcs8_from_scalar(scalar).expect("scalar")
     }
 
     #[test]

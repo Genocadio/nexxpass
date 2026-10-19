@@ -1528,6 +1528,20 @@ class FakeVaultService extends VaultService {
     return combined;
   }
 
+  /// Hook for tests to override buildCxfExport.
+  String Function()? onBuildCxfExport;
+
+  @override
+  Future<String> buildCxfExport() async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    final hook = onBuildCxfExport;
+    if (hook != null) return hook();
+    return '{"version":{"major":1,"minor":0},'
+        '"exporterRpId":"com.nexxserve.nexxpass",'
+        '"exporterDisplayName":"NexxPass","timestamp":0,'
+        '"accounts":[]}';
+  }
+
   @override
   Future<String> decryptNxpExport({
     required List<int> payload,

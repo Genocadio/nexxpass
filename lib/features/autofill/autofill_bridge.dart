@@ -60,6 +60,11 @@ Future<Object?> _handleAutofillCall(MethodCall call) async {
       return _recordsForPackage(call.arguments);
     case 'listRecords':
       return _listRecords();
+    case 'buildCxfExport':
+      // For the system-mediated export: hands Kotlin the CXF document of the
+      // unlocked vault. Throws (and thus fails the query) while locked — the
+      // export activity unlocks in place first and checks `isUnlocked`.
+      return VaultService.instance.buildCxfExport();
     case 'fillPassword':
       final uuid = _argString(call.arguments, 'uuid');
       if (uuid.isEmpty) return const <int>[];

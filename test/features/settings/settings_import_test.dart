@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexxpass/core/rust/api/core.dart' as rust;
@@ -77,9 +80,85 @@ void main() {
 
     // Pick state: single call-to-action, no import action until a file exists.
     expect(find.text('Choose Export File'), findsOneWidget);
+    expect(find.text('From Another App'), findsOneWidget);
     expect(find.text('Import Vault'), findsNothing);
     expect(find.text('Paste Content'), findsNothing);
     expect(find.text('File Upload'), findsNothing);
+  });
+
+  testWidgets('"From Another App" feeds the system transfer result into the '
+      'same scan pipeline as a file', (tester) async {
+    giveRoom(tester);
+    await fakeVault.addFolder(name: 'Personal');
+
+    // The platform channel answers the credential-transfer import with a
+    // CXF document, as if another provider had just exported one.
+    const cxf =
+        '{"version":{"major":1,"minor":0},'
+        '"exporterRpId":"peer.example.com",'
+        '"exporterDisplayName":"Peer Manager","timestamp":0,'
+        '"accounts":[]}';
+    const platform = MethodChannel('com.nexxserve.nexxpass/platform');
+    final messenger = TestDefaultBinaryMessengerBinding
+        .instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(platform, (call) async {
+      if (call.method == 'importFromProvider') return cxf;
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(platform, null),
+    );
+
+    List<int>? scannedPayload;
+    rust.ImportFormat? scannedFormat;
+    fakeVault.onScanImport = (payload, format) async {
+      scannedPayload = payload;
+      scannedFormat = format;
+      return rust.ImportScan(
+        format: 'Cxf',
+        totalFound: 1,
+        duplicateCount: 0,
+        folderNames: const [],
+        candidates: [
+          rust.ImportCandidate(
+            index: 0,
+            title: 'Transferred Site',
+            username: 'alice@example.com',
+            recordType: 'login',
+          ),
+        ],
+      );
+    };
+    List<rust.ImportPlanEntry>? appliedPlan;
+    fakeVault.onApplyImport = (payload, format, plan) async {
+      appliedPlan = plan;
+      return const rust.ImportResult(
+        totalFound: 1,
+        importedCount: 1,
+        mergedCount: 0,
+        skippedCount: 0,
+        errors: [],
+      );
+    };
+
+    await tester.pumpWidget(
+      buildTestApp(const Scaffold(body: ImportDataDialog())),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('From Another App'));
+    await tester.pumpAndSettle();
+
+    // The transferred document reaches the scanner byte-for-byte; with a
+    // single folder and nothing to deduplicate, the shared pipeline writes
+    // it straight away — the transport is the only thing that differs from
+    // a picked file.
+    expect(scannedPayload, utf8.encode(cxf));
+    expect(scannedFormat, rust.ImportFormat.autoDetect);
+    expect(appliedPlan, hasLength(1));
+    expect(appliedPlan!.single.index, 0);
+    expect(appliedPlan!.single.action, rust.ImportAction.insert);
+    expect(find.text('Import Complete'), findsOneWidget);
   });
 
   // ── Duplicate review (scan → merge/skip → apply) ────────────────────────

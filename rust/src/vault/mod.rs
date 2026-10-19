@@ -2,6 +2,7 @@
 
 pub mod blobs;
 pub mod crypto;
+pub mod cxf;
 pub mod fido2;
 pub mod header;
 pub mod importers;

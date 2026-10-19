@@ -98,6 +98,14 @@ dependencies {
     // service, entry builders and PendingIntentHandler the passkey plumbing
     // relies on. Version pinned to match the reference implementation.
     implementation("androidx.credentials:credentials:1.6.0")
+    // Credential Transfer API (CXP/CXF, Android 8+ per the framework docs):
+    // exporter registration (`registerExport`) and the system-mediated
+    // import (`ProviderEventsManager.importCredentials`) that move
+    // credentials between installed password managers.
+    // NB: the Maven group really is `androidx.credentials.providerevents`
+    // (double segment) — the developer guide's `androidx.credentials:...`
+    // snippet does not resolve.
+    implementation("androidx.credentials.providerevents:providerevents:1.0.0-beta01")
 
     // JVM unit tests for pure-Kotlin security helpers (autofill launch guard).
     testImplementation("junit:junit:4.13.2")

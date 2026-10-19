@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.graphics.BitmapFactory
 import android.hardware.biometrics.BiometricManager
 import android.hardware.fingerprint.FingerprintManager
 import android.net.Uri
@@ -27,6 +28,19 @@ import android.view.autofill.AutofillManager
 import androidx.annotation.NonNull
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
+import androidx.credentials.CredentialManagerCallback
+import androidx.credentials.providerevents.ProviderEventsManager
+import androidx.credentials.providerevents.exception.ImportCredentialsCancellationException
+import androidx.credentials.providerevents.exception.ImportCredentialsException
+import androidx.credentials.providerevents.exception.ImportCredentialsNoExportOptionException
+import androidx.credentials.providerevents.exception.RegisterExportException
+import androidx.credentials.providerevents.transfer.CredentialTypes
+import androidx.credentials.providerevents.transfer.ExportEntry
+import androidx.credentials.providerevents.transfer.ImportCredentialsRequest
+import androidx.credentials.providerevents.transfer.KnownExtensions
+import androidx.credentials.providerevents.transfer.ProviderImportCredentialsResponse
+import androidx.credentials.providerevents.transfer.RegisterExportRequest
+import androidx.credentials.providerevents.transfer.RegisterExportResponse
 import com.nexxserve.nexxpass.autofill.AutofillSession
 import com.nexxserve.nexxpass.autofill.NexxPassAutofillService
 import com.nexxserve.nexxpass.passkey.NexxPassCredentialProviderService
@@ -34,6 +48,7 @@ import com.nexxserve.nexxpass.passkey.PasskeyCompletionManager
 import com.nexxserve.nexxpass.passkey.PasskeyFlow
 import com.nexxserve.nexxpass.passkey.PasskeyRequestStore
 import com.nexxserve.nexxpass.passkey.PendingPasskeyRequest
+import com.nexxserve.nexxpass.transfer.ExportRegistry
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
@@ -152,6 +167,133 @@ class MainActivity : FlutterFragmentActivity() {
             }
         } catch (e: Exception) {
             null
+        }
+    }
+
+    // ── Credentials transfer (CXP/CXF) ───────────────────────────────────────
+
+    /**
+     * Credential types NexxPass both exports and imports through the
+     * Credentials Transfer API — the v1 CXF surface implemented in
+     * `rust/src/vault/cxf.rs`. Kept identical on both sides so our own
+     * import→export round trip never asks a peer for a type we refuse to
+     * receive (or vice versa).
+     */
+    private val transferCredentialTypes = setOf(
+        CredentialTypes.CREDENTIAL_TYPE_BASIC_AUTH,
+        CredentialTypes.CREDENTIAL_TYPE_PUBLIC_KEY,
+        CredentialTypes.CREDENTIAL_TYPE_TOTP,
+        CredentialTypes.CREDENTIAL_TYPE_NOTE,
+        CredentialTypes.CREDENTIAL_TYPE_CREDIT_CARD,
+        CredentialTypes.CREDENTIAL_TYPE_ADDRESS,
+        CredentialTypes.CREDENTIAL_TYPE_PERSON_NAME,
+        CredentialTypes.CREDENTIAL_TYPE_IDENTITY_DOCUMENT,
+        CredentialTypes.CREDENTIAL_TYPE_PASSPORT,
+        CredentialTypes.CREDENTIAL_TYPE_DRIVERS_LICENSE,
+    )
+
+    /**
+     * Registers NexxPass with the system as a credential-transfer *export*
+     * source, so other password managers can offer us as a place to import
+     * from. Best-effort: on OS tiers where the transfer framework is
+     * unavailable, registration is refused and our entry simply never
+     * appears — nothing else in the app depends on it. Re-running at app
+     * start refreshes the metadata and overrides prior entries.
+     */
+    private fun registerCredentialExport() {
+        try {
+            val appContext = applicationContext
+            val entryId = ExportRegistry.entryId(appContext)
+            if (entryId == null) {
+                Log.w(TAG, "credential export registration skipped: no entry nonce")
+                return
+            }
+            val icon = BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)
+            val entry = ExportEntry(
+                entryId,
+                getString(R.string.cxp_account_display_name),
+                getString(R.string.cxp_user_display_name),
+                icon,
+                transferCredentialTypes,
+            )
+            // `create()` bundles the default WASM matcher from library
+            // assets, which intersects the peer's requested types with ours.
+            val request = RegisterExportRequest.create(appContext, listOf(entry))
+            ProviderEventsManager.create(appContext).registerExportAsync(
+                request,
+                cryptoExecutor,
+                object : CredentialManagerCallback<RegisterExportResponse, RegisterExportException> {
+                    override fun onResult(result: RegisterExportResponse) {
+                        Log.i(TAG, "credential export registered")
+                    }
+
+                    override fun onError(e: RegisterExportException) {
+                        // Typically RegisterExportProviderConfigurationException
+                        // on OS tiers without the transfer framework.
+                        Log.w(TAG, "export registration refused: ${e.javaClass.simpleName}")
+                    }
+                },
+            )
+        } catch (e: Throwable) {
+            Log.w(TAG, "credential export registration unavailable", e)
+        }
+    }
+
+    /**
+     * Runs the system-mediated transfer *into* NexxPass: the selector lists
+     * every installed provider with a registered export entry, and the
+     * chosen one hands back a FIDO CXF document. Completes the Dart future
+     * with the CXF JSON string, `null` when the user dismisses the
+     * selector, or a coded error otherwise.
+     */
+    private fun startCredentialTransferImport(channelResult: MethodChannel.Result) {
+        try {
+            val manager = ProviderEventsManager.create(this)
+            val request = ImportCredentialsRequest(
+                transferCredentialTypes,
+                setOf(KnownExtensions.KNOWN_EXTENSION_SHARED),
+            )
+            manager.importCredentialsAsync(
+                this,
+                request,
+                null,
+                cryptoExecutor,
+                object :
+                    CredentialManagerCallback<ProviderImportCredentialsResponse, ImportCredentialsException> {
+                    override fun onResult(result: ProviderImportCredentialsResponse) {
+                        // The response wraps the exporter's CXF document; the
+                        // exporter's identity rides along for provenance but
+                        // the Rust parser never trusts it (it reads
+                        // `exporterRpId` from the document itself).
+                        val cxf = result.response.responseJson
+                        mainHandler.post { channelResult.success(cxf) }
+                    }
+
+                    override fun onError(e: ImportCredentialsException) {
+                        mainHandler.post {
+                            when (e) {
+                                // Dismissed selector — not an error.
+                                is ImportCredentialsCancellationException ->
+                                    channelResult.success(null)
+                                is ImportCredentialsNoExportOptionException ->
+                                    channelResult.error(
+                                        "no_exporter",
+                                        "No other password manager offered an export.",
+                                        null,
+                                    )
+                                else -> channelResult.error(
+                                    "import_failed",
+                                    e.message ?: "Credential transfer failed.",
+                                    e.javaClass.simpleName,
+                                )
+                            }
+                        }
+                    }
+                },
+            )
+        } catch (e: Throwable) {
+            Log.w(TAG, "credential transfer import unavailable", e)
+            channelResult.error("import_unavailable", e.message, e.javaClass.simpleName)
         }
     }
 
@@ -305,6 +447,15 @@ class MainActivity : FlutterFragmentActivity() {
                         )
                     }
                 }
+                // Credentials Transfer API (CXP/CXF): register NexxPass as an
+                // export source other providers can pull from, or pull a CXF
+                // document out of a peer provider via the system selector.
+                // See docs/credential-transfer.md.
+                "registerCredentialExport" -> {
+                    registerCredentialExport()
+                    result.success(null)
+                }
+                "importFromProvider" -> startCredentialTransferImport(result)
                 else -> result.notImplemented()
             }
         }

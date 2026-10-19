@@ -180,6 +180,30 @@
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:excludeFromRecents="true" />
 
+        <!-- Credential transfer (CXP/CXF) export activity: the system
+             selector launches this when the user picks NexxPass as the
+             source of a transfer into another credential provider. The
+             `content` scheme and `requireContentUriPermissionFromCaller`
+             are mandated by the Credentials Transfer API — the latter makes
+             the OS verify the launcher holds write access to the destination
+             content URI, which only the system selector does, blocking
+             spoofed launches on API 34+. -->
+        <activity
+            android:name=".transfer.CredentialExportActivity"
+            android:exported="true"
+            android:label="@string/cxp_export_activity_label"
+            android:requireContentUriPermissionFromCaller="write"
+            android:theme="@style/Theme.NexxPass.Translucent"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <!-- Required for Credential Manager to invoke this activity. -->
+                <action android:name="androidx.identitycredentials.action.IMPORT_CREDENTIALS" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+            </intent-filter>
+        </activity>
+
         <!-- Clipboard auto-clear receiver: triggered by AlarmManager on process death -->
         <receiver
             android:name=".ClipboardClearReceiver"

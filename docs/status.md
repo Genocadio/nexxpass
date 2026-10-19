@@ -427,6 +427,15 @@ payload (`InvalidRecord` otherwise), so a record cannot be half-typed:
   framework calls in, NexxPass answers with entries, an unlock action, or a
   create entry, and the user's pick fires a `PendingIntent` back through
   `PasskeyTrampolineActivity` (not exported) into Flutter
+- **Nothing is saved without a screen lock** — `onBeginCreateCredentialRequest`
+  refuses when `KeyguardManager.isDeviceSecure` is false: a passkey's
+  user-verification guarantee has nothing to bind to on a device with no
+  PIN / pattern / password / biometrics, so the provider contributes no
+  entries and never appears as a save target. Assertion is deliberately
+  ungated — reading an existing passkey mints no new capability. Verified on
+  a lock-less device: Create logs `device has no screen lock / auth set` and
+  the picker receives `No data for UI from` the provider; assertion still
+  offers the unlock action as usual.
 - **Origin is computed exactly once, in Kotlin** — from `CallingAppInfo` via
   `PasskeyOrigin`, then carried through the `PendingIntent` to Flutter and into
   the Rust core, which never derives an origin itself. A ceremony whose origin

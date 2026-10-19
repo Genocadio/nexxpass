@@ -380,6 +380,16 @@ class MainActivity : FlutterFragmentActivity() {
                 "isAutofillUnlock" -> {
                     result.success(AutofillSession.active)
                 }
+                "shouldSuppressAutoLock" -> {
+                    // The auto-lock asks this, not `isAutofillUnlock`: an
+                    // unlock activity in the foreground (active) *or* a live
+                    // autofill flow (the window a fill request or cascade
+                    // unlock opened) both mean "the vault is being used for
+                    // a login right now — defer, then retry".
+                    result.success(
+                        AutofillSession.active || AutofillSession.isFlowWindowOpen()
+                    )
+                }
                 "finishAutofillUnlock" -> {
                     setResult(RESULT_OK, Intent())
                     finish()

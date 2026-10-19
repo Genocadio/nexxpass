@@ -61,6 +61,15 @@ abstract class AutofillPlatformService {
   /// Whether the current app activity was started to fulfill an autofill unlock.
   Future<bool> isAutofillUnlock();
 
+  /// Whether the auto-lock must defer: an autofill unlock session is in the
+  /// foreground, or a multi-step autofill flow elsewhere is still live (the
+  /// native side's flow window, refreshed by every fill request and unlock).
+  ///
+  /// Unlike [isAutofillUnlock] this is about *time*, not activities — it is
+  /// the question the background lock asks before dropping the vault open in
+  /// the middle of a login the user is already halfway through.
+  Future<bool> shouldSuppressAutoLock();
+
   /// Completes the autofill unlock session and dismisses the activity back to the target app.
   Future<void> finishAutofillUnlock();
 }
@@ -169,6 +178,18 @@ class ChannelAutofillPlatformService extends AutofillPlatformService {
   Future<bool> isAutofillUnlock() async {
     try {
       return await _channel.invokeMethod<bool>('isAutofillUnlock') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> shouldSuppressAutoLock() async {
+    try {
+      return await _channel.invokeMethod<bool>('shouldSuppressAutoLock') ??
+          false;
     } on PlatformException {
       return false;
     } on MissingPluginException {

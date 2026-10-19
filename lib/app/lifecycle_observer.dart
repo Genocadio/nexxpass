@@ -235,8 +235,9 @@ class AppLifecycleObserver with WidgetsBindingObserver {
   }
 
   /// The background window ran out: lock now, or — if an autofill unlock
-  /// session is holding the vault open — retry shortly while still
-  /// backgrounded, instead of dropping the attempt for good.
+  /// session is holding the vault open, or a multi-step autofill flow is
+  /// still live — retry shortly while still backgrounded, instead of
+  /// dropping the attempt for good.
   void _onBackgroundTimeout() {
     unawaited(() async {
       final suppressed = await _lock();
@@ -248,20 +249,22 @@ class AppLifecycleObserver with WidgetsBindingObserver {
   }
 
   /// Returns `true` when the lock was **suppressed** by an active autofill
-  /// unlock session: the caller must re-arm its timer so the lock eventually
-  /// lands. Suppression used to be a plain `return`, which silently disabled
-  /// auto-lock for the rest of that background episode.
+  /// unlock session or a live autofill flow elsewhere: the caller must
+  /// re-arm its timer so the lock eventually lands. Suppression used to be a
+  /// plain `return`, which silently disabled auto-lock for the rest of that
+  /// background episode.
   Future<bool> _lock() async {
     if (!VaultService.instance.isUnlocked() || _locking) return false;
     if (_disposed) return false;
 
-    // Check if we are in an autofill unlock session before locking
+    // An unlock activity in the foreground, or a fill flow in another app
+    // within its native flow window, both mean this vault is mid-use.
     try {
-      final isAutofill = await AutofillPlatformService.instance
-          .isAutofillUnlock();
-      if (isAutofill) {
+      final defer = await AutofillPlatformService.instance
+          .shouldSuppressAutoLock();
+      if (defer) {
         debugPrint(
-          'AppLifecycleObserver: Suppressing lock due to active autofill unlock session',
+          'AppLifecycleObserver: Suppressing lock — autofill session or flow active',
         );
         return true;
       }

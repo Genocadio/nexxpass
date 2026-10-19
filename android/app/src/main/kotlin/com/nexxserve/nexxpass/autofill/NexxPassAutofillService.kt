@@ -579,15 +579,27 @@ class NexxPassAutofillService : AutofillService() {
             )
 
             // Rust returns best-match-first: exact host, then subdomain, then
-            // registrable domain, then title/notes heuristics. The dropdown cap
-            // is 3 rows (MAX_DROPDOWN_DATASETS) to minimize eager plaintext exposure
-            // in system_server; the keyboard chip cap is applied separately below.
-            val records = decodeRecords(raw).take(AutofillDatasetLimits.MAX_DROPDOWN_DATASETS)
+            // registrable domain, then title/notes heuristics. Before the cap
+            // runs, the screen itself gets a vote: a record the structure
+            // already names — a prefilled identifier, or the email a first
+            // step displayed as text above this form — is the credential in
+            // use and goes first, then the record last used on this domain.
+            // See [AutofillRanking]; the cap stays at three rows either way.
+            val siteEvidence = identifierValuesIn(structure, login.usernameIds) +
+                staticAccountTexts(structure)
+            val ranked = AutofillRanking.rank(
+                records = decodeRecords(raw),
+                siteEvidence = siteEvidence,
+                recentUuid = AutofillRecencyStore.lastUsedUuid(context, domain),
+            )
+            ranked.matchedUuid?.let { AutofillRecencyStore.noteUsed(context, domain, it) }
+            val records = ranked.records.take(AutofillDatasetLimits.MAX_DROPDOWN_DATASETS)
             if (Log.isLoggable(TAG, Log.DEBUG)) {
                 Log.d(
                     TAG,
                     "buildFillResponseForStructure: pkg=$packageName, domain=$domain, " +
-                        "records=${records.size}, compat=$isCompatMode"
+                        "records=${records.size}, evidence=${siteEvidence.size}, " +
+                        "matched=${ranked.matchedUuid != null}, compat=$isCompatMode"
                 )
             }
 
@@ -2093,6 +2105,79 @@ class NexxPassAutofillService : AutofillService() {
         }
 
         /**
+         * The text the form's identifier fields currently hold.
+         *
+         * [passwordIds] is passed empty on purpose: a password value is never
+         * fetched here — not compared, not retained, not logged. The strings
+         * that come back are handed to [AutofillRanking], matched against
+         * record usernames, and dropped with this call's frame.
+         */
+        private fun identifierValuesIn(
+            structure: AssistStructure,
+            usernameIds: List<AutofillId>,
+        ): List<String> {
+            if (usernameIds.isEmpty()) return emptyList()
+            val ids = usernameIds.toSet()
+            val out = mutableListOf<String>()
+            for (i in 0 until structure.windowNodeCount) {
+                collectValuesForIds(
+                    structure.getWindowNodeAt(i).rootViewNode,
+                    ids,
+                    emptySet(),
+                    onUsername = { out.add(it) },
+                    onPassword = {},
+                )
+            }
+            return out
+        }
+
+        /** Longest account-name text [staticAccountTexts] will carry. */
+        private const val MAX_EVIDENCE_TEXT = 256
+
+        /**
+         * Plain text the screen displays that names an account.
+         *
+         * A second step usually has no identifier input left at all: the page
+         * *shows* the email it collected on the first step — a bare `<div>`
+         * above the password box. That text is the loudest statement a page
+         * makes about which login it is running, so it counts as evidence for
+         * [AutofillRanking] — the difference between picking the right one of
+         * two Google logins at step two and picking twice.
+         *
+         * Only static text qualifies: no view the framework typed as fillable,
+         * mirroring the label walk's rule (entries carry the *user's* content).
+         * Unlike that walk, htmlInfo presence is not disqualifying — a browser
+         * may tag its text nodes — because the safety property here is not
+         * "is this a label" but exact equality with a saved username, which a
+         * page about some other account cannot satisfy. The text is never
+         * logged and never stored.
+         */
+        private fun staticAccountTexts(structure: AssistStructure): List<String> {
+            val out = mutableListOf<String>()
+            for (i in 0 until structure.windowNodeCount) {
+                collectStaticText(structure.getWindowNodeAt(i).rootViewNode, out)
+            }
+            return out
+        }
+
+        private fun collectStaticText(node: AssistStructure.ViewNode, out: MutableList<String>) {
+            if (node.visibility == android.view.View.VISIBLE &&
+                node.autofillId == null &&
+                node.inputType == 0 &&
+                node.autofillType == android.view.View.AUTOFILL_TYPE_NONE &&
+                !isTextEntry(node) &&
+                !isListEntry(node)
+            ) {
+                node.text?.toString()?.trim()?.let {
+                    if (it.isNotEmpty() && it.length <= MAX_EVIDENCE_TEXT) out.add(it)
+                }
+            }
+            for (i in 0 until node.childCount) {
+                collectStaticText(node.getChildAt(i), out)
+            }
+        }
+
+        /**
          * The value a filled field holds, or `null`.
          *
          * Spinners are the reason this exists: a month picker reports its
@@ -2264,6 +2349,12 @@ class NexxPassAutofillService : AutofillService() {
             callback.onSuccess(null)
             return
         }
+
+        // The user is filling a credential form in another app: an autofill
+        // flow is live. [AutofillSession] opens its window from here,
+        // refreshed by every further request, so a short auto-lock cannot land
+        // between step one and step two of the login the user is inside.
+        AutofillSession.noteAutofillActivity()
 
         val domain = form.domain.ifEmpty { extractDomain(structure) }
         val hasInlineReq = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -2517,6 +2608,7 @@ class NexxPassAutofillService : AutofillService() {
                 "username" to username,
                 "password" to password,
                 "url" to url,
+                "domain" to domain,
                 "package" to captureTarget,
                 AppIdentity.ARG_SOURCE_PACKAGE to packageName,
             )
@@ -2546,6 +2638,21 @@ class NexxPassAutofillService : AutofillService() {
                                 args,
                                 map["existing"] as? Map<*, *>
                             )
+                            // The username just submitted on this site names
+                            // the account in use no matter which way the user
+                            // answers — remember it so the next fill ranks it
+                            // first. The submitted values themselves are never
+                            // logged or stored here; only domain + uuid.
+                            val existingUuid =
+                                (map["existing"] as? Map<*, *>)?.get("uuid") as? String
+                            existingUuid
+                                ?.takeIf {
+                                    !isCardSave && !isIdentitySave &&
+                                        it.isNotEmpty() && domain.isNotEmpty()
+                                }
+                                ?.let {
+                                    AutofillRecencyStore.noteUsed(this, cleanDomain(domain), it)
+                                }
                             if (!launchSaveConfirm(confirmation, callback)) {
                                 savePendingCredential(captureArgs)
                                 callback.onSuccess()
@@ -2584,7 +2691,20 @@ class NexxPassAutofillService : AutofillService() {
                             savePendingCredential(captureArgs)
                             callback.onSuccess()
                         }
-                        else -> callback.onSuccess()
+                        else -> {
+                            // Saved straight through: the bridge returns the
+                            // stored record's uuid, and this login just named
+                            // it the account in use on this domain.
+                            (map?.get("uuid") as? String)
+                                ?.takeIf {
+                                    !isCardSave && !isIdentitySave &&
+                                        it.isNotEmpty() && domain.isNotEmpty()
+                                }
+                                ?.let {
+                                    AutofillRecencyStore.noteUsed(this, cleanDomain(domain), it)
+                                }
+                            callback.onSuccess()
+                        }
                     }
                 } else {
                     savePendingCredential(captureArgs)

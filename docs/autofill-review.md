@@ -523,3 +523,87 @@ on a screen it has not classified as a form, or write a value the user did not
 pick. Those are the three things an accessibility-based fill must never do, and
 the last of them is enforced by the fact that the only entry point to a write is
 a tap in the picker.
+
+## 9. Multi-step login readiness (the Gmail shape: email → Next → password)
+
+A two-step login spends minutes across navigations, in another app, with the
+password field on a page that has no username on it at all. Four gaps make that
+flow feel unfinished; what follows is what was built for each, and what the
+platform will not let a service do.
+
+### 9.1 Step one with nothing focused
+
+Chromium always requests autofill on field focus, so this is invisible in
+Chrome/Brave — but native apps (and any client that calls `requestAutofill`
+early) do send unfocused requests, and those were answered with an *empty*
+response: a lone identifier field qualified only while focused. `LoginFormParser`
+now relaxes exactly that case: when nothing is focused, a lone identifier with
+login evidence (an email/username-shaped value or hint) qualifies and the
+response carries its rows; any focused non-identifier field still wins, and two
+or more identifier fields still return nothing (a page with two identifier
+fields is a search form or a signup, not a login). Unit-tested
+(`LoginFormParserTest`, the focused/unfocused quartet).
+
+### 9.2 Browser suggestion-UI quirks (compat chips)
+
+Two browser-side behaviours shape what the user sees, neither reachable from the
+service:
+
+- **The 3-character rule.** Once the user types more than 3 characters into a
+  browser field, the framework hides the underfield dropdown (`FillUi`:
+  "Not showing fill UI because user entered more than 3 characters" — observed
+  on-device). Datasets are already marked `MATCH_ANY_TEXT`, so rows return the
+  moment the text still matches; nothing service-side can defeat the hide.
+- **Inline chips** exist only when the client requests them (`inlineReq`) and
+  the IME can render them — false on the emulator's AOSP keyboard, true on the
+  phone's Brave. The response already attaches a spec per record when asked, so
+  this needs no change.
+
+`FillRequest.FLAG_DELAY_FILL` was considered and deliberately **not** added:
+delaying every request to re-ask after the (slow) engine comes up would slow the
+common case, while the cold-process case already answers correctly with the
+"Unlock NexxPass" row and a completed auth re-runs the fill.
+
+### 9.3 Cross-step memory — what the API lets a service observe
+
+Android exposes no dataset-commit callback: the framework never tells a service
+which dataset the user picked, and Chromium's fill requests in native mode
+contain **no values at all** — only form controls, without values, and with no
+page text (verified by dumping the live structure: a prefilled identifier
+arrives `val=null`; the step-2 email displayed as a `<div>` is simply absent).
+So a Gmail-style first visit cannot be remembered at step two through the
+structure. What *is* observable is used (`AutofillRanking` +
+`AutofillRecencyStore`, one domain→uuid+timestamp entry per domain, 64 pruned):
+
+1. **Structure inference**, where the client provides it: a prefilled
+   identifier value or the account a page displays as text (compat browsers,
+   native apps) matches a record exactly → promoted first *and* recorded as
+   last-used. Unit-tested (`AutofillRankingTest`).
+2. **Search picks** — known by construction.
+3. **Saves**: the submitted username names the account in use whether the
+   capture writes directly, waits out a locked vault and is drained after the
+   unlock, or holds for the update/discard answer — all three note the record.
+
+Ranking applies before the `MAX_DROPDOWN_DATASETS` cap, so a promoted record
+can never be the one cut. On-device (emulator, Brave, a local two-step test
+site): a typed combined-form save notes recency → the next step-one dropdown
+ranks that account first → the pick carries across the navigation, so step two
+offers it first too → the fill lands the right password, and the save prompt is
+correctly suppressed for dataset-applied values. The one thing no service can
+do — first-visit Gmail on native Chromium — is not promised anywhere in the UI.
+
+### 9.4 The vault must not lock mid-flow
+
+A login flow outlives any sensible auto-lock, and unlocking *through* the
+service must not bounce the user back to a locked vault. `AutofillSession` keeps
+a 120-second flow window, refreshed by every fill request and every successful
+cascade unlock; `shouldSuppressAutoLock` reports it to the Dart side, which
+defers the lock and **retries every 5 seconds instead of dropping the attempt**
+— the pre-deferral code silently disabled auto-lock for the rest of the
+background episode. Verified with auto-lock set to "Immediately on exit":
+backgrounding mid-flow logged `AppLifecycleObserver: Suppressing lock — autofill
+session or flow active` on each retry, the step-two request still served
+records with no unlock row, and once the window expired the retry loop landed
+the lock — the next focus showed "Unlock to fill" again. `isAutofillUnlock`
+keeps its older save-drain meaning for `unlock_screen.dart`; `FLAG_DELAY_FILL`
+stays out (see 9.2).

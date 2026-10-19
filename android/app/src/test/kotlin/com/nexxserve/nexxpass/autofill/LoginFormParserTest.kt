@@ -165,11 +165,61 @@ class LoginFormParserTest {
     }
 
     @Test
-    fun `an unfocused lone identifier never offers a fill`() {
-        // Focus is the signal that the user is actually typing a credential.
+    fun `an unfocused lone identifier with login evidence offers a fill`() {
+        // Returning-user flow: the site prefills the email, shows only a
+        // "Next" button, and never focuses the box — focus cannot be the only
+        // path to a suggestion when the screen holds exactly one identifier
+        // that reads as a login field.
+        val selection = LoginFormParser.select(
+            listOf(field("u", idEntry = "username", inputType = T.text(T.TEXT_NORMAL)))
+        )
+        assertNotNull(selection)
+        assertEquals(listOf("u"), selection!!.usernameKeys)
+        assertTrue(selection.passwordKeys.isEmpty())
+    }
+
+    @Test
+    fun `an unfocused lone identifier without login evidence never offers a fill`() {
+        // A bare email box with nothing else on screen: newsletter, contact
+        // form, feedback popup. Evidence — not focus — is what rules these
+        // out, so dropping the focus requirement costs nothing here.
         assertNull(
             LoginFormParser.select(
-                listOf(field("u", idEntry = "username", inputType = T.text(T.TEXT_NORMAL)))
+                listOf(field("e", inputType = T.text(T.TEXT_EMAIL_ADDRESS), htmlType = "email"))
+            )
+        )
+    }
+
+    @Test
+    fun `several unfocused identifiers never offer a fill`() {
+        // Ambiguous which one the user means — and the screen is most often a
+        // signup form (email plus confirm email), where firing would invite a
+        // saved login into the middle of a registration.
+        assertNull(
+            LoginFormParser.select(
+                listOf(
+                    field("u", idEntry = "username", inputType = T.text(T.TEXT_NORMAL)),
+                    field(
+                        "e",
+                        inputType = T.text(T.TEXT_EMAIL_ADDRESS),
+                        htmlType = "email",
+                        htmlId = "account_email",
+                    ),
+                )
+            )
+        )
+    }
+
+    @Test
+    fun `focus on a non-identifier field vetoes the lone unfocused identifier`() {
+        // The user is typing into another real field; no offer may appear
+        // under it. (The focused path returns null for any non-identifier.)
+        assertNull(
+            LoginFormParser.select(
+                listOf(
+                    field("c", inputType = T.text(T.TEXT_NORMAL), idEntry = "coupon", focused = true),
+                    field("u", idEntry = "username", inputType = T.text(T.TEXT_NORMAL)),
+                )
             )
         )
     }

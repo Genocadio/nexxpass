@@ -25,6 +25,10 @@ class FakeAutofillPlatformService extends AutofillPlatformService {
   /// While true the auto-lock observer must suppress (and retry) its lock.
   bool autofillUnlock = false;
 
+  /// Whether an autofill flow in another app is still live — the native
+  /// flow window a fill request or cascade unlock opens.
+  bool autofillFlowActive = false;
+
   @override
   Future<bool> isActive() async => active;
 
@@ -63,6 +67,10 @@ class FakeAutofillPlatformService extends AutofillPlatformService {
 
   @override
   Future<bool> isAutofillUnlock() async => autofillUnlock;
+
+  @override
+  Future<bool> shouldSuppressAutoLock() async =>
+      autofillUnlock || autofillFlowActive;
 
   @override
   Future<void> finishAutofillUnlock() async {}

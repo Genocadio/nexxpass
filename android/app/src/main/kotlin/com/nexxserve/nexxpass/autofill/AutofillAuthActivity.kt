@@ -253,14 +253,20 @@ class AutofillAuthActivity : FragmentActivity() {
 
                 val map = result as? Map<*, *>
                 when {
-                    map?.get("success") == true -> written++
-                    map?.get("needsConfirmation") == true ->
+                    map?.get("success") == true -> {
+                        written++
+                        noteLoginRecency(args, map["uuid"] as? String)
+                    }
+                    map?.get("needsConfirmation") == true -> {
+                        val existing = map["existing"] as? Map<*, *>
+                        // The submitted username names the account in use on
+                        // this site whatever the user picks next — update,
+                        // keep both, discard — so the next fill ranks it first.
+                        noteLoginRecency(args, existing?.get("uuid") as? String)
                         conflicts.add(
-                            SaveConfirmActivity.confirmationFor(
-                                args,
-                                map["existing"] as? Map<*, *>
-                            )
+                            SaveConfirmActivity.confirmationFor(args, existing)
                         )
+                    }
                     map?.get("needsFolder") == true -> {
                         val folders = JSONArray()
                         @Suppress("UNCHECKED_CAST")
@@ -293,6 +299,23 @@ class AutofillAuthActivity : FragmentActivity() {
             Log.e(TAG, "drainPendingSaves failed: ${e.javaClass.simpleName}", e)
         }
         return DrainOutcome(conflicts, folderPrompts)
+    }
+
+    /**
+     * Remember which record a drained save just named for its domain: the
+     * login submitted here is the account in use, so the next fill ranks it
+     * first — the same store the fill path writes on structure inference and
+     * search picks ([AutofillRecencyStore]).
+     *
+     * Card and identity captures carry no login record, and a capture with no
+     * domain (a native app) never touches the store. Only domain + uuid are
+     * written; the captured values themselves never leave this call.
+     */
+    private fun noteLoginRecency(args: Map<String, Any?>, uuid: String?) {
+        if (args["card"] == true || args["identity"] == true) return
+        val domain = (args["domain"] as? String)?.takeIf { it.isNotEmpty() } ?: return
+        val id = uuid?.takeIf { it.isNotEmpty() } ?: return
+        AutofillRecencyStore.noteUsed(this, NexxPassAutofillService.cleanDomain(domain), id)
     }
 
     private fun finishCanceled() {

@@ -89,18 +89,31 @@ internal class VaultUnlockCascade(
         verifyOnly: Boolean,
         callback: Callback,
     ) {
+        // Every success is funnelled through here: an autofill unlock or a
+        // passkey-ceremony verification is credential activity, so it opens
+        // the same flow window a fill request does (see [AutofillSession]) —
+        // the flow that just unlocked the vault must be able to finish
+        // without the auto-lock re-prompting halfway through it.
+        val wrapped = object : Callback {
+            override fun onUnlocked() {
+                AutofillSession.noteAutofillActivity()
+                callback.onUnlocked()
+            }
+
+            override fun onCanceled() = callback.onCanceled()
+        }
         val promptExecutor = ContextCompat.getMainExecutor(activity)
         executor.execute {
             val engine = engineProvider()
             if (engine == null) {
-                activity.runOnUiThread { showPassword(defaultPasswordMessage, verifyOnly, callback) }
+                activity.runOnUiThread { showPassword(defaultPasswordMessage, verifyOnly, wrapped) }
                 return@execute
             }
 
             if (!verifyOnly) {
                 val unlocked = NexxPassAutofillService.queryBridge(engine, "isUnlocked", null) as? Boolean ?: false
                 if (unlocked) {
-                    callback.onUnlocked()
+                    wrapped.onUnlocked()
                     return@execute
                 }
             }
@@ -109,12 +122,12 @@ internal class VaultUnlockCascade(
             if (material == null) {
                 // No biometric / phone-PIN-backed key: the password popup is
                 // the first and only step.
-                activity.runOnUiThread { showPassword(defaultPasswordMessage, verifyOnly, callback) }
+                activity.runOnUiThread { showPassword(defaultPasswordMessage, verifyOnly, wrapped) }
                 return@execute
             }
 
             activity.runOnUiThread {
-                showBiometricPrompt(promptExecutor, subtitle, material, verifyOnly, callback)
+                showBiometricPrompt(promptExecutor, subtitle, material, verifyOnly, wrapped)
             }
         }
     }

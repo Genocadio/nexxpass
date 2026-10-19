@@ -87,6 +87,7 @@ class AutofillSearchActivity : Activity() {
     private var passwordIds: List<AutofillId> = emptyList()
     private var cardTargets: Map<AutofillId, NexxPassAutofillService.Companion.CardTarget>? = null
     private var formKind: String = "login"
+    private var searchDomain: String = ""
     private var lockedDialog: AlertDialog? = null
 
     /** The form the accessibility service detected, when this is an a11y pick. */
@@ -129,6 +130,7 @@ class AutofillSearchActivity : Activity() {
         emptyView = findViewById(R.id.autofill_search_empty)
 
         val domain = intent.getStringExtra(NexxPassAutofillService.EXTRA_SEARCH_DOMAIN).orEmpty()
+        searchDomain = domain
         val noun = if (accessibilityPick) {
             intent.getStringExtra(EXTRA_ACCESSIBILITY_FORM)
         } else {
@@ -318,6 +320,15 @@ class AutofillSearchActivity : Activity() {
                             "Could not fill that login"
                         }
                         return@post
+                    }
+                    if (formKind == "login") {
+                        // An explicit search pick is the one moment a choice is
+                        // known by construction — the framework never reports
+                        // which dataset it applied — so it feeds the recency
+                        // that ranks this record first next time.
+                        record["uuid"]?.let { uuid ->
+                            AutofillRecencyStore.noteUsed(this, searchDomain, uuid)
+                        }
                     }
                     setResult(
                         RESULT_OK,

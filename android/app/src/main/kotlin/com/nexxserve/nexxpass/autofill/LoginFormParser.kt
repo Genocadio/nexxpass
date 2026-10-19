@@ -4,9 +4,10 @@ package com.nexxserve.nexxpass.autofill
  * Bitwarden / KeePassDX / 1Password-style login form detection.
  *
  * Suggestions and save prompts are offered only for a real login:
- * a password field, plus a username/email paired with it — or a focused
- * username/email on a two-step login page. Search boxes, comments, names,
- * addresses, OTP, and generic text are ignored.
+ * a password field, plus a username/email paired with it — or a lone
+ * username/email on a two-step login page: focused, or, when a returning-user
+ * flow prefills it and shows only a "Next" button, the screen's only one.
+ * Search boxes, comments, names, addresses, OTP, and generic text are ignored.
  *
  * Free of `android.*` so it unit-tests on the JVM.
  */
@@ -108,7 +109,7 @@ internal object LoginFormParser {
      *  - a form is a node subtree that contains at least one password field;
      *  - the form containing the focused field wins;
      *  - otherwise the first form in tree order wins (deterministic);
-     *  - a screen with no password at all falls back to the focused-identifier
+     *  - a screen with no password at all falls back to the lone-identifier
      *    rule of [select] (two-step logins).
      *
      * Fields with no [FieldSnapshot.path] (callers that did not build the tree)
@@ -281,13 +282,35 @@ internal object LoginFormParser {
             return LoginSelection(usernameKeys = userKeys, passwordKeys = passwords)
         }
 
-        // Two-step login: only the focused identifier, never every email on the page,
-        // and only when that identifier actually reads as a login field.
+        // Two-step login, no password anywhere on screen. A focused identifier
+        // that reads as a login field is the first path; when *nothing* is
+        // focused — which is exactly what a returning-user flow looks like:
+        // the site prefills the email, shows only a "Next" button, and never
+        // touches the caret — the screen's *only* identifier qualifies, same
+        // evidence gate. Two or more identifiers are ambiguous (signup's
+        // email + confirm email, profile forms), a bare email box with no
+        // login evidence is still the newsletter it always was, and any
+        // focused field that is not an identifier means the user is typing
+        // somewhere else — the gate is the evidence, not the focus, but
+        // focus still vetoes.
         val focusedIndex = fields.indexOfFirst { it.isFocused }
         if (focusedIndex >= 0) {
             val field = fields[focusedIndex]
             val role = roles[focusedIndex]
             if ((role == Role.USERNAME || role == Role.EMAIL) && hasLoginEvidence(field)) {
+                return LoginSelection(
+                    usernameKeys = listOf(field.key),
+                    passwordKeys = emptyList(),
+                )
+            }
+            return null
+        }
+        val identifiers = fields.indices.filter {
+            roles[it] == Role.USERNAME || roles[it] == Role.EMAIL
+        }
+        if (identifiers.size == 1) {
+            val field = fields[identifiers.single()]
+            if (hasLoginEvidence(field)) {
                 return LoginSelection(
                     usernameKeys = listOf(field.key),
                     passwordKeys = emptyList(),

@@ -190,12 +190,18 @@ password history, attachments.
     happens entirely behind the lock screen before Dart reaches the
     registration call; the entry from the last foreground session simply
     stays registered and the persisted nonce stays in step with it.
-  - **Import works end-to-end up to the peer's own verification gate**:
-    "From Another App" → system selector (`CredentialSelectorActivity`)
-    lists **Google Password Manager** with the signed-in account → selecting
-    it and continuing launches Google PM's `ExportCredentialsActivity`,
-    which asks for the device screen lock (fingerprint) before handing the
-    CXF document over. The fingerprint step is the user's to perform.
+  - **Import works end-to-end on-device**: "From Another App" → system
+    selector (`CredentialSelectorActivity`) lists **Google Password Manager**
+    with the signed-in account → selecting it and continuing returns a CXF
+    document into the review screen. Google PM's own
+    `ExportCredentialsActivity` asks for the device screen lock when it wants
+    re-authentication, but under a recent unlock it handed the export over
+    without a re-prompt — the fingerprint step, when it appears, is the
+    user's to perform. The completed transfer (524 records) paired **all
+    524 as duplicates** against the 1077-record vault — fallback pairing
+    matching Google's titles/rpIds to the stored records — and
+    "Update all remaining duplicates" merged every one
+    (`imported 0, merged 524, skipped 0`) with the vault count unchanged.
   - The import dialog opens as a **compact choice prompt** (~340 dp tall:
     title + "Choose Export File" + "From Another App" + Cancel) and never
     opens the platform file picker on its own.
@@ -212,7 +218,9 @@ password history, attachments.
   dialog error path), and registration logged
   `RegisterExportProviderConfigurationException`. Auto-lock mid-dialog,
   format rejection, and dialog navigation were also exercised incidentally.
-- **Not yet verified on-device** — a completed transfer round-trip (the CXF
-  document actually landing in the review screen) and `CredentialExportActivity`
-  responding to a matched `credId`. The first needs the user's fingerprint at
-  Google PM's gate; the second needs a *peer importer* pulling from NexxPass.
+- **Not yet verified on-device** — `CredentialExportActivity` responding to a
+  matched `credId`: it needs a *peer importer* (Google PM's import screen,
+  KeePassDX, Psono) pulling from NexxPass. The export side is otherwise
+  pinned: registration logs `credential export registered` on every foreground
+  start, and the activity's nonce check plus two-tier unlock gate are covered
+  by the code paths above.

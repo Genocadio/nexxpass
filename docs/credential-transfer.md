@@ -31,6 +31,11 @@ NexxPass implements **both roles**.
 > dependencies found…` for imports, `RegisterExportProviderConfigurationException`
 > for registration. Both errors are the same client-side condition, not a
 > device/GMS tier problem.
+>
+> NB: that class is loaded **by name via reflection** and the artifact ships
+> no consumer keep rules — if release minification (`minifyEnabled`) is ever
+> turned on, keep `androidx.credentials.providerevents.playservices.**`
+> or CXP will regress to the same null-provider failure.
 
 ## Roles and entry points
 
@@ -166,7 +171,7 @@ password history, attachments.
 
 ## Testing
 
-- 15 Rust tests in `vault::cxf::tests` (parse shapes for every type, TOTP
+- 14 Rust tests in `vault::cxf::tests` (parse shapes for every type, TOTP
   URI round-trip, composition, version rejection, trash/unsupported skip,
   `validate_record_payload` sweep, full build→parse round-trip) plus a
   `detect_format` collision guard in `importers.rs`.

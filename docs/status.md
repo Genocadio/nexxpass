@@ -506,7 +506,7 @@ payload (`InvalidRecord` otherwise), so a record cannot be half-typed:
   every device with "no provider dependencies found" /
   `RegisterExportProviderConfigurationException`. CXF v1 covers logins,
   passkeys, TOTP, notes, cards and identities — exact mapping, composition
-  rules and deliberate losses in `docs/credential-transfer.md`; 15 Rust tests
+  rules and deliberate losses in `docs/credential-transfer.md`; 14 Rust tests
   plus Flutter dialog tests cover the codec and the import flow. On-device
   (real device, Samsung/API 37/GMS 26.41.30): export registration succeeds
   every app start, and the import selector lists Google Password Manager and

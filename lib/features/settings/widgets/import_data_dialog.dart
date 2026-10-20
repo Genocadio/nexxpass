@@ -802,8 +802,10 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                 // The pick prompt sizes to its content (two buttons + the
                 // footer Cancel) so the dialog stays compact; every other
                 // state claims the full height budget for its lists/reviews
-                // and scrolls inside it.
+                // and scrolls inside it. This mirrors the pick-prompt branch
+                // of _buildBody exactly.
                 if (_importResult == null &&
+                    _folders.isNotEmpty &&
                     !_mustChooseFolder &&
                     _scan == null &&
                     _selectedFileName == null)

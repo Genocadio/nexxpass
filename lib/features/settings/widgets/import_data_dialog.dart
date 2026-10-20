@@ -121,6 +121,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
   Uint8List? _scannedBytes;
   final Map<int, rust.ImportAction> _resolved = {};
   bool _skipAll = false;
+  bool _mergeAll = false;
 
   bool get _mustChooseFolder => _awaitingFolderChoice && _scan != null;
 
@@ -146,16 +147,25 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
     return null;
   }
 
+  /// The action a candidate gets when imported: an explicit per-record
+  /// decision first, then the bulk choice, else insert. Every count, every
+  /// footer and the final plan read the same answer through this.
+  rust.ImportAction _actionFor(rust.ImportCandidate c) {
+    final resolved = _resolved[c.index];
+    if (resolved != null) return resolved;
+    if (c.existing == null) return rust.ImportAction.insert;
+    if (_skipAll) return rust.ImportAction.skip;
+    if (_mergeAll) return rust.ImportAction.merge;
+    return rust.ImportAction.insert;
+  }
+
   int get _insertCount => _scan!.candidates
-      .where(
-        (c) =>
-            c.existing == null ||
-            _resolved[c.index] == rust.ImportAction.insert,
-      )
+      .where((c) => _actionFor(c) == rust.ImportAction.insert)
       .length;
 
-  int get _mergeCount =>
-      _resolved.values.where((a) => a == rust.ImportAction.merge).length;
+  int get _mergeCount => _scan!.candidates
+      .where((c) => _actionFor(c) == rust.ImportAction.merge)
+      .length;
 
   Future<void> _pickFile() async {
     if (_loading || _pickerOpening) return;
@@ -195,6 +205,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
         _scan = null;
         _resolved.clear();
         _skipAll = false;
+        _mergeAll = false;
         _awaitingFolderChoice = false;
         _groupByExport = true;
       });
@@ -418,7 +429,8 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                                 ? Icons.visibility_outlined
                                 : Icons.visibility_off_outlined,
                           ),
-                          onPressed: () => setDlgState(() => obscure = !obscure),
+                          onPressed: () =>
+                              setDlgState(() => obscure = !obscure),
                         ),
                       ),
                       onSubmitted: (val) {
@@ -480,6 +492,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
       _scan = null;
       _resolved.clear();
       _skipAll = false;
+      _mergeAll = false;
       _groupByExport = true;
     });
 
@@ -553,9 +566,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
         );
         continue;
       }
-      final action =
-          _resolved[c.index] ??
-          (_skipAll ? rust.ImportAction.skip : rust.ImportAction.insert);
+      final action = _actionFor(c);
       plan.add(
         rust.ImportPlanEntry(
           index: c.index,
@@ -695,7 +706,19 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
 
   void _setSkipAll(bool? value) {
     if (_loading) return;
-    setState(() => _skipAll = value ?? false);
+    setState(() {
+      _skipAll = value ?? false;
+      // Bulk choices answer the same question, so only one can be on.
+      if (_skipAll) _mergeAll = false;
+    });
+  }
+
+  void _setMergeAll(bool? value) {
+    if (_loading) return;
+    setState(() {
+      _mergeAll = value ?? false;
+      if (_mergeAll) _skipAll = false;
+    });
   }
 
   @override
@@ -743,118 +766,120 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                // Dialog Header (Justify Centered)
-                Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 38,
-                      height: 38,
-                      decoration: BoxDecoration(
-                        color: primaryBlack.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: primaryBlack.withValues(alpha: 0.12),
+                  // Dialog Header (Justify Centered)
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          color: primaryBlack.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: primaryBlack.withValues(alpha: 0.12),
+                          ),
+                        ),
+                        child: Icon(
+                          Icons.file_download_outlined,
+                          color: primaryBlack,
+                          size: 20,
                         ),
                       ),
-                      child: Icon(
-                        Icons.file_download_outlined,
-                        color: primaryBlack,
-                        size: 20,
+                      const SizedBox(height: 6),
+                      Text(
+                        'Import Vault Data',
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 17,
+                          letterSpacing: -0.3,
+                          color: primaryBlack,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Import Vault Data',
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 17,
-                        letterSpacing: -0.3,
-                        color: primaryBlack,
+                      const SizedBox(height: 2),
+                      Text(
+                        _importResult != null
+                            ? 'Here is what changed'
+                            : _mustChooseFolder
+                            ? (_exportFolderNames.isNotEmpty
+                                  ? 'Choose how these records are filed'
+                                  : 'Choose where these records land')
+                            : _scan != null
+                            ? 'Review duplicates before writing'
+                            : 'Import from a file or from another app',
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                          fontSize: 12,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      _importResult != null
-                          ? 'Here is what changed'
-                          : _mustChooseFolder
-                          ? (_exportFolderNames.isNotEmpty
-                                ? 'Choose how these records are filed'
-                                : 'Choose where these records land')
-                          : _scan != null
-                          ? 'Review duplicates before writing'
-                          : 'Import from a file or from another app',
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                        fontSize: 12,
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+
+                  // The pick prompt sizes to its content (two buttons + the
+                  // footer Cancel) so the dialog stays compact; every other
+                  // state claims the full height budget for its lists/reviews
+                  // and scrolls inside it. This mirrors the pick-prompt branch
+                  // of _buildBody exactly.
+                  if (_importResult == null &&
+                      _folders.isNotEmpty &&
+                      !_mustChooseFolder &&
+                      _scan == null &&
+                      _selectedFileName == null)
+                    _buildBody(theme, colorScheme)
+                  else
+                    Expanded(child: _buildBody(theme, colorScheme)),
+
+                  if (_errorMessage != null) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: colorScheme.errorContainer.withValues(
+                          alpha: 0.7,
+                        ),
+                        borderRadius: AppRadius.radiusSm,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.error_outline,
+                            color: colorScheme.error,
+                            size: 20,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _errorMessage!,
+                              style: TextStyle(
+                                color: colorScheme.onErrorContainer,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
-                ),
-                const SizedBox(height: 10),
 
-                // The pick prompt sizes to its content (two buttons + the
-                // footer Cancel) so the dialog stays compact; every other
-                // state claims the full height budget for its lists/reviews
-                // and scrolls inside it. This mirrors the pick-prompt branch
-                // of _buildBody exactly.
-                if (_importResult == null &&
-                    _folders.isNotEmpty &&
-                    !_mustChooseFolder &&
-                    _scan == null &&
-                    _selectedFileName == null)
-                  _buildBody(theme, colorScheme)
-                else
-                  Expanded(child: _buildBody(theme, colorScheme)),
+                  const SizedBox(height: 12),
 
-                if (_errorMessage != null) ...[
-                  const SizedBox(height: 8),
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: colorScheme.errorContainer.withValues(alpha: 0.7),
-                      borderRadius: AppRadius.radiusSm,
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.error_outline,
-                          color: colorScheme.error,
-                          size: 20,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            _errorMessage!,
-                            style: TextStyle(
-                              color: colorScheme.onErrorContainer,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                  // Bottom action buttons
+                  _buildActions(theme, colorScheme),
                 ],
-
-                const SizedBox(height: 12),
-
-                // Bottom action buttons
-                _buildActions(theme, colorScheme),
-              ],
+              ),
             ),
           ),
         ),
       ),
-    ),
-  );
-}
+    );
+  }
 
   Widget _buildBody(ThemeData theme, ColorScheme colorScheme) {
     if (_importResult != null) return _buildResultSummary(theme, colorScheme);
@@ -875,9 +900,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
       foregroundColor: isDark ? AppColors.mainBlack : Colors.white,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: BorderSide(
-          color: isDark ? Colors.white24 : Colors.transparent,
-        ),
+        side: BorderSide(color: isDark ? Colors.white24 : Colors.transparent),
       ),
     );
 
@@ -919,7 +942,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
 
     if (_scan != null) {
       final current = _currentConflict;
-      if (!_skipAll && current != null) {
+      if (!_skipAll && !_mergeAll && current != null) {
         // The decision row stays pinned so it can never scroll out of reach.
         return Wrap(
           alignment: WrapAlignment.end,
@@ -1284,6 +1307,10 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                   ? 'This export holds ${scan.totalFound} records. '
                         '${scan.duplicateCount} already exist in your vault '
                         'and will be skipped.'
+                  : _mergeAll
+                  ? 'This export holds ${scan.totalFound} records. '
+                        '${scan.duplicateCount} already exist in your vault '
+                        'and will be updated from the export.'
                   : 'This export holds ${scan.totalFound} records. '
                         '${scan.duplicateCount} already exist in your vault — '
                         'deciding which of each pair to keep.',
@@ -1295,7 +1322,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
           ),
           const SizedBox(height: 16),
 
-          if (!_skipAll && current != null) ...[
+          if (!_skipAll && !_mergeAll && current != null) ...[
             Row(
               children: [
                 Container(
@@ -1342,12 +1369,39 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
             ),
             const SizedBox(height: 12),
             Text(
-              'NexxPass matches records on title, username and URL. '
-              'Merging keeps the newest value of every field and never '
-              'overwrites a blank one.',
+              'NexxPass matches records on title, username and URL — and still '
+              'pairs a renamed title or a different URL spelling of the same '
+              'account. Merging keeps the newest value of every field and '
+              'never overwrites a blank one.',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: colorScheme.onSurfaceVariant,
                 height: 1.4,
+              ),
+            ),
+          ] else if (_mergeAll) ...[
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: colorScheme.surfaceContainerLow,
+                borderRadius: AppRadius.radiusMd,
+                border: Border.all(color: colorScheme.outlineVariant),
+              ),
+              child: Column(
+                children: [
+                  Icon(
+                    Icons.update,
+                    size: 36,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'The remaining ${scan.duplicateCount} duplicate(s) will '
+                    'be updated from the export. Fields the export does not '
+                    'bring stay as they are.',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                ],
               ),
             ),
           ] else ...[
@@ -1378,6 +1432,23 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
           ],
 
           const SizedBox(height: 4),
+          CheckboxListTile(
+            value: _mergeAll,
+            onChanged: _loading ? null : _setMergeAll,
+            controlAffinity: ListTileControlAffinity.leading,
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: Text(
+              'Update all remaining duplicates',
+              style: theme.textTheme.bodyMedium,
+            ),
+            subtitle: Text(
+              'Fold the export’s newer fields into what you already have',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
           CheckboxListTile(
             value: _skipAll,
             onChanged: _loading ? null : _setSkipAll,
@@ -1510,10 +1581,9 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
         mainAxisSize: MainAxisSize.min,
         children: [
           FilledButton.icon(
-            onPressed:
-                _loading || _pickerOpening || _transferOpening
-                    ? null
-                    : _pickFile,
+            onPressed: _loading || _pickerOpening || _transferOpening
+                ? null
+                : _pickFile,
             icon: _pickerOpening
                 ? const FilledButtonSpinner(size: 18)
                 : const Icon(Icons.file_open_outlined, size: 20),
@@ -1535,18 +1605,14 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                       : Colors.transparent,
                 ),
               ),
-              padding: const EdgeInsets.symmetric(
-                horizontal: 28,
-                vertical: 16,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
             ),
           ),
           const SizedBox(height: 12),
           OutlinedButton.icon(
-            onPressed:
-                _loading || _pickerOpening || _transferOpening
-                    ? null
-                    : _importFromApp,
+            onPressed: _loading || _pickerOpening || _transferOpening
+                ? null
+                : _importFromApp,
             icon: _transferOpening
                 ? const FilledButtonSpinner(size: 18)
                 : const Icon(Icons.swap_horiz, size: 20),
@@ -1557,10 +1623,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
               ),
-              padding: const EdgeInsets.symmetric(
-                horizontal: 28,
-                vertical: 16,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
             ),
           ),
         ],

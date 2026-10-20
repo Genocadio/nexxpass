@@ -141,15 +141,13 @@ void main() {
         '"exporterDisplayName":"Peer Manager","timestamp":0,'
         '"accounts":[]}';
     const platform = MethodChannel('com.nexxserve.nexxpass/platform');
-    final messenger = TestDefaultBinaryMessengerBinding
-        .instance.defaultBinaryMessenger;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(platform, (call) async {
       if (call.method == 'importFromProvider') return cxf;
       return null;
     });
-    addTearDown(
-      () => messenger.setMockMethodCallHandler(platform, null),
-    );
+    addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
 
     List<int>? scannedPayload;
     rust.ImportFormat? scannedFormat;
@@ -315,6 +313,8 @@ void main() {
     await tester.tap(find.text('Import Vault'));
     await tester.pumpAndSettle();
 
+    await tester.ensureVisible(find.text('Skip all remaining duplicates'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Skip all remaining duplicates'));
     await tester.pumpAndSettle();
 
@@ -333,6 +333,64 @@ void main() {
     expect(capturedPlan, hasLength(2));
     expect(capturedPlan![0].action, rust.ImportAction.skip);
     expect(capturedPlan![0].mergeUuid, isNull);
+    expect(capturedPlan![1].action, rust.ImportAction.insert);
+  });
+
+  testWidgets('update-all checkbox folds every remaining duplicate into a '
+      'merge', (tester) async {
+    giveRoom(tester);
+    await fakeVault.addFolder(name: 'Personal');
+    fakeVault.onScanImport = (payload, format) async => duplicateScan();
+
+    List<rust.ImportPlanEntry>? capturedPlan;
+    fakeVault.onApplyImport = (payload, format, plan) async {
+      capturedPlan = plan;
+      return const rust.ImportResult(
+        totalFound: 2,
+        importedCount: 1,
+        mergedCount: 1,
+        skippedCount: 0,
+        errors: [],
+      );
+    };
+
+    await tester.pumpWidget(
+      buildTestApp(const ImportDataDialog(initialPayloadBytes: [1, 2, 3])),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Import Vault'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Update all remaining duplicates'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Update all remaining duplicates'));
+    await tester.pumpAndSettle();
+
+    // The per-pair review is replaced by the bulk choice: a summary of what
+    // the update will do, and an import of everything at once.
+    expect(find.text('Merge'), findsNothing);
+    expect(find.text('Skip'), findsNothing);
+    expect(
+      find.textContaining('newer fields into what you already have'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('will be updated from the export'),
+      findsNWidgets(2),
+    );
+    expect(
+      find.widgetWithText(FilledButton, 'Import 2 records'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Import 2 records'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Import Complete'), findsOneWidget);
+    expect(capturedPlan, hasLength(2));
+    expect(capturedPlan![0].action, rust.ImportAction.merge);
+    expect(capturedPlan![0].mergeUuid, 'uuid-already-there');
     expect(capturedPlan![1].action, rust.ImportAction.insert);
   });
 

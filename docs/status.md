@@ -482,7 +482,16 @@ payload (`InvalidRecord` otherwise), so a record cannot be half-typed:
   will become and any per-item error) for review, and `applyImport` commits it
 - **Merge, not duplicate** — a record that matches an existing twin is folded
   into it rather than inserted (reported as `merged_count`), and the result
-  summarises found / imported / merged / skipped plus per-item errors
+  summarises found / imported / merged / skipped plus per-item errors.
+  Matching tries the exact type+title+username+URL key first and falls back to
+  title+username (a different URL spelling of the same site) and to
+  username+URL (a renamed title), so an updated variant pairs with its twin
+  instead of importing a second copy beside it. A merge keeps the newest value
+  of every field and folds in fields the twin lacked — a password-only entry
+  meets the passkey variant of itself and ends up with both — and several
+  records of one file targeting the same twin accumulate instead of
+  clobbering each other. The review screen offers both per-record Merge/Skip
+  and the bulk **Update all remaining duplicates** action
 - **Robust to hostile files** — the import payload is size-capped (100 MB)
   before any parsing, CSV handling is quoted-field correct, and a failure is
   reported per record rather than aborting the whole import. Failures surface in
@@ -733,6 +742,7 @@ These features are designed but not yet built.
 | Organization — folders, attachments, trash, expiry (`organization_tests.rs`) | 14 | ✅ All pass |
 | Export / `.nxp` round-trip (`export_tests.rs`) | 3 | ✅ All pass |
 | Import fixtures — 1PUX, Bitwarden JSON, CSV, 1Password JSON (`import_fixture_tests.rs`) | 4 | ✅ All pass |
+| Import updates — renamed titles / URL variants pair as duplicates, merges fold in new fields, chained merges accumulate (`import_update_tests.rs`) | 3 | ✅ All pass |
 | Importer units (`vault/importers.rs`) | 27 | ✅ All pass |
 | Credential transfer — CXF parse/build, composition, round-trip (`vault/cxf.rs`) | 14 | ✅ All pass |
 | Cache invalidation (`cache_invalidation_tests.rs`) | 6 | ✅ All pass |
@@ -745,7 +755,7 @@ Counts are per test file (`grep -c '#\[test\]'`), plus the in-module tests at th
 bottom of `api/core.rs`, `vault/importers.rs`, and `vault/state.rs`; they total exactly what
 `cargo test` reports.
 
-### Flutter (306 tests)
+### Flutter (307 tests)
 | Category | Tests | Status |
 |---|---|---|
 | UI, navigation, vault flow, clipboard, settings persistence (`widget_test.dart`) | 20 | ✅ All pass |
@@ -757,7 +767,7 @@ bottom of `api/core.rs`, `vault/importers.rs`, and `vault/state.rs`; they total 
 | Authenticator display — detail code tile, list clock-ring copy, code widget countdown | 17 | ✅ All pass |
 | Passkeys — ceremony engine, overlay, flow, vault scope, detail, editor | 46 | ✅ All pass |
 | Autofill — save, identity save, card conflict, conflict dialog, generate-password, settings | 41 | ✅ All pass |
-| Settings — export dialog and import (dialog + pasted text + credential transfer) | 23 | ✅ All pass |
+| Settings — export dialog and import (dialog + pasted text + credential transfer) | 24 | ✅ All pass |
 | Password health screen — weak/reuse/2FA + empty states | 4 | ✅ All pass |
 | Password generator screen — copy + failure path | 2 | ✅ All pass |
 | Favicon / record-list widgets | 13 | ✅ All pass |

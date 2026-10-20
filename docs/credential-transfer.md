@@ -55,7 +55,11 @@ NexxPass implements **both roles**.
    whose `responseJson` is the CXF document.
 4. That JSON string crosses the platform channel unchanged and enters the
    **same scan → review → merge/insert pipeline** as a picked file
-   (`scanImport` with `ImportFormat::cxf`; auto-detection also works).
+   (`scanImport` with `ImportFormat::cxf`; auto-detection also works). The
+   duplicate pairing falls back from the exact title+username+URL key to
+   title+username and username+URL, so a CXF credential whose rpId or display
+   name differs from the stored record's URL/title still pairs with its twin
+   and updates it instead of importing a second copy.
 
 Cancel maps to `null` (the dialog stays quiet), `NoExportOption` maps to a
 readable "no other password manager offered an export" error, everything

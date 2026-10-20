@@ -5869,6 +5869,42 @@ fn existing_key(pt: &RecordPlaintext) -> String {
     )
 }
 
+/// Looser identity for the first fallback pass of duplicate detection: the
+/// same record type + title + username whatever the URL says. An export often
+/// carries a different spelling of the same account's site (SSO host vs
+/// apex, rpId vs full URL) — keying on it exactly would import a second copy
+/// beside the record it matches.
+fn title_user_key(record_type: stored::RecordType, title: &str, username: &str) -> String {
+    format!(
+        "{}|{}|{}",
+        record_type_name(record_type),
+        title.trim().to_lowercase(),
+        username.trim().to_lowercase(),
+    )
+}
+
+/// Looser identity the other way round: the same record type + username +
+/// URL whatever the title says, so a renamed title still finds its twin.
+/// Refuses to produce a key unless both halves are present — an empty
+/// username would match every record on the site.
+fn user_url_key(
+    record_type: stored::RecordType,
+    username: &str,
+    url: Option<&str>,
+) -> Option<String> {
+    let username = username.trim().to_lowercase();
+    let url = normalize_url(url);
+    if username.is_empty() || url.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "{}|{}|{}",
+        record_type_name(record_type),
+        username,
+        url,
+    ))
+}
+
 /// `true` when the newer side of a merge has nothing to say about this field,
 /// so the older side's populated value survives. This is what stops an import
 /// line missing `notes` from blanking the notes you already typed.
@@ -5998,23 +6034,46 @@ pub fn scan_import(payload: Vec<u8>, format: ImportFormat) -> Result<ImportScan,
     let (records, detected) = parse_imported_records(&payload, format)?;
     let total_found = records.len() as u32;
 
-    let mut existing_by_key: HashMap<String, ExistingImportMatch> = HashMap::new();
+    // Three passes of duplicate detection, most specific first: the exact
+    // type|title|username|url key, then title+username with the URL ignored,
+    // then username+URL with the title ignored. A record the exact key
+    // misses (renamed title, different URL spelling) would otherwise import
+    // as a *second* copy beside the very record it matches — the review
+    // screen never gets the chance to call it a duplicate.
+    let mut existing_exact: HashMap<String, ExistingImportMatch> = HashMap::new();
+    let mut existing_title_user: HashMap<String, ExistingImportMatch> = HashMap::new();
+    let mut existing_user_url: HashMap<String, ExistingImportMatch> = HashMap::new();
     state::with_session(|session| {
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
         let header = VaultHeader::from_bytes(&header_bytes)?;
         for s in load_all_decrypted(&conn, &header, &header_bytes, &session.dek)? {
             let pt = &s.plaintext;
-            existing_by_key
+            let m = ExistingImportMatch {
+                uuid: pt.uuid.clone(),
+                title: pt.title.clone(),
+                username: display_username(pt),
+                url: record_url(pt),
+                created_at: pt.created_at,
+                updated_at: pt.updated_at,
+            };
+            existing_exact
                 .entry(existing_key(pt))
-                .or_insert_with(|| ExistingImportMatch {
-                    uuid: pt.uuid.clone(),
-                    title: pt.title.clone(),
-                    username: display_username(pt),
-                    url: record_url(pt),
-                    created_at: pt.created_at,
-                    updated_at: pt.updated_at,
-                });
+                .or_insert_with(|| m.clone());
+            existing_title_user
+                .entry(title_user_key(
+                    pt.record_type,
+                    &pt.title,
+                    &display_username(pt),
+                ))
+                .or_insert_with(|| m.clone());
+            if let Some(key) = user_url_key(
+                pt.record_type,
+                &display_username(pt),
+                record_url(pt).as_deref(),
+            ) {
+                existing_user_url.entry(key).or_insert_with(|| m);
+            }
         }
         Ok(())
     })?;
@@ -6022,15 +6081,28 @@ pub fn scan_import(payload: Vec<u8>, format: ImportFormat) -> Result<ImportScan,
     let mut duplicate_count: u32 = 0;
     let mut candidates = Vec::with_capacity(records.len());
     for (index, rec) in records.iter().enumerate() {
-        let existing = existing_by_key.get(&incoming_key(rec)).cloned();
+        let username = incoming_username(rec);
+        let url = incoming_url(rec);
+        let existing = existing_exact
+            .get(&incoming_key(rec))
+            .cloned()
+            .or_else(|| {
+                existing_title_user
+                    .get(&title_user_key(rec.record_type, &rec.title, &username))
+                    .cloned()
+            })
+            .or_else(|| {
+                user_url_key(rec.record_type, &username, url.as_deref())
+                    .and_then(|key| existing_user_url.get(&key).cloned())
+            });
         if existing.is_some() {
             duplicate_count += 1;
         }
         candidates.push(ImportCandidate {
             index: index as u32,
             title: rec.title.clone(),
-            username: incoming_username(rec),
-            url: incoming_url(rec),
+            username,
+            url,
             record_type: record_type_name(rec.record_type).to_string(),
             created_at: rec.created_at,
             updated_at: rec.updated_at,
@@ -6220,6 +6292,13 @@ pub fn apply_import(
             let mut new_manifest_entries = Vec::new();
             let mut merged_manifest_entries = Vec::new();
             let mut new_folder_manifest = Vec::new();
+            // Chained merges: one plan can fold several records into the same
+            // target (an export carrying both the password and the passkey
+            // variant of one account). Each merge must start from the previous
+            // merge's output — the pre-import snapshot the second merge would
+            // otherwise re-read silently discards the first merge's fields.
+            let mut merged_working: HashMap<String, (Option<i64>, RecordPlaintext)> =
+                HashMap::new();
 
             // Create the missing folders first so records can reference them.
             for name in &folders_to_create {
@@ -6313,7 +6392,11 @@ pub fn apply_import(
                         errors.push(format!("{} — merge target missing", pt.title));
                         continue;
                     };
-                    let Some((rid, existing)) = existing_by_uuid.get(&target).cloned() else {
+                    let Some((rid, existing)) = merged_working
+                        .get(&target)
+                        .cloned()
+                        .or_else(|| existing_by_uuid.get(&target).cloned())
+                    else {
                         errors.push(format!("{} — nothing to merge into", pt.title));
                         continue;
                     };
@@ -6336,6 +6419,7 @@ pub fn apply_import(
                         envelope_hash: ct_hash,
                         attachments: attachment_manifest_entries(&tx, &merged.attachments)?,
                     });
+                    merged_working.insert(target, (Some(rid), merged));
                     merged_count += 1;
                     continue;
                 }
@@ -6385,6 +6469,10 @@ pub fn apply_import(
                 } else {
                     HashMap::new()
                 };
+            // Chained merges — the v1 twin of merged_working's rule: several
+            // plan entries may target one row, and each merge continues from
+            // the previous merge's version and plaintext, not the snapshot.
+            let mut merged_working: HashMap<String, (u32, RecordPlaintext)> = HashMap::new();
             for (idx, rec) in imported_records.iter().enumerate() {
                 let action = plan_by_index
                     .get(&(idx as u32))
@@ -6446,12 +6534,20 @@ pub fn apply_import(
                         errors.push(format!("{} — merge target missing", pt.title));
                         continue;
                     };
-                    let Some((_, existing)) = existing_by_uuid.get(&target).cloned() else {
-                        errors.push(format!("{} — nothing to merge into", pt.title));
-                        continue;
-                    };
-                    let Some(existing_raw) = raw_by_uuid.get(&target).cloned() else {
-                        errors.push(format!("{} — merge target not found in vault", pt.title));
+                    let Some((prev_version, existing)) = merged_working
+                        .get(&target)
+                        .cloned()
+                        .or_else(|| {
+                            let version = raw_by_uuid.get(&target)?.record_version as u32;
+                            let (_, plaintext) = existing_by_uuid.get(&target).cloned()?;
+                            Some((version, plaintext))
+                        })
+                    else {
+                        if existing_by_uuid.contains_key(&target) {
+                            errors.push(format!("{} — merge target not found in vault", pt.title));
+                        } else {
+                            errors.push(format!("{} — nothing to merge into", pt.title));
+                        }
                         continue;
                     };
                     let merged = merge_plaintext(&existing, &pt)?;
@@ -6460,7 +6556,7 @@ pub fn apply_import(
                         errors.push(format!("{} — {e}", merged.title));
                         continue;
                     }
-                    let record_version = (existing_raw.record_version as u32).saturating_add(1);
+                    let record_version = prev_version.saturating_add(1);
                     let (nonce, ciphertext, ct_hash) =
                         encrypt_record(&session.dek, &header_bytes, &merged, record_version)?;
                     let raw = RawRecord {
@@ -6472,10 +6568,11 @@ pub fn apply_import(
                     };
                     database::upsert_record(&conn, &raw)?;
                     merged_manifest_entries.push(ManifestEntry {
-                        uuid: target,
+                        uuid: target.clone(),
                         record_version,
                         ciphertext_hash: ct_hash.to_hex().to_string(),
                     });
+                    merged_working.insert(target, (record_version, merged));
                     merged_count += 1;
                     continue;
                 }

@@ -9,6 +9,7 @@ pub mod fido2_tests;
 pub mod generator_tests;
 pub mod health_tests;
 pub mod import_fixture_tests;
+pub mod import_update_tests;
 pub mod migration_tests;
 pub mod organization_tests;
 pub mod tamper_tests;

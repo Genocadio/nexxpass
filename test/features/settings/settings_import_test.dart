@@ -112,6 +112,22 @@ void main() {
     expect(tester.getSize(card).height, lessThan(500));
   });
 
+  testWidgets('a vault with no folders keeps the dialog full-height for the '
+      'folder gate', (tester) async {
+    giveRoom(tester);
+    // No folder exists yet, so the body is the folder gate — a state that
+    // keeps the full height budget; only the pick prompt is compact.
+    await tester.pumpWidget(
+      buildTestApp(const Scaffold(body: ImportDataDialog())),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Add a folder first'), findsOneWidget);
+    expect(find.text('Choose Export File'), findsNothing);
+    final card = find.byKey(const Key('import-dialog-card'));
+    expect(tester.getSize(card).height, greaterThan(600));
+  });
+
   testWidgets('"From Another App" feeds the system transfer result into the '
       'same scan pipeline as a file', (tester) async {
     giveRoom(tester);

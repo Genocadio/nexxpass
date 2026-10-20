@@ -180,7 +180,12 @@ password history, attachments.
 - **On-device (real device — Samsung, API 37, GMS 26.41.30)** — after adding
   the `providerevents-play-services` implementation artifact:
   - Export registration **succeeds**: `credential export registered` at every
-    app start (nonce minted, registered, persisted on success).
+    foreground app start (nonce minted, registered, persisted on success —
+    including right after an upgrade reinstall, proving rotation across
+    process death). Samsung's background freezer can kill a cold start that
+    happens entirely behind the lock screen before Dart reaches the
+    registration call; the entry from the last foreground session simply
+    stays registered and the persisted nonce stays in step with it.
   - **Import works end-to-end up to the peer's own verification gate**:
     "From Another App" → system selector (`CredentialSelectorActivity`)
     lists **Google Password Manager** with the signed-in account → selecting
@@ -190,11 +195,19 @@ password history, attachments.
   - The import dialog opens as a **compact choice prompt** (~340 dp tall:
     title + "Choose Export File" + "From Another App" + Cancel) and never
     opens the platform file picker on its own.
-- **On-device (emulator, API 37, GMS without a transfer-capable provider)** —
-  the import chain and error mapping were verified before the implementation
-  artifact was added (selector unavailable → dialog error path); auto-lock
-  mid-dialog, format rejection, and dialog navigation were also exercised
-  incidentally.
+- **On-device (emulator — Pixel_10_Pro, API 37)** — the same build registers
+  successfully here too (the emulator's earlier refusal was the missing
+  implementation artifact, not a GMS tier limit), and the import selector
+  behaves as designed when no export-capable peer exists: the GMS selector
+  launches, finds nothing, and the dialog shows the friendly
+  "No other password manager offered an export." while the compact prompt
+  stays intact. Both device tiers now agree with the design.
+- **On-device (pre-fix state, for the record)** — before the implementation
+  artifact was added, both devices failed identically client-side: the
+  import chain and error mapping were verified (selector unavailable →
+  dialog error path), and registration logged
+  `RegisterExportProviderConfigurationException`. Auto-lock mid-dialog,
+  format rejection, and dialog navigation were also exercised incidentally.
 - **Not yet verified on-device** — a completed transfer round-trip (the CXF
   document actually landing in the review screen) and `CredentialExportActivity`
   responding to a matched `credId`. The first needs the user's fingerprint at

@@ -508,10 +508,12 @@ payload (`InvalidRecord` otherwise), so a record cannot be half-typed:
   passkeys, TOTP, notes, cards and identities — exact mapping, composition
   rules and deliberate losses in `docs/credential-transfer.md`; 14 Rust tests
   plus Flutter dialog tests cover the codec and the import flow. On-device
-  (real device, Samsung/API 37/GMS 26.41.30): export registration succeeds
-  every app start, and the import selector lists Google Password Manager and
-  launching it reaches Google PM's own fingerprint gate — the CXF hand-back
-  awaits the user's fingerprint there
+  on **two tiers** (real Samsung/API 37/GMS 26.41.30 and the API 37
+  emulator): export registration succeeds every foreground app start, and
+  the import selector lists Google Password Manager on the real device —
+  launching it reaches Google PM's own fingerprint gate — while the
+  emulator (no export-capable peer) cleanly reports "No other password
+  manager offered an export."
 
 ### Password Health (analytics)
 - **The audit never returns a password** — `password_health()` returns
@@ -743,7 +745,7 @@ Counts are per test file (`grep -c '#\[test\]'`), plus the in-module tests at th
 bottom of `api/core.rs`, `vault/importers.rs`, and `vault/state.rs`; they total exactly what
 `cargo test` reports.
 
-### Flutter (305 tests)
+### Flutter (306 tests)
 | Category | Tests | Status |
 |---|---|---|
 | UI, navigation, vault flow, clipboard, settings persistence (`widget_test.dart`) | 20 | ✅ All pass |
@@ -755,7 +757,7 @@ bottom of `api/core.rs`, `vault/importers.rs`, and `vault/state.rs`; they total 
 | Authenticator display — detail code tile, list clock-ring copy, code widget countdown | 17 | ✅ All pass |
 | Passkeys — ceremony engine, overlay, flow, vault scope, detail, editor | 46 | ✅ All pass |
 | Autofill — save, identity save, card conflict, conflict dialog, generate-password, settings | 41 | ✅ All pass |
-| Settings — export dialog and import (dialog + pasted text + credential transfer) | 22 | ✅ All pass |
+| Settings — export dialog and import (dialog + pasted text + credential transfer) | 23 | ✅ All pass |
 | Password health screen — weak/reuse/2FA + empty states | 4 | ✅ All pass |
 | Password generator screen — copy + failure path | 2 | ✅ All pass |
 | Favicon / record-list widgets | 13 | ✅ All pass |

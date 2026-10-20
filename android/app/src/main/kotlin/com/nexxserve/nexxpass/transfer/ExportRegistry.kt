@@ -18,9 +18,17 @@ import java.security.SecureRandom
  * secret: third-party apps can launch the (necessarily exported) transfer
  * activity directly, but they cannot produce the nonce that only a real
  * selector round-trip through `registerExport` can yield — so the activity
- * refuses any request whose `credId` does not match. Generated once with
- * [SecureRandom] and kept in Keystore-backed EncryptedSharedPreferences,
- * mirroring [com.nexxserve.nexxpass.autofill.EncryptedPrefsHelper].
+ * refuses any request whose `credId` does not match.
+ *
+ * The nonce **rotates on every registration** (each app start): the caller
+ * generates a candidate with [newEntryId], registers it, and persists it with
+ * [persistEntryId] only once the system accepted the entry. Persisting
+ * on-success keeps the stored nonce and the nonce the system holds in
+ * agreement (a refused registration never clobbers a still-valid value),
+ * while rotation keeps the replay window down to a single registration
+ * lifetime. Generated with [SecureRandom] and kept in Keystore-backed
+ * EncryptedSharedPreferences, mirroring
+ * [com.nexxserve.nexxpass.autofill.EncryptedPrefsHelper].
  */
 object ExportRegistry {
 
@@ -66,39 +74,61 @@ object ExportRegistry {
     }
 
     /**
-     * The stable export-entry nonce: generated once (256 bits of
-     * [SecureRandom], base64url without padding) and reused for every
-     * re-registration, so the system entry survives app restarts while the
-     * activity-side check stays a simple equality.
-     *
-     * Returns null when encrypted storage is unavailable — the caller should
-     * then skip registering rather than hand the system an unprotected id.
+     * True when Keystore-backed storage can hold the nonce. Callers skip
+     * export registration entirely when it cannot — the activity-side check
+     * would have nothing to validate against.
+     */
+    fun isAvailable(context: Context): Boolean = getPrefs(context) != null
+
+    /**
+     * Generates a fresh 256-bit nonce (base64url without padding) for a new
+     * registration. Not persisted — the caller stores it via
+     * [persistEntryId] only after the system accepted the export entry.
+     */
+    fun newEntryId(): String {
+        val bytes = ByteArray(32)
+        SecureRandom().nextBytes(bytes)
+        return Base64.encodeToString(
+            bytes,
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING,
+        )
+    }
+
+    /**
+     * Stores the nonce the system just accepted, so the export activity can
+     * verify incoming request URIs against it. Returns false when encrypted
+     * storage is unavailable; the export request then keeps validating
+     * against the previously persisted nonce (or rejects everything, on a
+     * fresh install) — never against a value the system no longer holds.
+     */
+    fun persistEntryId(context: Context, id: String): Boolean {
+        val p = getPrefs(context) ?: return false
+        val ok = try {
+            // commit() on the crypto executor: durable before the next
+            // process reads it, and this is not a UI thread.
+            p.edit().putString(KEY_ENTRY_ID, id).commit()
+        } catch (e: Exception) {
+            Log.w(TAG, "entry-id persist failed: ${e.javaClass.simpleName}")
+            false
+        }
+        if (ok) cachedEntryId = id
+        return ok
+    }
+
+    /**
+     * The persisted (successfully registered) nonce, or null when none has
+     * ever been persisted / encrypted storage is unavailable.
      */
     fun entryId(context: Context): String? {
         cachedEntryId?.let { return it }
         val p = getPrefs(context) ?: return null
         synchronized(this) {
             cachedEntryId?.let { return it }
-            val existing = try {
+            val id = try {
                 p.getString(KEY_ENTRY_ID, null)
             } catch (e: Exception) {
                 Log.w(TAG, "entry-id read failed: ${e.javaClass.simpleName}")
                 null
-            }
-            val id = existing ?: run {
-                val bytes = ByteArray(32)
-                SecureRandom().nextBytes(bytes)
-                val generated = Base64.encodeToString(
-                    bytes,
-                    Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING,
-                )
-                try {
-                    p.edit().putString(KEY_ENTRY_ID, generated).apply()
-                } catch (e: Exception) {
-                    Log.w(TAG, "entry-id persist failed: ${e.javaClass.simpleName}")
-                    return null
-                }
-                generated
             }
             cachedEntryId = id
             return id

@@ -8,6 +8,7 @@ Format (CXF) 1.0**.
 - Guide: <https://developer.android.com/identity/sign-in/credential-transfer>
 - Spec: <https://fidoalliance.org/specs/cx/cxf-v1.0-ps-20250814.html>
 - Library: `androidx.credentials.providerevents:providerevents:1.0.0-beta01`
+  **plus** `androidx.credentials.providerevents:providerevents-play-services:1.0.0-beta01`
 
 The transfer is fully system-mediated: credentials travel between the two
 providers through a framework-managed `FileProvider` cache URI (vaults can
@@ -18,6 +19,18 @@ NexxPass implements **both roles**.
 > NB: the developer guide's dependency snippet
 > (`androidx.credentials:providerevents`) does not resolve; the real Maven
 > group is the double segment `androidx.credentials.providerevents`.
+
+> **Both artifacts are required.** `providerevents` is interfaces only:
+> every call goes through `ProviderEventsApiProviderFactory.getBestAvailableProvider`,
+> which reads the app's *merged manifest* for a service carrying the
+> `androidx.credentials.providerevents.PROVIDER_EVENTS_API_PROVIDER_KEY`
+> meta-data and reflectively instantiates the class it names. Only the
+> `providerevents-play-services` artifact contributes that service. Without
+> it the factory returns null and every API fails on **every** device with a
+> provider-configuration exception — `importCredentialsAsync no provider
+> dependencies found…` for imports, `RegisterExportProviderConfigurationException`
+> for registration. Both errors are the same client-side condition, not a
+> device/GMS tier problem.
 
 ## Roles and entry points
 
@@ -48,10 +61,13 @@ else to a coded `PlatformException`.
 1. At every app start (`_NexxPassAppState.initState`) Dart calls
    `PlatformService.registerCredentialExport()`, which registers a single
    `ExportEntry` with the system:
-   - `id` — a 256-bit `SecureRandom` nonce persisted in Keystore-backed
-     `EncryptedSharedPreferences` (`ExportRegistry`). It doubles as a
-     session secret: the export activity refuses any request whose `credId`
-     does not match, and third-party apps cannot guess it.
+   - `id` — a fresh 256-bit `SecureRandom` nonce **minted per registration**
+     (`ExportRegistry.newEntryId`) and persisted to Keystore-backed
+     `EncryptedSharedPreferences` **only after the system accepted the
+     entry** (`persistEntryId`), so the stored value always matches what the
+     selector holds. It doubles as a session secret: the export activity
+     refuses any request whose `credId` does not match, and third-party apps
+     cannot guess it.
    - display strings from `strings.xml`, the launcher icon, and the same ten
      credential types the importer accepts.
    - `RegisterExportRequest.create(...)` bundles the framework's default
@@ -66,10 +82,14 @@ else to a coded `PlatformException`.
    dialog naming the destination package** (`callingAppInfo.packageName`).
    Cancel is a plain `RESULT_CANCELED` — the importer sees a user
    cancellation, never an error.
-4. Only after confirmation does it unlock in place via `VaultUnlockCascade`
-   (biometric → device credential → master-password dialog — the same
-   cascade the passkey ceremonies use) and query the Rust core through the
-   shared bridge isolate: `buildCxfExport` → `vault::cxf::build`.
+4. It then requires the user to prove themselves through `VaultUnlockCascade`:
+   a **full unlock** (biometric → device credential → master-password
+   dialog) when the vault is locked, or the identity-only step
+   (`verifyOnly = true` — biometric/device check, or a master-password
+   re-verify when the device has no lock) when the vault is already
+   unlocked — the same confirmation the file-export path applies. Only
+   then does it query the Rust core through the shared bridge isolate:
+   `buildCxfExport` → `vault::cxf::build`.
 5. `IntentHandler.setImportCredentialsResponse(...)` writes the CXF JSON
    into the framework's FileProvider URI and the activity returns
    `RESULT_OK`. Refusals use `setImportCredentialsException` (also
@@ -152,17 +172,25 @@ password history, attachments.
   `detect_format` collision guard in `importers.rs`.
 - Flutter: the import dialog test drives a mocked platform channel through
   the full "From Another App" → scan → apply flow.
-- **On-device (emulator, API 37)** — the full import chain is verified:
-  "From Another App" → platform channel → `importCredentialsAsync` (the
-  providerevents library really runs) → the system's exception ("no provider
-  dependencies found…" on a GMS tier without the transfer framework) → error
-  mapping → rendered verbatim in the dialog's warnings list. Export registration runs at every app start and degrades exactly as
-  designed: `RegisterExportProviderConfigurationException` is logged and
-  swallowed, the nonce prefs are created, nothing else changes. Auto-lock
-  mid-dialog, format rejection of a non-importable file, and dialog
-  navigation were also exercised incidentally.
-- **Not yet verified on-device** — a successful transfer round-trip (a real
-  selector listing a CXP-capable peer, `CredentialExportActivity` responding
-  to a matched `credId`). That needs a device whose GMS tier ships the
-  transfer framework plus an exporting peer (Bitwarden, 1Password, Google
-  Password Manager).
+- **On-device (real device — Samsung, API 37, GMS 26.41.30)** — after adding
+  the `providerevents-play-services` implementation artifact:
+  - Export registration **succeeds**: `credential export registered` at every
+    app start (nonce minted, registered, persisted on success).
+  - **Import works end-to-end up to the peer's own verification gate**:
+    "From Another App" → system selector (`CredentialSelectorActivity`)
+    lists **Google Password Manager** with the signed-in account → selecting
+    it and continuing launches Google PM's `ExportCredentialsActivity`,
+    which asks for the device screen lock (fingerprint) before handing the
+    CXF document over. The fingerprint step is the user's to perform.
+  - The import dialog opens as a **compact choice prompt** (~340 dp tall:
+    title + "Choose Export File" + "From Another App" + Cancel) and never
+    opens the platform file picker on its own.
+- **On-device (emulator, API 37, GMS without a transfer-capable provider)** —
+  the import chain and error mapping were verified before the implementation
+  artifact was added (selector unavailable → dialog error path); auto-lock
+  mid-dialog, format rejection, and dialog navigation were also exercised
+  incidentally.
+- **Not yet verified on-device** — a completed transfer round-trip (the CXF
+  document actually landing in the review screen) and `CredentialExportActivity`
+  responding to a matched `credId`. The first needs the user's fingerprint at
+  Google PM's gate; the second needs a *peer importer* pulling from NexxPass.

@@ -46,11 +46,7 @@ class ImportDataDialog extends ConsumerStatefulWidget {
     super.key,
     this.initialPayloadBytes,
     this.initialExportPassword,
-    this.autoPick = false,
   });
-
-  /// Automatically trigger the platform file picker upon opening.
-  final bool autoPick;
 
   /// Export bytes already in memory, so widget tests can drive the whole
   /// scan → review → apply flow without the platform file picker.
@@ -79,13 +75,11 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
           preset[3] == 0x50;
       _selectedFileName = isNxp ? 'test-export.nxp' : 'test-export.1pux';
       _selectedFileBytes = Uint8List.fromList(preset);
-    } else if (widget.autoPick) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _selectedFileName == null && _selectedFileBytes == null) {
-          _pickFile();
-        }
-      });
     }
+    // Without a preset the dialog always opens on the pick prompt: the user
+    // chooses between a file and a direct transfer from another app — the
+    // platform picker is only ever opened explicitly by tapping the file
+    // option.
     // Load the folder tree first: an import needs somewhere to land, and a
     // vault without a folder is told so instead of being filed at the root.
     _loadFolders();
@@ -733,6 +727,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
               ),
             ),
             child: Container(
+              key: const Key('import-dialog-card'),
               constraints: const BoxConstraints(maxWidth: 500, maxHeight: 720),
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
               decoration: BoxDecoration(
@@ -791,7 +786,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                                 : 'Choose where these records land')
                           : _scan != null
                           ? 'Review duplicates before writing'
-                          : 'Choose an export file and NexxPass detects the format',
+                          : 'Import from a file or from another app',
                       textAlign: TextAlign.center,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -804,7 +799,17 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                 ),
                 const SizedBox(height: 10),
 
-                Expanded(child: _buildBody(theme, colorScheme)),
+                // The pick prompt sizes to its content (two buttons + the
+                // footer Cancel) so the dialog stays compact; every other
+                // state claims the full height budget for its lists/reviews
+                // and scrolls inside it.
+                if (_importResult == null &&
+                    !_mustChooseFolder &&
+                    _scan == null &&
+                    _selectedFileName == null)
+                  _buildBody(theme, colorScheme)
+                else
+                  Expanded(child: _buildBody(theme, colorScheme)),
 
                 if (_errorMessage != null) ...[
                   const SizedBox(height: 8),
@@ -1493,84 +1498,70 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
 
   // ── File pick / details / summary ──────────────────────────────────────
 
+  /// Compact two-option chooser: it sizes to its content (the header, the
+  /// two buttons, and the Cancel action in the footer) instead of filling
+  /// the dialog's height budget — there is nothing here worth a full-height
+  /// window. Every other state scrolls its content inside the budget.
   Widget _buildPickPrompt(ThemeData theme, ColorScheme colorScheme) {
-    return LayoutBuilder(
-      builder: (context, constraints) => SingleChildScrollView(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: constraints.maxHeight),
-          child: Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                FilledButton.icon(
-                  onPressed:
-                      _loading || _pickerOpening || _transferOpening
-                          ? null
-                          : _pickFile,
-                  icon: _pickerOpening
-                      ? const FilledButtonSpinner(size: 18)
-                      : const Icon(Icons.file_open_outlined, size: 20),
-                  label: Text(
-                    _pickerOpening ? 'Opening picker…' : 'Choose Export File',
-                  ),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: theme.brightness == Brightness.dark
-                        ? Colors.white
-                        : AppColors.mainBlack,
-                    foregroundColor: theme.brightness == Brightness.dark
-                        ? AppColors.mainBlack
-                        : Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      side: BorderSide(
-                        color: theme.brightness == Brightness.dark
-                            ? Colors.white24
-                            : Colors.transparent,
-                      ),
-                    ),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 28,
-                      vertical: 16,
-                    ),
-                  ),
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          FilledButton.icon(
+            onPressed:
+                _loading || _pickerOpening || _transferOpening
+                    ? null
+                    : _pickFile,
+            icon: _pickerOpening
+                ? const FilledButtonSpinner(size: 18)
+                : const Icon(Icons.file_open_outlined, size: 20),
+            label: Text(
+              _pickerOpening ? 'Opening picker…' : 'Choose Export File',
+            ),
+            style: FilledButton.styleFrom(
+              backgroundColor: theme.brightness == Brightness.dark
+                  ? Colors.white
+                  : AppColors.mainBlack,
+              foregroundColor: theme.brightness == Brightness.dark
+                  ? AppColors.mainBlack
+                  : Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(
+                  color: theme.brightness == Brightness.dark
+                      ? Colors.white24
+                      : Colors.transparent,
                 ),
-                const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  onPressed:
-                      _loading || _pickerOpening || _transferOpening
-                          ? null
-                          : _importFromApp,
-                  icon: _transferOpening
-                      ? const FilledButtonSpinner(size: 18)
-                      : const Icon(Icons.swap_horiz, size: 20),
-                  label: Text(
-                    _transferOpening
-                        ? 'Waiting for app…'
-                        : 'From Another App',
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 28,
-                      vertical: 16,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'Bitwarden JSON, Google Chrome/Edge CSV, 1Password JSON, or '
-                  '1PUX — or transfer directly from another password manager',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
+              ),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 28,
+                vertical: 16,
+              ),
             ),
           ),
-        ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed:
+                _loading || _pickerOpening || _transferOpening
+                    ? null
+                    : _importFromApp,
+            icon: _transferOpening
+                ? const FilledButtonSpinner(size: 18)
+                : const Icon(Icons.swap_horiz, size: 20),
+            label: Text(
+              _transferOpening ? 'Waiting for app…' : 'From Another App',
+            ),
+            style: OutlinedButton.styleFrom(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 28,
+                vertical: 16,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

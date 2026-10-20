@@ -490,24 +490,28 @@ payload (`InvalidRecord` otherwise), so a record cannot be half-typed:
   vault's encrypted-record path, so imported items are indistinguishable from
   native ones afterwards
 - **Credential transfer with other apps (CXP/CXF)** — Android's system-mediated
-  Credentials Transfer API in both roles. *Import:* **From Another App** in the
-  import dialog runs the system selector (every installed provider with a
-  registered export — Bitwarden, 1Password, Google Password Manager, …) and
-  feeds the returned FIDO CXF document through the same scan/review/apply
-  pipeline as a file. *Export:* NexxPass registers an export entry at app
-  start, and the transfer activity that peers launch is gated behind a
-  Keystore-persisted nonce check, a confirmation dialog naming the destination
-  app, and an in-place unlock (biometric → device credential → master
-  password) before any credential leaves the vault. CXF v1 covers logins,
+  Credentials Transfer API in both roles. *Import:* the import dialog opens on
+  a compact choice prompt (file vs. **From Another App**, never an immediate
+  file picker); the app route runs the system selector (every installed
+  provider with a registered export — Google Password Manager, Bitwarden,
+  1Password, …) and feeds the returned FIDO CXF document through the same
+  scan/review/apply pipeline as a file. *Export:* NexxPass registers an export
+  entry at app start, and the transfer activity that peers launch is gated
+  behind a per-registration Keystore-persisted nonce check, a confirmation
+  dialog naming the destination app, and a user-proof step (full unlock when
+  locked; identity re-verification when already unlocked) before any
+  credential leaves the vault. Requires **both** providerevents artifacts —
+  `providerevents` (interfaces) and `providerevents-play-services` (the
+  manifest-declared implementation); without the latter every call fails on
+  every device with "no provider dependencies found" /
+  `RegisterExportProviderConfigurationException`. CXF v1 covers logins,
   passkeys, TOTP, notes, cards and identities — exact mapping, composition
   rules and deliberate losses in `docs/credential-transfer.md`; 15 Rust tests
-  plus a Flutter dialog test cover the codec and the import flow. On-device
-  (emulator): the import chain runs end-to-end — the tap reaches
-  `importCredentialsAsync` and the system's reply is mapped and rendered in
-  the dialog — and export registration degrades gracefully on a GMS tier
-  without the transfer framework (`RegisterExportProviderConfigurationException`,
-  logged and swallowed); a successful transfer round-trip still needs a
-  device whose GMS ships the framework plus a CXP-capable peer provider
+  plus Flutter dialog tests cover the codec and the import flow. On-device
+  (real device, Samsung/API 37/GMS 26.41.30): export registration succeeds
+  every app start, and the import selector lists Google Password Manager and
+  launching it reaches Google PM's own fingerprint gate — the CXF hand-back
+  awaits the user's fingerprint there
 
 ### Password Health (analytics)
 - **The audit never returns a password** — `password_health()` returns
@@ -739,7 +743,7 @@ Counts are per test file (`grep -c '#\[test\]'`), plus the in-module tests at th
 bottom of `api/core.rs`, `vault/importers.rs`, and `vault/state.rs`; they total exactly what
 `cargo test` reports.
 
-### Flutter (304 tests)
+### Flutter (305 tests)
 | Category | Tests | Status |
 |---|---|---|
 | UI, navigation, vault flow, clipboard, settings persistence (`widget_test.dart`) | 20 | ✅ All pass |
@@ -751,7 +755,7 @@ bottom of `api/core.rs`, `vault/importers.rs`, and `vault/state.rs`; they total 
 | Authenticator display — detail code tile, list clock-ring copy, code widget countdown | 17 | ✅ All pass |
 | Passkeys — ceremony engine, overlay, flow, vault scope, detail, editor | 46 | ✅ All pass |
 | Autofill — save, identity save, card conflict, conflict dialog, generate-password, settings | 41 | ✅ All pass |
-| Settings — export dialog and import (dialog + pasted text + credential transfer) | 21 | ✅ All pass |
+| Settings — export dialog and import (dialog + pasted text + credential transfer) | 22 | ✅ All pass |
 | Password health screen — weak/reuse/2FA + empty states | 4 | ✅ All pass |
 | Password generator screen — copy + failure path | 2 | ✅ All pass |
 | Favicon / record-list widgets | 13 | ✅ All pass |

@@ -106,6 +106,13 @@ dependencies {
     // (double segment) — the developer guide's `androidx.credentials:...`
     // snippet does not resolve.
     implementation("androidx.credentials.providerevents:providerevents:1.0.0-beta01")
+    // The API artifact above is only interfaces: `getBestAvailableProvider`
+    // reads the app's merged manifest for a service carrying the
+    // `PROVIDER_EVENTS_API_PROVIDER_KEY` meta-data and instantiates the
+    // class it names. Without this implementation artifact that lookup
+    // returns null and every call fails with "no provider dependencies
+    // found" on *every* device — the concrete backend for the events API.
+    implementation("androidx.credentials.providerevents:providerevents-play-services:1.0.0-beta01")
 
     // JVM unit tests for pure-Kotlin security helpers (autofill launch guard).
     testImplementation("junit:junit:4.13.2")

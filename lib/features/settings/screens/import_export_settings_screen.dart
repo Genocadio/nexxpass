@@ -11,7 +11,7 @@ class ImportExportSettingsScreen extends ConsumerWidget {
   void _showImportDialog(BuildContext context) {
     showDialog(
       context: context,
-      builder: (ctx) => const ImportDataDialog(autoPick: true),
+      builder: (ctx) => const ImportDataDialog(),
     );
   }
 

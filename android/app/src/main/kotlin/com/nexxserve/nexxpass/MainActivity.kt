@@ -203,11 +203,14 @@ class MainActivity : FlutterFragmentActivity() {
     private fun registerCredentialExport() {
         try {
             val appContext = applicationContext
-            val entryId = ExportRegistry.entryId(appContext)
-            if (entryId == null) {
-                Log.w(TAG, "credential export registration skipped: no entry nonce")
+            if (!ExportRegistry.isAvailable(appContext)) {
+                Log.w(TAG, "credential export registration skipped: no secure nonce storage")
                 return
             }
+            // Rotate the entry nonce on every registration; it is persisted
+            // only once the system accepted the entry, so the stored value
+            // and the value the selector holds always agree.
+            val entryId = ExportRegistry.newEntryId()
             val icon = BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)
             val entry = ExportEntry(
                 entryId,
@@ -224,12 +227,20 @@ class MainActivity : FlutterFragmentActivity() {
                 cryptoExecutor,
                 object : CredentialManagerCallback<RegisterExportResponse, RegisterExportException> {
                     override fun onResult(result: RegisterExportResponse) {
-                        Log.i(TAG, "credential export registered")
+                        val persisted =
+                            ExportRegistry.persistEntryId(appContext, entryId)
+                        Log.i(
+                            TAG,
+                            "credential export registered" +
+                                if (persisted) "" else " (nonce persist failed)",
+                        )
                     }
 
                     override fun onError(e: RegisterExportException) {
                         // Typically RegisterExportProviderConfigurationException
-                        // on OS tiers without the transfer framework.
+                        // on OS tiers without the transfer framework. The old
+                        // nonce stays persisted, matching what the system
+                        // still holds from the previous registration.
                         Log.w(TAG, "export registration refused: ${e.javaClass.simpleName}")
                     }
                 },

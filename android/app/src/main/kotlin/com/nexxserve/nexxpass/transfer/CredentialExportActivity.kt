@@ -132,6 +132,15 @@ class CredentialExportActivity : FragmentActivity() {
             .show()
     }
 
+    /**
+     * Verifies the user, then builds and returns the CXF export payload.
+     *
+     * When the vault is locked the full unlock cascade runs (verifyOnly =
+     * false). When it is already unlocked the user still has to prove they
+     * are the device/biometric owner (verifyOnly = true — the same
+     * confirmation the file-export path applies): a backgrounded, unlocked
+     * vault must never hand its contents to a peer provider on a bare tap.
+     */
     private fun unlockThenExport(request: ProviderImportCredentialsRequest) {
         executor.execute {
             try {
@@ -142,15 +151,11 @@ class CredentialExportActivity : FragmentActivity() {
                     NexxPassAutofillService.queryBridge(engine, "isUnlocked", null)
                         as? Boolean ?: false
                 }
-                if (alreadyUnlocked) {
-                    executor.execute { buildAndRespond(request) }
-                    return@execute
-                }
                 runOnUiThread {
                     unlockCascade.start(
                         subtitle = getString(R.string.cxp_unlock_subtitle),
                         defaultPasswordMessage = getString(R.string.cxp_unlock_message),
-                        verifyOnly = false,
+                        verifyOnly = alreadyUnlocked,
                         callback = object : VaultUnlockCascade.Callback {
                             override fun onUnlocked() {
                                 executor.execute { buildAndRespond(request) }

@@ -152,5 +152,17 @@ password history, attachments.
   `detect_format` collision guard in `importers.rs`.
 - Flutter: the import dialog test drives a mocked platform channel through
   the full "From Another App" → scan → apply flow.
-- The Kotlin layer (registration, export activity, selector flow) is
-  exercised on-device; see `status.md` for the verification state.
+- **On-device (emulator, API 37)** — the full import chain is verified:
+  "From Another App" → platform channel → `importCredentialsAsync` (the
+  providerevents library really runs) → the system's exception ("no provider
+  dependencies found…" on a GMS tier without the transfer framework) → error
+  mapping → rendered verbatim in the dialog's warnings list. Export registration runs at every app start and degrades exactly as
+  designed: `RegisterExportProviderConfigurationException` is logged and
+  swallowed, the nonce prefs are created, nothing else changes. Auto-lock
+  mid-dialog, format rejection of a non-importable file, and dialog
+  navigation were also exercised incidentally.
+- **Not yet verified on-device** — a successful transfer round-trip (a real
+  selector listing a CXP-capable peer, `CredentialExportActivity` responding
+  to a matched `credId`). That needs a device whose GMS tier ships the
+  transfer framework plus an exporting peer (Bitwarden, 1Password, Google
+  Password Manager).

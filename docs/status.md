@@ -501,7 +501,13 @@ payload (`InvalidRecord` otherwise), so a record cannot be half-typed:
   password) before any credential leaves the vault. CXF v1 covers logins,
   passkeys, TOTP, notes, cards and identities — exact mapping, composition
   rules and deliberate losses in `docs/credential-transfer.md`; 15 Rust tests
-  plus a Flutter dialog test cover the codec and the import flow
+  plus a Flutter dialog test cover the codec and the import flow. On-device
+  (emulator): the import chain runs end-to-end — the tap reaches
+  `importCredentialsAsync` and the system's reply is mapped and rendered in
+  the dialog — and export registration degrades gracefully on a GMS tier
+  without the transfer framework (`RegisterExportProviderConfigurationException`,
+  logged and swallowed); a successful transfer round-trip still needs a
+  device whose GMS ships the framework plus a CXP-capable peer provider
 
 ### Password Health (analytics)
 - **The audit never returns a password** — `password_health()` returns

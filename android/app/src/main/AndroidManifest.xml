@@ -196,11 +196,29 @@
             android:theme="@style/Theme.NexxPass.Translucent"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:excludeFromRecents="true">
+            <!-- Google's documented filter form (scheme only) matches only
+                 typeless launches. The system selector's launch carries a
+                 MIME type that never appears in logcat: before resolution
+                 Instrumentation.execStartActivity fills it in via
+                 Intent.resolveType(), which queries the destination
+                 FileProvider's getType() for the dat URI. A typed launch
+                 against a mimeType-less filter is NO_MATCH_TYPE, so
+                 resolution returns null, the start fails with
+                 START_INTENT_NOT_RESOLVED (-91), and GMS's selector crashes
+                 with ActivityNotFoundException. Observed on device with GPM
+                 "Import from another app" (GMS 26.41.30). Intent filters OR
+                 together, so the second filter accepts any type while the
+                 first keeps the documented typeless form working. -->
             <intent-filter>
                 <!-- Required for Credential Manager to invoke this activity. -->
                 <action android:name="androidx.identitycredentials.action.IMPORT_CREDENTIALS" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="androidx.identitycredentials.action.IMPORT_CREDENTIALS" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="*/*" />
             </intent-filter>
         </activity>
 

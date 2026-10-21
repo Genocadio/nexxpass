@@ -4572,10 +4572,17 @@ pub fn discover_passkeys(rp_id: String) -> Result<Vec<PasskeyDescriptor>, NexxEr
                 continue;
             }
             if let Some(pk) = s.plaintext.passkey.as_ref() {
-                if pk.rp_id == rp_id {
+                if crate::vault::fido2::canonical_rp_id(&pk.rp_id)
+                    == crate::vault::fido2::canonical_rp_id(&rp_id)
+                {
                     out.push(PasskeyDescriptor {
                         record_uuid: s.plaintext.uuid.clone(),
-                        credential_id: pk.credential_id.clone(),
+                        // Older imported records may contain standard-base64 or
+                        // padded IDs. Expose canonical base64url to the provider
+                        // so it can match the browser's decoded allow-list.
+                        credential_id: crate::vault::importers::normalize_b64_to_b64u(
+                            &pk.credential_id,
+                        ),
                         rp_id: pk.rp_id.clone(),
                         rp_name: pk.rp_name.clone(),
                         user_name: pk.user_name.clone(),
@@ -4798,7 +4805,11 @@ pub fn authenticate_passkey(
                 s.plaintext
                     .passkey
                     .as_ref()
-                    .map(|pk| pk.credential_id == credential_id && pk.rp_id == opts.rp_id)
+                    .map(|pk| {
+                        crate::vault::importers::normalize_b64_to_b64u(&pk.credential_id)
+                            == credential_id
+                            && crate::vault::fido2::canonical_rp_id(&pk.rp_id) == opts.rp_id
+                    })
                     .unwrap_or(false)
             })
             .ok_or(NexxError::RecordNotFound)?;

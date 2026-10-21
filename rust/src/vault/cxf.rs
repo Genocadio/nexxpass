@@ -403,9 +403,38 @@ fn str_of(v: &Json, key: &str) -> Option<String> {
 /// Parses a passkey credential; `None` (with a debug line) when the key
 /// material cannot be represented, so the rest of the item still imports.
 fn parse_passkey(cred: &Json) -> Option<PasskeyData> {
-    let credential_id = str_of(cred, "credentialId")?;
-    let rp_id = str_of(cred, "rpId")?;
-    let key = str_of(cred, "key")?;
+    // Diagnostics: an exporter that nests or renames these fields would
+    // otherwise skip silently, leaving the vault holding passkeys that
+    // predate the import. Log the raw wire values so an import review can
+    // compare them against what the RP later sends in allowCredentials.
+    let credential_id = match str_of(cred, "credentialId") {
+        Some(v) => v,
+        None => {
+            debug_eprintln!(
+                "[import] cxf passkey skipped: no credentialId (keys: {:?})",
+                cred.as_object().map(|o| o.keys().collect::<Vec<_>>())
+            );
+            return None;
+        }
+    };
+    let rp_id = match str_of(cred, "rpId") {
+        Some(v) => crate::vault::fido2::canonical_rp_id(&v),
+        None => {
+            debug_eprintln!(
+                "[import] cxf passkey skipped: no rpId (credentialId={credential_id})"
+            );
+            return None;
+        }
+    };
+    let key = match str_of(cred, "key") {
+        Some(v) => v,
+        None => {
+            debug_eprintln!(
+                "[import] cxf passkey skipped: no key (credentialId={credential_id} rpId={rp_id})"
+            );
+            return None;
+        }
+    };
     let scalar = match import_p256_scalar(&key) {
         Ok(s) => s,
         Err(e) => {
@@ -420,15 +449,27 @@ fn parse_passkey(cred: &Json) -> Option<PasskeyData> {
             return None;
         }
     };
+    let stored_id = normalize_b64_to_b64u(&credential_id);
+    debug_eprintln!(
+        "[import] cxf passkey rpId={rp_id} rawId={credential_id} storedId={stored_id}{}",
+        if stored_id == credential_id {
+            ""
+        } else {
+            " (normalized)"
+        }
+    );
     Some(PasskeyData {
-        credential_id: normalize_b64_to_b64u(&credential_id),
+        credential_id: stored_id,
         rp_id,
         // CXF has no rp name field; the item title usually carries it and
         // displays instead.
         rp_name: None,
         user_id: str_of(cred, "userHandle").map(|s| normalize_b64_to_b64u(&s)),
-        user_name: str_of(cred, "username"),
-        user_display_name: str_of(cred, "userDisplayName"),
+        // CXF exporters normally write these as strings, but some transfer
+        // providers wrap identity fields in EditableField objects. Read both
+        // forms so imported passkeys retain the account identity in NexxPass.
+        user_name: field_value(cred.get("username")),
+        user_display_name: field_value(cred.get("userDisplayName")),
         private_key: b64u_encode(&scalar),
         public_key_cose: b64u_encode(&cose),
         sign_count: 0,
@@ -1207,8 +1248,8 @@ mod tests {
                     // vault's canonical form is base64url.
                     "credentialId": STANDARD.encode(credential_bytes),
                     "rpId": "github.com",
-                    "username": "octocat",
-                    "userDisplayName": "Octo Cat",
+                    "username": { "fieldType": "string", "value": "octocat" },
+                    "userDisplayName": { "fieldType": "string", "value": "Octo Cat" },
                     "userHandle": STANDARD.encode([1u8, 2, 3, 4]),
                     "key": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&pkcs8)
                 },
@@ -1233,6 +1274,8 @@ mod tests {
 
         let pk = rec.passkey.as_ref().expect("passkey");
         assert_eq!(pk.rp_id, "github.com");
+        assert_eq!(pk.user_name.as_deref(), Some("octocat"));
+        assert_eq!(pk.user_display_name.as_deref(), Some("Octo Cat"));
         assert_eq!(pk.user_name.as_deref(), Some("octocat"));
         assert_eq!(
             pk.credential_id,

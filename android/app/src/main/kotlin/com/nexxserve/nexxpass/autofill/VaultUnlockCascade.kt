@@ -70,7 +70,7 @@ internal class VaultUnlockCascade(
         val allowDeviceCredential: Boolean,
     )
 
-    private var passwordDialog: android.app.Dialog? = null
+    private var passwordDialog: UnlockUi.PasswordDialog? = null
 
     /**
      * Start the cascade.
@@ -254,11 +254,33 @@ internal class VaultUnlockCascade(
         passwordDialog?.show()
     }
 
+    /**
+     * Retry path after a failed submission: keep the same dialog (frozen
+     * spinner removed, typed password preserved) rather than rebuilding a
+     * fresh empty one under the user. Falls back to a rebuild only when the
+     * dialog is gone (e.g. dismissed by the activity tearing down).
+     */
+    private fun showRetryError(
+        message: String,
+        verifyOnly: Boolean,
+        callback: Callback,
+    ) {
+        val handle = passwordDialog
+        if (handle != null && handle.isShowing()) {
+            handle.showError(message)
+        } else {
+            showPassword(message, verifyOnly, callback)
+        }
+    }
+
     private fun submitPassword(
         password: String,
         verifyOnly: Boolean,
         callback: Callback,
     ) {
+        // By the time we get here the dialog has already frozen itself into
+        // its pending state (spinner, disabled field) — it leaves only via
+        // dismiss (unlocked) or showError (retry), never by wiping the field.
         executor.execute {
             try {
                 val engine = engineProvider()
@@ -271,22 +293,27 @@ internal class VaultUnlockCascade(
                     )
                 } else null
 
-                val ok = result == true
-                if (ok) {
-                    callback.onUnlocked()
-                } else {
-                    activity.runOnUiThread {
-                        showPassword(
-                            "Incorrect password. Please try again.",
-                            verifyOnly,
-                            callback,
-                        )
+                when (result) {
+                    true -> {
+                        activity.runOnUiThread {
+                            passwordDialog?.dismiss()
+                            passwordDialog = null
+                        }
+                        callback.onUnlocked()
+                    }
+                    false -> activity.runOnUiThread {
+                        showRetryError("Incorrect password. Please try again.", verifyOnly, callback)
+                    }
+                    // null: the bridge never answered (engine unavailable or
+                    // timeout) — not a wrong password, so don't say it is.
+                    else -> activity.runOnUiThread {
+                        showRetryError("Unlock failed. Please try again.", verifyOnly, callback)
                     }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Master password unlock failed: ${e.javaClass.simpleName}")
                 activity.runOnUiThread {
-                    showPassword("Unlock failed. Please try again.", verifyOnly, callback)
+                    showRetryError("Unlock failed. Please try again.", verifyOnly, callback)
                 }
             }
         }

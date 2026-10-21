@@ -1331,7 +1331,7 @@ fn bitwarden_password_history(item: &serde_json::Value) -> Vec<PasswordHistoryEn
 fn bitwarden_passkey(login: &serde_json::Value) -> Option<PasskeyData> {
     let creds = login.get("fido2Credentials")?.as_array()?;
     let c = creds.first()?;
-    let rp_id = c.get("rpId")?.as_str()?.to_string();
+    let rp_id = crate::vault::fido2::canonical_rp_id(c.get("rpId")?.as_str()?);
     let credential_id = c.get("credentialId")?.as_str()?;
 
     let curve = c
@@ -1409,13 +1409,20 @@ pub(crate) fn normalize_b64_to_b64u(raw: &str) -> String {
     use base64::engine::general_purpose::STANDARD_NO_PAD;
     use base64::Engine as _;
     let t = raw.trim();
-    if let Ok(bytes) = crate::vault::fido2::b64u_decode(t) {
-        return crate::vault::fido2::b64u_encode(&bytes);
+    let out = if let Ok(bytes) = crate::vault::fido2::b64u_decode(t) {
+        crate::vault::fido2::b64u_encode(&bytes)
+    } else {
+        match STANDARD_NO_PAD.decode(t.trim_end_matches('=')) {
+            Ok(bytes) => crate::vault::fido2::b64u_encode(&bytes),
+            Err(_) => t.to_string(),
+        }
+    };
+    if out != t {
+        // Trace: a stored id that only matches after normalization points at
+        // the export side of a credential-id mismatch (see docs/status.md).
+        debug_eprintln!("[import] credential id normalized: {t} -> {out}");
     }
-    match STANDARD_NO_PAD.decode(t.trim_end_matches('=')) {
-        Ok(bytes) => crate::vault::fido2::b64u_encode(&bytes),
-        Err(_) => t.to_string(),
-    }
+    out
 }
 
 // ── Chrome & Universal CSV ──────────────────────────────────────────────────

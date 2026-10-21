@@ -64,6 +64,12 @@ pub fn b64u_decode(s: &str) -> Result<Vec<u8>, NexxError> {
         .map_err(|_| NexxError::InvalidRecord("invalid base64url encoding".into()))
 }
 
+/// Canonical WebAuthn RP IDs use DNS host spelling: surrounding whitespace
+/// and DNS case differences do not identify a different relying party.
+pub fn canonical_rp_id(rp_id: &str) -> String {
+    rp_id.trim().trim_end_matches('.').to_ascii_lowercase()
+}
+
 // ── Importing key material from other managers ──────────────────────────────
 
 /// Imports P-256 private-key material from another manager's export and
@@ -314,12 +320,12 @@ pub fn parse_creation_options(request_json: &str) -> Result<ParsedCreationOption
         .get("rp")
         .and_then(Json::as_object)
         .ok_or_else(|| NexxError::InvalidRecord("missing rp".into()))?;
-    let rp_id = rp
-        .get("id")
+    let rp_id = canonical_rp_id(
+        rp.get("id")
         .and_then(Json::as_str)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| NexxError::InvalidRecord("missing rp.id".into()))?
-        .to_string();
+        .ok_or_else(|| NexxError::InvalidRecord("missing rp.id".into()))?,
+    );
     let rp_name = rp.get("name").and_then(Json::as_str).map(String::from);
 
     let user = v
@@ -393,12 +399,12 @@ pub fn parse_assertion_options(request_json: &str) -> Result<ParsedAssertionOpti
         .map_err(|_| NexxError::InvalidRecord("assertion options are not valid JSON".into()))?;
     let v = unwrap_options(v);
 
-    let rp_id = v
-        .get("rpId")
+    let rp_id = canonical_rp_id(
+        v.get("rpId")
         .and_then(Json::as_str)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| NexxError::InvalidRecord("missing rpId".into()))?
-        .to_string();
+        .ok_or_else(|| NexxError::InvalidRecord("missing rpId".into()))?,
+    );
     let challenge = v
         .get("challenge")
         .and_then(Json::as_str)

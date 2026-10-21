@@ -684,8 +684,16 @@ class NexxPassAutofillService : AutofillService() {
             val uuid = record["uuid"] as? String ?: return null
             val username = record["username"] as? String ?: ""
             val title = record["title"] as? String ?: ""
-            val displayTitle = title.ifEmpty { "NexxPass" }
-            val displaySubtitle = username.ifEmpty { "Saved login" }
+            // The record title is often the captured URL (for example
+            // accounts.google.com), while the username is the identity the
+            // user needs to distinguish between multiple accounts on that
+            // site. Put the identity first in both dropdown and keyboard UI.
+            val displayTitle = username.ifEmpty { title.ifEmpty { "NexxPass" } }
+            val displaySubtitle = if (username.isNotEmpty()) {
+                title.takeIf { it.isNotEmpty() && it != username } ?: "Saved login"
+            } else {
+                "Saved login"
+            }
 
             val presentation = RemoteViews(context.packageName, R.layout.autofill_dataset_item).apply {
                 setTextViewText(R.id.autofill_title, displayTitle)
@@ -699,7 +707,7 @@ class NexxPassAutofillService : AutofillService() {
                     Intent(context, MainActivity::class.java),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
                 )
-                buildInlinePresentation(context, inlineSpec, displayTitle, username, attributionPendingIntent)
+                buildInlinePresentation(context, inlineSpec, displayTitle, displaySubtitle, attributionPendingIntent)
             } else null
 
             val builder = Dataset.Builder(presentation)

@@ -85,6 +85,7 @@ class CredentialExportActivity : FragmentActivity() {
     override fun onDestroy() {
         activeDialog?.dismiss()
         activeDialog = null
+        unlockCascade.dismiss()
         executor.shutdownNow()
         super.onDestroy()
     }

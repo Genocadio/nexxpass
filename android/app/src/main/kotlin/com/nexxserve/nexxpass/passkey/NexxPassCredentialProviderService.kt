@@ -15,6 +15,7 @@ import androidx.credentials.exceptions.CreateCredentialUnknownException
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.GetCredentialUnknownException
+import androidx.credentials.exceptions.NoCredentialException
 import androidx.credentials.provider.AuthenticationAction
 import androidx.credentials.provider.BeginCreateCredentialRequest
 import androidx.credentials.provider.BeginCreateCredentialResponse
@@ -201,12 +202,17 @@ class NexxPassCredentialProviderService : CredentialProviderService() {
             callback.onError(GetCredentialUnknownException("Malformed request"))
             return
         }
+        // [PasskeyTrace] the request side of the credential-id comparison:
+        // allowCredentials exactly as the RP encoded them, logged here (even
+        // when the vault is locked) so logcat always has both halves.
+        logAllowCredentials(rpId, requestJson)
         val callingPackage = callingApp.packageName
         val clientDataHash = option.clientDataHash
 
         // Reach the shared vault session. A null engine (bridge still coming up)
         // is treated as locked: the unlock row brings the app up either way.
         val unlocked = isVaultUnlocked()
+        Log.i(TAG, "onBeginGetCredentialRequest: vaultUnlocked=$unlocked")
         if (!unlocked) {
             Log.i(TAG, "onBeginGetCredentialRequest: locked, offering unlock action")
             val unlockIntent = PasskeyPendingIntentManager.forUnlockRelay(
@@ -235,6 +241,11 @@ class NexxPassCredentialProviderService : CredentialProviderService() {
         val descriptors = discoverPasskeys(rpId, requestJson)
         if (descriptors == null) {
             callback.onError(GetCredentialUnknownException("Vault did not answer"))
+            return
+        }
+        if (descriptors.isEmpty()) {
+            Log.i(TAG, "onBeginGetCredentialRequest: no matching passkeys")
+            callback.onError(NoCredentialException("No matching passkey is available in NexxPass."))
             return
         }
         Log.i(TAG, "onBeginGetCredentialRequest: offering ${descriptors.size} entries")
@@ -336,6 +347,29 @@ class NexxPassCredentialProviderService : CredentialProviderService() {
     } catch (e: Exception) {
         Log.w(TAG, "parseRpId: ${e.javaClass.simpleName}")
         null
+    }
+
+    /** [PasskeyTrace] raw allowCredentials ids for the credential-id comparison. */
+    private fun logAllowCredentials(rpId: String, requestJson: String) {
+        try {
+            val root = JSONObject(requestJson)
+            val opts = if (root.optJSONObject("publicKey") != null) {
+                root.optJSONObject("publicKey")
+            } else {
+                root
+            }
+            val arr = opts?.optJSONArray("allowCredentials")
+            val ids = buildList {
+                for (i in 0 until (arr?.length() ?: 0)) {
+                    arr?.optJSONObject(i)?.optString("id")
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let { add(it) }
+                }
+            }
+            Log.i(TAG, "begin-get rpId=$rpId allow(${ids.size})=$ids")
+        } catch (e: Exception) {
+            Log.w(TAG, "logAllowCredentials: ${e.javaClass.simpleName}")
+        }
     }
 }
 

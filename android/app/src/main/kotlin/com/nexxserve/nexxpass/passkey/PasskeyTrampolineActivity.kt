@@ -82,6 +82,7 @@ class PasskeyTrampolineActivity : FragmentActivity() {
     override fun onDestroy() {
         activeDialog?.dismiss()
         activeDialog = null
+        unlockCascade.dismiss()
         AutofillSession.active = false
         executor.shutdownNow()
         super.onDestroy()

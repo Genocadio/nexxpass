@@ -71,6 +71,11 @@ mod tests {
         assert!(b64u_decode("!!not-base64!!").is_err());
     }
 
+    #[test]
+    fn rp_id_canonicalization_handles_dns_case_and_dot() {
+        assert_eq!(canonical_rp_id("  Google.COM. "), "google.com");
+    }
+
     // ── COSE_Key (EC2 / P-256 / ES256) ───────────────────────────────────────
 
     /// The generator is random, so pin the COSE *layout* against a fixed

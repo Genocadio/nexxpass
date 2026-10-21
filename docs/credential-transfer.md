@@ -87,6 +87,23 @@ else to a coded `PlatformException`.
    `CredentialExportActivity` (`androidx.identitycredentials.action.IMPORT_CREDENTIALS`,
    `content` scheme, `requireContentUriPermissionFromCaller="write"` so the
    OS blocks spoofed launches on API 34+).
+   **Two intent filters, not one.** Google's documented filter (`content`
+   scheme only) matches only *typeless* launches. The real launch is typed:
+   before resolution `Instrumentation.execStartActivity` fills in the MIME
+   type via `Intent.resolveType()`, which queries the *destination's*
+   FileProvider `getType()` for the `dat` URI — and that type never appears
+   in logcat (`mType` on the Intent stays null, so no `typ=` in the ATM
+   `START` line). A typed launch against a mimeType-less filter is
+   `NO_MATCH_TYPE`, resolution returns null, the start fails with
+   `START_INTENT_NOT_RESOLVED` (-91), and **GMS's selector itself crashes
+   with `ActivityNotFoundException`** (dropbox tag `system_app_crash`).
+   Reproduced and verified on device (GMS 26.41.30): `am start ... -t
+   application/octet-stream` failed to resolve before the fix and resolves
+   after. The second filter carries `android:mimeType="*/*"` so whatever
+   type the importer's provider reports matches; filters OR together, so
+   the documented typeless form still works too. (Google's own docs at
+   developer.android.com/identity/sign-in/credential-transfer show only the
+   typeless form — the docs are wrong about real GMS behavior.)
 3. The activity verifies the `credId` nonce, then shows a **confirmation
    dialog naming the destination package** (`callingAppInfo.packageName`).
    Cancel is a plain `RESULT_CANCELED` — the importer sees a user
@@ -157,6 +174,70 @@ password history, attachments.
 - Passkey-only items export with **no `scope`** (spec §3.3.12 — a scoped
   credential without matching `rpId` is invalid).
 
+### On-device finding: Google PM's exported passkey IDs vs. Google's
+### allowCredentials — VERIFIED END-TO-END (2026-10-21, Samsung SM_S928B, debug build)
+
+**Verdict: the import pipeline and matching are correct; the original
+"never matches" observation was an account mismatch, not a bug.**
+
+1. **Import fidelity**: the two `google.com` passkey `credentialId`s
+   byte-for-byte equal what the CXF export carried (`D7lrUJ3_rL4WQxwKrgo2S88…`
+   — 17 decoded bytes — and `mKnez…` — 52 bytes); neither
+   `normalize_b64_to_b64u` nor the duplicate merge altered them.
+
+2. **Zero-overlap ceremonies were the wrong account**: sign-in ceremonies
+   for `yvesgenocadiot@gmail.com` sent `allowCredentials` with ten 32-byte
+   IDs — zero overlap with the stored ones, including prefix relations.
+   Those ten IDs are *that* account's passkeys; the stored `google.com`
+   passkeys belong to **`cadiotgeno@gmail.com`** (the username on the
+   vault record). Google sends allowCredentials **per account**, so no
+   overlap is the correct outcome for a different account.
+
+3. **Match path proven**: signing in as `cadiotgeno@gmail.com`, Google
+   sent `allow(2)=[D7lrUJ3_rL4WQxwKrgo2S88, fBhlhB2lTnXODI2Zek0vaekw5QS_r0xpaX0ZEsZCrho]`
+   — `D7lrUJ3…` is byte-for-byte the GPM-imported credential ID.
+   Discover logged `matched=1`, the unlock relay → master-password UV
+   flow completed, `passkeyCompleteAssertion` succeeded, and the browser
+   signed into `cadiotgeno@gmail.com` — the imported passkey worked as a
+   full Google sign-in credential. Earlier ceremonies where Google sent
+   an **empty** `allowCredentials` (discoverable flow) also matched both
+   stored passkeys (`matched=2`), a second independent confirmation.
+   (The second listed ID `fBhlh…` is not
+   in the vault — a passkey on another device; `mKnez…` never appears in
+   any observed allow list — likely stale/revoked on Google's side.)
+
+4. **No-match path verified in the full flow**: the allow(10)
+   ceremonies returned the typed result — Chromium logged
+   `GetCredentialException.TYPE_NO_CREDENTIAL (No matching passkey is
+   available in NexxPass.)` — and the page continued gracefully to its
+   fallback (no hang, no crash), twice. Reporting `NoCredentialException`
+   when nothing matches is correct CTAP/WebAuthn behavior — offering an
+   unlisted credential would violate the authenticator filter rules — so
+   no matching change is warranted; the instrumented logs
+   (`[PasskeyTrace]`, Kotlin `logAllowCredentials`, Dart
+   `_logCxfPasskeys`) exist to re-verify per build.
+
+To re-test a Google import: sign in with the **same Google account the
+passkey was created for** (the `username` on the vault passkey record),
+not the device's primary account.
+
+Note: Rust `debug_eprintln!` instrumentation (importers/cxf/core) does
+**not** reach logcat on Android — native stderr is dropped by the OS — so
+the three capture points that matter are Dart `_logCxfPasskeys` (export
+side), the discover logs (stored side) and the Kotlin allowCredentials log
+(request side).
+
+### 1Password passkeys
+
+1PUX **never contains passkeys** — 1Password deliberately excludes them so a
+private key is never written in plain text (confirmed by 1Password staff in
+their community forums, 2024–2026). Their only passkey-migration path is the
+Credential Exchange standard (CXP/CXF), i.e. the same **From Another App**
+flow documented above: 1Password for iOS/Android appears in the system
+selector and hands over passkeys as CXF `passkey` credentials, which the
+`cxf.rs` codec already imports. No `.1pux`/1Password-JSON parser change can
+recover a passkey that the export format does not carry; CSV likewise.
+
 ### Wire-format notes
 
 - `EditableField` values accept both spec objects and bare strings; values
@@ -218,9 +299,38 @@ password history, attachments.
   dialog error path), and registration logged
   `RegisterExportProviderConfigurationException`. Auto-lock mid-dialog,
   format rejection, and dialog navigation were also exercised incidentally.
-- **Not yet verified on-device** — `CredentialExportActivity` responding to a
-  matched `credId`: it needs a *peer importer* (Google PM's import screen,
-  KeePassDX, Psono) pulling from NexxPass. The export side is otherwise
-  pinned: registration logs `credential export registered` on every foreground
-  start, and the activity's nonce check plus two-tier unlock gate are covered
-  by the code paths above.
+- **In-flight on-device (2026-10-21)** — Google PM's "Import from another
+  app" against a debug build, two rounds:
+  1. *Round 1 (16:43)* — GPM's selector picked NexxPass and crashed with
+     `ActivityNotFoundException` (`START` result -91, `system_app_crash` in
+     dropbox) because the launch intent carries a MIME type (resolved from
+     GPM's FileProvider via `Intent.resolveType()`) while our intent filter
+     was mimeType-less — see the Exporter section. **Fixed** by adding the
+     `mimeType="*/*"` filter; typed-launch resolution verified with
+     `am start -t application/octet-stream/-t application/json` (now
+     reaches the `requireContentUriPermissionFromCaller` grant check, which
+     only the real selector passes).
+  2. *Round 2 (17:45, after the fix)* — our activity is never launched at
+     all. GMS's own selector refuses **before** constructing the launch:
+     `CredentialSelector: Rejected import credentials URI targeting GMS
+     Core provider: com.google.android.gms.importexport.provider` →
+     `Rejected invalid import credentials URI in constructProviderIntent` →
+     `UI closed due to illegal internal state` → `ImportCredentialsVM:
+     Error importing credentials: Protocol` → GPM shows "Trouble when
+     importing your data". GPM's import screen passes a transport URI on
+     **GMS core's own** `${applicationId}.importexport.provider`
+     FileProvider, and the selector has a hard guard refusing any
+     import-credentials URI targeting a GMS-core provider — so
+     GPM-as-importer cannot hand its URI to **any** third-party exporter on
+     GMS 26.41.30 (upstream defect, exporter-agnostic; 1Password/Bitwarden
+     would hit the same wall). Nothing the exporter registers or declares
+     influences the destination URI. The reverse direction
+     (Google → NexxPass) imports fine on the same build. No other CXP
+     importer is installed to exercise our export activity E2E (KeePassDX
+     has only a credential-provider, no import surface).
+- **Not yet verified on-device (pre-fix record)** — before the implementation
+  artifact was added, both devices failed identically client-side: the
+  import chain and error mapping were verified (selector unavailable →
+  dialog error path), and registration logged
+  `RegisterExportProviderConfigurationException`. Auto-lock mid-dialog,
+  format rejection, and dialog navigation were also exercised incidentally.

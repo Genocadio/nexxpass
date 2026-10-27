@@ -1,11 +1,9 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexxpass/core/constants/settings_store.dart';
 import 'package:nexxpass/core/errors/vault_errors.dart';
 import 'package:nexxpass/features/settings/screens/security_settings_screen.dart';
-import 'package:nexxpass/services/sync/sync_engine.dart';
 import 'package:nexxpass/services/sync/sync_outbox.dart';
 import 'package:nexxpass/services/vault_service.dart';
 

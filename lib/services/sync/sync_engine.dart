@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/widgets.dart';
+import 'package:uuid/uuid.dart';
 import '../../core/constants/settings_store.dart';
 import '../../services/vault_service.dart';
 import 'sync_client.dart';
@@ -270,7 +271,7 @@ class SyncEngine {
 
           mutations.add(SyncMutation(
             op: 'put',
-            operationId: SyncCrypto.instance.deviceId + '_$uuid',
+            operationId: const Uuid().v4(),
             itemId: uuid,
             baseVersion: 0,
             keyVersion: 1,
@@ -310,36 +311,14 @@ class SyncEngine {
           continuationToken: continuationToken,
         );
       } on HttpException catch (e) {
-        if (e.message.contains('invalid_signature') &&
-            SettingsStore.syncIdentityPrivateKey.isNotEmpty) {
+        if (e.message.contains('invalid_signature') ||
+            e.message.contains('401') ||
+            e.message.contains('http_401')) {
           debugPrint(
-              '[SyncEngine] Received invalid_signature on pull. Auto-enrolling device via identity key...');
-          try {
-            final devEdPub = await SyncCrypto.instance.devicePublicKeyBase64Url;
-            final devXPub =
-                await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;
-            final label = Platform.isAndroid
-                ? 'Android Phone'
-                : Platform.isIOS
-                    ? 'iPhone'
-                    : 'NexxPass Device';
-            await _client.registerDevice(
-              deviceId: SyncCrypto.instance.deviceId,
-              deviceEd25519Pub: devEdPub,
-              deviceX25519Pub: devXPub,
-              deviceLabel: label,
-            );
-            SettingsStore.syncRegisteredOnServer = true;
-            debugPrint('[SyncEngine] Device enrolled, retrying pull...');
-            page = await _client.pullChanges(
-              checkpoint: currentWatermark,
-              pageSize: 250,
-              continuationToken: continuationToken,
-            );
-          } on HttpException catch (enrollErr) {
-            debugPrint('[SyncEngine] Auto-enroll failed: $enrollErr');
-            rethrow;
-          }
+              '[SyncEngine] Received invalid_signature or 401 on pull. Device is not authorized or was revoked. Halting sync.');
+          SettingsStore.syncRegisteredOnServer = false;
+          stateNotifier.value = SyncState.error;
+          return 0;
         } else if (continuationToken == null &&
             SettingsStore.syncWatermarkSeq != 0 &&
             (e.message.contains('invalid_input') ||
@@ -356,22 +335,40 @@ class SyncEngine {
         }
       }
 
+      // Rollback protection: reject highWatermark decreasing
+      if (page.highWatermark < SettingsStore.syncWatermarkSeq) {
+        debugPrint(
+            '[SyncEngine] Server high_watermark rollback detected: ${page.highWatermark} < ${SettingsStore.syncWatermarkSeq}. Halting pull.');
+        stateNotifier.value = SyncState.error;
+        break;
+      }
+
       if (page.items.isEmpty) {
         break;
       }
 
       _isExecutingPull = true;
+      bool pageErrorOccurred = false;
       try {
         final incomingRecords = <Map<String, dynamic>>[];
         final versionUpdates = <String, int>{};
         for (final item in page.items) {
-          versionUpdates[item.itemId] = item.version;
+          final storedVer = SyncVersionStore.instance.getVersion(item.itemId);
+          if (item.version < storedVer) {
+            debugPrint(
+                '[SyncEngine] Per-item rollback detected for ${item.itemId}: incoming ${item.version} < stored $storedVer. Rejecting page.');
+            pageErrorOccurred = true;
+            break;
+          }
+
           if (item.deleted) {
             try {
               await VaultService.instance.deleteRecord(item.itemId);
               await SyncVersionStore.instance.removeVersion(item.itemId);
             } catch (e) {
               debugPrint('[SyncEngine] Error deleting record ${item.itemId}: $e');
+              pageErrorOccurred = true;
+              break;
             }
           } else if (item.blob != null && item.blob!.isNotEmpty) {
             try {
@@ -383,8 +380,11 @@ class SyncEngine {
               );
               final recordMap = jsonDecode(jsonStr) as Map<String, dynamic>;
               incomingRecords.add(recordMap);
+              versionUpdates[item.itemId] = item.version;
             } catch (e) {
               debugPrint('[SyncEngine] Error decrypting record ${item.itemId}: $e');
+              pageErrorOccurred = true;
+              break;
             }
           }
           // Yield periodically during large pages to keep UI responsive
@@ -392,7 +392,13 @@ class SyncEngine {
             await Future<void>.delayed(Duration.zero);
           }
         }
-        await SyncVersionStore.instance.setVersions(versionUpdates);
+
+        if (pageErrorOccurred) {
+          debugPrint(
+              '[SyncEngine] Halting page progression due to decryption/integrity failure. Watermark will NOT advance.');
+          stateNotifier.value = SyncState.error;
+          break;
+        }
 
         if (incomingRecords.isNotEmpty) {
           try {
@@ -404,14 +410,21 @@ class SyncEngine {
             await VaultService.instance.importVaultRecords(
               payload: utf8.encode(importPayload),
             );
+            await SyncVersionStore.instance.setVersions(versionUpdates);
             totalImported += incomingRecords.length;
             debugPrint(
                 '[SyncEngine] Successfully imported ${incomingRecords.length} records into local vault.');
           } catch (e) {
             debugPrint('[SyncEngine] Failed to import synced records: $e');
+            pageErrorOccurred = true;
           }
           // Cooperative yield after SQLite transaction commits
           await Future<void>.delayed(Duration.zero);
+        }
+
+        if (pageErrorOccurred) {
+          stateNotifier.value = SyncState.error;
+          break;
         }
       } finally {
         _isExecutingPull = false;
@@ -463,32 +476,14 @@ class SyncEngine {
       try {
         response = await _client.pushBatch(batch);
       } on HttpException catch (e) {
-        if (e.message.contains('invalid_signature') &&
-            SettingsStore.syncIdentityPrivateKey.isNotEmpty) {
+        if (e.message.contains('invalid_signature') ||
+            e.message.contains('401') ||
+            e.message.contains('http_401')) {
           debugPrint(
-              '[SyncEngine] Received invalid_signature on push. Auto-enrolling device via identity key...');
-          try {
-            final devEdPub = await SyncCrypto.instance.devicePublicKeyBase64Url;
-            final devXPub =
-                await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;
-            final label = Platform.isAndroid
-                ? 'Android Phone'
-                : Platform.isIOS
-                    ? 'iPhone'
-                    : 'NexxPass Device';
-            await _client.registerDevice(
-              deviceId: SyncCrypto.instance.deviceId,
-              deviceEd25519Pub: devEdPub,
-              deviceX25519Pub: devXPub,
-              deviceLabel: label,
-            );
-            SettingsStore.syncRegisteredOnServer = true;
-            debugPrint('[SyncEngine] Device enrolled, retrying push...');
-            response = await _client.pushBatch(batch);
-          } on HttpException catch (enrollErr) {
-            debugPrint('[SyncEngine] Auto-enroll on push failed: $enrollErr');
-            rethrow;
-          }
+              '[SyncEngine] Received invalid_signature or 401 on push. Device is not authorized or was revoked. Halting push.');
+          SettingsStore.syncRegisteredOnServer = false;
+          stateNotifier.value = SyncState.error;
+          return;
         } else {
           rethrow;
         }
@@ -518,8 +513,6 @@ class SyncEngine {
           if (status == 'applied' ||
               status == 'duplicate' ||
               status == 'idempotent' ||
-              status == 'conflict' ||
-              status == 'base_version_conflict' ||
               status == 'item_deleted' ||
               status == 'item_gone' ||
               status == 'stale') {
@@ -580,33 +573,24 @@ class SyncEngine {
         await SyncVersionStore.instance.removeVersion(uuid);
       } else {
         if (!VaultService.instance.isUnlocked()) return;
-        final exportJson = await VaultService.instance.exportVaultJson();
-        final data = jsonDecode(exportJson) as Map<String, dynamic>;
-        final records = data['records'] as List<dynamic>? ?? [];
-        final rec = records.firstWhere(
-          (r) => r is Map<String, dynamic> && r['uuid'] == uuid,
-          orElse: () => null,
-        ) as Map<String, dynamic>?;
-
-        if (rec != null) {
-          final baseVersion = SyncVersionStore.instance.getVersion(uuid);
-          final nextVersion = baseVersion + 1;
-          final jsonBytes = utf8.encode(jsonEncode(rec));
-          final blob = await SyncCrypto.instance.encryptItemBlob(
-            jsonBytes: jsonBytes,
-            itemId: uuid,
-            newItemVersion: nextVersion,
-            keyVersion: 1,
-          );
-          await recordMutation(
-            op: 'put',
-            itemId: uuid,
-            baseVersion: baseVersion,
-            keyVersion: 1,
-            blob: blob,
-          );
-          await SyncVersionStore.instance.setVersion(uuid, nextVersion);
-        }
+        final recordJson = await VaultService.instance.exportRecordJson(uuid);
+        final baseVersion = SyncVersionStore.instance.getVersion(uuid);
+        final nextVersion = baseVersion + 1;
+        final jsonBytes = utf8.encode(recordJson);
+        final blob = await SyncCrypto.instance.encryptItemBlob(
+          jsonBytes: jsonBytes,
+          itemId: uuid,
+          newItemVersion: nextVersion,
+          keyVersion: 1,
+        );
+        await recordMutation(
+          op: 'put',
+          itemId: uuid,
+          baseVersion: baseVersion,
+          keyVersion: 1,
+          blob: blob,
+        );
+        await SyncVersionStore.instance.setVersion(uuid, nextVersion);
       }
     } catch (e) {
       debugPrint('[SyncEngine] Error enqueuing local mutation for $uuid: $e');

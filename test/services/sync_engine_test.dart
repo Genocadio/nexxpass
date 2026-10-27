@@ -67,11 +67,11 @@ void main() {
       );
 
       expect(headers['x-nexxpass-protocol'], '1');
+      expect(headers['x-nexxpass-key'], 'identity');
       expect(headers['x-nexxpass-timestamp'], isNotEmpty);
       expect(headers['x-nexxpass-nonce'], isNotEmpty);
       expect(headers['x-nexxpass-signature'], isNotEmpty);
       expect(headers.containsKey('x-nexxpass-account'), isFalse);
-      expect(headers.containsKey('x-nexxpass-key'), isFalse);
       expect(headers.containsKey('x-nexxpass-device'), isFalse);
     });
   });

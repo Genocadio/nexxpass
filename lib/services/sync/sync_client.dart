@@ -28,7 +28,9 @@ class SyncMutation {
       'item_id': itemId,
       'base_version': baseVersion,
     };
-    if (keyVersion != null) map['key_version'] = keyVersion;
+    if (op != 'delete' && keyVersion != null) {
+      map['key_version'] = keyVersion;
+    }
     if (blob != null) map['blob'] = blob;
     return map;
   }
@@ -259,13 +261,24 @@ class SyncClient {
     final idXPub = identityX25519Pub != null
         ? SyncCrypto.base64UrlNoPad(identityX25519Pub)
         : await crypto.identityX25519PublicKeyBase64Url;
-    final recWrap = recoveryWrap != null
-        ? SyncCrypto.base64UrlNoPad(recoveryWrap)
-        : SyncCrypto.base64UrlNoPad(crypto.generateMockWrap());
-    final devWrap = deviceWrap != null
-        ? SyncCrypto.base64UrlNoPad(deviceWrap)
-        : SyncCrypto.base64UrlNoPad(crypto.generateMockWrap());
     final devXPub = await crypto.deviceX25519PublicKeyBase64Url;
+    final syncKey = crypto.getSyncKey(keyVersion: 1);
+    final recWrapBytes = recoveryWrap ??
+        await crypto.wrapForRecovery(
+          syncKey: syncKey,
+          identityX25519Pub: identityX25519Pub ??
+              SyncCrypto.decodeBase64Url(await crypto.identityX25519PublicKeyBase64Url),
+          keyVersion: 1,
+        );
+    final devWrapBytes = deviceWrap ??
+        await crypto.wrapForDevice(
+          syncKey: syncKey,
+          deviceX25519Pub: SyncCrypto.decodeBase64Url(devXPub),
+          deviceId: crypto.deviceId,
+          keyVersion: 1,
+        );
+    final recWrap = SyncCrypto.base64UrlNoPad(recWrapBytes);
+    final devWrap = SyncCrypto.base64UrlNoPad(devWrapBytes);
 
     final body = {
       'account_id': accId,
@@ -401,8 +414,17 @@ class SyncClient {
     required String deviceEd25519Pub,
     required String deviceX25519Pub,
     required String deviceLabel,
+    List<int>? deviceWrap,
   }) async {
-    final wrap = SyncCrypto.base64UrlNoPad(crypto.generateMockWrap());
+    final syncKey = crypto.getSyncKey(keyVersion: 1);
+    final wrapBytes = deviceWrap ??
+        await crypto.wrapForDevice(
+          syncKey: syncKey,
+          deviceX25519Pub: SyncCrypto.decodeBase64Url(deviceX25519Pub),
+          deviceId: deviceId,
+          keyVersion: 1,
+        );
+    final wrap = SyncCrypto.base64UrlNoPad(wrapBytes);
     final body = {
       'device_id': deviceId,
       'device_ed25519_pub': deviceEd25519Pub,
@@ -416,6 +438,70 @@ class SyncClient {
       path: '/v1/devices',
       bodyJson: body,
       isIdentity: true,
+    );
+  }
+
+  /// Creates a pairing challenge on the server for a new device via POST /v1/pairings (§14.1).
+  Future<Map<String, dynamic>> createPairingChallenge({
+    required String targetAccountId,
+    required String deviceId,
+    required String deviceEd25519Pub,
+    required String deviceX25519Pub,
+    required String deviceLabel,
+  }) async {
+    final body = {
+      'target_account_id': targetAccountId,
+      'device_id': deviceId,
+      'device_ed25519_pub': deviceEd25519Pub,
+      'device_x25519_pub': deviceX25519Pub,
+      'device_label': deviceLabel,
+    };
+
+    final uri = Uri.parse('$baseUrl/v1/pairings');
+    final req = await _httpClient.postUrl(uri);
+    req.headers.set('content-type', 'application/json');
+    req.headers.set('x-nexxpass-protocol', '1');
+    req.add(utf8.encode(jsonEncode(body)));
+    final resp = await req.close();
+    final bodyText = await resp.transform(utf8.decoder).join();
+    if (resp.statusCode != 200 && resp.statusCode != 201 && resp.statusCode != 202) {
+      throw HttpException('Pairing challenge failed (${resp.statusCode}): $bodyText');
+    }
+    return jsonDecode(bodyText) as Map<String, dynamic>;
+  }
+
+  /// Approves a pending pairing challenge via POST /v1/pairings/{pairing_id}/approve (§14.3).
+  Future<Map<String, dynamic>> approvePairing({
+    required String pairingId,
+    required String accountId,
+    required String deviceId,
+    required String deviceEd25519Pub,
+    required String deviceX25519Pub,
+    required String expiry,
+    required int activeKeyVersion,
+    required String wrap,
+    int? targetKeyVersion,
+    String? targetWrap,
+    bool isIdentity = false,
+  }) async {
+    final body = {
+      'pairing_id': pairingId,
+      'account_id': accountId,
+      'device_id': deviceId,
+      'device_ed25519_pub': deviceEd25519Pub,
+      'device_x25519_pub': deviceX25519Pub,
+      'expiry': expiry,
+      'active_key_version': activeKeyVersion,
+      'wrap': wrap,
+      'target_key_version': ?targetKeyVersion,
+      'target_wrap': ?targetWrap,
+    };
+
+    return await _sendSignedRequest(
+      method: 'POST',
+      path: '/v1/pairings/$pairingId/approve',
+      bodyJson: body,
+      isIdentity: isIdentity,
     );
   }
 
@@ -456,6 +542,17 @@ class SyncClient {
     } catch (_) {
       return {'status': 'pending'};
     }
+  }
+
+  /// Fetches recovery wraps from GET /v1/accounts/recovery using identity signature.
+  Future<List<Map<String, dynamic>>> getRecoveryWraps() async {
+    final res = await _sendSignedRequest(
+      method: 'GET',
+      path: '/v1/accounts/recovery',
+      isIdentity: true,
+    );
+    final wraps = res['wraps'] as List<dynamic>? ?? [];
+    return wraps.cast<Map<String, dynamic>>();
   }
 
   void close() {

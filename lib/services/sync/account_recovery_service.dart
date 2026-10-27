@@ -49,6 +49,7 @@ class AccountRecoveryData {
   final String accountId;
   final String identityPrivateKey;
   final String serverUrl;
+  final String vaultKey;
   final int createdAt;
   final int version;
 
@@ -56,6 +57,7 @@ class AccountRecoveryData {
     required this.accountId,
     required this.identityPrivateKey,
     required this.serverUrl,
+    this.vaultKey = '',
     required this.createdAt,
     this.version = 1,
   });
@@ -65,6 +67,7 @@ class AccountRecoveryData {
         'account_id': accountId,
         'identity_private_key': identityPrivateKey,
         'server_url': serverUrl,
+        'vault_key': vaultKey,
         'created_at': createdAt,
       };
 
@@ -73,6 +76,7 @@ class AccountRecoveryData {
       accountId: json['account_id'] as String? ?? '',
       identityPrivateKey: json['identity_private_key'] as String? ?? '',
       serverUrl: json['server_url'] as String? ?? '',
+      vaultKey: json['vault_key'] as String? ?? '',
       createdAt: json['created_at'] as int? ?? 0,
       version: json['version'] as int? ?? 1,
     );
@@ -135,11 +139,16 @@ class AccountRecoveryService {
         ? SettingsStore.syncAccountId
         : SyncCrypto.instance.accountIdBase64Url;
 
+    final vaultKey = SettingsStore.syncVaultKey.isNotEmpty
+        ? SettingsStore.syncVaultKey
+        : SyncCrypto.base64UrlNoPad(SyncCrypto.instance.getSyncKey());
+
     final data = customData ??
         AccountRecoveryData(
           accountId: accId,
           identityPrivateKey: idKey,
           serverUrl: SettingsStore.syncServerUrl,
+          vaultKey: vaultKey,
           createdAt: DateTime.now().millisecondsSinceEpoch,
         );
 
@@ -333,6 +342,9 @@ class AccountRecoveryService {
 
     SettingsStore.syncAccountId = data.accountId;
     SettingsStore.syncIdentityPrivateKey = data.identityPrivateKey;
+    if (data.vaultKey.isNotEmpty) {
+      SettingsStore.syncVaultKey = data.vaultKey;
+    }
     if (data.serverUrl.isNotEmpty) {
       SettingsStore.syncServerUrl = data.serverUrl;
     }
@@ -348,6 +360,29 @@ class AccountRecoveryService {
     // Enroll this device on the server using the restored identity key
     final client = syncClient ?? SyncClient();
     try {
+      // If vault key was not restored locally, retrieve and unwrap recovery wrap (§9)
+      if (SettingsStore.syncVaultKey.isEmpty) {
+        try {
+          final recoveryWraps = await client.getRecoveryWraps();
+          for (final w in recoveryWraps) {
+            final keyVer = (w['key_version'] as num?)?.toInt() ?? 1;
+            final wrapStr = w['wrap'] as String? ?? '';
+            if (wrapStr.isNotEmpty) {
+              final wrapBytes = SyncCrypto.decodeBase64Url(wrapStr);
+              final unwrappedKv = await SyncCrypto.instance.unwrapRecoveryWrap(
+                wrapBytes: wrapBytes,
+                keyVersion: keyVer,
+              );
+              SyncCrypto.instance.setSyncKey(unwrappedKv);
+              debugPrint('[Recovery] Successfully unwrapped Kv from recovery wrap for key_version $keyVer');
+              break;
+            }
+          }
+        } catch (e) {
+          debugPrint('[Recovery] Note on recovery wrap unwrap: $e');
+        }
+      }
+
       final devEdPub = await SyncCrypto.instance.devicePublicKeyBase64Url;
       final devXPub =
           await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;

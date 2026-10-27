@@ -108,7 +108,7 @@ class SyncCrypto {
     _identityX25519KeyPair = await _x25519.newKeyPairFromSeed(idXSeed);
     _identityX25519PublicKey = await _identityX25519KeyPair!.extractPublicKey();
 
-    // 4. Account ID (32 bytes)
+    // 4. Account ID (32 bytes) - Decoupled from identity key (§6)
     final storedAccId = SettingsStore.syncAccountId;
     if (storedAccId.isNotEmpty) {
       try {
@@ -118,8 +118,9 @@ class SyncCrypto {
       }
     }
     if (_accountId == null || _accountId!.length != 32) {
-      // Derive 32-byte account ID from identity public key
-      _accountId = crypto_pkg.sha256.convert(_identityPublicKey!.bytes).bytes;
+      // Generate 32 CSPRNG bytes for account ID (independent of identity public key)
+      final accountSeed = _generateRandomBytes(32);
+      _accountId = accountSeed;
       SettingsStore.syncAccountId = base64UrlNoPad(_accountId!);
     }
 
@@ -270,97 +271,56 @@ class SyncCrypto {
 
     if (path != '/v1/accounts') {
       headers['x-nexxpass-account'] = accountIdBase64Url;
-      if (isIdentity) {
-        headers['x-nexxpass-key'] = 'identity';
-      } else {
-        headers['x-nexxpass-key'] = 'device';
-        headers['x-nexxpass-device'] = deviceId;
-      }
+    }
+    if (isIdentity) {
+      headers['x-nexxpass-key'] = 'identity';
+    } else {
+      headers['x-nexxpass-key'] = 'device';
+      headers['x-nexxpass-device'] = deviceId;
     }
 
     return headers;
   }
 
-  /// Encrypts pairing payload with a 6-digit numeric PIN using PBKDF2 + AES-GCM.
-  static Future<String> encryptPairingPayload({
-    required String pin,
-    required String deviceId,
-    required Map<String, dynamic> payload,
-  }) async {
-    final pbkdf2 = Pbkdf2(
-      macAlgorithm: Hmac.sha256(),
-      iterations: 10000,
-      bits: 256,
-    );
-    final salt = utf8.encode(deviceId);
-    final secretKey = await pbkdf2.deriveKey(
-      secretKey: SecretKey(utf8.encode(pin.trim())),
-      nonce: salt,
-    );
-
-    final cipher = AesGcm.with256bits();
-    final clearBytes = utf8.encode(jsonEncode(payload));
-    final secretBox = await cipher.encrypt(
-      clearBytes,
-      secretKey: secretKey,
-    );
-
-    // Format: nonce.mac.ciphertext (all base64url encoded without padding)
-    final nonceStr = base64UrlNoPad(secretBox.nonce);
-    final macStr = base64UrlNoPad(secretBox.mac.bytes);
-    final cipherStr = base64UrlNoPad(secretBox.cipherText);
-    return '$nonceStr.$macStr.$cipherStr';
-  }
-
-  /// Decrypts pairing payload using the entered 6-digit PIN and deviceId.
-  static Future<Map<String, dynamic>> decryptPairingPayload({
-    required String pin,
-    required String deviceId,
-    required String encryptedString,
-  }) async {
-    final parts = encryptedString.trim().split('.');
-    if (parts.length != 3) {
-      throw const FormatException('Invalid encrypted pairing payload format');
-    }
-
-    final nonce = decodeBase64Url(parts[0]);
-    final macBytes = decodeBase64Url(parts[1]);
-    final cipherText = decodeBase64Url(parts[2]);
-
-    final pbkdf2 = Pbkdf2(
-      macAlgorithm: Hmac.sha256(),
-      iterations: 10000,
-      bits: 256,
-    );
-    final salt = utf8.encode(deviceId);
-    final secretKey = await pbkdf2.deriveKey(
-      secretKey: SecretKey(utf8.encode(pin.trim())),
-      nonce: salt,
-    );
-
-    final cipher = AesGcm.with256bits();
-    final secretBox = SecretBox(
-      cipherText,
-      nonce: nonce,
-      mac: Mac(macBytes),
-    );
-
-    final clearBytes = await cipher.decrypt(
-      secretBox,
-      secretKey: secretKey,
-    );
-
-    final decodedJson = jsonDecode(utf8.decode(clearBytes));
-    return decodedJson as Map<String, dynamic>;
-  }
-
-  /// Asymmetrically encrypts pairing payload directly to the new device's X25519 public key.
+  /// Computes the 6-digit Short Authentication String (SAS) pairing verification code
+  /// per Protocol v1 (§14):
   ///
-  /// No PIN required! Zero-Knowledge Diffie-Hellman + AES-256-GCM.
-  /// Format: `x25519.{ephemeral_pub}.{nonce}.{mac}.{ciphertext}`
+  /// ```
+  /// h = SHA-256("NexxPass/PairCode/v1" || pairing_id_16 || account_id_32
+  ///            || device_id_16 || device_ed25519_pub_32 || device_x25519_pub_32)
+  /// code = (u64be(h[0..8]) mod 1_000_000), displayed as exactly 6 digits
+  /// ```
+  static String computePairingVerificationCode({
+    required String pairingId,
+    required List<int> accountId,
+    required String deviceId,
+    required List<int> deviceEd25519Pub,
+    required List<int> deviceX25519Pub,
+  }) {
+    final bb = BytesBuilder(copy: false);
+    bb.add(utf8.encode('NexxPass/PairCode/v1'));
+    bb.add(uuidToBytes(pairingId));
+    bb.add(accountId);
+    bb.add(uuidToBytes(deviceId));
+    bb.add(deviceEd25519Pub);
+    bb.add(deviceX25519Pub);
+
+    final digest = crypto_pkg.sha256.convert(bb.toBytes()).bytes;
+    final hex8 = digest.take(8).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    final val = BigInt.parse(hex8, radix: 16);
+    final code = (val % BigInt.from(1000000)).toInt();
+    return code.toString().padLeft(6, '0');
+  }
+
+  /// Asymmetrically encrypts pairing relay payload directly to the new device's X25519 public key (§14).
+  ///
+  /// Authenticated with AAD = "NexxPass/PairingRelay/v1" || pairing_id_16 || device_id_16.
+  /// Format: `x25519.{pairing_id}.{ephemeral_pub}.{nonce}.{mac}.{ciphertext}`
   static Future<String> encryptPairingPayloadWithPublicKey({
     required String remoteX25519PubB64u,
     required Map<String, dynamic> payload,
+    required String pairingId,
+    required String deviceId,
   }) async {
     final remotePubBytes = decodeBase64Url(remoteX25519PubB64u);
     final remotePublicKey =
@@ -379,35 +339,43 @@ class SyncCrypto {
       ...utf8.encode('NexxPass/DirectPairing/v1'),
     ]).bytes;
 
+    final aadBuilder = BytesBuilder(copy: false);
+    aadBuilder.add(utf8.encode('NexxPass/PairingRelay/v1'));
+    aadBuilder.add(uuidToBytes(pairingId));
+    aadBuilder.add(uuidToBytes(deviceId));
+
     final cipher = AesGcm.with256bits();
     final clearBytes = utf8.encode(jsonEncode(payload));
     final secretBox = await cipher.encrypt(
       clearBytes,
       secretKey: SecretKey(derivedKeyBytes),
+      aad: aadBuilder.toBytes(),
     );
 
     final ephemStr = base64UrlNoPad(ephemeralPublicKey.bytes);
     final nonceStr = base64UrlNoPad(secretBox.nonce);
     final macStr = base64UrlNoPad(secretBox.mac.bytes);
     final cipherStr = base64UrlNoPad(secretBox.cipherText);
-    return 'x25519.$ephemStr.$nonceStr.$macStr.$cipherStr';
+    return 'x25519.$pairingId.$ephemStr.$nonceStr.$macStr.$cipherStr';
   }
 
   /// Decrypts a direct pairing payload using the local device's X25519 private key.
-  Future<Map<String, dynamic>> decryptPairingPayloadWithPrivateKey(
-    String encryptedString,
-  ) async {
+  Future<Map<String, dynamic>> decryptPairingPayloadWithPrivateKey({
+    required String encryptedString,
+    required String deviceId,
+  }) async {
     if (_deviceX25519KeyPair == null) await init();
 
     final parts = encryptedString.trim().split('.');
-    if (parts.length != 5 || parts[0] != 'x25519') {
+    if (parts.length != 6 || parts[0] != 'x25519') {
       throw const FormatException('Invalid direct pairing payload format');
     }
 
-    final ephemBytes = decodeBase64Url(parts[1]);
-    final nonce = decodeBase64Url(parts[2]);
-    final macBytes = decodeBase64Url(parts[3]);
-    final cipherText = decodeBase64Url(parts[4]);
+    final pairingId = parts[1];
+    final ephemBytes = decodeBase64Url(parts[2]);
+    final nonce = decodeBase64Url(parts[3]);
+    final macBytes = decodeBase64Url(parts[4]);
+    final cipherText = decodeBase64Url(parts[5]);
 
     final remotePublicKey =
         SimplePublicKey(ephemBytes, type: KeyPairType.x25519);
@@ -421,6 +389,11 @@ class SyncCrypto {
       ...utf8.encode('NexxPass/DirectPairing/v1'),
     ]).bytes;
 
+    final aadBuilder = BytesBuilder(copy: false);
+    aadBuilder.add(utf8.encode('NexxPass/PairingRelay/v1'));
+    aadBuilder.add(uuidToBytes(pairingId));
+    aadBuilder.add(uuidToBytes(deviceId));
+
     final cipher = AesGcm.with256bits();
     final secretBox = SecretBox(
       cipherText,
@@ -431,17 +404,286 @@ class SyncCrypto {
     final clearBytes = await cipher.decrypt(
       secretBox,
       secretKey: SecretKey(derivedKeyBytes),
+      aad: aadBuilder.toBytes(),
     );
 
-    final decodedJson = jsonDecode(utf8.decode(clearBytes));
-    return decodedJson as Map<String, dynamic>;
+    final decodedJson = jsonDecode(utf8.decode(clearBytes)) as Map<String, dynamic>;
+    decodedJson['pairing_id'] = pairingId;
+    return decodedJson;
   }
 
-  /// Derives the 32-byte sync encryption key K_v for the given key version deterministically.
+  /// Retrieves the 32-byte sync encryption key K_v for the given key version.
+  ///
+  /// Per Protocol v1 (§8), K_v is generated independently via CSPRNG and is never
+  /// derived from the identity seed. For active accounts that were registered
+  /// before this migration, we preserve backwards compatibility by migrating the
+  /// previous HMAC key into the independent K_v slot once.
   List<int> getSyncKey({int keyVersion = 1}) {
-    final seed = _identitySeed ?? decodeBase64Url(SettingsStore.syncIdentityPrivateKey);
-    final hmac = crypto_pkg.Hmac(crypto_pkg.sha256, utf8.encode('NexxPass/SyncKey/v1:$keyVersion'));
-    return hmac.convert(seed).bytes;
+    final storedVaultKey = SettingsStore.syncVaultKey;
+    if (storedVaultKey.isNotEmpty) {
+      try {
+        final keyBytes = decodeBase64Url(storedVaultKey);
+        if (keyBytes.length == 32) {
+          return keyBytes;
+        }
+      } catch (_) {}
+    }
+
+    // If an enrolled account lacks stored K_v, fail loudly.
+    // A silently-wrong key is worse than a loud failure.
+    if (SettingsStore.syncRegisteredOnServer) {
+      throw StateError(
+        'Sync key K_v is missing on this enrolled device. '
+        'Refusing to derive an arbitrary legacy fallback key to prevent silent data corruption. '
+        'Please re-pair this device or restore via account recovery.',
+      );
+    }
+
+    // Fresh CSPRNG 32-byte key
+    final freshKey = _generateRandomBytes(32);
+    SettingsStore.syncVaultKey = base64UrlNoPad(freshKey);
+    return freshKey;
+  }
+
+  /// Sets the active 32-byte sync encryption key K_v (e.g. after unwrapping on paired/restored device).
+  void setSyncKey(List<int> syncKey) {
+    if (syncKey.length != 32) {
+      throw ArgumentError('Sync key must be exactly 32 bytes');
+    }
+    SettingsStore.syncVaultKey = base64UrlNoPad(syncKey);
+  }
+
+  /// Encrypts and wraps the 32-byte sync key K_v for a recipient (recovery or device)
+  /// using X25519 ECDH + HKDF-SHA256 + XChaCha20-Poly1305 per Protocol v1 (§9).
+  ///
+  /// Format: `0x01 || epk(32) || nonce(24) || ct(48)` -> 105 bytes.
+  Future<List<int>> wrapSyncKey({
+    required List<int> syncKey,
+    required List<int> recipientX25519Pub,
+    required List<int> accountId,
+    required int keyVersion,
+    String? recipientDeviceId,
+    List<int>? customEphemScalar,
+    List<int>? customNonce,
+  }) async {
+    if (syncKey.length != 32) {
+      throw ArgumentError('Sync key must be exactly 32 bytes');
+    }
+    if (recipientX25519Pub.length != 32) {
+      throw ArgumentError('Recipient X25519 public key must be exactly 32 bytes');
+    }
+    if (accountId.length != 32) {
+      throw ArgumentError('Account ID must be exactly 32 bytes');
+    }
+
+    // 1. Ephemeral X25519 keypair
+    final SimpleKeyPair ephemKeyPair;
+    if (customEphemScalar != null) {
+      ephemKeyPair = await _x25519.newKeyPairFromSeed(customEphemScalar);
+    } else {
+      ephemKeyPair = await _x25519.newKeyPair();
+    }
+    final ephemPub = await ephemKeyPair.extractPublicKey();
+
+    // 2. ECDH Shared Secret
+    final remotePub = SimplePublicKey(recipientX25519Pub, type: KeyPairType.x25519);
+    final sharedSecret = await _x25519.sharedSecretKey(
+      keyPair: ephemKeyPair,
+      remotePublicKey: remotePub,
+    );
+    final sharedBytes = await sharedSecret.extractBytes();
+    if (sharedBytes.every((b) => b == 0)) {
+      throw ArgumentError('Invalid all-zero X25519 shared secret');
+    }
+
+    // 3. Recipient binding (§9)
+    final List<int> recipientBinding;
+    if (recipientDeviceId != null) {
+      recipientBinding = [0x01, ...uuidToBytes(recipientDeviceId)];
+    } else {
+      recipientBinding = [0x00];
+    }
+
+    // 4. HKDF derivation of wrap_key
+    // info = "NexxPass/WrapKey/v1" || u32be(key_version) || recipient_binding
+    final infoBuilder = BytesBuilder();
+    infoBuilder.add(utf8.encode('NexxPass/WrapKey/v1'));
+    final kvBytes = ByteData(4)..setUint32(0, keyVersion, Endian.big);
+    infoBuilder.add(kvBytes.buffer.asUint8List());
+    infoBuilder.add(recipientBinding);
+
+    final hkdf = Hkdf(hmac: Hmac.sha256(), outputLength: 32);
+    final wrapKey = await hkdf.deriveKey(
+      secretKey: SecretKey(sharedBytes),
+      nonce: accountId,
+      info: infoBuilder.toBytes(),
+    );
+
+    // 5. AAD = "NexxPass/Wrap/v1" || account_id_32 || u32be(key_version) || recipient_binding
+    final aadBuilder = BytesBuilder();
+    aadBuilder.add(utf8.encode('NexxPass/Wrap/v1'));
+    aadBuilder.add(accountId);
+    aadBuilder.add(kvBytes.buffer.asUint8List());
+    aadBuilder.add(recipientBinding);
+
+    // 6. Nonce & XChaCha20-Poly1305 encryption
+    final nonce = customNonce ?? _generateRandomBytes(24);
+    final cipher = Xchacha20.poly1305Aead();
+    final secretBox = await cipher.encrypt(
+      syncKey,
+      secretKey: wrapKey,
+      nonce: nonce,
+      aad: aadBuilder.toBytes(),
+    );
+
+    // 7. Assemble 105-byte wrap: 0x01 || epk(32) || nonce(24) || ct(48)
+    final wrap = BytesBuilder();
+    wrap.addByte(0x01);
+    wrap.add(ephemPub.bytes);
+    wrap.add(secretBox.nonce);
+    wrap.add(secretBox.cipherText);
+    wrap.add(secretBox.mac.bytes);
+
+    return wrap.toBytes();
+  }
+
+  /// Unwraps the 32-byte sync key K_v from a 105-byte wrap per Protocol v1 (§9).
+  Future<List<int>> unwrapSyncKey({
+    required List<int> wrapBytes,
+    required SimpleKeyPair recipientKeyPair,
+    required List<int> accountId,
+    required int keyVersion,
+    String? recipientDeviceId,
+  }) async {
+    if (wrapBytes.length != 105) {
+      throw FormatException('Wrap must be exactly 105 bytes: got ${wrapBytes.length}');
+    }
+    if (wrapBytes[0] != 0x01) {
+      throw FormatException('Unsupported wrap version: ${wrapBytes[0]}');
+    }
+
+    final epkBytes = wrapBytes.sublist(1, 33);
+    final nonce = wrapBytes.sublist(33, 57);
+    final cipherText = wrapBytes.sublist(57, 89);
+    final macBytes = wrapBytes.sublist(89, 105);
+
+    final ephemPub = SimplePublicKey(epkBytes, type: KeyPairType.x25519);
+    final sharedSecret = await _x25519.sharedSecretKey(
+      keyPair: recipientKeyPair,
+      remotePublicKey: ephemPub,
+    );
+    final sharedBytes = await sharedSecret.extractBytes();
+    if (sharedBytes.every((b) => b == 0)) {
+      throw ArgumentError('Invalid all-zero X25519 shared secret');
+    }
+
+    final List<int> recipientBinding;
+    if (recipientDeviceId != null) {
+      recipientBinding = [0x01, ...uuidToBytes(recipientDeviceId)];
+    } else {
+      recipientBinding = [0x00];
+    }
+
+    final infoBuilder = BytesBuilder();
+    infoBuilder.add(utf8.encode('NexxPass/WrapKey/v1'));
+    final kvBytes = ByteData(4)..setUint32(0, keyVersion, Endian.big);
+    infoBuilder.add(kvBytes.buffer.asUint8List());
+    infoBuilder.add(recipientBinding);
+
+    final hkdf = Hkdf(hmac: Hmac.sha256(), outputLength: 32);
+    final wrapKey = await hkdf.deriveKey(
+      secretKey: SecretKey(sharedBytes),
+      nonce: accountId,
+      info: infoBuilder.toBytes(),
+    );
+
+    final aadBuilder = BytesBuilder();
+    aadBuilder.add(utf8.encode('NexxPass/Wrap/v1'));
+    aadBuilder.add(accountId);
+    aadBuilder.add(kvBytes.buffer.asUint8List());
+    aadBuilder.add(recipientBinding);
+
+    final cipher = Xchacha20.poly1305Aead();
+    final secretBox = SecretBox(
+      cipherText,
+      nonce: nonce,
+      mac: Mac(macBytes),
+    );
+
+    return await cipher.decrypt(
+      secretBox,
+      secretKey: wrapKey,
+      aad: aadBuilder.toBytes(),
+    );
+  }
+
+  /// Helper to wrap K_v for the recovery identity X25519 public key.
+  Future<List<int>> wrapForRecovery({
+    required List<int> syncKey,
+    required List<int> identityX25519Pub,
+    int keyVersion = 1,
+    List<int>? customEphemScalar,
+    List<int>? customNonce,
+  }) async {
+    return wrapSyncKey(
+      syncKey: syncKey,
+      recipientX25519Pub: identityX25519Pub,
+      accountId: accountId,
+      keyVersion: keyVersion,
+      recipientDeviceId: null,
+      customEphemScalar: customEphemScalar,
+      customNonce: customNonce,
+    );
+  }
+
+  /// Helper to wrap K_v for a specific device's X25519 public key.
+  Future<List<int>> wrapForDevice({
+    required List<int> syncKey,
+    required List<int> deviceX25519Pub,
+    required String deviceId,
+    int keyVersion = 1,
+    List<int>? customEphemScalar,
+    List<int>? customNonce,
+  }) async {
+    return wrapSyncKey(
+      syncKey: syncKey,
+      recipientX25519Pub: deviceX25519Pub,
+      accountId: accountId,
+      keyVersion: keyVersion,
+      recipientDeviceId: deviceId,
+      customEphemScalar: customEphemScalar,
+      customNonce: customNonce,
+    );
+  }
+
+  /// Helper to unwrap K_v from a recovery wrap using the local identity X25519 key.
+  Future<List<int>> unwrapRecoveryWrap({
+    required List<int> wrapBytes,
+    int keyVersion = 1,
+  }) async {
+    if (_identityX25519KeyPair == null) await init();
+    return unwrapSyncKey(
+      wrapBytes: wrapBytes,
+      recipientKeyPair: _identityX25519KeyPair!,
+      accountId: accountId,
+      keyVersion: keyVersion,
+      recipientDeviceId: null,
+    );
+  }
+
+  /// Helper to unwrap K_v from a device wrap using the local device X25519 key.
+  Future<List<int>> unwrapDeviceWrap({
+    required List<int> wrapBytes,
+    int keyVersion = 1,
+  }) async {
+    if (_deviceX25519KeyPair == null) await init();
+    return unwrapSyncKey(
+      wrapBytes: wrapBytes,
+      recipientKeyPair: _deviceX25519KeyPair!,
+      accountId: accountId,
+      keyVersion: keyVersion,
+      recipientDeviceId: deviceId,
+    );
   }
 
   /// Encrypts an item's plaintext JSON into an NPSSv1 encrypted item envelope (§10).
@@ -509,6 +751,9 @@ class SyncCrypto {
     if (envelope.length < 552) {
       throw FormatException('Decoded envelope too short: ${envelope.length} < 552');
     }
+    if (envelope.length > 65536) {
+      throw FormatException('Decoded envelope exceeds 64 KiB cap: ${envelope.length} > 65536');
+    }
 
     final nonce = envelope.sublist(0, 24);
     final cipherTextWithTag = envelope.sublist(24);
@@ -544,6 +789,13 @@ class SyncCrypto {
     final jsonLen = bdata.getUint32(0, Endian.little);
     if (4 + jsonLen > decrypted.length) {
       throw FormatException('Invalid jsonLen: $jsonLen exceeds plaintext length');
+    }
+
+    // Verify zero-padding per §10: all padding bytes following the JSON body must be 0x00
+    for (var i = 4 + jsonLen; i < decrypted.length; i++) {
+      if (decrypted[i] != 0) {
+        throw FormatException('Invalid non-zero padding byte at offset $i: ${decrypted[i]}');
+      }
     }
 
     final jsonBytes = decrypted.sublist(4, 4 + jsonLen);

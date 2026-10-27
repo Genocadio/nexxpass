@@ -3629,7 +3629,7 @@ pub fn sync_version_set_batch(items: Vec<String>, versions: Vec<i64>) -> Result<
     let path = db_path()?;
     let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
     let now = now_unix();
-    for (item_id, version) in items.into_iter().zip(versions.into_iter()) {
+    for (item_id, version) in items.into_iter().zip(versions) {
         database::sync_version_set(&conn, &item_id, version, now)?;
     }
     Ok(())

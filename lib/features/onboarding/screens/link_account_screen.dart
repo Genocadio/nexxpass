@@ -189,10 +189,6 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
 
       _pollTimer?.cancel();
       final wrapBytes = SyncCrypto.decodeBase64Url(wrapStr);
-      final unwrappedKv = await SyncCrypto.instance.unwrapDeviceWrap(
-        wrapBytes: wrapBytes,
-        keyVersion: keyVer,
-      );
 
       if (mounted) {
         setState(() {
@@ -202,7 +198,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
         await _showVerificationCodeAndMasterPasswordDialog(
           sasCode: sasCode,
           accountId: accountId,
-          vaultKey: unwrappedKv,
+          wrapBytes: wrapBytes,
+          keyVersion: keyVer,
         );
       }
     } catch (e) {
@@ -435,7 +432,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   Future<void> _showVerificationCodeAndMasterPasswordDialog({
     required String sasCode,
     required String accountId,
-    required List<int> vaultKey,
+    required List<int> wrapBytes,
+    required int keyVersion,
   }) async {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
@@ -445,6 +443,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     var obscure = true;
     String? localError;
     var busy = false;
+    var codesMatchConfirmed = false;
 
     await showDialog<void>(
       context: context,
@@ -507,7 +506,47 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: busy
+                        ? null
+                        : () {
+                            setDialogState(() {
+                              codesMatchConfirmed = !codesMatchConfirmed;
+                              localError = null;
+                            });
+                          },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        children: [
+                          Checkbox(
+                            value: codesMatchConfirmed,
+                            onChanged: busy
+                                ? null
+                                : (v) {
+                                    setDialogState(() {
+                                      codesMatchConfirmed = v ?? false;
+                                      localError = null;
+                                    });
+                                  },
+                          ),
+                          Expanded(
+                            child: Text(
+                              'I confirm the 6-digit code matches my primary device',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: primaryBlack.withValues(alpha: 0.85),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   Text(
                     'Enter your Master Password to initialize and unlock your synced vault on this device:',
                     style: TextStyle(
@@ -564,7 +603,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                 child: const Text('Cancel'),
               ),
               FilledButton(
-                onPressed: busy
+                onPressed: busy || !codesMatchConfirmed
                     ? null
                     : () async {
                         final pwd = passwordController.text;
@@ -575,15 +614,28 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                           return;
                         }
 
+                        if (!codesMatchConfirmed) {
+                          setDialogState(() {
+                            localError = 'Please confirm the verification code matches';
+                          });
+                          return;
+                        }
+
                         setDialogState(() {
                           busy = true;
                           localError = null;
                         });
 
                         try {
+                          // Conformance requirement: refuse to unwrap without a confirmed code match (§14)
+                          final unwrappedKv = await SyncCrypto.instance.unwrapDeviceWrap(
+                            wrapBytes: wrapBytes,
+                            keyVersion: keyVersion,
+                          );
+
                           await _applyCredentialsAndSync(
                             accountId: accountId,
-                            vaultKey: vaultKey,
+                            vaultKey: unwrappedKv,
                             masterPassword: pwd,
                           );
                           if (ctx.mounted) {

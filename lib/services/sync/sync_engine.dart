@@ -174,15 +174,32 @@ class SyncEngine {
         }
       }
 
+      // Ensure local sync state and version store are loaded from SQLite
+      // before checking incoming versions, eliminating the cold-start rollback hole (§13).
+      await SyncVersionStore.instance.init();
+      await _outbox.init();
+
       // 2. PULL PHASE: Retrieve remote changes from server
       debugPrint(
           '[SyncEngine] Starting PULL phase (checkpoint: ${SettingsStore.syncWatermarkSeq})...');
       final pulledCount = await _executePullPhase();
+      if (stateNotifier.value == SyncState.error ||
+          stateNotifier.value == SyncState.offline) {
+        debugPrint(
+            '[SyncEngine] Pull phase aborted or failed (state: ${stateNotifier.value}). Halting sync cycle without clobbering error.');
+        return;
+      }
       debugPrint('[SyncEngine] PULL phase complete ($pulledCount items imported).');
 
       // 3. PUSH PHASE: Flush local outbox mutations to server
       debugPrint('[SyncEngine] Starting PUSH phase...');
       await _executePushPhase();
+      if (stateNotifier.value == SyncState.error ||
+          stateNotifier.value == SyncState.offline) {
+        debugPrint(
+            '[SyncEngine] Push phase failed (state: ${stateNotifier.value}). Halting sync cycle without clobbering error.');
+        return;
+      }
       debugPrint('[SyncEngine] PUSH phase complete.');
 
       SettingsStore.syncLastSyncedAt = DateTime.now().millisecondsSinceEpoch;

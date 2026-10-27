@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/vault_lock.dart';
+import '../../../services/sync/sync_engine.dart';
 import '../../autofill/screens/autofill_settings_screen.dart';
 import '../providers/settings_provider.dart';
 import '../widgets/settings_frosted_widgets.dart';
@@ -163,30 +164,71 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         const SettingsSectionHeader(title: 'BACKUP & CLOUD SYNC'),
         FrostedSettingsCard(
           child: syncEnabled
-              ? ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: SettingsIconBadge(
-                    icon: Icons.cloud_sync_rounded,
-                    color: theme.colorScheme.primary,
-                  ),
-                  title: const Text(
-                    'Sync Settings',
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
-                  ),
-                  subtitle: Text(
-                    'Active • End-to-End Encrypted',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: (isDark ? Colors.white : const Color(0xFF111114))
-                          .withValues(alpha: 0.65),
-                    ),
-                  ),
-                  trailing: const Icon(Icons.chevron_right, size: 20),
-                  onTap: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (ctx) => const SyncSettingsScreen(),
+              ? ValueListenableBuilder<SyncState>(
+                  valueListenable: SyncEngine.instance.stateNotifier,
+                  builder: (context, syncState, _) {
+                    String subtitleText;
+                    Color? subtitleColor;
+                    Widget leadingIcon;
+                    switch (syncState) {
+                      case SyncState.syncing:
+                        subtitleText = 'Syncing with cloud...';
+                        leadingIcon = SettingsIconBadge(
+                          icon: Icons.sync_rounded,
+                          color: theme.colorScheme.primary,
+                        );
+                        break;
+                      case SyncState.offline:
+                        subtitleText = 'Offline • Network unreachable';
+                        subtitleColor = Colors.orange;
+                        leadingIcon = const SettingsIconBadge(
+                          icon: Icons.cloud_off_rounded,
+                          color: Colors.orange,
+                        );
+                        break;
+                      case SyncState.error:
+                        subtitleText = 'Sync Error • Attention required';
+                        subtitleColor = theme.colorScheme.error;
+                        leadingIcon = SettingsIconBadge(
+                          icon: Icons.error_outline_rounded,
+                          color: theme.colorScheme.error,
+                        );
+                        break;
+                      case SyncState.idle:
+                        subtitleText = 'Active • End-to-End Encrypted';
+                        leadingIcon = SettingsIconBadge(
+                          icon: Icons.cloud_sync_rounded,
+                          color: theme.colorScheme.primary,
+                        );
+                        break;
+                    }
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: leadingIcon,
+                      title: const Text(
+                        'Sync Settings',
+                        style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
                       ),
+                      subtitle: Text(
+                        subtitleText,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: subtitleColor ??
+                              (isDark ? Colors.white : const Color(0xFF111114))
+                                  .withValues(alpha: 0.65),
+                          fontWeight: subtitleColor != null
+                              ? FontWeight.w600
+                              : FontWeight.normal,
+                        ),
+                      ),
+                      trailing: const Icon(Icons.chevron_right, size: 20),
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (ctx) => const SyncSettingsScreen(),
+                          ),
+                        );
+                      },
                     );
                   },
                 )

@@ -1481,6 +1481,43 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                         ),
                       ),
                     ),
+                    if (SettingsStore.syncEnabled)
+                      ValueListenableBuilder<SyncState>(
+                        valueListenable: SyncEngine.instance.stateNotifier,
+                        builder: (context, syncState, _) {
+                          switch (syncState) {
+                            case SyncState.syncing:
+                              return const Padding(
+                                padding: EdgeInsets.only(left: 8),
+                                child: SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                ),
+                              );
+                            case SyncState.offline:
+                              return const Padding(
+                                padding: EdgeInsets.only(left: 8),
+                                child: Icon(
+                                  Icons.cloud_off_rounded,
+                                  size: 16,
+                                  color: Colors.orange,
+                                ),
+                              );
+                            case SyncState.error:
+                              return Padding(
+                                padding: const EdgeInsets.only(left: 8),
+                                child: Icon(
+                                  Icons.error_outline_rounded,
+                                  size: 16,
+                                  color: Theme.of(context).colorScheme.error,
+                                ),
+                              );
+                            case SyncState.idle:
+                              return const SizedBox.shrink();
+                          }
+                        },
+                      ),
                   ],
                 ),
               ),

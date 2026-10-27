@@ -7,6 +7,7 @@ import 'package:nexxpass/core/constants/settings_store.dart';
 import 'package:nexxpass/features/settings/screens/settings_screen.dart';
 import 'package:nexxpass/services/qr_scanner.dart';
 import 'package:nexxpass/services/sync/sync_client.dart';
+import 'package:nexxpass/services/sync/sync_engine.dart';
 import 'package:nexxpass/services/vault_service.dart';
 
 import '../../helpers/qr_scanner_fake.dart';
@@ -45,6 +46,7 @@ void main() {
     SettingsStore.syncEnabled = false;
     SettingsStore.syncServerUrl = 'https://pass.nexxserve.dev';
     SettingsStore.syncLastSyncedAt = null;
+    SyncEngine.instance.stateNotifier.value = SyncState.idle;
   });
 
   tearDown(() {

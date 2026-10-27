@@ -348,8 +348,24 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
       accountId =
           uri.queryParameters['account'] ?? uri.queryParameters['account_id'];
 
+      // Reject untrusted server redirection via pairing QR code (§14)
       if (serverUrl != null && serverUrl.isNotEmpty) {
-        ref.read(syncServerUrlProvider.notifier).state = serverUrl;
+        final configuredUrl =
+            SettingsStore.syncServerUrl.replaceAll(RegExp(r'/+$'), '');
+        final incomingUrl = serverUrl.replaceAll(RegExp(r'/+$'), '');
+        if (configuredUrl.isNotEmpty && configuredUrl != incomingUrl) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  'Rejected pairing: server mismatch ($incomingUrl != $configuredUrl). Device must use its pre-configured server.',
+                ),
+                backgroundColor: Theme.of(context).colorScheme.error,
+              ),
+            );
+          }
+          return;
+        }
       }
       if (accountId != null && accountId.isNotEmpty) {
         SettingsStore.syncAccountId = accountId;
@@ -532,33 +548,69 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
           FrostedSettingsCard(
             child: Column(
               children: [
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const SettingsIconBadge(
-                    icon: Icons.sync_rounded,
-                  ),
-                  title: const Text(
-                    'Sync Now',
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
-                  ),
-                  subtitle: Text(
-                    _isSyncing
-                        ? 'Syncing with cloud...'
-                        : 'Last synced: ${_formatLastSynced(lastSynced)}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: (isDark ? Colors.white : const Color(0xFF111114))
-                          .withValues(alpha: 0.65),
-                    ),
-                  ),
-                  trailing: _isSyncing
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.chevron_right, size: 20),
-                  onTap: _isSyncing ? null : _manualSync,
+                ValueListenableBuilder<SyncState>(
+                  valueListenable: SyncEngine.instance.stateNotifier,
+                  builder: (context, syncState, _) {
+                    String subtitleText;
+                    Color? subtitleColor;
+                    Widget badge;
+                    switch (syncState) {
+                      case SyncState.syncing:
+                        subtitleText = 'Syncing with cloud...';
+                        badge = const SettingsIconBadge(icon: Icons.sync_rounded);
+                        break;
+                      case SyncState.offline:
+                        subtitleText = 'Offline • Network unreachable';
+                        subtitleColor = Colors.orange;
+                        badge = const SettingsIconBadge(
+                          icon: Icons.cloud_off_rounded,
+                          color: Colors.orange,
+                        );
+                        break;
+                      case SyncState.error:
+                        subtitleText = 'Sync Error • Decryption or server issue';
+                        subtitleColor = theme.colorScheme.error;
+                        badge = SettingsIconBadge(
+                          icon: Icons.error_outline_rounded,
+                          color: theme.colorScheme.error,
+                        );
+                        break;
+                      case SyncState.idle:
+                        subtitleText = 'Last synced: ${_formatLastSynced(lastSynced)}';
+                        badge = const SettingsIconBadge(icon: Icons.sync_rounded);
+                        break;
+                    }
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: badge,
+                      title: const Text(
+                        'Sync Now',
+                        style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
+                      ),
+                      subtitle: Text(
+                        subtitleText,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: subtitleColor ??
+                              (isDark ? Colors.white : const Color(0xFF111114))
+                                  .withValues(alpha: 0.65),
+                          fontWeight: subtitleColor != null
+                              ? FontWeight.w600
+                              : FontWeight.normal,
+                        ),
+                      ),
+                      trailing: syncState == SyncState.syncing || _isSyncing
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.chevron_right, size: 20),
+                      onTap: syncState == SyncState.syncing || _isSyncing
+                          ? null
+                          : _manualSync,
+                    );
+                  },
                 ),
                 const Divider(height: 1, indent: 52),
                 ListTile(
@@ -888,21 +940,17 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
         'expires_at': expiresAt,
       };
 
-      try {
-        final encChallenge = await SyncCrypto.encryptPairingPayloadWithPublicKey(
-          remoteX25519PubB64u: widget.deviceX25519Pub!,
-          payload: challengePayload,
-          pairingId: pairingId,
-          deviceId: widget.deviceId,
-        );
+      final encChallenge = await SyncCrypto.encryptPairingPayloadWithPublicKey(
+        remoteX25519PubB64u: widget.deviceX25519Pub!,
+        payload: challengePayload,
+        pairingId: pairingId,
+        deviceId: widget.deviceId,
+      );
 
-        await widget.syncClient.submitPairingRelay(
-          deviceId: widget.deviceId,
-          encryptedPayload: encChallenge,
-        );
-      } catch (relayErr) {
-        debugPrint('[SyncSettingsScreen] Initial challenge relay submit error: $relayErr');
-      }
+      await widget.syncClient.submitPairingRelay(
+        deviceId: widget.deviceId,
+        encryptedPayload: encChallenge,
+      );
 
       if (mounted) {
         setState(() {

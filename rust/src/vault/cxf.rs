@@ -54,8 +54,8 @@ use serde_json::{json, Map, Value as Json};
 use crate::vault::fido2::{b64u_encode, cose_from_scalar, import_p256_scalar, pkcs8_from_scalar};
 use crate::vault::importers::{normalize_b64_to_b64u, ImportedRecord};
 use crate::vault::records::{
-    CardData, IdentityData, PasskeyData, RecordPlaintext, RecordType, RecordUri,
-    SecureNoteData, SecureNoteFormat, UriMatchMode,
+    CardData, IdentityData, PasskeyData, RecordPlaintext, RecordType, RecordUri, SecureNoteData,
+    SecureNoteFormat, UriMatchMode,
 };
 use crate::vault::totp;
 
@@ -90,8 +90,7 @@ pub fn looks_like_cxf(v: &Json) -> bool {
 /// Parses a CXF 1.0 document into records for the import pipeline.
 pub fn parse(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
     let text = std::str::from_utf8(payload).map_err(|e| format!("Invalid UTF-8: {e}"))?;
-    let root: Json =
-        serde_json::from_str(text).map_err(|e| format!("Invalid CXF JSON: {e}"))?;
+    let root: Json = serde_json::from_str(text).map_err(|e| format!("Invalid CXF JSON: {e}"))?;
 
     if let Some(major) = root.pointer("/version/major").and_then(Json::as_u64) {
         if major != 1 {
@@ -184,7 +183,13 @@ fn collect_item(item: &Json, out: &mut Vec<ImportedRecord>) {
         }
         keep
     });
-    let identity = parse_identity(address_cred, person_cred, id_doc_cred, passport_cred, license_cred);
+    let identity = parse_identity(
+        address_cred,
+        person_cred,
+        id_doc_cred,
+        passport_cred,
+        license_cred,
+    );
 
     // ── emit ──
     // The first record this item produces is where a co-located note lands;
@@ -329,7 +334,10 @@ fn base_record(item: &Json, record_type: RecordType, fallback_title: &str) -> Im
     ImportedRecord {
         title,
         tags,
-        favorite: item.get("favorite").and_then(Json::as_bool).unwrap_or(false),
+        favorite: item
+            .get("favorite")
+            .and_then(Json::as_bool)
+            .unwrap_or(false),
         created_at: item.get("creationAt").and_then(Json::as_i64),
         updated_at: item.get("modifiedAt").and_then(Json::as_i64),
         record_type,
@@ -362,7 +370,9 @@ fn scope_app_uris(item: &Json) -> Vec<RecordUri> {
     };
     let mut out: Vec<RecordUri> = Vec::new();
     for app in apps {
-        let Some(bundle) = str_of(app, "bundleId") else { continue };
+        let Some(bundle) = str_of(app, "bundleId") else {
+            continue;
+        };
         let uri = format!("androidapp://{bundle}");
         if !out.iter().any(|r| r.uri == uri) {
             out.push(RecordUri {
@@ -420,9 +430,7 @@ fn parse_passkey(cred: &Json) -> Option<PasskeyData> {
     let rp_id = match str_of(cred, "rpId") {
         Some(v) => crate::vault::fido2::canonical_rp_id(&v),
         None => {
-            debug_eprintln!(
-                "[import] cxf passkey skipped: no rpId (credentialId={credential_id})"
-            );
+            debug_eprintln!("[import] cxf passkey skipped: no rpId (credentialId={credential_id})");
             return None;
         }
     };
@@ -638,7 +646,11 @@ fn parse_identity(
     passport: Option<&Json>,
     license: Option<&Json>,
 ) -> Option<IdentityData> {
-    if address.is_none() && person.is_none() && id_doc.is_none() && passport.is_none() && license.is_none()
+    if address.is_none()
+        && person.is_none()
+        && id_doc.is_none()
+        && passport.is_none()
+        && license.is_none()
     {
         return None;
     }
@@ -663,10 +675,7 @@ fn parse_identity(
         id.family_name = field_value(p.get("surname")).unwrap_or_default();
         id.full_name = field_value(p.get("fullName")).unwrap_or_default();
         if id.full_name.is_empty() {
-            id.full_name = join_nonempty(
-                &[id.given_name.as_str(), id.family_name.as_str()],
-                " ",
-            );
+            id.full_name = join_nonempty(&[id.given_name.as_str(), id.family_name.as_str()], " ");
         }
     }
     if let Some(d) = id_doc {
@@ -717,7 +726,8 @@ pub fn build(records: &[RecordPlaintext], now: i64) -> Result<String, String> {
     // Stable ids: §3.1 says identifiers SHOULD be the same across exports of
     // the same data, so item ids derive from the record uuid and the account
     // id from the exporter id alone.
-    let account_id = b64u_encode(&blake3::hash(format!("cxf|{EXPORTER_RP_ID}").as_bytes()).as_bytes()[..16]);
+    let account_id =
+        b64u_encode(&blake3::hash(format!("cxf|{EXPORTER_RP_ID}").as_bytes()).as_bytes()[..16]);
     let doc = json!({
         "version": { "major": 1u64, "minor": 0u64 },
         "exporterRpId": EXPORTER_RP_ID,
@@ -754,7 +764,10 @@ fn item_for_record(pt: &RecordPlaintext) -> Option<Json> {
                 if let Some(c) = totp_cred(stored, &login.username) {
                     creds.push(c);
                 } else {
-                    debug_eprintln!("[export] cxf drops unusable authenticator on {:?}", pt.title);
+                    debug_eprintln!(
+                        "[export] cxf drops unusable authenticator on {:?}",
+                        pt.title
+                    );
                 }
             }
             if let Some(pk) = pt.passkey.as_ref() {
@@ -794,7 +807,10 @@ fn item_for_record(pt: &RecordPlaintext) -> Option<Json> {
     // the body already uses that credential, so the auxiliary field goes.
     if matches!(pt.record_type, RecordType::SecureNote) {
         if pt.notes.as_deref().is_some_and(|n| !n.is_empty()) {
-            debug_eprintln!("[export] cxf drops auxiliary notes on secure note {:?}", pt.title);
+            debug_eprintln!(
+                "[export] cxf drops auxiliary notes on secure note {:?}",
+                pt.title
+            );
         }
     } else if let Some(notes) = pt.notes.as_deref().filter(|n| !n.is_empty()) {
         creds.push(json!({ "type": "note", "content": edit("string", notes) }));
@@ -966,7 +982,12 @@ fn card_cred(c: &CardData) -> Option<Json> {
     m.insert("type".into(), json!("credit-card"));
     put_field(&mut m, "number", "concealed-string", &c.number);
     put_field(&mut m, "fullName", "string", &c.cardholder_name);
-    put_field(&mut m, "cardType", "string", c.brand.as_deref().unwrap_or(""));
+    put_field(
+        &mut m,
+        "cardType",
+        "string",
+        c.brand.as_deref().unwrap_or(""),
+    );
     put_field(&mut m, "verificationNumber", "concealed-string", &c.code);
     put_field(&mut m, "pin", "concealed-string", &c.pin);
     if let Some(v) = year_month(c.exp_year, c.exp_month) {
@@ -1025,7 +1046,11 @@ fn identity_creds(id: &IdentityData) -> Vec<Json> {
 
     // The tax id shares the national-id slot with the SSN; on import either
     // lands in `ssn`. Documented loss: they cannot be told apart in CXF.
-    let id_number = if id.ssn.is_empty() { &id.tax_id } else { &id.ssn };
+    let id_number = if id.ssn.is_empty() {
+        &id.tax_id
+    } else {
+        &id.ssn
+    };
     if !id_number.is_empty() || !id.date_of_birth.is_empty() {
         let mut doc = Map::new();
         doc.insert("type".into(), json!("identity-document"));
@@ -1043,10 +1068,20 @@ fn identity_creds(id: &IdentityData) -> Vec<Json> {
         let mut p = Map::new();
         p.insert("type".into(), json!("passport"));
         put_field(&mut p, "passportNumber", "string", &id.passport_number);
-        put_field(&mut p, "issuingCountry", "country-code", &id.passport_issuing_country);
+        put_field(
+            &mut p,
+            "issuingCountry",
+            "country-code",
+            &id.passport_issuing_country,
+        );
         put_field(&mut p, "issueDate", "date", &id.passport_issue_date);
         put_field(&mut p, "expiryDate", "date", &id.passport_expiry_date);
-        put_field(&mut p, "issuingAuthority", "string", &id.passport_issuing_authority);
+        put_field(
+            &mut p,
+            "issuingAuthority",
+            "string",
+            &id.passport_issuing_authority,
+        );
         creds.push(Json::Object(p));
     }
 
@@ -1058,7 +1093,12 @@ fn identity_creds(id: &IdentityData) -> Vec<Json> {
         let mut l = Map::new();
         l.insert("type".into(), json!("drivers-license"));
         put_field(&mut l, "licenseNumber", "string", &id.license_number);
-        put_field(&mut l, "territory", "subdivision-code", &id.license_issuing_region);
+        put_field(
+            &mut l,
+            "territory",
+            "subdivision-code",
+            &id.license_issuing_region,
+        );
         put_field(&mut l, "issueDate", "date", &id.license_issue_date);
         put_field(&mut l, "expiryDate", "date", &id.license_expiry_date);
         creds.push(Json::Object(l));
@@ -1267,7 +1307,10 @@ mod tests {
 
         let totp = rec.totp_secret.as_deref().expect("totp");
         // Default parameters but a label: an otpauth URI that keeps it.
-        assert!(totp.starts_with("otpauth://totp/GitHub:octocat@example.com?secret="), "{totp}");
+        assert!(
+            totp.starts_with("otpauth://totp/GitHub:octocat@example.com?secret="),
+            "{totp}"
+        );
         let parsed = totp::parse_stored(totp).expect("stored parses");
         assert_eq!(parsed.issuer, "GitHub");
         assert_eq!(parsed.account, "octocat@example.com");
@@ -1357,7 +1400,10 @@ mod tests {
         let parsed = totp::parse_stored(stored).expect("stored parses");
         assert_eq!(parsed.params.period, 60);
         assert_eq!(parsed.params.digits, 8);
-        assert!(matches!(parsed.params.algorithm, totp::TotpAlgorithm::Sha256));
+        assert!(matches!(
+            parsed.params.algorithm,
+            totp::TotpAlgorithm::Sha256
+        ));
         assert_eq!(parsed.issuer, "Banks R Us");
         assert_valid(&records);
     }
@@ -1374,7 +1420,10 @@ mod tests {
         }]));
         let records = parse(&payload).expect("parse");
         assert_eq!(records.len(), 1);
-        assert!(records[0].totp_secret.is_none(), "§3.3.16: unknown algorithm ignored");
+        assert!(
+            records[0].totp_secret.is_none(),
+            "§3.3.16: unknown algorithm ignored"
+        );
         assert_eq!(records[0].password, "pw");
     }
 
@@ -1542,7 +1591,10 @@ mod tests {
         assert_eq!(login.password, "hunter2");
         assert_eq!(login.tags, vec!["work".to_string()]);
         assert_eq!(login.uris.len(), 2, "website + app scope");
-        assert!(login.uris.iter().any(|u| u.uri == "androidapp://com.github.android"));
+        assert!(login
+            .uris
+            .iter()
+            .any(|u| u.uri == "androidapp://com.github.android"));
 
         let totp = totp::parse_stored(login.totp_secret.as_deref().expect("totp")).expect("parse");
         assert_eq!(totp.params.period, 60);
@@ -1551,7 +1603,11 @@ mod tests {
         assert_eq!(totp.issuer, "GitHub");
 
         let pk = login.passkey.as_ref().expect("passkey");
-        assert_eq!(pk.private_key, b64u_encode(&scalar), "scalar survives PKCS#8 wrapping");
+        assert_eq!(
+            pk.private_key,
+            b64u_encode(&scalar),
+            "scalar survives PKCS#8 wrapping"
+        );
         assert_eq!(pk.rp_id, "github.com");
 
         let standalone = second
@@ -1559,8 +1615,14 @@ mod tests {
             .find(|r| r.record_type == RecordType::Passkey && r.title == "Standalone RP")
             .expect("standalone passkey");
         let exported_doc: Json = serde_json::from_str(&exported).expect("json");
-        let items = exported_doc.pointer("/accounts/0/items").and_then(Json::as_array).expect("items");
-        let standalone_item = items.iter().find(|i| i["title"] == "Standalone RP").expect("item");
+        let items = exported_doc
+            .pointer("/accounts/0/items")
+            .and_then(Json::as_array)
+            .expect("items");
+        let standalone_item = items
+            .iter()
+            .find(|i| i["title"] == "Standalone RP")
+            .expect("item");
         assert!(
             standalone_item.get("scope").is_none(),
             "§3.3.12: passkey-only items carry no scope"
@@ -1571,7 +1633,10 @@ mod tests {
             .iter()
             .find(|r| r.record_type == RecordType::SecureNote)
             .expect("note");
-        assert_eq!(note.secure_note.as_ref().expect("body").body, "don't forget");
+        assert_eq!(
+            note.secure_note.as_ref().expect("body").body,
+            "don't forget"
+        );
 
         let card = second
             .iter()
@@ -1602,7 +1667,10 @@ mod tests {
 
         let exported = build(&[trashed, ssh], 0).expect("build");
         let doc: Json = serde_json::from_str(&exported).expect("json");
-        let items = doc.pointer("/accounts/0/items").and_then(Json::as_array).expect("items");
+        let items = doc
+            .pointer("/accounts/0/items")
+            .and_then(Json::as_array)
+            .expect("items");
         assert!(items.is_empty(), "nothing exportable in that pair");
         assert_eq!(doc["version"]["major"], 1);
         assert_eq!(doc["exporterRpId"], EXPORTER_RP_ID);

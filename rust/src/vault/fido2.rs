@@ -322,9 +322,9 @@ pub fn parse_creation_options(request_json: &str) -> Result<ParsedCreationOption
         .ok_or_else(|| NexxError::InvalidRecord("missing rp".into()))?;
     let rp_id = canonical_rp_id(
         rp.get("id")
-        .and_then(Json::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| NexxError::InvalidRecord("missing rp.id".into()))?,
+            .and_then(Json::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| NexxError::InvalidRecord("missing rp.id".into()))?,
     );
     let rp_name = rp.get("name").and_then(Json::as_str).map(String::from);
 
@@ -401,9 +401,9 @@ pub fn parse_assertion_options(request_json: &str) -> Result<ParsedAssertionOpti
 
     let rp_id = canonical_rp_id(
         v.get("rpId")
-        .and_then(Json::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| NexxError::InvalidRecord("missing rpId".into()))?,
+            .and_then(Json::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| NexxError::InvalidRecord("missing rpId".into()))?,
     );
     let challenge = v
         .get("challenge")

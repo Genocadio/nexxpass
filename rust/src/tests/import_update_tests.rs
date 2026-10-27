@@ -81,7 +81,9 @@ fn login_item(
 /// epoch constants that could drift from the date literals.
 fn parsed_revision(payload: &[u8]) -> i64 {
     let scan = scan_import(payload.to_vec(), ImportFormat::AutoDetect).expect("scan");
-    scan.candidates[0].updated_at.expect("fixture revision date")
+    scan.candidates[0]
+        .updated_at
+        .expect("fixture revision date")
 }
 
 /// A fresh vault on a temp database, unlocked, serialized behind TEST_LOCK
@@ -209,7 +211,10 @@ fn merge_incorporates_new_fields_without_dropping_the_old() {
         }];
         let result =
             apply_import(incoming, ImportFormat::AutoDetect, plan, None, true).expect("merge");
-        assert_eq!(result.imported_count, 0, "merge must not insert a second copy");
+        assert_eq!(
+            result.imported_count, 0,
+            "merge must not insert a second copy"
+        );
         assert_eq!(result.merged_count, 1);
         assert_eq!(list_records().expect("list").len(), 1);
 
@@ -263,7 +268,10 @@ fn two_records_merging_into_one_target_accumulate() {
             ),
         ]);
         let scan = scan_import(incoming.clone(), ImportFormat::AutoDetect).expect("scan");
-        assert_eq!(scan.duplicate_count, 2, "both variants are the same account");
+        assert_eq!(
+            scan.duplicate_count, 2,
+            "both variants are the same account"
+        );
         for c in &scan.candidates {
             assert_eq!(
                 c.existing.as_ref().expect("duplicate match").uuid,

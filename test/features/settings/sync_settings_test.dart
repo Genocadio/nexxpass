@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexxpass/core/constants/settings_store.dart';
 import 'package:nexxpass/features/settings/screens/settings_screen.dart';
-import 'package:nexxpass/features/settings/screens/sync_settings_screen.dart';
 import 'package:nexxpass/services/qr_scanner.dart';
 import 'package:nexxpass/services/sync/sync_client.dart';
 import 'package:nexxpass/services/vault_service.dart';

@@ -1,11 +1,12 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart' hide Hmac;
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexxpass/core/constants/settings_store.dart';
 import 'package:nexxpass/services/sync/account_recovery_service.dart';
+
+import '../helpers/sync_client_fake.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -180,13 +181,17 @@ void main() {
       const oldDeviceId = 'old-device-session-uuid-1234';
       SettingsStore.syncDeviceId = oldDeviceId;
 
-      await AccountRecoveryService.instance.applyRecoveryData(sampleData);
+      final fakeClient = FakeSyncClient();
+      await AccountRecoveryService.instance.applyRecoveryData(
+        sampleData,
+        syncClient: fakeClient,
+      );
 
       expect(SettingsStore.syncAccountId, sampleData.accountId);
       expect(SettingsStore.syncIdentityPrivateKey, sampleData.identityPrivateKey);
       expect(SettingsStore.syncServerUrl, sampleData.serverUrl);
       expect(SettingsStore.syncEnabled, isTrue);
-      expect(SettingsStore.syncRegisteredOnServer, isFalse);
+      expect(fakeClient.registerDeviceCalled, isTrue);
       // Ensures the recovery file is for account and a brand new device session was created
       expect(SettingsStore.syncDeviceId, isNotEmpty);
       expect(SettingsStore.syncDeviceId, isNot(equals(oldDeviceId)));

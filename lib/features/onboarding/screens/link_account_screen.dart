@@ -60,6 +60,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   final SyncClient _syncClient = SyncClient();
   Timer? _pollTimer;
   String? _pendingEncryptedPayload;
+  String? _activeSasCode;
   bool _isCheckingRelay = false;
 
   @override
@@ -131,12 +132,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     try {
       final res = await _syncClient.getPairingRelay(_deviceId);
       if (res['status'] == 'ready' && res['encrypted_payload'] != null) {
-        _pollTimer?.cancel();
         final encPayload = res['encrypted_payload'] as String;
         if (mounted) {
-          setState(() {
-            _pendingEncryptedPayload = encPayload;
-          });
           await _handlePendingPayload(encPayload);
         }
       }
@@ -148,81 +145,85 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   }
 
   Future<void> _handlePendingPayload(String encPayload) async {
-    if (encPayload.startsWith('x25519.')) {
-      try {
-        final payload = await SyncCrypto.instance
-            .decryptPairingPayloadWithPrivateKey(encPayload);
-        final accountId = payload['account_id'] as String?;
-        final identityKey = payload['identity_key'] as String?;
-        final serverUrl =
-            payload['server_url'] as String? ?? SettingsStore.syncServerUrl;
+    if (!encPayload.startsWith('x25519.')) return;
+    try {
+      final payload = await SyncCrypto.instance
+          .decryptPairingPayloadWithPrivateKey(
+        encryptedString: encPayload,
+        deviceId: _deviceId,
+      );
 
-        if (accountId != null && identityKey != null) {
-          await _showMasterPasswordDialog(
-            title: 'Device Paired!',
-            subtitle:
-                'Pairing approved! Enter your Master Password to restore and unlock your vault:',
-            buttonText: 'Restore & Sync Vault',
-            onSubmit: (pwd) => _applyCredentialsAndSync(
-              serverUrl: serverUrl,
-              accountId: accountId,
-              identityKey: identityKey,
-              masterPassword: pwd,
-            ),
-          );
-          return;
-        }
-      } catch (e) {
-        debugPrint('[Pairing] Direct decrypt error: $e');
+      final status = payload['status'] as String? ?? (payload.containsKey('wrap') ? 'approved' : 'challenge');
+      final accountId = payload['account_id'] as String?;
+      final pairingId = payload['pairing_id'] as String?;
+
+      if (accountId == null || pairingId == null) {
+        throw const FormatException('Missing required pairing fields');
       }
+
+      // Compute SAS verification code (§14.2)
+      final edPub = await SyncCrypto.instance.devicePublicKey;
+      final xPubBytes = SyncCrypto.decodeBase64Url(
+          await SyncCrypto.instance.deviceX25519PublicKeyBase64Url);
+      final sasCode = SyncCrypto.computePairingVerificationCode(
+        pairingId: pairingId,
+        accountId: SyncCrypto.decodeBase64Url(accountId),
+        deviceId: _deviceId,
+        deviceEd25519Pub: edPub.bytes,
+        deviceX25519Pub: xPubBytes,
+      );
+
+      if (status == 'challenge' && !payload.containsKey('wrap')) {
+        // Active challenge received: display SAS code on screen while waiting for approver
+        if (mounted && _activeSasCode != sasCode) {
+          setState(() {
+            _activeSasCode = sasCode;
+          });
+        }
+        return;
+      }
+
+      final wrapStr = payload['wrap'] as String?;
+      final keyVer = (payload['key_version'] as num?)?.toInt() ?? 1;
+      if (wrapStr == null) return;
+
+      _pollTimer?.cancel();
+      final wrapBytes = SyncCrypto.decodeBase64Url(wrapStr);
+      final unwrappedKv = await SyncCrypto.instance.unwrapDeviceWrap(
+        wrapBytes: wrapBytes,
+        keyVersion: keyVer,
+      );
+
+      if (mounted) {
+        setState(() {
+          _pendingEncryptedPayload = encPayload;
+          _activeSasCode = sasCode;
+        });
+        await _showVerificationCodeAndMasterPasswordDialog(
+          sasCode: sasCode,
+          accountId: accountId,
+          vaultKey: unwrappedKv,
+        );
+      }
+    } catch (e) {
+      debugPrint('[Pairing] Direct decrypt / unwrap error: $e');
     }
-    await _showPinAndPasswordDialog(encPayload);
   }
 
   Future<void> _applyCredentialsAndSync({
-    required String? serverUrl,
     required String accountId,
-    required String? identityKey,
+    required List<int> vaultKey,
     required String masterPassword,
   }) async {
     await _initializeLocalVault(masterPassword);
 
     SettingsStore.syncAccountId = accountId;
-    if (identityKey != null && identityKey.isNotEmpty) {
-      SettingsStore.syncIdentityPrivateKey = identityKey;
-    }
-    SettingsStore.syncServerUrl =
-        serverUrl ?? SettingsStore.defaultSyncServerUrl;
+    SettingsStore.syncVaultKey = SyncCrypto.base64UrlNoPad(vaultKey);
+    SettingsStore.syncServerUrl = SettingsStore.defaultSyncServerUrl;
     SettingsStore.syncEnabled = true;
     SettingsStore.syncRegisteredOnServer = true;
     SettingsStore.syncInitialSeeded = true;
     SettingsStore.syncWatermarkSeq = 0;
-
-    await SyncCrypto.instance.init();
-
-    if (identityKey != null && identityKey.isNotEmpty) {
-      try {
-        final client = SyncClient();
-        final devEdPub = await SyncCrypto.instance.devicePublicKeyBase64Url;
-        final devXPub =
-            await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;
-        final label = Platform.isAndroid
-            ? 'Android Phone'
-            : Platform.isIOS
-                ? 'iPhone'
-                : 'NexxPass Device';
-        await client.registerDevice(
-          deviceId: SyncCrypto.instance.deviceId,
-          deviceEd25519Pub: devEdPub,
-          deviceX25519Pub: devXPub,
-          deviceLabel: label,
-        );
-        SettingsStore.syncRegisteredOnServer = true;
-        client.close();
-      } catch (e) {
-        debugPrint('[Pairing] Direct device enrollment note: $e');
-      }
-    }
 
     unawaited(SyncEngine.instance.triggerSync(silent: false));
 
@@ -234,6 +235,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   Future<void> _regenerateDeviceAndCode() async {
     _pollTimer?.cancel();
     _pendingEncryptedPayload = null;
+    _activeSasCode = null;
     final newId = const Uuid().v4();
     SettingsStore.syncDeviceId = newId;
     _deviceId = newId;
@@ -261,7 +263,6 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   }
 
   Future<void> _processScannedPairing(String scanned) async {
-    String? serverUrl;
     String? accountId;
     String? identityKey;
 
@@ -269,22 +270,31 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
       final trimmed = scanned.trim();
       if (trimmed.startsWith('{')) {
         final json = jsonDecode(trimmed) as Map<String, dynamic>;
-        serverUrl = json['server'] as String?;
         accountId = json['account_id'] as String? ?? json['account'] as String?;
         identityKey = json['key'] as String? ?? json['identity_key'] as String?;
       } else {
         final uri = Uri.parse(trimmed);
-        if (uri.queryParameters.containsKey('server')) {
-          serverUrl = uri.queryParameters['server'];
-        } else if (uri.host.isNotEmpty &&
-            (uri.scheme == 'http' || uri.scheme == 'https')) {
-          serverUrl =
-              '${uri.scheme}://${uri.host}${uri.hasPort ? ':${uri.port}' : ''}';
-        }
         accountId =
             uri.queryParameters['account'] ?? uri.queryParameters['account_id'];
         identityKey =
             uri.queryParameters['key'] ?? uri.queryParameters['identity_key'];
+      }
+
+      // Strictly reject legacy identity key transfer via plaintext QR
+      if (identityKey != null && identityKey.isNotEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Direct identity key transfer via QR is rejected for security. '
+                'Please use interactive device pairing or an encrypted recovery file.',
+              ),
+              behavior: SnackBarBehavior.floating,
+              duration: Duration(seconds: 4),
+            ),
+          );
+        }
+        return;
       }
     } catch (_) {
       accountId = scanned.trim();
@@ -309,12 +319,14 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
       subtitle:
           'Enter your vault master password to restore and sync your credentials.',
       buttonText: 'Restore & Sync Vault',
-      onSubmit: (password) => _applyCredentialsAndSync(
-        serverUrl: serverUrl,
-        accountId: accountId!,
-        identityKey: identityKey,
-        masterPassword: password,
-      ),
+      onSubmit: (password) async {
+        final vaultKey = SyncCrypto.instance.getSyncKey();
+        await _applyCredentialsAndSync(
+          accountId: accountId!,
+          vaultKey: vaultKey,
+          masterPassword: password,
+        );
+      },
     );
   }
 
@@ -420,12 +432,15 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     ref.read(isUnlockedProvider.notifier).state = true;
   }
 
-  Future<void> _showPinAndPasswordDialog(String encryptedPayload) async {
+  Future<void> _showVerificationCodeAndMasterPasswordDialog({
+    required String sasCode,
+    required String accountId,
+    required List<int> vaultKey,
+  }) async {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final primaryBlack = isDark ? Colors.white : const Color(0xFF111114);
 
-    final pinController = TextEditingController();
     final passwordController = TextEditingController();
     var obscure = true;
     String? localError;
@@ -462,41 +477,46 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    'Your active device approved this pairing. Enter the 6-digit PIN displayed on your active device and your Master Password to complete setup:',
+                    'Verify that this 6-digit code matches the verification code shown on your primary device:',
                     style: TextStyle(
                       fontSize: 13,
                       color: primaryBlack.withValues(alpha: 0.7),
                       height: 1.35,
                     ),
                   ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: pinController,
-                    keyboardType: TextInputType.number,
-                    maxLength: 6,
-                    enabled: !busy,
-                    autofocus: true,
-                    style: const TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 6,
-                    ),
-                    textAlign: TextAlign.center,
-                    decoration: InputDecoration(
-                      labelText: '6-Digit Pairing PIN',
-                      hintText: '123456',
-                      counterText: '',
-                      prefixIcon: const Icon(Icons.pin_rounded, size: 20),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primary.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: theme.colorScheme.primary.withValues(alpha: 0.25),
+                        width: 1.5,
                       ),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
+                    ),
+                    child: Center(
+                      child: Text(
+                        '${sasCode.substring(0, 3)}  ${sasCode.substring(3, 6)}',
+                        style: TextStyle(
+                          fontSize: 30,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 4,
+                          color: theme.colorScheme.primary,
+                        ),
                       ),
                     ),
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Enter your Master Password to initialize and unlock your synced vault on this device:',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: primaryBlack.withValues(alpha: 0.7),
+                      height: 1.35,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   TextField(
                     controller: passwordController,
                     obscureText: obscure,
@@ -547,14 +567,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                 onPressed: busy
                     ? null
                     : () async {
-                        final pin = pinController.text.trim();
                         final pwd = passwordController.text;
-                        if (pin.length != 6) {
-                          setDialogState(() {
-                            localError = 'Please enter the 6-digit PIN';
-                          });
-                          return;
-                        }
                         if (pwd.isEmpty) {
                           setDialogState(() {
                             localError = 'Please enter your master password';
@@ -562,58 +575,30 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                           return;
                         }
 
-                        final router = GoRouter.of(context);
                         setDialogState(() {
                           busy = true;
                           localError = null;
                         });
 
                         try {
-                          final payload = await SyncCrypto.decryptPairingPayload(
-                            pin: pin,
-                            deviceId: _deviceId,
-                            encryptedString: encryptedPayload,
+                          await _applyCredentialsAndSync(
+                            accountId: accountId,
+                            vaultKey: vaultKey,
+                            masterPassword: pwd,
                           );
-
-                          final accountId = payload['account_id'] as String?;
-                          final idKey = payload['identity_key'] as String?;
-                          final serverUrl = payload['server_url'] as String?;
-
-                          if (accountId == null || accountId.isEmpty) {
-                            throw const FormatException('Missing account ID in payload');
-                          }
-
-                          await _initializeLocalVault(pwd);
-
-                          SettingsStore.syncAccountId = accountId;
-                          if (idKey != null && idKey.isNotEmpty) {
-                            SettingsStore.syncIdentityPrivateKey = idKey;
-                          }
-                          SettingsStore.syncServerUrl = serverUrl ?? SettingsStore.defaultSyncServerUrl;
-                          SettingsStore.syncEnabled = true;
-                          SettingsStore.syncRegisteredOnServer = true;
-                          SettingsStore.syncInitialSeeded = true;
-                          SettingsStore.syncWatermarkSeq = 0;
-
-                          await SyncCrypto.instance.init();
-                          unawaited(SyncEngine.instance.triggerSync(silent: false));
-
                           if (ctx.mounted) {
                             Navigator.of(ctx).pop();
                           }
-                          router.go('/vault');
                         } catch (e) {
-                          if (context.mounted) {
-                            setDialogState(() {
-                              busy = false;
-                              localError = 'Invalid PIN or Master Password. Please verify the 6-digit PIN on your active device.';
-                            });
-                          }
+                          setDialogState(() {
+                            busy = false;
+                            localError = 'Failed to setup vault: $e';
+                          });
                         }
                       },
                 child: busy
                     ? const FilledButtonSpinner(size: 18)
-                    : const Text('Restore & Sync Vault'),
+                    : const Text('Unlock & Sync'),
               ),
             ],
           );
@@ -852,7 +837,54 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                             ),
                     ),
                     const SizedBox(height: 12),
-                    if (_pendingEncryptedPayload != null) ...[
+                    if (_activeSasCode != null && _pendingEncryptedPayload == null) ...[
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                        margin: const EdgeInsets.symmetric(vertical: 8),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.primary.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: theme.colorScheme.primary.withValues(alpha: 0.3),
+                            width: 1.5,
+                          ),
+                        ),
+                        child: Column(
+                          children: [
+                            Text(
+                              'VERIFICATION CODE',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 1.2,
+                                color: theme.colorScheme.primary,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              '${_activeSasCode!.substring(0, 3)}  ${_activeSasCode!.substring(3, 6)}',
+                              style: TextStyle(
+                                fontSize: 28,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 4,
+                                color: theme.colorScheme.primary,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Compare this code on both screens.\nWaiting for confirmation on active device...',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: primaryBlack.withValues(alpha: 0.7),
+                                height: 1.3,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ] else if (_pendingEncryptedPayload != null) ...[
                       FilledButton.icon(
                         icon: Icon(
                           _pendingEncryptedPayload!.startsWith('x25519.')

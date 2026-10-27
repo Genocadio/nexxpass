@@ -171,68 +171,47 @@ void main() {
       expect(SettingsStore.syncEnabled, isTrue);
     });
 
-    test('SyncCrypto 6-digit PIN pairing payload encrypt and decrypt roundtrip', () async {
-      const pin = '482910';
-      const deviceId = 'e2b34a65-1d18-472e-836f-87002061f5f3';
-      final payload = {
-        'account_id': sampleData.accountId,
-        'identity_key': sampleData.identityPrivateKey,
-        'server_url': sampleData.serverUrl,
-      };
-
-      final encrypted = await SyncCrypto.encryptPairingPayload(
-        pin: pin,
-        deviceId: deviceId,
-        payload: payload,
+    test('SyncCrypto SAS verification code matches protocol-v1 spec', () async {
+      final code = SyncCrypto.computePairingVerificationCode(
+        pairingId: '9a8b7c6d-5e4f-4321-9012-3456789abcde',
+        accountId: SyncCrypto.decodeBase64Url('qRQ3wxrmIQQXUtgz2a2Srf2EjJjRnXlohSIdQBRMSro'),
+        deviceId: '1f2e3d4c-5b6a-4978-8394-a5b6c7d8e9f0',
+        deviceEd25519Pub: SyncCrypto.decodeBase64Url('JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0'),
+        deviceX25519Pub: SyncCrypto.decodeBase64Url('Z13VdO13iTELPS52gfN5C0ZsdzsVIf7PNld5WDcepS8'),
       );
-
-      expect(encrypted, isNotEmpty);
-      expect(encrypted.split('.').length, 3);
-
-      // Decrypt with correct PIN
-      final decrypted = await SyncCrypto.decryptPairingPayload(
-        pin: pin,
-        deviceId: deviceId,
-        encryptedString: encrypted,
-      );
-
-      expect(decrypted['account_id'], sampleData.accountId);
-      expect(decrypted['identity_key'], sampleData.identityPrivateKey);
-      expect(decrypted['server_url'], sampleData.serverUrl);
-
-      // Wrong PIN fails decryption
-      expect(
-        () => SyncCrypto.decryptPairingPayload(
-          pin: '999999',
-          deviceId: deviceId,
-          encryptedString: encrypted,
-        ),
-        throwsA(isA<Exception>()),
-      );
+      expect(code, '799256');
     });
 
-    test('SyncCrypto direct X25519 pairing payload encrypt and decrypt roundtrip (no PIN required)', () async {
+    test('SyncCrypto direct X25519 pairing payload encrypt and decrypt roundtrip with AAD', () async {
       await SyncCrypto.instance.init();
       final targetXPub = await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;
+      const pairingId = '9a8b7c6d-5e4f-4321-9012-3456789abcde';
+      final deviceId = SyncCrypto.instance.deviceId;
 
       final payload = {
         'account_id': sampleData.accountId,
-        'identity_key': sampleData.identityPrivateKey,
-        'server_url': sampleData.serverUrl,
+        'key_version': 1,
+        'wrap': 'test-wrap',
       };
 
       final encrypted = await SyncCrypto.encryptPairingPayloadWithPublicKey(
         remoteX25519PubB64u: targetXPub,
         payload: payload,
+        pairingId: pairingId,
+        deviceId: deviceId,
       );
 
-      expect(encrypted, startsWith('x25519.'));
-      expect(encrypted.split('.').length, 5);
+      expect(encrypted, startsWith('x25519.$pairingId.'));
+      expect(encrypted.split('.').length, 6);
 
-      final decrypted = await SyncCrypto.instance.decryptPairingPayloadWithPrivateKey(encrypted);
+      final decrypted = await SyncCrypto.instance.decryptPairingPayloadWithPrivateKey(
+        encryptedString: encrypted,
+        deviceId: deviceId,
+      );
       expect(decrypted['account_id'], sampleData.accountId);
-      expect(decrypted['identity_key'], sampleData.identityPrivateKey);
-      expect(decrypted['server_url'], sampleData.serverUrl);
+      expect(decrypted['key_version'], 1);
+      expect(decrypted['wrap'], 'test-wrap');
+      expect(decrypted['pairing_id'], pairingId);
     });
   });
 }

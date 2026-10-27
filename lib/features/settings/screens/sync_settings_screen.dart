@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -825,9 +824,13 @@ class _PairingAnimationDialog extends StatefulWidget {
 class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
     with SingleTickerProviderStateMixin {
   late AnimationController _animCtrl;
-  bool _pairing = true;
+  bool _loading = true;
+  bool _approving = false;
+  bool _approved = false;
   String? _error;
-  String? _pairingPin;
+  String? _pairingId;
+  String? _expiresAt;
+  String? _sasCode;
 
   @override
   void initState() {
@@ -837,7 +840,7 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
       duration: const Duration(milliseconds: 1400),
     )..repeat(reverse: true);
 
-    _startPairing();
+    _initChallenge();
   }
 
   @override
@@ -846,77 +849,137 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
     super.dispose();
   }
 
-  Future<void> _startPairing() async {
-    try {
-      if (widget.deviceEd25519Pub != null && widget.deviceX25519Pub != null) {
-        try {
-          await widget.syncClient.registerDevice(
-            deviceId: widget.deviceId,
-            deviceEd25519Pub: widget.deviceEd25519Pub!,
-            deviceX25519Pub: widget.deviceX25519Pub!,
-            deviceLabel: widget.deviceLabel,
-          );
-        } catch (e) {
-          final errStr = e.toString().toLowerCase();
-          // If the device is already enrolled on the server (409 Conflict), that means
-          // registration has already succeeded in a prior attempt! Proceed directly.
-          if (!errStr.contains('conflict') && !errStr.contains('409')) {
-            rethrow;
-          }
-        }
+  Future<void> _initChallenge() async {
+    if (widget.deviceEd25519Pub == null || widget.deviceX25519Pub == null) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'Invalid pairing request: device public keys are missing.';
+        });
       }
+      return;
+    }
 
-      final accountId = SyncCrypto.instance.accountIdBase64Url;
-      final serverUrl = SettingsStore.syncServerUrl;
-      final idKey = SettingsStore.syncIdentityPrivateKey;
+    try {
+      final challenge = await widget.syncClient.createPairingChallenge(
+        targetAccountId: SyncCrypto.instance.accountIdBase64Url,
+        deviceId: widget.deviceId,
+        deviceEd25519Pub: widget.deviceEd25519Pub!,
+        deviceX25519Pub: widget.deviceX25519Pub!,
+        deviceLabel: widget.deviceLabel,
+      );
 
-      final payload = {
-        'account_id': accountId,
-        'identity_key': idKey,
-        'server_url': serverUrl,
+      final pairingId = challenge['pairing_id'] as String;
+      final expiresAt = challenge['expires_at'] as String;
+
+      final code = SyncCrypto.computePairingVerificationCode(
+        pairingId: pairingId,
+        accountId: SyncCrypto.instance.accountId,
+        deviceId: widget.deviceId,
+        deviceEd25519Pub: SyncCrypto.decodeBase64Url(widget.deviceEd25519Pub!),
+        deviceX25519Pub: SyncCrypto.decodeBase64Url(widget.deviceX25519Pub!),
+      );
+
+      // Transmit the challenge to the new device so both screens display SAS simultaneously
+      final challengePayload = {
+        'status': 'challenge',
+        'pairing_id': pairingId,
+        'account_id': SyncCrypto.instance.accountIdBase64Url,
+        'expires_at': expiresAt,
       };
 
-      String encryptedPayload;
-      String? pin;
-
-      if (widget.deviceX25519Pub != null &&
-          widget.deviceX25519Pub!.isNotEmpty) {
-        // Direct Zero-Knowledge public-key encryption (No PIN required!)
-        encryptedPayload =
-            await SyncCrypto.encryptPairingPayloadWithPublicKey(
-          remoteX25519PubB64u: widget.deviceX25519Pub!,
-          payload: payload,
-        );
-      } else {
-        // Fallback for legacy QR codes without x_pub
-        pin = (100000 + Random.secure().nextInt(900000)).toString();
-        encryptedPayload = await SyncCrypto.encryptPairingPayload(
-          pin: pin,
-          deviceId: widget.deviceId,
-          payload: payload,
-        );
-      }
-
-      // Submit encrypted relay payload for the new device
       try {
+        final encChallenge = await SyncCrypto.encryptPairingPayloadWithPublicKey(
+          remoteX25519PubB64u: widget.deviceX25519Pub!,
+          payload: challengePayload,
+          pairingId: pairingId,
+          deviceId: widget.deviceId,
+        );
+
         await widget.syncClient.submitPairingRelay(
           deviceId: widget.deviceId,
-          encryptedPayload: encryptedPayload,
+          encryptedPayload: encChallenge,
         );
-      } catch (e) {
-        debugPrint('[Pairing] Relay submit error: $e');
+      } catch (relayErr) {
+        debugPrint('[SyncSettingsScreen] Initial challenge relay submit error: $relayErr');
       }
 
       if (mounted) {
         setState(() {
-          _pairing = false;
-          _pairingPin = pin;
+          _pairingId = pairingId;
+          _expiresAt = expiresAt;
+          _sasCode = code;
+          _loading = false;
         });
       }
     } catch (e) {
       if (mounted) {
         setState(() {
-          _pairing = false;
+          _loading = false;
+          _error = e.toString();
+        });
+      }
+    }
+  }
+
+  Future<void> _approvePairing() async {
+    if (_pairingId == null || _expiresAt == null) return;
+
+    setState(() {
+      _approving = true;
+      _error = null;
+    });
+
+    try {
+      final syncKey = SyncCrypto.instance.getSyncKey(keyVersion: 1);
+      final wrapBytes = await SyncCrypto.instance.wrapForDevice(
+        syncKey: syncKey,
+        deviceX25519Pub: SyncCrypto.decodeBase64Url(widget.deviceX25519Pub!),
+        deviceId: widget.deviceId,
+        keyVersion: 1,
+      );
+      final wrapB64u = SyncCrypto.base64UrlNoPad(wrapBytes);
+
+      await widget.syncClient.approvePairing(
+        pairingId: _pairingId!,
+        accountId: SyncCrypto.instance.accountIdBase64Url,
+        deviceId: widget.deviceId,
+        deviceEd25519Pub: widget.deviceEd25519Pub!,
+        deviceX25519Pub: widget.deviceX25519Pub!,
+        expiry: _expiresAt!,
+        activeKeyVersion: 1,
+        wrap: wrapB64u,
+      );
+
+      final relayPayload = {
+        'pairing_id': _pairingId!,
+        'account_id': SyncCrypto.instance.accountIdBase64Url,
+        'key_version': 1,
+        'wrap': wrapB64u,
+      };
+
+      final encRelay = await SyncCrypto.encryptPairingPayloadWithPublicKey(
+        remoteX25519PubB64u: widget.deviceX25519Pub!,
+        payload: relayPayload,
+        pairingId: _pairingId!,
+        deviceId: widget.deviceId,
+      );
+
+      await widget.syncClient.submitPairingRelay(
+        deviceId: widget.deviceId,
+        encryptedPayload: encRelay,
+      );
+
+      if (mounted) {
+        setState(() {
+          _approving = false;
+          _approved = true;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _approving = false;
           _error = e.toString();
         });
       }
@@ -937,7 +1000,7 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (_pairing) ...[
+            if (_loading || _approving) ...[
               Center(
                 child: AnimatedBuilder(
                   animation: _animCtrl,
@@ -970,7 +1033,9 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
               ),
               const SizedBox(height: 20),
               Text(
-                'Pairing with ${widget.deviceLabel}',
+                _approving
+                    ? 'Approving ${widget.deviceLabel}...'
+                    : 'Connecting with ${widget.deviceLabel}...',
                 style: const TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.bold,
@@ -979,7 +1044,9 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
               ),
               const SizedBox(height: 8),
               Text(
-                'Authorizing new device session on sync server...',
+                _approving
+                    ? 'Encrypting vault sync key and authorizing device...'
+                    : 'Requesting secure pairing challenge from server...',
                 style: TextStyle(
                   fontSize: 13,
                   color: primaryBlack.withValues(alpha: 0.65),
@@ -1019,7 +1086,7 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
                 onPressed: () => Navigator.of(context).pop(),
                 child: const Text('Close'),
               ),
-            ] else ...[
+            ] else if (_approved) ...[
               Center(
                 child: Container(
                   width: 64,
@@ -1043,9 +1110,7 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
               ),
               const SizedBox(height: 8),
               Text(
-                _pairingPin != null
-                    ? 'Enter this 6-digit PIN and your Master Password on "${widget.deviceLabel}" to complete setup:'
-                    : 'Pairing approved for "${widget.deviceLabel}"! Please enter your Master Password on that device to unlock your vault.',
+                'Pairing approved for "${widget.deviceLabel}"! The device is now authorized and will receive your synced vault.',
                 style: TextStyle(
                   fontSize: 13,
                   color: primaryBlack.withValues(alpha: 0.7),
@@ -1054,9 +1119,47 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 20),
-              if (_pairingPin != null) ...[
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Done'),
+              ),
+            ] else ...[
+              // Comparison & Approval state
+              Center(
+                child: Container(
+                  width: 64,
+                  height: 64,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: theme.colorScheme.primary.withValues(alpha: 0.12),
+                  ),
+                  child: Icon(
+                    Icons.security_rounded,
+                    color: theme.colorScheme.primary,
+                    size: 36,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'Pairing Request',
+                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Compare this 6-digit verification code with the one shown on "${widget.deviceLabel}":',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: primaryBlack.withValues(alpha: 0.7),
+                  height: 1.35,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 16),
+              if (_sasCode != null)
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
                   decoration: BoxDecoration(
                     color: theme.colorScheme.primary.withValues(alpha: 0.08),
                     borderRadius: BorderRadius.circular(16),
@@ -1067,7 +1170,7 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
                   ),
                   child: Center(
                     child: Text(
-                      '${_pairingPin!.substring(0, 3)}  ${_pairingPin!.substring(3, 6)}',
+                      '${_sasCode!.substring(0, 3)}  ${_sasCode!.substring(3, 6)}',
                       style: TextStyle(
                         fontSize: 34,
                         fontWeight: FontWeight.bold,
@@ -1077,25 +1180,33 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
                     ),
                   ),
                 ),
-                const SizedBox(height: 14),
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.copy, size: 16),
-                  label: const Text('Copy PIN'),
-                  onPressed: () {
-                    Clipboard.setData(ClipboardData(text: _pairingPin!));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('PIN copied to clipboard!'),
-                        duration: Duration(seconds: 2),
-                      ),
-                    );
-                  },
-                ),
-              ],
               const SizedBox(height: 12),
-              FilledButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Done'),
+              Text(
+                'Only approve if the 6-digit code matches exactly on both devices.',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: primaryBlack.withValues(alpha: 0.5),
+                  fontStyle: FontStyle.italic,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: const Text('Reject'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: _approvePairing,
+                      child: const Text('Approve Device'),
+                    ),
+                  ),
+                ],
               ),
             ],
           ],

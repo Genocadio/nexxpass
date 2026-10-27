@@ -38,7 +38,8 @@ void main() {
 
       expect(find.text('NexxPass'), findsOneWidget);
       expect(find.text('Your passwords, protected.'), findsOneWidget);
-      expect(find.text('Get Started'), findsOneWidget);
+      expect(find.text('New Account'), findsOneWidget);
+      expect(find.text('Existing Account'), findsOneWidget);
       expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
     });
 
@@ -119,6 +120,13 @@ void main() {
       expect(find.text('Import & Export'), findsOneWidget);
       expect(find.text('Autofill'), findsOneWidget);
       expect(find.text('Preferences'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('About'),
+        100.0,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
       expect(find.text('About'), findsOneWidget);
 
       await tester.scrollUntilVisible(
@@ -156,6 +164,12 @@ void main() {
       await tester.pumpAndSettle();
 
       // Navigate to About dedicated screen
+      await tester.scrollUntilVisible(
+        find.text('About'),
+        100.0,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('About'));
       await tester.pumpAndSettle();
 
@@ -185,9 +199,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Get Started'), findsOneWidget);
+      expect(find.text('New Account'), findsOneWidget);
 
-      await tester.tap(find.text('Get Started'));
+      await tester.tap(find.text('New Account'));
       await tester.pumpAndSettle();
       expect(find.text('Choose a master password'), findsOneWidget);
 
@@ -243,7 +257,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Reach the vault home through the create-vault flow.
-      await tester.tap(find.text('Get Started'));
+      await tester.tap(find.text('New Account'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).at(0), 'testpassword123');
       await tester.enterText(find.byType(TextField).at(1), 'testpassword123');
@@ -353,7 +367,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Reach the vault home.
-      await tester.tap(find.text('Get Started'));
+      await tester.tap(find.text('New Account'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).at(0), 'testpassword123');
       await tester.enterText(find.byType(TextField).at(1), 'testpassword123');

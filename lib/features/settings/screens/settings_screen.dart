@@ -4,16 +4,21 @@ import 'package:go_router/go_router.dart';
 
 import '../../../app/vault_lock.dart';
 import '../../autofill/screens/autofill_settings_screen.dart';
+import '../providers/settings_provider.dart';
 import '../widgets/settings_frosted_widgets.dart';
 import 'about_settings_screen.dart';
 import 'import_export_settings_screen.dart';
 import 'preferences_settings_screen.dart';
 import 'security_settings_screen.dart';
+import 'sync_settings_screen.dart';
+import 'sync_setup_wizard_screen.dart';
 
 export 'about_settings_screen.dart';
 export 'import_export_settings_screen.dart';
 export 'preferences_settings_screen.dart';
 export 'security_settings_screen.dart';
+export 'sync_settings_screen.dart';
+export 'sync_setup_wizard_screen.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   final bool showAppBar;
@@ -34,6 +39,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final syncEnabled = ref.watch(syncEnabledProvider);
 
     final content = ListView(
       padding: widget.padding ??
@@ -151,7 +157,76 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
         ),
 
+        const SizedBox(height: 12),
+
+        // Backup & Cloud Sync (Default: Local Only)
+        const SettingsSectionHeader(title: 'BACKUP & CLOUD SYNC'),
+        FrostedSettingsCard(
+          child: syncEnabled
+              ? ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: SettingsIconBadge(
+                    icon: Icons.cloud_sync_rounded,
+                    color: theme.colorScheme.primary,
+                  ),
+                  title: const Text(
+                    'Sync Settings',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+                  ),
+                  subtitle: Text(
+                    'Active • End-to-End Encrypted',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: (isDark ? Colors.white : const Color(0xFF111114))
+                          .withValues(alpha: 0.65),
+                    ),
+                  ),
+                  trailing: const Icon(Icons.chevron_right, size: 20),
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (ctx) => const SyncSettingsScreen(),
+                      ),
+                    );
+                  },
+                )
+              : SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: const SettingsIconBadge(
+                    icon: Icons.cloud_sync_outlined,
+                  ),
+                  title: const Text(
+                    'Backup & Sync',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+                  ),
+                  subtitle: Text(
+                    'Local only • Vault is stored solely on this device',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: (isDark ? Colors.white : const Color(0xFF111114))
+                          .withValues(alpha: 0.65),
+                    ),
+                  ),
+                  value: false,
+                  onChanged: (val) async {
+                    if (val) {
+                      final completed = await Navigator.of(context).push<bool>(
+                        MaterialPageRoute(
+                          builder: (ctx) => const SyncSetupWizardScreen(),
+                        ),
+                      );
+                      if (completed == true) {
+                        ref.read(syncEnabledProvider.notifier).state = true;
+                      }
+                    }
+                  },
+                ),
+        ),
+
+        const SizedBox(height: 12),
+
         // 5. About
+        const SettingsSectionHeader(title: 'SYSTEM & ABOUT'),
         FrostedSettingsCard(
           child: ListTile(
             contentPadding: EdgeInsets.zero,

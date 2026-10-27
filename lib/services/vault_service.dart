@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../core/errors/vault_errors.dart';
 import '../core/rust/api/core.dart' as rust;
 import '../core/rust/errors.dart' as frb;
+import 'sync/sync_engine.dart';
 
 /// The filename used for the vault SQLite database inside internal storage.
 const _kVaultFileName = 'nexxpass.vault.db';
@@ -497,7 +499,9 @@ class RustVaultService extends VaultService {
   @override
   Future<String> addRecord(rust.NewRecord record) async {
     try {
-      return await rust.addRecord(record: record);
+      final uuid = await rust.addRecord(record: record);
+      unawaited(SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: false));
+      return uuid;
     } catch (e) {
       throw _mapError(e);
     }
@@ -507,6 +511,7 @@ class RustVaultService extends VaultService {
   Future<void> updateRecord(rust.Record record) async {
     try {
       await rust.updateRecord(record: record);
+      unawaited(SyncEngine.instance.enqueueLocalMutation(uuid: record.uuid, isDeleted: false));
     } catch (e) {
       throw _mapError(e);
     }
@@ -516,6 +521,7 @@ class RustVaultService extends VaultService {
   Future<void> updateRecordTags(String uuid, List<String> tags) async {
     try {
       await rust.updateRecordTags(uuid: uuid, tags: tags);
+      unawaited(SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: false));
     } catch (e) {
       throw _mapError(e);
     }
@@ -525,6 +531,7 @@ class RustVaultService extends VaultService {
   Future<void> deleteRecord(String uuid) async {
     try {
       await rust.deleteRecord(uuid: uuid);
+      unawaited(SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: true));
     } catch (e) {
       throw _mapError(e);
     }
@@ -927,6 +934,7 @@ class RustVaultService extends VaultService {
   Future<void> purgeRecord(String uuid) async {
     try {
       await rust.purgeRecord(uuid: uuid);
+      unawaited(SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: true));
     } catch (e) {
       throw _mapError(e);
     }

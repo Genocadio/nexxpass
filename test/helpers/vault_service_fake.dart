@@ -254,6 +254,7 @@ class FakeVaultService extends VaultService {
   @override
   Future<void> createVault(Uint8List password) async {
     hasVault = true;
+    _masterPassword = String.fromCharCodes(password);
     _records.clear();
     _nextId = 1;
   }

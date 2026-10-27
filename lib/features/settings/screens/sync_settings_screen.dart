@@ -1,0 +1,1192 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+
+import '../../../core/constants/settings_store.dart';
+import '../../../services/qr_scanner.dart';
+import '../../../services/sync/sync_client.dart';
+import '../../../services/sync/sync_crypto.dart';
+import '../../../services/sync/sync_engine.dart';
+import '../../../services/vault_service.dart';
+import '../../biometric/providers/biometric_providers.dart';
+import '../providers/settings_provider.dart';
+import '../widgets/export_account_recovery_dialog.dart';
+import '../widgets/settings_frosted_widgets.dart';
+
+/// Central management screen for Cloud Sync, active pairings, and server configuration.
+///
+/// Collects all synchronization and multi-device pairing options into a unified,
+/// clean view, free of redundant testing controls.
+class SyncSettingsScreen extends ConsumerStatefulWidget {
+  final SyncClient? syncClient;
+
+  const SyncSettingsScreen({
+    super.key,
+    this.syncClient,
+  });
+
+  @override
+  ConsumerState<SyncSettingsScreen> createState() => _SyncSettingsScreenState();
+}
+
+class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
+  late final SyncClient _syncClient;
+  bool _ownsClient = false;
+  List<SyncDeviceSession> _devices = [];
+  bool _loadingDevices = true;
+  String? _devicesError;
+  bool _isSyncing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.syncClient != null) {
+      _syncClient = widget.syncClient!;
+    } else {
+      _syncClient = SyncClient();
+      _ownsClient = true;
+    }
+    _loadDevices();
+  }
+
+  @override
+  void dispose() {
+    if (_ownsClient) {
+      _syncClient.close();
+    }
+    super.dispose();
+  }
+
+  Future<void> _loadDevices() async {
+    if (!mounted) return;
+    setState(() {
+      _loadingDevices = true;
+      _devicesError = null;
+    });
+
+    try {
+      final list = await _syncClient.listDevices();
+      if (mounted) {
+        setState(() {
+          _devices = list;
+          _loadingDevices = false;
+        });
+      }
+    } catch (e) {
+      if (e.toString().contains('invalid_signature') &&
+          SettingsStore.syncIdentityPrivateKey.isNotEmpty) {
+        try {
+          final devEdPub = await SyncCrypto.instance.devicePublicKeyBase64Url;
+          final devXPub =
+              await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;
+          final label = Platform.isAndroid
+              ? 'Android Phone'
+              : Platform.isIOS
+                  ? 'iPhone'
+                  : 'NexxPass Device';
+          await _syncClient.registerDevice(
+            deviceId: SyncCrypto.instance.deviceId,
+            deviceEd25519Pub: devEdPub,
+            deviceX25519Pub: devXPub,
+            deviceLabel: label,
+          );
+          SettingsStore.syncRegisteredOnServer = true;
+          final list = await _syncClient.listDevices();
+          if (mounted) {
+            setState(() {
+              _devices = list;
+              _devicesError = null;
+              _loadingDevices = false;
+            });
+            return;
+          }
+        } catch (_) {}
+      }
+      if (mounted) {
+        setState(() {
+          _devicesError = e.toString();
+          _loadingDevices = false;
+        });
+      }
+    }
+  }
+
+  Future<bool> _authenticateForPairing() async {
+    // 1. Try biometric if available & enrolled
+    final canBiometric = ref.read(biometricAvailableProvider) &&
+        ref.read(biometricEnrolledProvider);
+    if (canBiometric) {
+      try {
+        final service = ref.read(biometricUnlockServiceProvider);
+        final verified = await service.verify();
+        if (verified) return true;
+      } catch (_) {}
+    }
+
+    if (!mounted) return false;
+
+    // 2. Prompt for master password
+    final password = await showDialog<String>(
+      context: context,
+      builder: (ctx) => const _PairingAuthDialog(),
+    );
+    if (password == null || password.isEmpty) return false;
+
+    try {
+      final bytes = encodeMasterPassword(password);
+      await VaultService.instance.verifyMasterPassword(bytes);
+      return true;
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Incorrect master password.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return false;
+    }
+  }
+
+  Future<void> _confirmRevokeDevice(SyncDeviceSession device) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Revoke Device Session?'),
+        content: Text(
+          'Are you sure you want to disconnect "${device.deviceLabel}"? '
+          'It will immediately lose access to sync changes to this vault.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Revoke Session'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm == true && mounted) {
+      try {
+        await _syncClient.revokeDevice(device.deviceId);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Session "${device.deviceLabel}" revoked.'),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+        await _loadDevices();
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Failed to revoke session: $e'),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+      }
+    }
+  }
+
+  IconData _getDeviceIcon(String label) {
+    final lower = label.toLowerCase();
+    if (lower.contains('phone') ||
+        lower.contains('android') ||
+        lower.contains('iphone') ||
+        lower.contains('mobile') ||
+        lower.contains('pixel') ||
+        lower.contains('galaxy') ||
+        lower.contains('s24') ||
+        lower.contains('emulator')) {
+      return Icons.smartphone_rounded;
+    }
+    if (lower.contains('mac') ||
+        lower.contains('pc') ||
+        lower.contains('laptop') ||
+        lower.contains('desktop') ||
+        lower.contains('windows') ||
+        lower.contains('linux')) {
+      return Icons.laptop_rounded;
+    }
+    if (lower.contains('tablet') || lower.contains('ipad')) {
+      return Icons.tablet_mac_rounded;
+    }
+    return Icons.devices_rounded;
+  }
+
+  String _formatSessionTime(String? isoString) {
+    if (isoString == null || isoString.isEmpty) return 'Active';
+    try {
+      final dt = DateTime.parse(isoString).toLocal();
+      final diff = DateTime.now().difference(dt);
+      if (diff.inSeconds < 60) return 'Active just now';
+      if (diff.inMinutes < 60) return 'Active ${diff.inMinutes}m ago';
+      if (diff.inHours < 24) return 'Active ${diff.inHours}h ago';
+      return 'Active ${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+    } catch (_) {
+      return 'Active';
+    }
+  }
+
+  String _formatLastSynced(int? timestamp) {
+    if (timestamp == null || timestamp == 0) return 'Never';
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final diffSec = (now - timestamp) ~/ 1000;
+    if (diffSec < 60) return 'Just now';
+    if (diffSec < 3600) return '${diffSec ~/ 60}m ago';
+    if (diffSec < 86400) return '${diffSec ~/ 3600}h ago';
+    return DateTime.fromMillisecondsSinceEpoch(timestamp)
+        .toLocal()
+        .toString()
+        .split('.')[0];
+  }
+
+  Future<void> _manualSync() async {
+    if (_isSyncing) return;
+    setState(() => _isSyncing = true);
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Syncing with server in background...'),
+        duration: Duration(seconds: 2),
+      ),
+    );
+
+    if (VaultService.instance.isUnlocked()) {
+      try {
+        final records = await VaultService.instance.listRecords();
+        if (records.isNotEmpty &&
+            (!SettingsStore.syncInitialSeeded || SettingsStore.syncWatermarkSeq == 0)) {
+          await SyncEngine.instance.seedOutboxFromVault();
+          SettingsStore.syncInitialSeeded = true;
+        }
+      } catch (e) {
+        debugPrint('[SyncSettings] Seeding check error: $e');
+      }
+    }
+
+    await SyncEngine.instance.triggerSync(silent: false);
+
+    if (mounted) {
+      setState(() => _isSyncing = false);
+    }
+  }
+
+  Future<void> _launchQrPairing() async {
+    final authenticated = await _authenticateForPairing();
+    if (!authenticated || !mounted) return;
+
+    final scanned = await QrScanner.instance.scanSync(context);
+    if (scanned == null || scanned.isEmpty || !mounted) return;
+
+    final trimmed = scanned.trim();
+    try {
+      final uri = Uri.parse(trimmed);
+      // Check for incoming pairing request from a new device
+      if (uri.host == 'pair-request' ||
+          uri.path == 'pair-request' ||
+          uri.queryParameters.containsKey('device_id')) {
+        final newDeviceId = uri.queryParameters['device_id'] ?? '';
+        final newDeviceLabel = uri.queryParameters['label'] ?? 'New Device';
+        final edPub = uri.queryParameters['ed_pub'];
+        final xPub = uri.queryParameters['x_pub'];
+
+        if (newDeviceId.isEmpty) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Invalid pairing code: missing device ID.'),
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
+          }
+          return;
+        }
+
+        if (mounted) {
+          await showDialog<void>(
+            context: context,
+            barrierDismissible: false,
+            builder: (ctx) => _PairingAnimationDialog(
+              deviceId: newDeviceId,
+              deviceLabel: newDeviceLabel,
+              deviceEd25519Pub: edPub,
+              deviceX25519Pub: xPub,
+              syncClient: _syncClient,
+            ),
+          );
+          await _loadDevices();
+          return;
+        }
+      }
+
+      // Legacy or direct pairing credentials
+      String? serverUrl;
+      String? accountId;
+      if (uri.queryParameters.containsKey('server')) {
+        serverUrl = uri.queryParameters['server'];
+      } else if (uri.host.isNotEmpty &&
+          (uri.scheme == 'http' || uri.scheme == 'https')) {
+        serverUrl =
+            '${uri.scheme}://${uri.host}${uri.hasPort ? ':${uri.port}' : ''}';
+      }
+      accountId =
+          uri.queryParameters['account'] ?? uri.queryParameters['account_id'];
+
+      if (serverUrl != null && serverUrl.isNotEmpty) {
+        ref.read(syncServerUrlProvider.notifier).state = serverUrl;
+      }
+      if (accountId != null && accountId.isNotEmpty) {
+        SettingsStore.syncAccountId = accountId;
+      }
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Device pairing registered! Starting sync...'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+      }
+      await SyncEngine.instance.triggerSync(silent: false);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to parse pairing code: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _showPairingQrDialog() async {
+    final authenticated = await _authenticateForPairing();
+    if (!authenticated || !mounted) return;
+
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final primaryBlack = isDark ? Colors.white : const Color(0xFF111114);
+    final accountId = SyncCrypto.instance.accountIdBase64Url;
+    final serverUrl = SettingsStore.syncServerUrl;
+    final pairingUri =
+        'nexxpass://pair?server=${Uri.encodeComponent(serverUrl)}&account=${Uri.encodeComponent(accountId)}';
+
+    if (!mounted) return;
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.qr_code_2, size: 28),
+                  SizedBox(width: 10),
+                  Text('Pair Another Device',
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'Scan this code from another device running NexxPass, or copy the pairing URI below:',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: primaryBlack.withValues(alpha: 0.7),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Center(
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.08),
+                        blurRadius: 10,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: QrImageView(
+                    data: pairingUri,
+                    version: QrVersions.auto,
+                    size: 160,
+                    backgroundColor: Colors.white,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Account: ${accountId.length > 16 ? "${accountId.substring(0, 16)}..." : accountId}',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: primaryBlack.withValues(alpha: 0.6),
+                  fontFamily: 'monospace',
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 14),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.copy, size: 16),
+                label: const Text('Copy Pairing URI'),
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: pairingUri));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Pairing URI copied to clipboard!'),
+                      duration: Duration(seconds: 2),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Done'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showExportRecoveryDialog() {
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => const ExportAccountRecoveryDialog(),
+    );
+  }
+
+  Future<void> _confirmTurnOffSync() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Turn Off Cloud Sync?'),
+        content: const Text(
+          'Your vault will no longer synchronize with other devices. '
+          'Your local data remains completely safe on this device.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Turn Off Sync'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm == true && mounted) {
+      ref.read(syncEnabledProvider.notifier).state = false;
+      Navigator.of(context).pop();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final primaryBlack = isDark ? Colors.white : const Color(0xFF111114);
+    final lastSynced = SettingsStore.syncLastSyncedAt;
+
+    return Scaffold(
+      appBar: buildFrostedAppBar(
+        context: context,
+        title: 'Sync Settings',
+      ),
+      body: ListView(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        children: [
+          // Actions & Pairing
+          const SettingsSectionHeader(title: 'ACTIONS & PAIRING'),
+          FrostedSettingsCard(
+            child: Column(
+              children: [
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const SettingsIconBadge(
+                    icon: Icons.sync_rounded,
+                  ),
+                  title: const Text(
+                    'Sync Now',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
+                  ),
+                  subtitle: Text(
+                    _isSyncing
+                        ? 'Syncing with cloud...'
+                        : 'Last synced: ${_formatLastSynced(lastSynced)}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: (isDark ? Colors.white : const Color(0xFF111114))
+                          .withValues(alpha: 0.65),
+                    ),
+                  ),
+                  trailing: _isSyncing
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.chevron_right, size: 20),
+                  onTap: _isSyncing ? null : _manualSync,
+                ),
+                const Divider(height: 1, indent: 52),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const SettingsIconBadge(
+                    icon: Icons.qr_code_scanner,
+                  ),
+                  title: const Text(
+                    'Scan QR to Pair Device',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
+                  ),
+                  subtitle: const Text(
+                    'Pair with another device using camera scanner',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  trailing: const Icon(Icons.chevron_right, size: 20),
+                  onTap: _launchQrPairing,
+                ),
+                const Divider(height: 1, indent: 52),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const SettingsIconBadge(
+                    icon: Icons.qr_code_2,
+                  ),
+                  title: const Text(
+                    'Show Pairing QR Code',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
+                  ),
+                  subtitle: const Text(
+                    'Display pairing code for another device to scan and link',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  trailing: const Icon(Icons.chevron_right, size: 20),
+                  onTap: _showPairingQrDialog,
+                ),
+                const Divider(height: 1, indent: 52),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const SettingsIconBadge(
+                    icon: Icons.shield_outlined,
+                  ),
+                  title: const Text(
+                    'Export Account Recovery',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
+                  ),
+                  subtitle: const Text(
+                    'Encrypted backup file protected by master password',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  trailing: const Icon(Icons.chevron_right, size: 20),
+                  onTap: _showExportRecoveryDialog,
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 8),
+
+          // Section 2: Connected Devices & Sessions
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const SettingsSectionHeader(title: 'CONNECTED DEVICES & SESSIONS'),
+              Padding(
+                padding: const EdgeInsets.only(right: 16),
+                child: IconButton(
+                  icon: const Icon(Icons.refresh, size: 18),
+                  tooltip: 'Refresh Sessions',
+                  onPressed: _loadingDevices ? null : _loadDevices,
+                ),
+              ),
+            ],
+          ),
+          FrostedSettingsCard(
+            child: _buildDevicesList(theme, isDark, primaryBlack),
+          ),
+
+          const SizedBox(height: 8),
+
+          // Section 3: Turn Off Sync
+          const SettingsSectionHeader(title: 'DISABLE SYNC'),
+          FrostedSettingsCard(
+            child: SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              secondary: SettingsIconBadge(
+                icon: Icons.cloud_off_outlined,
+                color: theme.colorScheme.error,
+              ),
+              title: const Text(
+                'Turn Off Sync',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
+              ),
+              subtitle: const Text(
+                'Switch this vault back to local-only mode',
+                style: TextStyle(fontSize: 12),
+              ),
+              value: true,
+              onChanged: (_) => _confirmTurnOffSync(),
+            ),
+          ),
+
+          const SizedBox(height: 24),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDevicesList(ThemeData theme, bool isDark, Color primaryBlack) {
+    if (_loadingDevices) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 24),
+        child: Center(
+          child: SizedBox(
+            width: 22,
+            height: 22,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
+      );
+    }
+
+    final currentDeviceId = SettingsStore.syncDeviceId.isNotEmpty
+        ? SettingsStore.syncDeviceId
+        : SyncCrypto.instance.deviceId;
+
+    if (_devices.isEmpty) {
+      return ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const SettingsIconBadge(icon: Icons.smartphone_rounded),
+        title: const Text(
+          'This Device',
+          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
+        ),
+        subtitle: Text(
+          _devicesError != null ? 'Local session • Offline' : 'Active session',
+          style: TextStyle(
+            fontSize: 12,
+            color: primaryBlack.withValues(alpha: 0.65),
+          ),
+        ),
+        trailing: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            color: Colors.green.withValues(alpha: 0.15),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: const Text(
+            'Current',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+              color: Colors.green,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        for (var i = 0; i < _devices.length; i++) ...[
+          if (i > 0) const Divider(height: 1, indent: 52),
+          _buildDeviceTile(_devices[i], currentDeviceId, theme, primaryBlack),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildDeviceTile(
+    SyncDeviceSession device,
+    String currentDeviceId,
+    ThemeData theme,
+    Color primaryBlack,
+  ) {
+    final isThisDevice = device.deviceId == currentDeviceId;
+
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: SettingsIconBadge(
+        icon: _getDeviceIcon(device.deviceLabel),
+        color: isThisDevice ? theme.colorScheme.primary : null,
+      ),
+      title: Text(
+        isThisDevice ? '${device.deviceLabel} (This device)' : device.deviceLabel,
+        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
+      ),
+      subtitle: Text(
+        device.isRevoked
+            ? 'Revoked session'
+            : '${_formatSessionTime(device.lastSeenAt)} • Seq: ${device.lastSeenSeq}',
+        style: TextStyle(
+          fontSize: 12,
+          color: device.isRevoked
+              ? theme.colorScheme.error
+              : primaryBlack.withValues(alpha: 0.65),
+        ),
+      ),
+      trailing: isThisDevice
+          ? Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: Colors.green.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Text(
+                'Current',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.green,
+                ),
+              ),
+            )
+          : device.isRevoked
+              ? Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: Colors.grey.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Text(
+                    'Revoked',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.grey,
+                    ),
+                  ),
+                )
+              : IconButton(
+                  icon: Icon(
+                    Icons.remove_circle_outline,
+                    color: theme.colorScheme.error,
+                    size: 20,
+                  ),
+                  tooltip: 'Revoke Device Session',
+                  onPressed: () => _confirmRevokeDevice(device),
+                ),
+    );
+  }
+}
+
+class _PairingAnimationDialog extends StatefulWidget {
+  final String deviceId;
+  final String deviceLabel;
+  final String? deviceEd25519Pub;
+  final String? deviceX25519Pub;
+  final SyncClient syncClient;
+
+  const _PairingAnimationDialog({
+    required this.deviceId,
+    required this.deviceLabel,
+    this.deviceEd25519Pub,
+    this.deviceX25519Pub,
+    required this.syncClient,
+  });
+
+  @override
+  State<_PairingAnimationDialog> createState() =>
+      _PairingAnimationDialogState();
+}
+
+class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _animCtrl;
+  bool _pairing = true;
+  String? _error;
+  String? _pairingPin;
+
+  @override
+  void initState() {
+    super.initState();
+    _animCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1400),
+    )..repeat(reverse: true);
+
+    _startPairing();
+  }
+
+  @override
+  void dispose() {
+    _animCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _startPairing() async {
+    try {
+      if (widget.deviceEd25519Pub != null && widget.deviceX25519Pub != null) {
+        try {
+          await widget.syncClient.registerDevice(
+            deviceId: widget.deviceId,
+            deviceEd25519Pub: widget.deviceEd25519Pub!,
+            deviceX25519Pub: widget.deviceX25519Pub!,
+            deviceLabel: widget.deviceLabel,
+          );
+        } catch (e) {
+          final errStr = e.toString().toLowerCase();
+          // If the device is already enrolled on the server (409 Conflict), that means
+          // registration has already succeeded in a prior attempt! Proceed directly.
+          if (!errStr.contains('conflict') && !errStr.contains('409')) {
+            rethrow;
+          }
+        }
+      }
+
+      final accountId = SyncCrypto.instance.accountIdBase64Url;
+      final serverUrl = SettingsStore.syncServerUrl;
+      final idKey = SettingsStore.syncIdentityPrivateKey;
+
+      final payload = {
+        'account_id': accountId,
+        'identity_key': idKey,
+        'server_url': serverUrl,
+      };
+
+      String encryptedPayload;
+      String? pin;
+
+      if (widget.deviceX25519Pub != null &&
+          widget.deviceX25519Pub!.isNotEmpty) {
+        // Direct Zero-Knowledge public-key encryption (No PIN required!)
+        encryptedPayload =
+            await SyncCrypto.encryptPairingPayloadWithPublicKey(
+          remoteX25519PubB64u: widget.deviceX25519Pub!,
+          payload: payload,
+        );
+      } else {
+        // Fallback for legacy QR codes without x_pub
+        pin = (100000 + Random.secure().nextInt(900000)).toString();
+        encryptedPayload = await SyncCrypto.encryptPairingPayload(
+          pin: pin,
+          deviceId: widget.deviceId,
+          payload: payload,
+        );
+      }
+
+      // Submit encrypted relay payload for the new device
+      try {
+        await widget.syncClient.submitPairingRelay(
+          deviceId: widget.deviceId,
+          encryptedPayload: encryptedPayload,
+        );
+      } catch (e) {
+        debugPrint('[Pairing] Relay submit error: $e');
+      }
+
+      if (mounted) {
+        setState(() {
+          _pairing = false;
+          _pairingPin = pin;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _pairing = false;
+          _error = e.toString();
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final primaryBlack = isDark ? Colors.white : const Color(0xFF111114);
+
+    return Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_pairing) ...[
+              Center(
+                child: AnimatedBuilder(
+                  animation: _animCtrl,
+                  builder: (context, child) {
+                    return Container(
+                      width: 90,
+                      height: 90,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: theme.colorScheme.primary.withValues(
+                          alpha: 0.10 + 0.12 * _animCtrl.value,
+                        ),
+                        border: Border.all(
+                          color: theme.colorScheme.primary.withValues(
+                            alpha: 0.3 + 0.35 * _animCtrl.value,
+                          ),
+                          width: 2.5 + 2 * _animCtrl.value,
+                        ),
+                      ),
+                      child: Center(
+                        child: Icon(
+                          Icons.devices_rounded,
+                          size: 40,
+                          color: theme.colorScheme.primary,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 20),
+              Text(
+                'Pairing with ${widget.deviceLabel}',
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Authorizing new device session on sync server...',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: primaryBlack.withValues(alpha: 0.65),
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 20),
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Cancel'),
+              ),
+            ] else if (_error != null) ...[
+              Center(
+                child: Icon(
+                  Icons.error_outline_rounded,
+                  color: theme.colorScheme.error,
+                  size: 54,
+                ),
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                'Pairing Failed',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _error!,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: theme.colorScheme.error,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 20),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Close'),
+              ),
+            ] else ...[
+              Center(
+                child: Container(
+                  width: 64,
+                  height: 64,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.green.withValues(alpha: 0.15),
+                  ),
+                  child: const Icon(
+                    Icons.check_circle_rounded,
+                    color: Colors.green,
+                    size: 44,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                'Device Enrolled!',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _pairingPin != null
+                    ? 'Enter this 6-digit PIN and your Master Password on "${widget.deviceLabel}" to complete setup:'
+                    : 'Pairing approved for "${widget.deviceLabel}"! Please enter your Master Password on that device to unlock your vault.',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: primaryBlack.withValues(alpha: 0.7),
+                  height: 1.35,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 20),
+              if (_pairingPin != null) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primary.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: theme.colorScheme.primary.withValues(alpha: 0.25),
+                      width: 1.5,
+                    ),
+                  ),
+                  child: Center(
+                    child: Text(
+                      '${_pairingPin!.substring(0, 3)}  ${_pairingPin!.substring(3, 6)}',
+                      style: TextStyle(
+                        fontSize: 34,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 4,
+                        color: theme.colorScheme.primary,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.copy, size: 16),
+                  label: const Text('Copy PIN'),
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: _pairingPin!));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('PIN copied to clipboard!'),
+                        duration: Duration(seconds: 2),
+                      ),
+                    );
+                  },
+                ),
+              ],
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Done'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PairingMasterPasswordDialog extends StatefulWidget {
+  const _PairingMasterPasswordDialog();
+
+  @override
+  State<_PairingMasterPasswordDialog> createState() =>
+      _PairingMasterPasswordDialogState();
+}
+
+class _PairingMasterPasswordDialogState
+    extends State<_PairingMasterPasswordDialog> {
+  final _controller = TextEditingController();
+  bool _obscure = true;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: const Row(
+        children: [
+          Icon(Icons.shield_outlined, size: 24),
+          SizedBox(width: 10),
+          Text('Verify Master Password', style: TextStyle(fontSize: 18)),
+        ],
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Enter your master password to authenticate device pairing:',
+            style: TextStyle(fontSize: 13),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _controller,
+            obscureText: _obscure,
+            autofocus: true,
+            decoration: InputDecoration(
+              labelText: 'Master Password',
+              prefixIcon: const Icon(Icons.key_rounded, size: 20),
+              suffixIcon: IconButton(
+                icon: Icon(
+                  _obscure
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
+                  size: 20,
+                ),
+                onPressed: () => setState(() => _obscure = !_obscure),
+              ),
+              border:
+                  OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            onSubmitted: (_) {
+              final pwd = _controller.text;
+              if (pwd.isNotEmpty) Navigator.of(context).pop(pwd);
+            },
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final pwd = _controller.text;
+            if (pwd.isNotEmpty) Navigator.of(context).pop(pwd);
+          },
+          child: const Text('Verify'),
+        ),
+      ],
+    );
+  }
+}
+
+class _PairingAuthDialog extends _PairingMasterPasswordDialog {
+  const _PairingAuthDialog();
+}

@@ -1,0 +1,1356 @@
+openapi: 3.1.0
+
+info:
+  title: NexxPass Sync API
+  version: "1.0.0-draft"
+  description: |
+    Zero-knowledge sync API for NexxPass. Protocol v1.
+
+    **Normative sources.** Cryptographic and wire encodings are defined by
+    `docs/crypto-spec.md` (authoritative). Server behavior — locking, GC,
+    rotation state machine, quotas — is defined by
+    `docs/zero-knowledge-sync-server-plan.md` (authoritative). This document
+    restates their schemas, error shapes, and limits in machine-readable form;
+    where it disagrees with either source, the source wins and this document is
+    wrong.
+
+    **Paths are signed verbatim.** Every path below appears exactly as it must
+    appear in the canonical signature string (crypto-spec §11.2), including the
+    `/v1` prefix. There are no query parameters in protocol v1; the canonical
+    query field is always empty.
+
+    **Request signing.** Every request except `POST /v1/pairings` carries
+    `X-NexxPass-Protocol`, `X-NexxPass-Timestamp`, `X-NexxPass-Nonce`, and
+    `X-NexxPass-Signature` (Ed25519 over the canonical string, crypto-spec
+    §11.2). Account-scoped requests additionally carry `X-NexxPass-Account`,
+    `X-NexxPass-Key`, and (for device principals) `X-NexxPass-Device`. Bodies
+    are signed as raw received bytes; no re-encoding proxy may sit in front of
+    the API.
+
+    **Provisional vs normative.** Normative in every source: the header names
+    and signing scheme, the path strings, the error codes, and the binary
+    encodings (b64u lengths, UUID form, 105-byte wraps, token/receipt
+    formats). Provisional in this draft: the JSON field names of request and
+    response bodies — crypto-spec §11–§17 and the server plan fix the
+    *semantics* and encodings, not the field spellings. Field names here are a
+    proposal to be frozen during Phase 0 review; renaming them changes the
+    signature preimages (§11.2), so they must be settled before client
+    implementation.
+
+    **Status: draft.** Opened for review as a Phase 0 register item; not yet
+    ratified.
+
+  license:
+    name: Proprietary
+
+servers:
+  - url: https://sync.example.invalid
+    description: Deployment target is a Phase 0 decision (server plan §14).
+
+tags:
+  - name: accounts
+    description: Registration, metadata, lifecycle (lock, migrate, delete).
+  - name: devices
+    description: Device registration (recovery and pairing), listing, revocation.
+  - name: pairing
+    description: Challenge/approve device pairing.
+  - name: sync
+    description: Snapshot/incremental pulls, acknowledgements, mutation batches.
+  - name: rotation
+    description: Key-rotation state machine.
+
+paths:
+
+  /v1/accounts:
+    post:
+      tags: [accounts]
+      operationId: registerAccount
+      summary: Register an account with its first device
+      description: |
+        Identity-key-signed registration. Atomically creates the account, the
+        first device (with `first_sync_at` set — server plan §4), the version-1
+        recovery wrap, and the first-device wrap. Registration is idempotent;
+        an existing account returns a uniform conflict. A retired account ID
+        is rejected with `account_id_retired` (§13.2).
+        Carries no `X-NexxPass-Account` header: the account does not exist yet
+        and the body identifies it (crypto-spec §11.1).
+      security: [{ RequestSignature: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccountRegistration" }
+      responses:
+        "201":
+          description: Account, first device, and wraps created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountRegistrationResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: |
+            `conflict` — account already exists (uniform; does not confirm existence
+            to unauthenticated callers) or `account_id_retired` — the ID was hard-purged
+            and can never be re-registered.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+    delete:
+      tags: [accounts]
+      operationId: deleteAccount
+      summary: Request account deletion (crypto-spec §17.3)
+      description: |
+        Identity signature, or active-device signature when the account is
+        `identity_locked`. Moves the account to `deletion_pending`; wraps and
+        items become immediately inaccessible and sync requests are rejected
+        with `account_deletion_pending`; only `GET /v1/accounts/me` and
+        cancellation remain available. Physical purge after 30 days, with the
+        account ID written to `deleted_accounts` in the same transaction.
+        Zero-length body; the body digest is the empty-string digest
+        (crypto-spec §11.2, §17.3).
+      security: [{ RequestSignature: [] }]
+      responses:
+        "200":
+          description: Deletion pending; `deletion_requested_at` set.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountStatusResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /v1/accounts/me:
+    get:
+      tags: [accounts]
+      operationId: getAccountMe
+      summary: Account metadata for this device
+      description: |
+        Returns identity public metadata, this device's eligible wraps,
+        active/keyring versions, rotation state, device status, account status
+        and pending-deletion time, the latest 50 `account_events`, and this
+        device's server-acknowledged sync checkpoint.
+      security: [{ RequestSignature: [] }]
+      responses:
+        "200":
+          description: Account metadata.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountMe" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /v1/accounts/recovery:
+    get:
+      tags: [accounts]
+      operationId: getRecoveryWraps
+      summary: Read recovery wraps (identity-signed)
+      description: |
+        Identity-key-signed. Returns active and pending recovery wraps. Appends
+        a coalesced `recovery_wraps_read` event. Rejected with `identity_locked`
+        after a lock and with `account_deletion_pending` during the deletion
+        grace period.
+      security: [{ RequestSignature: [] }]
+      responses:
+        "200":
+          description: Recovery wraps.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecoveryWraps" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /v1/accounts/lock:
+    post:
+      tags: [accounts]
+      operationId: lockAccount
+      summary: Lock the account's identity (crypto-spec §17.1)
+      description: |
+        Sets `identity_locked`; every identity-signed request is then rejected.
+        Device-signed requests continue to work. Zero-length body; the body
+        digest is the empty-string digest. Cleared only by a successful
+        `POST /v1/accounts/migrate`.
+      security: [{ RequestSignature: [] }]
+      responses:
+        "200":
+          description: Account is `identity_locked`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountStatusResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /v1/accounts/migrate:
+    post:
+      tags: [accounts]
+      operationId: migrateIdentity
+      summary: In-place identity replacement (crypto-spec §17.2)
+      description: |
+        Replaces the stored identity public keys on the **same account ID**,
+        deletes all old recovery wraps, stores the new recovery wrap for the
+        active key version, returns the account to `active`, and emits
+        `identity_migrated`. Items, versions, sequences, devices, and device
+        wraps are untouched; no ciphertext is re-encrypted.
+        Rejected with `rotation_in_progress` while a rotation runs and with
+        `account_deletion_pending` during the grace period.
+      security: [{ RequestSignature: [] }]
+      parameters:
+        - name: X-NexxPass-Countersign
+          in: header
+          required: false
+          description: |
+            Optional old-identity countersignature (crypto-spec §17.2): b64u of
+            a 64-byte Ed25519 signature over
+            `"NPSIdMig1" || account_id_32 || HEX(SHA256(raw_body_bytes))`.
+            Present ⇒ must verify against the stored (old) identity key, else
+            `invalid_signature`. Absent ⇒ the device signature alone suffices.
+            Carried in a header because the preimage contains the body digest.
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{86}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IdentityMigration" }
+      responses:
+        "200":
+          description: Identity replaced; account `active`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountStatusResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: "`rotation_in_progress` — retry after the rotation completes or aborts."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /v1/accounts/deletion/cancel:
+    post:
+      tags: [accounts]
+      operationId: cancelDeletion
+      summary: Cancel pending account deletion (crypto-spec §17.4)
+      description: |
+        Clears `deletion_pending` within the 30-day grace period. Active-device
+        signature, or identity signature unless `identity_locked`. Zero-length
+        body.
+      security: [{ RequestSignature: [] }]
+      responses:
+        "200":
+          description: Deletion cancelled; account `active`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountStatusResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: "`conflict` — no deletion is pending."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /v1/devices:
+    get:
+      tags: [devices]
+      operationId: listDevices
+      summary: List devices (public metadata only)
+      security: [{ RequestSignature: [] }]
+      responses:
+        "200":
+          description: Device list.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [devices]
+                properties:
+                  devices:
+                    type: array
+                    items: { $ref: "#/components/schemas/DevicePublic" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+    post:
+      tags: [devices]
+      operationId: registerDeviceRecovery
+      summary: Register a device via the recovery phrase (identity-signed)
+      description: |
+        Identity-signed recovery registration after recovery. The request
+        carries the device's own wrap for the active key version and, if a
+        rotation is running, for the pending target; records a
+        `device_registered_via_recovery` event. **Permitted during rotation.**
+        Rejected with `identity_locked` after a lock. Paired registration uses
+        `POST /v1/pairings` + approve; it is permitted during
+        `master_password_change` only when the approval includes both active
+        and target wraps.
+      security: [{ RequestSignature: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecoveryDeviceRegistration" }
+      responses:
+        "201":
+          description: Device registered.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceRegistrationResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: "`conflict` — device ID already registered."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /v1/devices/{device_id}:
+    delete:
+      tags: [devices]
+      operationId: revokeDevice
+      summary: Revoke a device
+      description: |
+        Revokes atomically, deletes its wraps, and excludes it from
+        acknowledgements and GC watermarks. A revoked `device_id` is never
+        re-registered (crypto-spec §7).
+      security: [{ RequestSignature: [] }]
+      parameters:
+        - $ref: "#/components/parameters/DeviceId"
+      responses:
+        "200":
+          description: Device revoked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceRegistrationResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /v1/pairings:
+    post:
+      tags: [pairing]
+      operationId: createPairingChallenge
+      summary: Create a pairing challenge (unauthenticated)
+      description: |
+        Unsigned, IP/device-key rate limited. Stores the target account ID, a
+        random pairing ID, a digest of the proposed device ID and keys, and a
+        five-minute expiry. Does **not** check whether the target account
+        exists and returns the same response either way, so it is not an
+        enumeration oracle. Pending challenges per target account are capped
+        (initial: 20, evicting the oldest) and per source IP.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PairingChallengeCreate" }
+      responses:
+        "202":
+          description: Challenge accepted (identical for existing and nonexistent accounts).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PairingChallenge" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "413":
+          description: "`request_too_large`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /v1/pairings/{pairing_id}/approve:
+    post:
+      tags: [pairing]
+      operationId: approvePairing
+      summary: Approve a pairing challenge (active device signature)
+      description: |
+        In one account-locked transaction the server verifies the approval
+        signature, challenge digest, target-account match, expiry, one-use
+        status, unused device ID, wrap length/version, wrap recipient set, and
+        rotation state; registers the device; stores its wrap; marks the
+        challenge consumed; and initializes its sync watermark to zero.
+        Rejected with `rotation_in_progress` during routine/compromise
+        rotation. During `master_password_change`, approval must include a
+        target-version wrap; the new device joins the participant set and must
+        acknowledge local migration before writes resume.
+        The new device learns that approval committed by polling
+        `GET /v1/accounts/me` with its proposed device key; until then that
+        call returns the uniform authentication failure.
+      security: [{ RequestSignature: [] }]
+      parameters:
+        - $ref: "#/components/parameters/PairingId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PairingApproval" }
+      responses:
+        "200":
+          description: Device registered; challenge consumed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceRegistrationResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: "`pairing_challenge_invalid` — unknown challenge (uniform)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: |
+            `pairing_challenge_invalid` — expired, consumed, wrong account, or
+            submitted with changed public keys; `conflict` — device ID already
+            in use; `rotation_in_progress`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /v1/sync/pull:
+    post:
+      tags: [sync]
+      operationId: syncPull
+      summary: Start or continue a snapshot/incremental session
+      description: |
+        Starts a new session (with the client's durable checkpoint and
+        page-size preference) or continues an existing one via a
+        server-issued continuation token. One active session per device;
+        starting a new one abandons any prior incomplete session. An
+        incremental checkpoint below `max(tombstone_floor_seq,
+        change_floor_seq)` returns `410 resync_required`; full snapshots from
+        cursor zero remain available. The high watermark `H` is captured by a
+        plain read of the committed account counter — no account lock
+        (server plan §7).
+      security: [{ RequestSignature: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PullRequest" }
+      responses:
+        "200":
+          description: A page. Non-final pages carry a continuation token; the final page marks `done` and identifies `H`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PullPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "410":
+          description: "`resync_required` — cursor below the retained history floor."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /v1/sync/ack:
+    post:
+      tags: [sync]
+      operationId: syncAck
+      summary: Acknowledge a delivered page
+      description: |
+        Accepts only the device's active session and its next unacknowledged
+        page; a later page cannot be acknowledged first. Retrying the most
+        recently accepted ack with the same receipt returns the original
+        success without changing state. For an incremental session each page
+        ack advances `last_seen_seq`; for a full-snapshot session page acks
+        advance only the session position, and `last_seen_seq` and
+        `first_sync_at` are set only when the final page is acknowledged.
+      security: [{ RequestSignature: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AckRequest" }
+      responses:
+        "200":
+          description: Ack accepted (idempotent on retry).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [accepted, duplicate] }
+                  last_seen_seq: { $ref: "#/components/schemas/Seq" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: "`conflict` — receipt is not for the next unacknowledged page."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /v1/sync/batch:
+    post:
+      tags: [sync]
+      operationId: syncBatch
+      summary: Apply conditional mutations with idempotency
+      description: |
+        Processes up to 100 mutations in one account-locked transaction, in
+        request order, assigning consecutive sequences to accepted operations.
+        Returns HTTP 200 even when individual mutations conflict; per-operation
+        results are in the response body. Lost-response retries return the
+        stored result for known operation IDs. Rejects the batch as a whole
+        before mutation if it contains a duplicate `item_id` or
+        `operation_id`.
+      security: [{ RequestSignature: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BatchRequest" }
+      responses:
+        "200":
+          description: One result per operation, in request order.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BatchResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "413":
+          description: "`request_too_large` — body over 1 MiB or blob over 64 KiB decoded."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "`operation_id_reused` — batch-wide rejection on duplicate operation ID with differing hash."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /v1/rotation/start:
+    post:
+      tags: [rotation]
+      operationId: rotationStart
+      summary: Start a key rotation
+      description: |
+        Requires idle state, an active caller, a server-allocated target key
+        version, a recovery wrap, and exactly one pending wrap for every active
+        device. Stores wraps as pending, sets owner/lease/deadline (a
+        compromise rotation's deadline is at least 24 hours after start),
+        appends `rotation_started`, and increments `keyring_version`
+        (server plan §11).
+      security: [{ RequestSignature: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RotationStart" }
+      responses:
+        "200":
+          description: Rotation started.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RotationState" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: "`conflict` — not idle, caller inactive, or wrap set incomplete."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /v1/rotation/heartbeat:
+    post:
+      tags: [rotation]
+      operationId: rotationHeartbeat
+      summary: Renew the rotation lease
+      description: Only the current rotation owner can renew an unexpired lease.
+      security: [{ RequestSignature: [] }]
+      responses:
+        "200":
+          description: Lease renewed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RotationState" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: "`conflict` — not the owner, or the lease has expired."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /v1/rotation/resume:
+    post:
+      tags: [rotation]
+      operationId: rotationResume
+      summary: Claim an expired rotation lease
+      description: |
+        After lease expiry any active device may claim ownership. Target version
+        and wraps are unchanged. Revoking the owner device clears the lease
+        immediately.
+      security: [{ RequestSignature: [] }]
+      responses:
+        "200":
+          description: Lease claimed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RotationState" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: "`conflict` — lease unexpired and owned by another device."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /v1/rotation/ack:
+    post:
+      tags: [rotation]
+      operationId: rotationAck
+      summary: Acknowledge the target key
+      description: |
+        The device confirms it unwrapped and durably stored the target key.
+        `acked_key_version` advances monotonically. During
+        `master_password_change`, `local_master_password_updated` is required
+        and true; this remains a signed client assertion, not a server-verifiable fact.
+      security: [{ RequestSignature: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key_version]
+              properties:
+                key_version: { type: integer, minimum: 1, maximum: 4294967295 }
+                local_master_password_updated:
+                  type: boolean
+                  description: Required and true only during `master_password_change`.
+      responses:
+        "200":
+          description: Ack recorded.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RotationState" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: "`conflict` — no rotation, or key_version is not the target."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /v1/rotation/complete:
+    post:
+      tags: [rotation]
+      operationId: rotationComplete
+      summary: Complete a rotation
+      description: |
+        Requires no live item under an older key version; in compromise mode it
+        additionally requires every remaining active device to have
+        acknowledged the target. Activates pending wraps, deletes old wraps,
+        sets the active key version, clears rotation state, appends
+        `rotation_completed`, and increments `keyring_version`. Completion
+        remains a device assertion (server plan §11). In
+        `master_password_change`, all non-revoked participants must also have
+        acknowledged their local master-password update.
+      security: [{ RequestSignature: [] }]
+      responses:
+        "200":
+          description: Rotation completed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RotationState" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: "`conflict` — sweep incomplete or devices unacknowledged (compromise mode)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /v1/rotation/abort:
+    post:
+      tags: [rotation]
+      operationId: rotationAbort
+      summary: Abort a routine rotation
+      description: |
+        Routine rotations only, and only before any target-key item is written
+        and before any device has acknowledged the target. Pending wraps are
+        removed and state cleared; the allocated version remains retired.
+        A compromise rotation cannot abort.
+      security: [{ RequestSignature: [] }]
+      responses:
+        "200":
+          description: Rotation aborted; allocated version retired.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RotationState" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: "`conflict` — preconditions unmet or rotation is `compromise`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /v1/rotation/rewrite:
+    post:
+      tags: [rotation]
+      operationId: rotationRewrite
+      summary: Rewrite ciphertext during a master-password change
+      description: |
+        The current rotation owner may submit only conditional item puts, all
+        at the target key version. Ordinary `/sync/batch` writes stay frozen.
+        The server accepts opaque encrypted blobs and cannot validate that a
+        replacement decrypts to the same plaintext as its prior version.
+      security: [{ RequestSignature: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RotationRewriteRequest" }
+      responses:
+        "200":
+          description: Per-operation rewrite results.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BatchResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: "`rotation_in_progress` or per-operation item conflicts."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+components:
+
+  securitySchemes:
+    RequestSignature:
+      type: apiKey
+      in: header
+      name: X-NexxPass-Signature
+      description: |
+        Ed25519 signature over the canonical string (crypto-spec §11.2):
+        `NPSSv1 \n METHOD \n PATH \n QUERY \n TIMESTAMP \n NONCE \n
+        HEX(SHA256(raw_body_bytes))`. The lookup headers
+        (`X-NexxPass-Account`, `X-NexxPass-Key`, `X-NexxPass-Device`) select
+        the verification key and are bound implicitly. Companion headers
+        `X-NexxPass-Protocol` (= `1`), `X-NexxPass-Timestamp` (±300 s),
+        `X-NexxPass-Nonce` (22-char b64u, single-use for 48 h) are required on
+        every request.
+
+  parameters:
+    DeviceId:
+      name: device_id
+      in: path
+      required: true
+      description: Canonical RFC 4122 lowercase hyphenated UUID text.
+      schema: { $ref: "#/components/schemas/Uuid" }
+    PairingId:
+      name: pairing_id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/Uuid" }
+
+  schemas:
+
+    Uuid:
+      type: string
+      pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      description: Canonical lowercase hyphenated form only; anything else is rejected.
+
+    B64u32:
+      type: string
+      pattern: '^[A-Za-z0-9_-]{43}$'
+      description: Unpadded base64url of exactly 32 bytes.
+
+    B64u105:
+      type: string
+      pattern: '^[A-Za-z0-9_-]{140}$'
+      description: Unpadded base64url of exactly 105 bytes (a key wrap, crypto-spec §9).
+
+    Seq:
+      type: integer
+      format: int64
+      minimum: 0
+      description: Gapless, commit-ordered account sequence number.
+
+    KeyVersion:
+      type: integer
+      minimum: 1
+      maximum: 4294967295
+      description: Account-local monotonic allocator; allocated versions are never reused.
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id]
+          properties:
+            code:
+              type: string
+              description: |
+                Stable, machine-readable, append-only within a protocol
+                version. Clients MUST tolerate unknown codes. See
+                `docs/crypto-spec.md` §15 for the authoritative table.
+              enum:
+                - malformed_request
+                - invalid_input
+                - unsupported_protocol_version
+                - invalid_signature
+                - timestamp_out_of_range
+                - replay_detected
+                - device_revoked
+                - identity_locked
+                - account_suspended
+                - account_deletion_pending
+                - recovery_required
+                - not_found
+                - conflict
+                - account_id_retired
+                - pairing_challenge_invalid
+                - item_deleted
+                - item_gone
+                - base_version_conflict
+                - rotation_in_progress
+                - resync_required
+                - request_too_large
+                - operation_id_reused
+                - unsupported_key_version
+                - rate_limited
+                - quota_exceeded
+                - service_unavailable
+            message:
+              type: string
+              description: English, non-sensitive, not contract; never echoes bodies, keys, or existence.
+            request_id:
+              type: string
+              format: uuid
+            retry_after_s:
+              type: integer
+              minimum: 1
+              description: Present iff the HTTP status is 429 or 503.
+
+    AccountRegistration:
+      type: object
+      required: [account_id, identity_ed25519_pub, identity_x25519_pub, derivation_version, recovery_wrap, device]
+      properties:
+        account_id: { $ref: "#/components/schemas/B64u32" }
+        identity_ed25519_pub: { $ref: "#/components/schemas/B64u32" }
+        identity_x25519_pub: { $ref: "#/components/schemas/B64u32" }
+        derivation_version: { type: integer, minimum: 1 }
+        recovery_wrap: { $ref: "#/components/schemas/B64u105" }
+        device:
+          type: object
+          required: [device_id, device_ed25519_pub, device_x25519_pub, device_label, wrap]
+          properties:
+            device_id: { $ref: "#/components/schemas/Uuid" }
+            device_ed25519_pub: { $ref: "#/components/schemas/B64u32" }
+            device_x25519_pub: { $ref: "#/components/schemas/B64u32" }
+            device_label: { type: string, minLength: 1, maxLength: 100 }
+            wrap: { $ref: "#/components/schemas/B64u105" }
+
+    AccountRegistrationResult:
+      type: object
+      required: [account_id, device_id, active_key_version]
+      properties:
+        account_id: { $ref: "#/components/schemas/B64u32" }
+        device_id: { $ref: "#/components/schemas/Uuid" }
+        active_key_version: { $ref: "#/components/schemas/KeyVersion" }
+
+    IdentityMigration:
+      type: object
+      required: [identity_ed25519_pub, identity_x25519_pub, derivation_version, recovery_wraps]
+      properties:
+        identity_ed25519_pub: { $ref: "#/components/schemas/B64u32" }
+        identity_x25519_pub: { $ref: "#/components/schemas/B64u32" }
+        derivation_version: { type: integer, minimum: 1 }
+        recovery_wraps:
+          type: array
+          minItems: 1
+          maxItems: 1
+          description: Exactly one entry, at the active key version (crypto-spec §17.2).
+          items:
+            type: object
+            required: [key_version, wrap]
+            properties:
+              key_version: { $ref: "#/components/schemas/KeyVersion" }
+              wrap: { $ref: "#/components/schemas/B64u105" }
+      # The optional old-identity countersignature is the X-NexxPass-Countersign
+      # header (not a body field): its preimage contains the body digest.
+
+    AccountStatusResult:
+      type: object
+      required: [account_id, status]
+      properties:
+        account_id: { $ref: "#/components/schemas/B64u32" }
+        status:
+          type: string
+          enum: [active, identity_locked, deletion_pending, suspended]
+        deletion_requested_at:
+          type: string
+          format: date-time
+          description: Present iff status is `deletion_pending`.
+
+    AccountMe:
+      type: object
+      required: [account_id, status, active_key_version, keyring_version, device, checkpoint]
+      properties:
+        account_id: { $ref: "#/components/schemas/B64u32" }
+        status:
+          type: string
+          enum: [active, identity_locked, deletion_pending, suspended]
+        deletion_requested_at: { type: string, format: date-time }
+        identity_ed25519_pub: { $ref: "#/components/schemas/B64u32" }
+        identity_x25519_pub: { $ref: "#/components/schemas/B64u32" }
+        derivation_version: { type: integer, minimum: 1 }
+        active_key_version: { $ref: "#/components/schemas/KeyVersion" }
+        keyring_version: { type: integer, minimum: 1 }
+        rotation: { $ref: "#/components/schemas/RotationState" }
+        device:
+          type: object
+          required: [device_id, last_seen_seq]
+          properties:
+            device_id: { $ref: "#/components/schemas/Uuid" }
+            last_seen_seq: { $ref: "#/components/schemas/Seq" }
+            first_sync_at:
+              type: string
+              format: date-time
+              description: Set at registration for the account's first device; otherwise at first completed full snapshot.
+            acked_key_version: { $ref: "#/components/schemas/KeyVersion" }
+            revoked_at: { type: string, format: date-time }
+        checkpoint:
+          type: object
+          required: [last_seen_seq]
+          properties:
+            last_seen_seq: { $ref: "#/components/schemas/Seq" }
+            tombstone_floor_seq: { $ref: "#/components/schemas/Seq" }
+            change_floor_seq: { $ref: "#/components/schemas/Seq" }
+        wraps:
+          type: array
+          items: { $ref: "#/components/schemas/Wrap" }
+        events:
+          type: array
+          maxItems: 50
+          items: { $ref: "#/components/schemas/AccountEvent" }
+
+    Wrap:
+      type: object
+      required: [key_version, recipient, status, wrap]
+      properties:
+        key_version: { $ref: "#/components/schemas/KeyVersion" }
+        recipient:
+          type: string
+          description: "`recovery` or a device UUID."
+        status: { type: string, enum: [active, pending] }
+        wrap: { $ref: "#/components/schemas/B64u105" }
+
+    RecoveryWraps:
+      type: object
+      required: [wraps]
+      properties:
+        wraps:
+          type: array
+          items: { $ref: "#/components/schemas/Wrap" }
+
+    AccountEvent:
+      type: object
+      required: [event_id, type, timestamp]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+          description: UUIDv7, time-ordered.
+        type:
+          type: string
+          enum:
+            - device_paired
+            - device_registered_via_recovery
+            - recovery_wraps_read
+            - device_revoked
+            - rotation_started
+            - rotation_completed
+            - rotation_aborted
+            - identity_locked
+            - identity_migrated
+            - deletion_requested
+            - deletion_cancelled
+            - history_cap_prune
+        actor_device_id:
+          type: string
+          format: uuid
+          description: Absent when the actor is the identity key.
+        actor: { type: string, enum: [identity] }
+        timestamp: { type: string, format: date-time }
+
+    DevicePublic:
+      type: object
+      required: [device_id, device_label, created_at]
+      properties:
+        device_id: { $ref: "#/components/schemas/Uuid" }
+        device_label: { type: string, minLength: 1, maxLength: 100 }
+        device_ed25519_pub: { $ref: "#/components/schemas/B64u32" }
+        device_x25519_pub: { $ref: "#/components/schemas/B64u32" }
+        created_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        last_seen_seq: { $ref: "#/components/schemas/Seq" }
+        acked_key_version: { $ref: "#/components/schemas/KeyVersion" }
+        revoked_at: { type: string, format: date-time }
+
+    RecoveryDeviceRegistration:
+      type: object
+      required: [device_id, device_ed25519_pub, device_x25519_pub, device_label, wrap]
+      properties:
+        device_id: { $ref: "#/components/schemas/Uuid" }
+        device_ed25519_pub: { $ref: "#/components/schemas/B64u32" }
+        device_x25519_pub: { $ref: "#/components/schemas/B64u32" }
+        device_label: { type: string, minLength: 1, maxLength: 100 }
+        wrap: { $ref: "#/components/schemas/B64u105" }
+        target_wrap:
+          allOf: [{ $ref: "#/components/schemas/B64u105" }]
+          description: "Required iff a rotation is running: the device's wrap for the pending target version."
+
+    DeviceRegistrationResult:
+      type: object
+      required: [device_id]
+      properties:
+        device_id: { $ref: "#/components/schemas/Uuid" }
+        active_key_version: { $ref: "#/components/schemas/KeyVersion" }
+
+    PairingChallengeCreate:
+      type: object
+      required: [target_account_id, device_id, device_ed25519_pub, device_x25519_pub, device_label]
+      properties:
+        target_account_id: { $ref: "#/components/schemas/B64u32" }
+        device_id: { $ref: "#/components/schemas/Uuid" }
+        device_ed25519_pub: { $ref: "#/components/schemas/B64u32" }
+        device_x25519_pub: { $ref: "#/components/schemas/B64u32" }
+        device_label: { type: string, minLength: 1, maxLength: 100 }
+
+    PairingChallenge:
+      type: object
+      required: [pairing_id, expires_at]
+      properties:
+        pairing_id: { $ref: "#/components/schemas/Uuid" }
+        expires_at:
+          type: string
+          format: date-time
+          description: Five minutes after creation.
+        device_pub_digest:
+          type: string
+          description: Hex SHA-256 over device_id ‖ ed25519_pub ‖ x25519_pub (crypto-spec §7).
+
+    PairingApproval:
+      type: object
+      required: [pairing_id, account_id, device_id, device_ed25519_pub, device_x25519_pub, expiry, active_key_version, wrap]
+      properties:
+        pairing_id: { $ref: "#/components/schemas/Uuid" }
+        account_id: { $ref: "#/components/schemas/B64u32" }
+        device_id: { $ref: "#/components/schemas/Uuid" }
+        device_ed25519_pub: { $ref: "#/components/schemas/B64u32" }
+        device_x25519_pub: { $ref: "#/components/schemas/B64u32" }
+        expiry: { type: string, format: date-time }
+        active_key_version: { $ref: "#/components/schemas/KeyVersion" }
+        wrap:
+          allOf: [{ $ref: "#/components/schemas/B64u105" }]
+          description: Per-device wrap at the active key version.
+        target_key_version:
+          allOf: [{ $ref: "#/components/schemas/KeyVersion" }]
+          description: Required with target_wrap during `master_password_change`; forbidden during other rotation modes.
+        target_wrap:
+          allOf: [{ $ref: "#/components/schemas/B64u105" }]
+          description: Per-device target-key wrap, required during `master_password_change`.
+
+    PullRequest:
+      type: object
+      description: |
+        Either a new session (`session_id` absent) or a continuation
+        (`continuation_token` present). The two are mutually exclusive.
+      properties:
+        checkpoint:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Client's durable local checkpoint; 0 requests a full snapshot.
+            Incremental pulls must start at the device's server-acknowledged
+            checkpoint.
+        page_size:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          description: Client page-size preference; the server may clamp it.
+        continuation_token:
+          type: string
+          description: |
+            Opaque server-issued token (crypto-spec §13.1), bound to account,
+            device, session, deployment epoch, expiry, fixed high watermark,
+            and the exact next page position. Never persisted as a checkpoint.
+      additionalProperties: false
+
+    PullPage:
+      type: object
+      required: [sync_session_id, items, high_watermark, page_cursor, done, page_receipt]
+      properties:
+        sync_session_id: { $ref: "#/components/schemas/Uuid" }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ItemState" }
+        high_watermark: { $ref: "#/components/schemas/Seq" }
+        page_cursor: { $ref: "#/components/schemas/Seq" }
+        done:
+          type: boolean
+          description: |
+            True on the final page, which identifies `H` as the completed
+            checkpoint and carries no continuation token.
+        page_receipt:
+          type: string
+          description: |
+            Opaque one-use receipt (crypto-spec §13.2) bound to session, page
+            number, and terminal checkpoint. Acknowledged after the page is
+            durably applied; not itself a checkpoint.
+        continuation_token:
+          type: string
+          description: Present iff `done` is false.
+
+    ItemState:
+      type: object
+      required: [item_id, version, seq, deleted]
+      properties:
+        item_id: { $ref: "#/components/schemas/Uuid" }
+        version:
+          type: integer
+          minimum: 1
+          description: Item version; increments exactly once per accepted mutation.
+        seq: { $ref: "#/components/schemas/Seq" }
+        deleted:
+          type: boolean
+          description: |
+            True for tombstones (returned by incremental pulls, omitted from
+            full snapshots).
+        key_version: { $ref: "#/components/schemas/KeyVersion" }
+        blob:
+          type: string
+          description: |
+            Unpadded base64url of the decoded envelope (24-byte nonce ‖
+            XChaCha20-Poly1305 ciphertext+tag); 552–65536 bytes decoded.
+            Absent for tombstones. Opaque to the server.
+        updated_at: { type: string, format: date-time }
+
+    AckRequest:
+      type: object
+      required: [sync_session_id, terminal_seq, page_receipt]
+      properties:
+        sync_session_id: { $ref: "#/components/schemas/Uuid" }
+        terminal_seq: { $ref: "#/components/schemas/Seq" }
+        page_receipt: { type: string }
+
+    BatchRequest:
+      type: object
+      required: [operations]
+      properties:
+        operations:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { $ref: "#/components/schemas/Mutation" }
+
+    Mutation:
+      type: object
+      description: |
+        The signature digest covers the raw JSON bytes; the idempotency hash
+        covers the decoded blob bytes (crypto-spec §12). JSON key order and
+        whitespace never affect idempotency matching.
+      properties:
+        op: { type: string, enum: [put, delete] }
+        operation_id: { $ref: "#/components/schemas/Uuid" }
+        item_id: { $ref: "#/components/schemas/Uuid" }
+        base_version: { type: integer, format: int64, minimum: 0 }
+        key_version: { $ref: "#/components/schemas/KeyVersion" }
+        blob:
+          type: string
+          description: Unpadded base64url ciphertext; 552–65536 bytes after decoding.
+      required: [operation_id, op, item_id, base_version]
+      additionalProperties: false
+      allOf:
+        # key_version and blob are required for put, forbidden for delete
+        # (the §12 delete preimage fixes key_version = 0 and an all-zero digest).
+        - if:
+            properties: { op: { const: put } }
+            required: [op]
+          then:
+            required: [key_version, blob]
+          else:
+            not:
+              anyOf:
+                - required: [key_version]
+                - required: [blob]
+
+    BatchResponse:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            required: [operation_id, status]
+            properties:
+              operation_id: { $ref: "#/components/schemas/Uuid" }
+              status:
+                type: string
+                enum:
+                  - applied
+                  - duplicate
+                  - conflict
+                  - item_deleted
+                  - item_gone
+                  - base_version_conflict
+                  - unsupported_key_version
+                  - operation_id_reused
+              version:
+                type: integer
+                minimum: 1
+                description: Item version after the mutation (applied/duplicate only).
+              seq: { $ref: "#/components/schemas/Seq" }
+
+    RotationStart:
+      type: object
+      required: [mode, recovery_wrap, device_wraps]
+      properties:
+        mode:
+          type: string
+          enum: [routine, compromise, master_password_change]
+          description: `master_password_change` freezes ordinary writes until all non-revoked devices acknowledge local migration.
+        recovery_wrap: { $ref: "#/components/schemas/B64u105" }
+        device_wraps:
+          type: array
+          minItems: 1
+          description: Exactly one pending wrap per active device, at the allocated target version.
+          items:
+            type: object
+            required: [device_id, wrap]
+            properties:
+              device_id: { $ref: "#/components/schemas/Uuid" }
+              wrap: { $ref: "#/components/schemas/B64u105" }
+
+    RotationRewriteRequest:
+      type: object
+      required: [operations]
+      properties:
+        operations:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            allOf:
+              - { $ref: "#/components/schemas/Mutation" }
+              - type: object
+                properties:
+                  op: { const: put }
+                required: [op]
+
+    RotationState:
+      type: object
+      required: [mode, active_key_version, keyring_version, writes_frozen, required_device_count, acknowledged_device_count]
+      properties:
+        mode: { type: string, enum: [idle, routine, compromise, master_password_change] }
+        target_key_version:
+          allOf: [{ $ref: "#/components/schemas/KeyVersion" }]
+          description: Absent when idle.
+        active_key_version: { $ref: "#/components/schemas/KeyVersion" }
+        keyring_version: { type: integer, minimum: 1 }
+        owner_device_id: { type: string, format: uuid }
+        lease_expires_at: { type: string, format: date-time }
+        deadline: { type: string, format: date-time }
+        writes_frozen: { type: boolean }
+        required_device_count: { type: integer, minimum: 0 }
+        acknowledged_device_count: { type: integer, minimum: 0 }
+
+  responses:
+    BadRequest:
+      description: |
+        `malformed_request` (non-canonical path/query/b64u/UUID/JSON, duplicate
+        keys), `invalid_input` (well-formed but invalid values), or
+        `unsupported_protocol_version`.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: |
+        `invalid_signature` (uniform — does not disclose whether the account or
+        device exists), `timestamp_out_of_range`, or `replay_detected`.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: |
+        `device_revoked`, `identity_locked`, `account_suspended`,
+        `account_deletion_pending`, or `recovery_required`.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: "`not_found` — uniform, non-enumerable."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    TooManyRequests:
+      description: "`rate_limited` or `quota_exceeded`; `retry_after_s` is required."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    ServiceUnavailable:
+      description: |
+        `service_unavailable` — temporary failure, lock timeout, nonce-store
+        outage, or control-plane fail-closed (§13.3); `retry_after_s` is
+        required.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }

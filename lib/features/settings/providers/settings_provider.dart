@@ -99,3 +99,28 @@ String _themeModeToString(ThemeMode mode) {
       return 'system';
   }
 }
+
+/// Whether Cloud Backup & Sync is enabled. Default: OFF (100% local-only vault).
+/// Persisted to SharedPreferences.
+final syncEnabledProvider =
+    StateNotifierProvider<PersistedNotifier<bool>, bool>(
+      (ref) => PersistedNotifier<bool>(
+        SettingsStore.syncEnabled,
+        (v) => SettingsStore.syncEnabled = v,
+      ),
+    );
+
+/// Active sync server URL. Default: 'https://pass.nexxserve.dev'.
+/// Persisted to SharedPreferences.
+final syncServerUrlProvider =
+    StateNotifierProvider<PersistedNotifier<String>, String>(
+      (ref) => PersistedNotifier<String>(
+        SettingsStore.syncServerUrl,
+        (v) => SettingsStore.syncServerUrl = v,
+      ),
+    );
+
+/// Timestamp (milliseconds since epoch) of last successful sync.
+final syncLastSyncedAtProvider =
+    StateProvider<int?>((ref) => SettingsStore.syncLastSyncedAt);
+

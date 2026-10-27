@@ -5,9 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/tokens.dart';
+import '../../../core/constants/settings_store.dart';
 import '../../../core/errors/vault_errors.dart';
 import '../../../core/rust/api/core.dart' as rust;
 import '../../../services/platform_service.dart';
+import '../../../services/sync/sync_engine.dart';
 import '../../../services/vault_service.dart';
 import '../../../widgets/filled_button_spinner.dart';
 import '../../biometric/biometric_unlock_service.dart';
@@ -699,6 +701,11 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
         await biometric.destroy();
       } catch (_) {}
       await refreshBiometricState(ref);
+
+      if (SettingsStore.syncEnabled) {
+        unawaited(SyncEngine.instance.triggerSync(silent: true));
+      }
+
       if (!mounted) return;
       Navigator.of(context).pop();
       ScaffoldMessenger.of(context).showSnackBar(

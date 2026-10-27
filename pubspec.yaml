@@ -45,6 +45,11 @@ dependencies:
   # future-platform concern).
   mobile_scanner: ^7.4.2
   file_picker: ^8.1.7
+  cryptography: ^2.9.0
+  uuid: ^4.6.0
+  crypto: ^3.0.8
+  qr_flutter: ^4.1.0
+  connectivity_plus: ^7.3.2
 
 
 dev_dependencies:

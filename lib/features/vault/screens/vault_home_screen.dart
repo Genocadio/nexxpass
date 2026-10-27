@@ -9,7 +9,9 @@ import 'package:go_router/go_router.dart';
 import '../../../core/errors/vault_errors.dart';
 import '../../../core/rust/api/core.dart' as rust;
 import '../../../services/favicon_cache.dart';
+import '../../../services/sync/sync_engine.dart';
 import '../../../services/vault_service.dart';
+import '../../../core/constants/settings_store.dart';
 import '../../../widgets/app_dock.dart';
 import '../../../widgets/app_logo.dart';
 import '../../../widgets/new_folder_dialog.dart';
@@ -131,10 +133,21 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     // away — alongside the records, not after them.
     unawaited(_loadFolders());
     _loadRecords();
+    SyncEngine.instance.syncRevisionNotifier.addListener(_onSyncRevisionChanged);
+    if (SettingsStore.syncEnabled) {
+      unawaited(SyncEngine.instance.triggerSync(silent: true));
+    }
+  }
+
+  void _onSyncRevisionChanged() {
+    if (mounted) {
+      _refreshList();
+    }
   }
 
   @override
   void dispose() {
+    SyncEngine.instance.syncRevisionNotifier.removeListener(_onSyncRevisionChanged);
     _searchController.dispose();
     _searchFocusNode.dispose();
     super.dispose();
@@ -376,6 +389,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   /// nothing is left at the root.
   Future<void> _migrateRootRecords() async {
     if (_rootMigrationRunning) return;
+    if (!VaultService.instance.isUnlocked()) return;
     _rootMigrationRunning = true;
     try {
       final target = defaultFolderUuid(_folders);
@@ -387,6 +401,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       if (roots.isEmpty) return;
       var moved = 0;
       for (final root in roots) {
+        if (!VaultService.instance.isUnlocked()) return;
         try {
           final record = await VaultService.instance.getRecord(root.uuid);
           await VaultService.instance.updateRecord(withFolder(record, target));
@@ -397,8 +412,12 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       }
       if (moved == 0) return;
       debugPrint('[VaultHome] filed $moved root record(s) into $target');
-      final records = await VaultService.instance.listRecords();
-      if (mounted) _publishRecords(records);
+      if (VaultService.instance.isUnlocked()) {
+        final records = await VaultService.instance.listRecords();
+        if (mounted) _publishRecords(records);
+      }
+    } catch (e) {
+      debugPrint('[VaultHome] migrateRootRecords error: $e');
     } finally {
       _rootMigrationRunning = false;
     }

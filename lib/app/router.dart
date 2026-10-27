@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../features/authentication/screens/create_vault_screen.dart';
 import '../features/authentication/screens/unlock_screen.dart';
 import '../features/autofill/screens/autofill_settings_screen.dart';
+import '../features/onboarding/screens/link_account_screen.dart';
 import '../features/onboarding/screens/onboarding_screen.dart';
 import '../features/password_generator/screens/password_generator_screen.dart';
 import '../features/password_health/screens/password_health_screen.dart';
@@ -27,7 +28,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       final loc = state.matchedLocation;
 
       // Allow onboarding and auth routes through unconditionally.
-      if (loc == '/onboarding' || loc == '/create-vault' || loc == '/unlock') {
+      if (loc == '/onboarding' ||
+          loc == '/create-vault' ||
+          loc == '/unlock' ||
+          loc == '/link-account') {
         return null;
       }
 
@@ -53,6 +57,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/create-vault',
         builder: (context, state) => const CreateVaultScreen(),
+      ),
+      GoRoute(
+        path: '/link-account',
+        builder: (context, state) => const LinkAccountScreen(),
       ),
       GoRoute(
         path: '/unlock',

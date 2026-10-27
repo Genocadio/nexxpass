@@ -40,6 +40,7 @@ pub enum ImportFormat {
 /// Parsed record ready for batch vault insertion.
 #[derive(Debug, Clone, Default)]
 pub struct ImportedRecord {
+    pub uuid: Option<String>,
     pub title: String,
     pub username: String,
     pub password: String,
@@ -826,6 +827,7 @@ fn parse_nexxpass_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
         let totp_secret = pt.login.as_ref().and_then(|l| l.totp.clone());
 
         imported.push(ImportedRecord {
+            uuid: Some(pt.uuid.clone()),
             title: pt.title.clone(),
             username,
             password,
@@ -2529,6 +2531,45 @@ fn parse_1password_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn test_parse_nexxpass_json_preserves_uuid() {
+        let nexx_json = r#"{
+            "format": "nexxpass",
+            "version": 1,
+            "records": [
+                {
+                    "schema_version": 2,
+                    "uuid": "test-uuid-12345",
+                    "title": "Sync Test",
+                    "notes": null,
+                    "url": "https://example.com",
+                    "tags": [],
+                    "favorite": false,
+                    "archived": false,
+                    "created_at": 1000,
+                    "updated_at": 2000,
+                    "record_type": "login",
+                    "login": {
+                        "username": "user",
+                        "password": "pass",
+                        "totp": null,
+                        "uris": []
+                    },
+                    "uris": [],
+                    "custom_fields": [],
+                    "security_questions": [],
+                    "password_history": [],
+                    "linked_records": [],
+                    "attachments": []
+                }
+            ]
+        }"#;
+        let records = parse_nexxpass_json(nexx_json.as_bytes()).expect("parse nexxpass");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].uuid.as_deref(), Some("test-uuid-12345"));
+        assert_eq!(records[0].title, "Sync Test");
+    }
 
     #[test]
     fn test_parse_bitwarden_json() {

@@ -12,11 +12,17 @@ class FakeQrScanner extends QrScanner {
   /// scanner without scanning anything.
   String? result;
 
-  /// How many times `scan` was invoked.
+  /// How many times `scan` or `scanSync` was invoked.
   int scanCount = 0;
 
   @override
   Future<String?> scan(BuildContext context) async {
+    scanCount++;
+    return result;
+  }
+
+  @override
+  Future<String?> scanSync(BuildContext context) async {
     scanCount++;
     return result;
   }

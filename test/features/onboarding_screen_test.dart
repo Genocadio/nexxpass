@@ -29,7 +29,7 @@ void main() {
 
     // Content too tall for the window is fine only if it is reachable: the
     // CTA must still be scrollable to and tappable.
-    final cta = find.text('Get Started');
+    final cta = find.text('New Account');
     expect(cta, findsOneWidget);
     expect(
       tester.getBottomRight(cta).dy,
@@ -38,6 +38,7 @@ void main() {
     );
     await tester.scrollUntilVisible(cta, 200);
     expect(tester.takeException(), isNull);
+    expect(find.text('Existing Account'), findsOneWidget);
   });
 
   testWidgets('onboarding does not overflow a landscape window', (tester) async {
@@ -50,7 +51,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(tester.takeException(), isNull);
-    expect(find.text('Get Started'), findsOneWidget);
+    expect(find.text('New Account'), findsOneWidget);
+    expect(find.text('Existing Account'), findsOneWidget);
   });
 
   testWidgets('onboarding still lays out on a normal phone', (tester) async {
@@ -62,11 +64,12 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.text('NexxPass'), findsOneWidget);
-    expect(find.text('Get Started'), findsOneWidget);
+    expect(find.text('New Account'), findsOneWidget);
+    expect(find.text('Existing Account'), findsOneWidget);
     // Room to spare means the button is held near the bottom, not floated up
     // against the copy it used to sit under.
     expect(
-      tester.getCenter(find.text('Get Started')).dy,
+      tester.getCenter(find.text('New Account')).dy,
       greaterThan(890 / 2),
     );
   });

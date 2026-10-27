@@ -1,0 +1,332 @@
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nexxpass/core/constants/settings_store.dart';
+import 'package:nexxpass/features/settings/screens/settings_screen.dart';
+import 'package:nexxpass/features/settings/screens/sync_settings_screen.dart';
+import 'package:nexxpass/services/qr_scanner.dart';
+import 'package:nexxpass/services/sync/sync_client.dart';
+import 'package:nexxpass/services/vault_service.dart';
+
+import '../../helpers/qr_scanner_fake.dart';
+import '../../helpers/vault_service_fake.dart';
+
+class FakeSyncClient extends SyncClient {
+  List<SyncDeviceSession> devices = [];
+  final List<String> revokedDeviceIds = [];
+
+  @override
+  Future<List<SyncDeviceSession>> listDevices() async {
+    return List.from(devices);
+  }
+
+  @override
+  Future<void> revokeDevice(String deviceId) async {
+    revokedDeviceIds.add(deviceId);
+    devices.removeWhere((d) => d.deviceId == deviceId);
+  }
+
+  @override
+  void close() {}
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late FakeQrScanner fakeQr;
+
+  setUp(() async {
+    fakeQr = FakeQrScanner();
+    QrScanner.instance = fakeQr;
+    final fakeVault = FakeVaultService(hasVault: true, unlockPassword: 'testpassword123');
+    await fakeVault.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
+    VaultService.instance = fakeVault;
+    SettingsStore.syncEnabled = false;
+    SettingsStore.syncServerUrl = 'https://pass.nexxserve.dev';
+    SettingsStore.syncLastSyncedAt = null;
+  });
+
+  tearDown(() {
+    QrScanner.instance = const CameraQrScanner();
+  });
+
+  group('Backup & Cloud Sync Settings', () {
+    test('Default mode is local only (sync disabled)', () {
+      expect(SettingsStore.syncEnabled, isFalse);
+      expect(SettingsStore.syncServerUrl, 'https://pass.nexxserve.dev');
+    });
+
+    testWidgets('SettingsScreen displays Backup & Sync card with local only subtitle when disabled',
+        (tester) async {
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(
+            home: SettingsScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('BACKUP & CLOUD SYNC'),
+        100.0,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('BACKUP & CLOUD SYNC'), findsOneWidget);
+      expect(find.text('Backup & Sync'), findsOneWidget);
+      expect(
+        find.text('Local only • Vault is stored solely on this device'),
+        findsOneWidget,
+      );
+      expect(find.text('Sync Settings'), findsNothing);
+    });
+
+    testWidgets('SettingsScreen hides toggle and shows Sync Settings tile when sync is enabled',
+        (tester) async {
+      SettingsStore.syncEnabled = true;
+
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(
+            home: SettingsScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('BACKUP & CLOUD SYNC'),
+        100.0,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+
+      // Outer switch is gone
+      expect(find.byType(Switch), findsNothing);
+      // Clean Sync Settings entry is shown
+      expect(find.text('Sync Settings'), findsOneWidget);
+      expect(find.text('Active • End-to-End Encrypted'), findsOneWidget);
+    });
+
+    testWidgets('SyncSetupWizardScreen renders clean layout without test server controls',
+        (tester) async {
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(
+            home: SyncSetupWizardScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Set Up Backup & Sync'), findsOneWidget);
+      expect(find.text('SERVER ENDPOINT'), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.text('Test Connection'), findsNothing);
+      expect(find.text('NEW SYNC SETUP'), findsOneWidget);
+      expect(find.text('Primary Device Setup'), findsOneWidget);
+      expect(find.text('Scan QR Code to Pair'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('Enable Backup & Sync'),
+        100.0,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Enable Backup & Sync'), findsOneWidget);
+      expect(find.text('Cancel (Keep Local Only)'), findsOneWidget);
+    });
+
+    testWidgets('Enabling sync in wizard persists state and returns true',
+        (tester) async {
+      bool? result;
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () async {
+                  result = await Navigator.of(context).push<bool>(
+                    MaterialPageRoute(
+                      builder: (_) => const SyncSetupWizardScreen(),
+                    ),
+                  );
+                },
+                child: const Text('Open Wizard'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Open Wizard'));
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('Enable Backup & Sync'),
+        100.0,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Enable Backup & Sync'), findsOneWidget);
+      await tester.tap(find.text('Enable Backup & Sync'));
+      await tester.pumpAndSettle();
+
+      expect(result, isTrue);
+      expect(SettingsStore.syncEnabled, isTrue);
+    });
+
+    testWidgets('SyncSettingsScreen exposes pairing, sync actions and turn-off toggle',
+        (tester) async {
+      SettingsStore.syncEnabled = true;
+
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(
+            home: SyncSettingsScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Sync Settings'), findsOneWidget);
+      expect(find.text('SERVER CONNECTION'), findsNothing);
+      expect(find.text('ACTIONS & PAIRING'), findsOneWidget);
+      expect(find.text('Sync Now'), findsOneWidget);
+      expect(find.text('Last synced: Never'), findsOneWidget);
+      expect(find.text('Scan QR to Pair Device'), findsOneWidget);
+      expect(find.text('Show Pairing QR Code'), findsOneWidget);
+      expect(find.text('Export Account Recovery'), findsOneWidget);
+      expect(find.text('CONNECTED DEVICES & SESSIONS'), findsOneWidget);
+      expect(find.text('This Device'), findsOneWidget);
+      expect(find.text('Current'), findsOneWidget);
+
+      // 1. Test Scan QR (requires auth)
+      await tester.tap(find.text('Scan QR to Pair Device'));
+      await tester.pumpAndSettle();
+      expect(find.text('Verify Master Password'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).last, 'testpassword123');
+      await tester.tap(find.text('Verify'));
+      await tester.pumpAndSettle();
+      expect(fakeQr.scanCount, 1);
+
+      // 2. Test Show Pairing QR Code dialog (requires auth)
+      await tester.tap(find.text('Show Pairing QR Code'));
+      await tester.pumpAndSettle();
+      expect(find.text('Verify Master Password'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).last, 'testpassword123');
+      await tester.tap(find.text('Verify'));
+      await tester.pumpAndSettle();
+      expect(find.text('Pair Another Device'), findsOneWidget);
+      expect(find.text('Copy Pairing URI'), findsOneWidget);
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+      expect(find.text('Pair Another Device'), findsNothing);
+
+      // 3. Test Turn Off Sync
+      await tester.scrollUntilVisible(
+        find.text('Turn Off Sync'),
+        50.0,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Turn Off Sync'), findsOneWidget);
+      await tester.tap(find.text('Turn Off Sync'));
+      await tester.pumpAndSettle();
+      expect(find.text('Turn Off Cloud Sync?'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Turn Off Sync'));
+      await tester.pumpAndSettle();
+      expect(SettingsStore.syncEnabled, isFalse);
+    });
+
+    testWidgets('SyncSettingsScreen renders device sessions and allows revoking remote device',
+        (tester) async {
+      SettingsStore.syncEnabled = true;
+      SettingsStore.syncDeviceId = 'device-current';
+
+      final fakeClient = FakeSyncClient()
+        ..devices = [
+          SyncDeviceSession(
+            deviceId: 'device-current',
+            deviceLabel: 'Galaxy S24 Ultra',
+            lastSeenAt: '2026-10-26T20:00:00Z',
+            createdAt: '2026-10-20T10:00:00Z',
+            lastSeenSeq: 12,
+            revokedAt: null,
+          ),
+          SyncDeviceSession(
+            deviceId: 'device-macbook',
+            deviceLabel: 'MacBook Pro',
+            lastSeenAt: '2026-10-26T18:00:00Z',
+            createdAt: '2026-10-21T10:00:00Z',
+            lastSeenSeq: 10,
+            revokedAt: null,
+          ),
+          SyncDeviceSession(
+            deviceId: 'device-tablet',
+            deviceLabel: 'Old Android Tablet',
+            lastSeenAt: '2026-10-22T12:00:00Z',
+            createdAt: '2026-10-15T08:00:00Z',
+            lastSeenSeq: 5,
+            revokedAt: '2026-10-23T14:00:00Z',
+          ),
+        ];
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: SyncSettingsScreen(syncClient: fakeClient),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Current device check
+      expect(find.text('Galaxy S24 Ultra (This device)'), findsOneWidget);
+      expect(find.text('Current'), findsOneWidget);
+
+      // Remote active device check
+      expect(find.text('MacBook Pro'), findsOneWidget);
+      expect(find.byIcon(Icons.remove_circle_outline), findsOneWidget);
+
+      // Revoked device check
+      expect(find.text('Old Android Tablet'), findsOneWidget);
+      expect(find.text('Revoked'), findsOneWidget);
+
+      // Tap revoke on MacBook Pro
+      await tester.scrollUntilVisible(
+        find.byIcon(Icons.remove_circle_outline),
+        50.0,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.remove_circle_outline));
+      await tester.pumpAndSettle();
+
+      // Confirmation dialog opens
+      expect(find.text('Revoke Device Session?'), findsOneWidget);
+      expect(
+        find.textContaining('Are you sure you want to disconnect "MacBook Pro"?'),
+        findsOneWidget,
+      );
+
+      // Confirm revoke
+      await tester.tap(find.widgetWithText(FilledButton, 'Revoke Session'));
+      await tester.pumpAndSettle();
+
+      // Verify fake client was called
+      expect(fakeClient.revokedDeviceIds, contains('device-macbook'));
+      expect(find.text('Session "MacBook Pro" revoked.'), findsOneWidget);
+      expect(find.text('MacBook Pro'), findsNothing);
+    });
+  });
+}

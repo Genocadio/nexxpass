@@ -6,6 +6,7 @@ import '../core/rust/frb_generated.dart';
 import '../features/autofill/autofill_bridge.dart';
 import '../features/passkey/passkey_ceremony.dart';
 import '../features/vault/providers/vault_provider.dart';
+import '../services/sync/sync_engine.dart';
 import '../services/vault_service.dart';
 import 'app.dart';
 import 'theme.dart';
@@ -92,6 +93,7 @@ class _NexxPassBootstrapState extends State<NexxPassBootstrap> {
         _booting = false;
       });
       debugPrint('[Bootstrap] ready');
+      SyncEngine.instance.initialize();
     } catch (error, stack) {
       debugPrint('[Bootstrap] startup failed: $error\n$stack');
       if (!mounted) return;

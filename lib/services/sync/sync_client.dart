@@ -1,0 +1,464 @@
+import 'dart:convert';
+import 'dart:io';
+import '../../core/constants/settings_store.dart';
+import 'sync_crypto.dart';
+
+/// Mutation operation representation for NPSSv1 batch synchronization.
+class SyncMutation {
+  final String op; // 'put' or 'delete'
+  final String operationId;
+  final String itemId;
+  final int baseVersion;
+  final int? keyVersion;
+  final String? blob;
+
+  SyncMutation({
+    required this.op,
+    required this.operationId,
+    required this.itemId,
+    required this.baseVersion,
+    this.keyVersion,
+    this.blob,
+  });
+
+  Map<String, dynamic> toJson() {
+    final map = <String, dynamic>{
+      'op': op,
+      'operation_id': operationId,
+      'item_id': itemId,
+      'base_version': baseVersion,
+    };
+    if (keyVersion != null) map['key_version'] = keyVersion;
+    if (blob != null) map['blob'] = blob;
+    return map;
+  }
+
+  factory SyncMutation.fromJson(Map<String, dynamic> json) {
+    return SyncMutation(
+      op: json['op'] as String,
+      operationId: json['operation_id'] as String,
+      itemId: json['item_id'] as String,
+      baseVersion: (json['base_version'] as num).toInt(),
+      keyVersion: (json['key_version'] as num?)?.toInt(),
+      blob: json['blob'] as String?,
+    );
+  }
+}
+
+/// Pulled item from the sync server.
+class PulledSyncItem {
+  final String itemId;
+  final int version;
+  final int seq;
+  final bool deleted;
+  final int? keyVersion;
+  final String? blob;
+  final String updatedAt;
+
+  PulledSyncItem({
+    required this.itemId,
+    required this.version,
+    required this.seq,
+    required this.deleted,
+    this.keyVersion,
+    this.blob,
+    required this.updatedAt,
+  });
+
+  factory PulledSyncItem.fromJson(Map<String, dynamic> json) {
+    return PulledSyncItem(
+      itemId: json['item_id'] as String,
+      version: (json['version'] as num).toInt(),
+      seq: (json['seq'] as num).toInt(),
+      deleted: json['deleted'] as bool? ?? false,
+      keyVersion: (json['key_version'] as num?)?.toInt(),
+      blob: json['blob'] as String?,
+      updatedAt: json['updated_at'] as String? ?? '',
+    );
+  }
+}
+
+/// Response returned from POST /v1/sync/pull.
+class PullPageResponse {
+  final String syncSessionId;
+  final List<PulledSyncItem> items;
+  final int highWatermark;
+  final int pageCursor;
+  final bool done;
+  final String pageReceipt;
+  final String? continuationToken;
+
+  bool get hasMore => !done;
+
+  PullPageResponse({
+    required this.syncSessionId,
+    required this.items,
+    required this.highWatermark,
+    required this.pageCursor,
+    required this.done,
+    required this.pageReceipt,
+    this.continuationToken,
+  });
+
+  factory PullPageResponse.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'] as List<dynamic>? ?? [];
+    return PullPageResponse(
+      syncSessionId: json['sync_session_id'] as String? ?? '',
+      items: rawItems
+          .map((i) => PulledSyncItem.fromJson(i as Map<String, dynamic>))
+          .toList(),
+      highWatermark: (json['high_watermark'] as num?)?.toInt() ?? 0,
+      pageCursor: (json['page_cursor'] as num?)?.toInt() ?? 0,
+      done: json['done'] as bool? ?? true,
+      pageReceipt: json['page_receipt'] as String? ?? '',
+      continuationToken: json['continuation_token'] as String?,
+    );
+  }
+}
+
+/// Represents an active device or session connected to the sync server.
+class SyncDeviceSession {
+  final String deviceId;
+  final String deviceLabel;
+  final String createdAt;
+  final String? lastSeenAt;
+  final String? firstSyncAt;
+  final int lastSeenSeq;
+  final int? ackedKeyVersion;
+  final String? revokedAt;
+
+  SyncDeviceSession({
+    required this.deviceId,
+    required this.deviceLabel,
+    required this.createdAt,
+    this.lastSeenAt,
+    this.firstSyncAt,
+    required this.lastSeenSeq,
+    this.ackedKeyVersion,
+    this.revokedAt,
+  });
+
+  bool get isRevoked => revokedAt != null && revokedAt!.isNotEmpty;
+
+  factory SyncDeviceSession.fromJson(Map<String, dynamic> json) {
+    return SyncDeviceSession(
+      deviceId: json['device_id'] as String? ?? '',
+      deviceLabel: json['device_label'] as String? ?? 'Device',
+      createdAt: json['created_at'] as String? ?? '',
+      lastSeenAt: json['last_seen_at'] as String?,
+      firstSyncAt: json['first_sync_at'] as String?,
+      lastSeenSeq: (json['last_seen_seq'] as num?)?.toInt() ?? 0,
+      ackedKeyVersion: (json['acked_key_version'] as num?)?.toInt(),
+      revokedAt: json['revoked_at'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'device_id': deviceId,
+        'device_label': deviceLabel,
+        'created_at': createdAt,
+        'last_seen_at': lastSeenAt,
+        'first_sync_at': firstSyncAt,
+        'last_seen_seq': lastSeenSeq,
+        'acked_key_version': ackedKeyVersion,
+        'revoked_at': revokedAt,
+      };
+}
+
+/// Client for communicating with the NexxPass Zero-Knowledge Sync Server.
+class SyncClient {
+  final SyncCrypto crypto;
+  final HttpClient _httpClient;
+
+  SyncClient({
+    SyncCrypto? crypto,
+    HttpClient? httpClient,
+  })  : crypto = crypto ?? SyncCrypto.instance,
+        _httpClient = httpClient ??
+            (HttpClient()..connectionTimeout = const Duration(seconds: 10));
+
+  String get baseUrl {
+    final url = SettingsStore.syncServerUrl.replaceAll(RegExp(r'/+$'), '');
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      return SettingsStore.defaultSyncServerUrl;
+    }
+    return url;
+  }
+
+  /// Send a signed HTTP request to the sync server.
+  Future<Map<String, dynamic>> _sendSignedRequest({
+    required String method,
+    required String path,
+    Map<String, dynamic>? bodyJson,
+    bool isIdentity = false,
+  }) async {
+    final bodyBytes =
+        bodyJson != null ? utf8.encode(jsonEncode(bodyJson)) : const <int>[];
+    final headers = await crypto.signHeaders(
+      method: method,
+      path: path,
+      bodyBytes: bodyBytes,
+      isIdentity: isIdentity,
+    );
+
+    final uri = Uri.parse('$baseUrl$path');
+    final req = await _httpClient.openUrl(method, uri);
+
+    headers.forEach((k, v) {
+      req.headers.set(k, v);
+    });
+
+    if (bodyBytes.isNotEmpty) {
+      req.add(bodyBytes);
+    }
+    final resp = await req.close().timeout(const Duration(seconds: 15));
+
+    final respText = await resp.transform(utf8.decoder).join();
+    Map<String, dynamic> json = {};
+    if (respText.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(respText);
+        if (decoded is Map<String, dynamic>) {
+          json = decoded;
+        }
+      } catch (_) {
+        // Non-JSON response (e.g. gateway HTML error or plain text)
+      }
+    }
+
+    if (resp.statusCode >= 200 && resp.statusCode < 300) {
+      return json;
+    }
+
+    final errCode = json['error']?['code'] ?? 'http_${resp.statusCode}';
+    final errMsg = json['error']?['message'] ??
+        (respText.isNotEmpty && respText.length < 200
+            ? respText
+            : 'HTTP ${resp.statusCode}');
+    throw HttpException('$errCode: $errMsg', uri: uri);
+  }
+
+  /// Register a new account and primary device on the sync server.
+  Future<Map<String, dynamic>> registerAccount({
+    String? deviceLabel,
+    List<int>? accountId,
+    List<int>? identityEd25519Pub,
+    List<int>? identityX25519Pub,
+    List<int>? recoveryWrap,
+    List<int>? deviceWrap,
+  }) async {
+    await crypto.init();
+    final label = deviceLabel ??
+        (Platform.isAndroid ? 'Android Phone' : 'Mobile Device');
+    final accId = accountId != null
+        ? SyncCrypto.base64UrlNoPad(accountId)
+        : crypto.accountIdBase64Url;
+    final idEdPub = identityEd25519Pub != null
+        ? SyncCrypto.base64UrlNoPad(identityEd25519Pub)
+        : await crypto.identityPublicKeyBase64Url;
+    final idXPub = identityX25519Pub != null
+        ? SyncCrypto.base64UrlNoPad(identityX25519Pub)
+        : await crypto.identityX25519PublicKeyBase64Url;
+    final recWrap = recoveryWrap != null
+        ? SyncCrypto.base64UrlNoPad(recoveryWrap)
+        : SyncCrypto.base64UrlNoPad(crypto.generateMockWrap());
+    final devWrap = deviceWrap != null
+        ? SyncCrypto.base64UrlNoPad(deviceWrap)
+        : SyncCrypto.base64UrlNoPad(crypto.generateMockWrap());
+    final devXPub = await crypto.deviceX25519PublicKeyBase64Url;
+
+    final body = {
+      'account_id': accId,
+      'identity_ed25519_pub': idEdPub,
+      'identity_x25519_pub': idXPub,
+      'derivation_version': 1,
+      'recovery_wrap': recWrap,
+      'device': {
+        'device_id': crypto.deviceId,
+        'device_ed25519_pub': await crypto.devicePublicKeyBase64Url,
+        'device_x25519_pub': devXPub,
+        'device_label': label,
+        'wrap': devWrap,
+      },
+    };
+
+    final bodyBytes = utf8.encode(jsonEncode(body));
+    final headers = await crypto.signHeaders(
+      method: 'POST',
+      path: '/v1/accounts',
+      bodyBytes: bodyBytes,
+      isIdentity: true,
+    );
+
+    final uri = Uri.parse('$baseUrl/v1/accounts');
+    final req = await _httpClient.postUrl(uri);
+
+    headers.forEach((k, v) {
+      req.headers.set(k, v);
+    });
+
+    req.add(bodyBytes);
+    final resp = await req.close().timeout(const Duration(seconds: 15));
+    final respText = await resp.transform(utf8.decoder).join();
+
+    if (resp.statusCode == 201) {
+      SettingsStore.syncRegisteredOnServer = true;
+      return jsonDecode(respText) as Map<String, dynamic>;
+    } else if (resp.statusCode == 409) {
+      SettingsStore.syncRegisteredOnServer = true;
+      return {'status': 'exists'};
+    }
+
+    throw HttpException('Registration failed (${resp.statusCode}): $respText', uri: uri);
+  }
+
+  /// Push a batch of item mutations (creates, updates, deletes) via POST /v1/sync/batch.
+  Future<Map<String, dynamic>> pushBatch(List<SyncMutation> mutations) async {
+    if (mutations.isEmpty) return {'results': []};
+
+    final body = {
+      'operations': mutations.map((m) => m.toJson()).toList(),
+    };
+
+    return _sendSignedRequest(
+      method: 'POST',
+      path: '/v1/sync/batch',
+      bodyJson: body,
+    );
+  }
+
+  /// Pull incremental changes from the server via POST /v1/sync/pull.
+  Future<PullPageResponse> pullChanges({
+    int checkpoint = 0,
+    int pageSize = 100,
+    String? continuationToken,
+  }) async {
+    final Map<String, dynamic> body;
+    if (continuationToken != null && continuationToken.isNotEmpty) {
+      body = {
+        'continuation_token': continuationToken,
+      };
+    } else {
+      body = {
+        'checkpoint': checkpoint,
+        'page_size': pageSize,
+      };
+    }
+
+    final json = await _sendSignedRequest(
+      method: 'POST',
+      path: '/v1/sync/pull',
+      bodyJson: body,
+    );
+
+    return PullPageResponse.fromJson(json);
+  }
+
+  /// Acknowledge a pulled sync page via POST /v1/sync/ack.
+  Future<void> ackChanges({
+    required String syncSessionId,
+    required int terminalSeq,
+    required String pageReceipt,
+  }) async {
+    final body = {
+      'sync_session_id': syncSessionId,
+      'terminal_seq': terminalSeq,
+      'page_receipt': pageReceipt,
+    };
+
+    await _sendSignedRequest(
+      method: 'POST',
+      path: '/v1/sync/ack',
+      bodyJson: body,
+    );
+  }
+
+  /// List all active devices and sessions associated with the sync account via GET /v1/devices.
+  Future<List<SyncDeviceSession>> listDevices() async {
+    final json = await _sendSignedRequest(
+      method: 'GET',
+      path: '/v1/devices',
+    );
+    final list = json['devices'] as List<dynamic>? ?? [];
+    return list
+        .map((item) => SyncDeviceSession.fromJson(item as Map<String, dynamic>))
+        .toList();
+  }
+
+  /// Revoke a device / active session from the account via DELETE /v1/devices/{device_id}.
+  Future<void> revokeDevice(String deviceId) async {
+    await _sendSignedRequest(
+      method: 'DELETE',
+      path: '/v1/devices/$deviceId',
+    );
+  }
+
+  /// Registers a newly paired device session on the sync server via POST /v1/devices.
+  ///
+  /// Signed using the account's master identity private key.
+  Future<void> registerDevice({
+    required String deviceId,
+    required String deviceEd25519Pub,
+    required String deviceX25519Pub,
+    required String deviceLabel,
+  }) async {
+    final wrap = SyncCrypto.base64UrlNoPad(crypto.generateMockWrap());
+    final body = {
+      'device_id': deviceId,
+      'device_ed25519_pub': deviceEd25519Pub,
+      'device_x25519_pub': deviceX25519Pub,
+      'device_label': deviceLabel,
+      'wrap': wrap,
+    };
+
+    await _sendSignedRequest(
+      method: 'POST',
+      path: '/v1/devices',
+      bodyJson: body,
+      isIdentity: true,
+    );
+  }
+
+  /// Submits an encrypted pairing relay payload for a new device via POST /v1/pairings/relay.
+  ///
+  /// Signed using the account's master identity private key.
+  Future<void> submitPairingRelay({
+    required String deviceId,
+    required String encryptedPayload,
+  }) async {
+    final body = {
+      'device_id': deviceId,
+      'encrypted_payload': encryptedPayload,
+    };
+
+    await _sendSignedRequest(
+      method: 'POST',
+      path: '/v1/pairings/relay',
+      bodyJson: body,
+      isIdentity: true,
+    );
+  }
+
+  /// Polls for an active pairing relay payload for a device via GET /v1/pairings/relay/{device_id}.
+  ///
+  /// Unauthenticated request made by the device waiting to be paired.
+  Future<Map<String, dynamic>> getPairingRelay(String deviceId) async {
+    try {
+      final uri = Uri.parse('$baseUrl/v1/pairings/relay/$deviceId');
+      final req = await _httpClient.getUrl(uri);
+      req.headers.set('content-type', 'application/json');
+      final resp = await req.close();
+      final bodyText = await resp.transform(utf8.decoder).join();
+      if (resp.statusCode != 200 && resp.statusCode != 201) {
+        return {'status': 'pending'};
+      }
+      return jsonDecode(bodyText) as Map<String, dynamic>;
+    } catch (_) {
+      return {'status': 'pending'};
+    }
+  }
+
+  void close() {
+    _httpClient.close();
+  }
+}

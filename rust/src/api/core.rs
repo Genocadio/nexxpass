@@ -6288,9 +6288,11 @@ pub fn apply_import(
 
         let plan_by_index: HashMap<u32, ImportPlanEntry> =
             plan.iter().map(|p| (p.index, p.clone())).collect();
-        // Only paid for when the UI actually asked for a merge.
+        // Only paid for when the UI actually asked for a merge, or when imported records provide UUIDs.
         let mut existing_by_uuid: HashMap<String, (Option<i64>, RecordPlaintext)> = HashMap::new();
-        if plan.iter().any(|p| p.action == ImportAction::Merge) {
+        if plan.iter().any(|p| p.action == ImportAction::Merge)
+            || imported_records.iter().any(|r| r.uuid.is_some())
+        {
             for s in load_all_decrypted(&conn, &header, &header_bytes, &session.dek)? {
                 existing_by_uuid
                     .entry(s.plaintext.uuid.clone())
@@ -6341,7 +6343,10 @@ pub fn apply_import(
                 if action == ImportAction::Skip {
                     continue;
                 }
-                let uuid = uuid::Uuid::new_v4().to_string();
+                let uuid = rec
+                    .uuid
+                    .clone()
+                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
                 let folder_uuid = if use_export_folders {
                     rec.folder_name
                         .as_deref()
@@ -6435,6 +6440,31 @@ pub fn apply_import(
                     continue;
                 }
 
+                if let Some((Some(existing_rid), existing_pt)) = existing_by_uuid.get(&uuid) {
+                    let rid = *existing_rid;
+                    if pt.updated_at >= existing_pt.updated_at {
+                        if let Err(e) = validate_record_payload(&pt) {
+                            debug_eprintln!("[import] skipping v2 record update {:?}: {e}", pt.title);
+                            errors.push(format!("{} — {e}", pt.title));
+                            continue;
+                        }
+                        let envelope =
+                            encrypt_record_v2(&session.dek, &header_bytes, rid as u64, &pt)?;
+                        database::update_envelope(&tx, rid, &envelope)?;
+                        let ct_hash = blake3::hash(&envelope).to_hex().to_string();
+                        merged_manifest_entries.push(ManifestEntryV2 {
+                            rid: rid as u64,
+                            envelope_hash: ct_hash,
+                            attachments: attachment_manifest_entries(&tx, &pt.attachments)?,
+                        });
+                        existing_by_uuid.insert(uuid.clone(), (Some(rid), pt.clone()));
+                        imported_count += 1;
+                    } else {
+                        imported_count += 1;
+                    }
+                    continue;
+                }
+
                 if let Err(e) = validate_record_payload(&pt) {
                     debug_eprintln!("[import] skipping v2 record {:?}: {e}", pt.title);
                     errors.push(format!("{} — {e}", pt.title));
@@ -6451,6 +6481,7 @@ pub fn apply_import(
                     envelope_hash: ct_hash,
                     attachments: Vec::new(),
                 });
+                existing_by_uuid.insert(uuid.clone(), (Some(rid), pt.clone()));
             }
 
             update_manifest_v2_after_write(&tx, &session.dek, &header_bytes, |manifest| {
@@ -6471,8 +6502,10 @@ pub fn apply_import(
             let mut merged_manifest_entries: Vec<ManifestEntry> = Vec::new();
             // v1 identifies rows by uuid, and merging must bump the version of
             // the row it overwrites — so index the current table up front.
-            let raw_by_uuid: HashMap<String, RawRecord> =
-                if plan.iter().any(|p| p.action == ImportAction::Merge) {
+            let mut raw_by_uuid: HashMap<String, RawRecord> =
+                if plan.iter().any(|p| p.action == ImportAction::Merge)
+                    || imported_records.iter().any(|r| r.uuid.is_some())
+                {
                     database::load_all_records(&conn)?
                         .into_iter()
                         .map(|r| (r.uuid.clone(), r))
@@ -6492,7 +6525,10 @@ pub fn apply_import(
                 if action == ImportAction::Skip {
                     continue;
                 }
-                let uuid = uuid::Uuid::new_v4().to_string();
+                let uuid = rec
+                    .uuid
+                    .clone()
+                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
                 let pt = RecordPlaintext {
                     schema_version: stored::RECORD_SCHEMA_VERSION,
                     uuid: uuid.clone(),
@@ -6588,6 +6624,33 @@ pub fn apply_import(
                     continue;
                 }
 
+                if let Some(existing_raw) = raw_by_uuid.get(&uuid) {
+                    if let Err(e) = validate_record_payload(&pt) {
+                        debug_eprintln!("[import] skipping v1 record update {:?}: {e}", pt.title);
+                        errors.push(format!("{} — {e}", pt.title));
+                        continue;
+                    }
+                    let record_version = (existing_raw.record_version as u32).saturating_add(1);
+                    let (nonce, ciphertext, ct_hash) =
+                        encrypt_record(&session.dek, &header_bytes, &pt, record_version)?;
+                    let raw = RawRecord {
+                        uuid: uuid.clone(),
+                        nonce: nonce.to_vec(),
+                        ciphertext: ciphertext.clone(),
+                        record_version: record_version as i64,
+                        updated_at: now,
+                    };
+                    database::upsert_record(&conn, &raw)?;
+                    merged_manifest_entries.push(ManifestEntry {
+                        uuid: uuid.clone(),
+                        record_version,
+                        ciphertext_hash: ct_hash.to_hex().to_string(),
+                    });
+                    raw_by_uuid.insert(uuid.clone(), raw);
+                    imported_count += 1;
+                    continue;
+                }
+
                 if let Err(e) = validate_record_payload(&pt) {
                     debug_eprintln!("[import] skipping v1 record {:?}: {e}", pt.title);
                     errors.push(format!("{} — {e}", pt.title));
@@ -6607,10 +6670,11 @@ pub fn apply_import(
                 };
                 database::upsert_record(&conn, &raw)?;
                 new_manifest_entries.push(ManifestEntry {
-                    uuid,
+                    uuid: uuid.clone(),
                     record_version,
                     ciphertext_hash: ct_hash.to_hex().to_string(),
                 });
+                raw_by_uuid.insert(uuid.clone(), raw);
             }
 
             update_manifest_after_write(&conn, &session.dek, &header_bytes, |manifest| {

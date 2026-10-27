@@ -48,6 +48,7 @@ import com.nexxserve.nexxpass.passkey.PasskeyCompletionManager
 import com.nexxserve.nexxpass.passkey.PasskeyFlow
 import com.nexxserve.nexxpass.passkey.PasskeyRequestStore
 import com.nexxserve.nexxpass.passkey.PendingPasskeyRequest
+import com.nexxserve.nexxpass.security.SecureStorageHelper
 import com.nexxserve.nexxpass.transfer.ExportRegistry
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -467,6 +468,59 @@ class MainActivity : FlutterFragmentActivity() {
                     result.success(null)
                 }
                 "importFromProvider" -> startCredentialTransferImport(result)
+                else -> result.notImplemented()
+            }
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.nexxserve.nexxpass/secure_storage"
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "writeSecure" -> {
+                    val key = call.argument<String>("key")
+                    val value = call.argument<String>("value")
+                    if (key == null || value == null) {
+                        result.error("bad_args", "key and value required", null)
+                    } else {
+                        offMainThread(
+                            work = { SecureStorageHelper.putString(applicationContext, key, value) },
+                            onSuccess = { result.success(it) },
+                            onFailure = { result.error("write_failed", it.message, null) }
+                        )
+                    }
+                }
+                "readSecure" -> {
+                    val key = call.argument<String>("key")
+                    if (key == null) {
+                        result.error("bad_args", "key required", null)
+                    } else {
+                        offMainThread(
+                            work = { SecureStorageHelper.getString(applicationContext, key) },
+                            onSuccess = { result.success(it) },
+                            onFailure = { result.error("read_failed", it.message, null) }
+                        )
+                    }
+                }
+                "deleteSecure" -> {
+                    val key = call.argument<String>("key")
+                    if (key == null) {
+                        result.error("bad_args", "key required", null)
+                    } else {
+                        offMainThread(
+                            work = { SecureStorageHelper.remove(applicationContext, key) },
+                            onSuccess = { result.success(it) },
+                            onFailure = { result.error("delete_failed", it.message, null) }
+                        )
+                    }
+                }
+                "clearSecure" -> {
+                    offMainThread(
+                        work = { SecureStorageHelper.clear(applicationContext) },
+                        onSuccess = { result.success(it) },
+                        onFailure = { result.error("clear_failed", it.message, null) }
+                    )
+                }
                 else -> result.notImplemented()
             }
         }

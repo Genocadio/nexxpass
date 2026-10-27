@@ -79,7 +79,7 @@ object AccessibilityFillApplier {
     ): Result {
         val form = AccessibilityFormQueue.peek() ?: return Result(emptyList(), emptyList())
         val root = service?.rootInActiveWindow
-        if (root == null || form.packageName != service.packageName) {
+        if (root == null || root.packageName != form.packageName) {
             return Result(emptyList(), form.fields.map { it.role.target })
         }
 

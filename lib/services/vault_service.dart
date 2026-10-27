@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -12,14 +13,13 @@ const _kVaultFileName = 'nexxpass.vault.db';
 
 /// The canonical byte encoding of a master password at the FFI boundary.
 ///
-/// Deliberately UTF-16 code units (Dart's `String.codeUnits`) rather than
-/// UTF-8: every vault ever created by this app used this encoding, so
-/// "switching to UTF-8" would make those vaults permanently unopenable. It is
-/// byte-exact for ASCII and lossless/deterministic for anything else, so the
-/// same password always derives the same key. Every password path — create,
-/// unlock, change-password, biometric enrolment, autofill unlock — must go
-/// through this helper so a future call site cannot drift.
+/// UTF-8 encoding ensures full fidelity for arbitrary Unicode passwords
+/// without byte truncation.
 Uint8List encodeMasterPassword(String password) =>
+    Uint8List.fromList(utf8.encode(password));
+
+/// Fallback byte encoding for legacy vaults created with truncated code units.
+Uint8List encodeLegacyMasterPassword(String password) =>
     Uint8List.fromList(password.codeUnits);
 
 /// Abstract vault service interface.
@@ -47,7 +47,7 @@ abstract class VaultService {
   Future<bool> isUnlockedAsync();
   Future<bool> vaultExists();
   Future<void> createVault(Uint8List password);
-  Future<void> unlockVault(Uint8List password);
+  Future<void> unlockVault(Uint8List password, {Uint8List? fallbackPassword});
   Future<void> lockVault();
   Future<List<rust.RecordListItem>> listRecords();
   Future<rust.Record> getRecord(String uuid);
@@ -79,6 +79,7 @@ abstract class VaultService {
   Future<void> changeMasterPassword({
     required Uint8List oldPassword,
     required Uint8List newPassword,
+    Uint8List? fallbackOldPassword,
   });
   Future<String> coreVersion();
 
@@ -299,7 +300,7 @@ abstract class VaultService {
   /// Throws [VaultLockedError] if locked; [InvalidMasterPasswordError] if
   /// incorrect; [UnlockThrottledError] if the attempt was refused by the
   /// unlock-attempt throttle before any key derivation ran.
-  Future<void> verifyMasterPassword(List<int> password);
+  Future<void> verifyMasterPassword(List<int> password, {List<int>? fallbackPassword});
 
   // ── Unlock-attempt throttling ──────────────────────────────────────────────
 
@@ -316,6 +317,9 @@ abstract class VaultService {
   /// Exports the unlocked vault as a formatted JSON string.
   /// Includes all active folders and records (trashed records are excluded).
   Future<String> exportVaultJson();
+
+  /// Exports a single record as JSON for incremental sync encryption.
+  Future<String> exportRecordJson(String uuid);
 
   /// Exports the unlocked vault as an encrypted `.nxp` binary backup.
   /// Protected by Argon2id + XChaCha20-Poly1305 with the specified export password.
@@ -414,16 +418,26 @@ class RustVaultService extends VaultService {
   }
 
   @override
-  Future<void> unlockVault(Uint8List password) async {
+  Future<void> unlockVault(Uint8List password, {Uint8List? fallbackPassword}) async {
     final path = await _dbPath;
+    Uint8List activePassword = password;
     try {
-      await rust.unlockVault(dbPath: path, masterPassword: password);
+      try {
+        await rust.unlockVault(dbPath: path, masterPassword: password);
+      } catch (e) {
+        if (fallbackPassword != null && _mapError(e) is InvalidMasterPasswordError) {
+          await rust.unlockVault(dbPath: path, masterPassword: fallbackPassword);
+          activePassword = fallbackPassword;
+        } else {
+          rethrow;
+        }
+      }
       _isUnlocked = true;
       // Upgrade an existing v1 vault to the current format. Idempotent — a
       // no-op for v2 vaults. Best-effort: if migration fails the vault remains
       // v1 and usable, so it must not turn a successful unlock into an error.
       try {
-        await rust.migrateVaultToV2(dbPath: path, masterPassword: password);
+        await rust.migrateVaultToV2(dbPath: path, masterPassword: activePassword);
       } catch (e) {
         if (kDebugMode) {
           debugPrint(
@@ -436,6 +450,9 @@ class RustVaultService extends VaultService {
       throw _mapError(e);
     } finally {
       _safeZero(password);
+      if (fallbackPassword != null) {
+        _safeZero(fallbackPassword);
+      }
     }
   }
 
@@ -568,19 +585,35 @@ class RustVaultService extends VaultService {
   Future<void> changeMasterPassword({
     required Uint8List oldPassword,
     required Uint8List newPassword,
+    Uint8List? fallbackOldPassword,
   }) async {
     final path = await _dbPath;
     try {
-      await rust.changeMasterPassword(
-        dbPath: path,
-        oldPassword: oldPassword,
-        newPassword: newPassword,
-      );
+      try {
+        await rust.changeMasterPassword(
+          dbPath: path,
+          oldPassword: oldPassword,
+          newPassword: newPassword,
+        );
+      } catch (e) {
+        if (fallbackOldPassword != null && _mapError(e) is InvalidMasterPasswordError) {
+          await rust.changeMasterPassword(
+            dbPath: path,
+            oldPassword: fallbackOldPassword,
+            newPassword: newPassword,
+          );
+        } else {
+          rethrow;
+        }
+      }
     } catch (e) {
       throw _mapError(e);
     } finally {
       _safeZero(oldPassword);
       _safeZero(newPassword);
+      if (fallbackOldPassword != null) {
+        _safeZero(fallbackOldPassword);
+      }
     }
   }
 
@@ -1034,11 +1067,15 @@ class RustVaultService extends VaultService {
   // ── Vault Export & Decryption ──────────────────────────────────────────────
 
   @override
-  Future<void> verifyMasterPassword(List<int> password) async {
+  Future<void> verifyMasterPassword(List<int> password, {List<int>? fallbackPassword}) async {
     try {
       await rust.verifyMasterPassword(password: password);
     } catch (e) {
-      throw _mapError(e);
+      if (fallbackPassword != null && _mapError(e) is InvalidMasterPasswordError) {
+        await rust.verifyMasterPassword(password: fallbackPassword);
+      } else {
+        throw _mapError(e);
+      }
     }
   }
 
@@ -1077,6 +1114,15 @@ class RustVaultService extends VaultService {
   Future<String> exportVaultJson() async {
     try {
       return await rust.exportVaultJson();
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<String> exportRecordJson(String uuid) async {
+    try {
+      return await rust.exportRecordJson(uuid: uuid);
     } catch (e) {
       throw _mapError(e);
     }

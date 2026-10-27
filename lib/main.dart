@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -25,6 +26,9 @@ import 'features/autofill/autofill_bridge.dart';
 Future<void> autofillMain() => runAutofillBridge();
 
 void main() {
+  if (!kDebugMode) {
+    debugPrint = (String? message, {int? wrapWidth}) {};
+  }
   // The very first line of Dart that runs. If a launch is ever a blank screen
   // and this line is absent from `logcat`, the problem is above Dart — the
   // isolate never executed — not in any Flutter-side startup code.

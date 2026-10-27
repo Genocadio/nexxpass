@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -259,7 +260,9 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
     try {
       final unlockStarted = Stopwatch()..start();
       final passwordBytes = encodeMasterPassword(password);
-      await VaultService.instance.unlockVault(passwordBytes);
+      final legacyBytes = encodeLegacyMasterPassword(password);
+      final fallback = listEquals(passwordBytes, legacyBytes) ? null : legacyBytes;
+      await VaultService.instance.unlockVault(passwordBytes, fallbackPassword: fallback);
       debugPrint(
         '[Unlock] master password accepted in '
         '${unlockStarted.elapsedMilliseconds}ms',

@@ -204,6 +204,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Int32List dco_decode_list_prim_i_32_strict(dynamic raw);
 
   @protected
+  Int64List dco_decode_list_prim_i_64_strict(dynamic raw);
+
+  @protected
   List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
 
   @protected
@@ -222,6 +225,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<SecurityQuestion> dco_decode_list_security_question(dynamic raw);
+
+  @protected
+  List<SyncMutationItem> dco_decode_list_sync_mutation_item(dynamic raw);
+
+  @protected
+  List<SyncVersionItem> dco_decode_list_sync_version_item(dynamic raw);
 
   @protected
   LoginData dco_decode_login_data(dynamic raw);
@@ -344,6 +353,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SshKeyData dco_decode_ssh_key_data(dynamic raw);
+
+  @protected
+  SyncMutationItem dco_decode_sync_mutation_item(dynamic raw);
+
+  @protected
+  SyncVersionItem dco_decode_sync_version_item(dynamic raw);
 
   @protected
   TotpCode dco_decode_totp_code(dynamic raw);
@@ -594,6 +609,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Int32List sse_decode_list_prim_i_32_strict(SseDeserializer deserializer);
 
   @protected
+  Int64List sse_decode_list_prim_i_64_strict(SseDeserializer deserializer);
+
+  @protected
   List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
 
   @protected
@@ -614,6 +632,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<SecurityQuestion> sse_decode_list_security_question(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SyncMutationItem> sse_decode_list_sync_mutation_item(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SyncVersionItem> sse_decode_list_sync_version_item(
     SseDeserializer deserializer,
   );
 
@@ -770,6 +798,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SshKeyData sse_decode_ssh_key_data(SseDeserializer deserializer);
+
+  @protected
+  SyncMutationItem sse_decode_sync_mutation_item(SseDeserializer deserializer);
+
+  @protected
+  SyncVersionItem sse_decode_sync_version_item(SseDeserializer deserializer);
 
   @protected
   TotpCode sse_decode_totp_code(SseDeserializer deserializer);
@@ -1088,6 +1122,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_prim_i_64_strict(
+    Int64List self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
 
   @protected
@@ -1117,6 +1157,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_security_question(
     List<SecurityQuestion> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_sync_mutation_item(
+    List<SyncMutationItem> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_sync_version_item(
+    List<SyncVersionItem> self,
     SseSerializer serializer,
   );
 
@@ -1320,6 +1372,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_ssh_key_data(SshKeyData self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sync_mutation_item(
+    SyncMutationItem self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_sync_version_item(
+    SyncVersionItem self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_totp_code(TotpCode self, SseSerializer serializer);

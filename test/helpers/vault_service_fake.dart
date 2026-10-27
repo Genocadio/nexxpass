@@ -260,14 +260,35 @@ class FakeVaultService extends VaultService {
   }
 
   @override
-  Future<void> unlockVault(Uint8List password) async {
+  Future<void> unlockVault(Uint8List password, {Uint8List? fallbackPassword}) async {
     // Ordering matters and is asserted in tests: an open backoff window refuses
     // the attempt before the password is even looked at.
     if (throttleRetryAfterSecs > 0) {
       throw UnlockThrottledError(retryAfterSecs: throttleRetryAfterSecs);
     }
-    final input = String.fromCharCodes(password);
-    if (input != _masterPassword) throw const InvalidMasterPasswordError();
+    String input;
+    try {
+      input = utf8.decode(password);
+    } catch (_) {
+      input = String.fromCharCodes(password);
+    }
+    if (input != _masterPassword) {
+      if (fallbackPassword != null) {
+        String fallbackInput;
+        try {
+          fallbackInput = utf8.decode(fallbackPassword);
+        } catch (_) {
+          fallbackInput = String.fromCharCodes(fallbackPassword);
+        }
+        if (fallbackInput == _masterPassword) {
+          input = fallbackInput;
+        } else {
+          throw const InvalidMasterPasswordError();
+        }
+      } else {
+        throw const InvalidMasterPasswordError();
+      }
+    }
     _isUnlocked = true;
     throttleFailedAttempts = 0;
     _masterUnlockAt = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -501,10 +522,36 @@ class FakeVaultService extends VaultService {
   Future<void> changeMasterPassword({
     required Uint8List oldPassword,
     required Uint8List newPassword,
+    Uint8List? fallbackOldPassword,
   }) async {
-    final oldInput = String.fromCharCodes(oldPassword);
-    if (oldInput != _masterPassword) throw const InvalidMasterPasswordError();
-    _masterPassword = String.fromCharCodes(newPassword);
+    String oldInput;
+    try {
+      oldInput = utf8.decode(oldPassword);
+    } catch (_) {
+      oldInput = String.fromCharCodes(oldPassword);
+    }
+    if (oldInput != _masterPassword) {
+      if (fallbackOldPassword != null) {
+        String fallbackInput;
+        try {
+          fallbackInput = utf8.decode(fallbackOldPassword);
+        } catch (_) {
+          fallbackInput = String.fromCharCodes(fallbackOldPassword);
+        }
+        if (fallbackInput == _masterPassword) {
+          oldInput = fallbackInput;
+        } else {
+          throw const InvalidMasterPasswordError();
+        }
+      } else {
+        throw const InvalidMasterPasswordError();
+      }
+    }
+    try {
+      _masterPassword = utf8.decode(newPassword);
+    } catch (_) {
+      _masterPassword = String.fromCharCodes(newPassword);
+    }
   }
 
   @override
@@ -1470,13 +1517,27 @@ class FakeVaultService extends VaultService {
   String Function()? onExportVaultJson;
 
   @override
-  Future<void> verifyMasterPassword(List<int> password) async {
+  Future<void> verifyMasterPassword(List<int> password, {List<int>? fallbackPassword}) async {
     if (!_isUnlocked) throw const VaultLockedError();
     if (failMasterPasswordVerification) {
       throw const InvalidMasterPasswordError();
     }
-    final entered = utf8.decode(password);
+    String entered;
+    try {
+      entered = utf8.decode(password);
+    } catch (_) {
+      entered = String.fromCharCodes(password);
+    }
     if (entered != _masterPassword) {
+      if (fallbackPassword != null) {
+        String fallbackEntered;
+        try {
+          fallbackEntered = utf8.decode(fallbackPassword);
+        } catch (_) {
+          fallbackEntered = String.fromCharCodes(fallbackPassword);
+        }
+        if (fallbackEntered == _masterPassword) return;
+      }
       throw const InvalidMasterPasswordError();
     }
   }
@@ -1512,6 +1573,29 @@ class FakeVaultService extends VaultService {
       }).toList(),
     };
     return const JsonEncoder.withIndent('  ').convert(data);
+  }
+
+  @override
+  Future<String> exportRecordJson(String uuid) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    final rec = _records.firstWhere(
+      (r) => r.uuid == uuid,
+      orElse: () => throw const RecordNotFoundError(),
+    );
+    return jsonEncode({
+      'uuid': rec.uuid,
+      'title': rec.title,
+      'username': rec.username,
+      'password': rec.password,
+      'url': rec.url,
+      'notes': rec.notes,
+      'tags': rec.tags,
+      'favorite': rec.favorite,
+      'archived': rec.archived,
+      'record_type': rec.recordType.name,
+      'created_at': rec.createdAt,
+      'updated_at': rec.updatedAt,
+    });
   }
 
   @override

@@ -1,4 +1,10 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../services/secure_storage_service.dart';
+import '../../services/sync/sync_engine.dart';
+import '../rust/api/core.dart' as rust;
+import '../rust/frb_generated.dart';
 
 /// Pre-loaded, synchronous settings store.
 ///
@@ -24,6 +30,7 @@ class SettingsStore {
   static String? _inMemorySyncDeviceId;
   static String? _inMemorySyncDevicePrivateKey;
   static String? _inMemorySyncIdentityPrivateKey;
+  static String? _inMemorySyncVaultKey;
   static bool? _inMemorySyncRegisteredOnServer;
   static int? _inMemorySyncLastSyncedAt;
   static int? _inMemorySyncWatermarkSeq;
@@ -50,13 +57,11 @@ class SettingsStore {
   static String get syncDeviceId =>
       _prefs?.getString('sync_device_id') ?? _inMemorySyncDeviceId ?? '';
   static String get syncDevicePrivateKey =>
-      _prefs?.getString('sync_device_private_key') ??
-      _inMemorySyncDevicePrivateKey ??
-      '';
+      _inMemorySyncDevicePrivateKey ?? '';
   static String get syncIdentityPrivateKey =>
-      _prefs?.getString('sync_identity_private_key') ??
-      _inMemorySyncIdentityPrivateKey ??
-      '';
+      _inMemorySyncIdentityPrivateKey ?? '';
+  static String get syncVaultKey =>
+      _inMemorySyncVaultKey ?? '';
   static bool get syncRegisteredOnServer =>
       _prefs?.getBool('sync_registered_on_server') ??
       _inMemorySyncRegisteredOnServer ??
@@ -102,14 +107,58 @@ class SettingsStore {
     _prefs?.setString('sync_device_id', v);
   }
 
-  static set syncDevicePrivateKey(String v) {
+  static Future<bool> setSyncDevicePrivateKeySecure(String v) async {
     _inMemorySyncDevicePrivateKey = v;
-    _prefs?.setString('sync_device_private_key', v);
+    final ok = await SecureStorageService.instance.write('sync_device_private_key', v);
+    if (ok) {
+      await _prefs?.remove('sync_device_private_key');
+      return true;
+    } else {
+      debugPrint('[SettingsStore] Failed to write sync_device_private_key to Keystore! Retaining in prefs.');
+      await _prefs?.setString('sync_device_private_key', v);
+      SyncEngine.instance.stateNotifier.value = SyncState.error;
+      return false;
+    }
+  }
+
+  static Future<bool> setSyncIdentityPrivateKeySecure(String v) async {
+    _inMemorySyncIdentityPrivateKey = v;
+    final ok = await SecureStorageService.instance.write('sync_identity_private_key', v);
+    if (ok) {
+      await _prefs?.remove('sync_identity_private_key');
+      return true;
+    } else {
+      debugPrint('[SettingsStore] Failed to write sync_identity_private_key to Keystore! Retaining in prefs.');
+      await _prefs?.setString('sync_identity_private_key', v);
+      SyncEngine.instance.stateNotifier.value = SyncState.error;
+      return false;
+    }
+  }
+
+  static Future<bool> setSyncVaultKeySecure(String v) async {
+    _inMemorySyncVaultKey = v;
+    final ok = await SecureStorageService.instance.write('sync_vault_key', v);
+    if (ok) {
+      await _prefs?.remove('sync_vault_key');
+      return true;
+    } else {
+      debugPrint('[SettingsStore] Failed to write sync_vault_key to Keystore! Retaining in prefs.');
+      await _prefs?.setString('sync_vault_key', v);
+      SyncEngine.instance.stateNotifier.value = SyncState.error;
+      return false;
+    }
+  }
+
+  static set syncDevicePrivateKey(String v) {
+    unawaited(setSyncDevicePrivateKeySecure(v));
   }
 
   static set syncIdentityPrivateKey(String v) {
-    _inMemorySyncIdentityPrivateKey = v;
-    _prefs?.setString('sync_identity_private_key', v);
+    unawaited(setSyncIdentityPrivateKeySecure(v));
+  }
+
+  static set syncVaultKey(String v) {
+    unawaited(setSyncVaultKeySecure(v));
   }
 
   static set syncRegisteredOnServer(bool v) {
@@ -120,6 +169,9 @@ class SettingsStore {
   static set syncWatermarkSeq(int v) {
     _inMemorySyncWatermarkSeq = v;
     _prefs?.setInt('sync_watermark_seq', v);
+    if (RustLib.instance.initialized) {
+      unawaited(rust.syncMetaSetWatermark(watermarkSeq: v).catchError((_) {}));
+    }
   }
 
   static set syncInitialSeeded(bool v) {
@@ -133,11 +185,89 @@ class SettingsStore {
       _prefs?.remove('sync_last_synced_at');
     } else {
       _prefs?.setInt('sync_last_synced_at', v);
+      if (RustLib.instance.initialized) {
+        unawaited(rust.syncMetaSetLastSynced(timestamp: v).catchError((_) {}));
+      }
     }
   }
 
-  /// Load from disk.  Call once in [main] before [runApp].
+  /// Load from disk and Android Keystore secure storage. Call once in [main] before [runApp].
   static Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
+
+    // Check if watermark is stored in SQLite
+    if (RustLib.instance.initialized) {
+      try {
+        final dbWatermark = (await rust.syncMetaGetWatermark()).toInt();
+        if (dbWatermark > 0) {
+          _inMemorySyncWatermarkSeq = dbWatermark;
+        }
+      } catch (_) {}
+    }
+
+    // Load Keystore-backed cryptographic seeds
+    final secureDevKey = await SecureStorageService.instance.read('sync_device_private_key');
+    final secureIdKey = await SecureStorageService.instance.read('sync_identity_private_key');
+    final secureVaultKey = await SecureStorageService.instance.read('sync_vault_key');
+
+    // Migration from legacy plaintext prefs to Keystore if needed
+    final legacyDevKey = _prefs?.getString('sync_device_private_key');
+    if (secureDevKey != null && secureDevKey.isNotEmpty) {
+      _inMemorySyncDevicePrivateKey = secureDevKey;
+      _prefs?.remove('sync_device_private_key');
+    } else if (legacyDevKey != null && legacyDevKey.isNotEmpty) {
+      _inMemorySyncDevicePrivateKey = legacyDevKey;
+      final ok = await SecureStorageService.instance.write('sync_device_private_key', legacyDevKey);
+      if (ok) {
+        _prefs?.remove('sync_device_private_key');
+      } else {
+        debugPrint('[SettingsStore] Failed to migrate sync_device_private_key to Keystore! Retaining in prefs.');
+        SyncEngine.instance.stateNotifier.value = SyncState.error;
+      }
+    }
+
+    final legacyIdKey = _prefs?.getString('sync_identity_private_key');
+    if (secureIdKey != null && secureIdKey.isNotEmpty) {
+      _inMemorySyncIdentityPrivateKey = secureIdKey;
+      _prefs?.remove('sync_identity_private_key');
+    } else if (legacyIdKey != null && legacyIdKey.isNotEmpty) {
+      _inMemorySyncIdentityPrivateKey = legacyIdKey;
+      final ok = await SecureStorageService.instance.write('sync_identity_private_key', legacyIdKey);
+      if (ok) {
+        _prefs?.remove('sync_identity_private_key');
+      } else {
+        debugPrint('[SettingsStore] Failed to migrate sync_identity_private_key to Keystore! Retaining in prefs.');
+        SyncEngine.instance.stateNotifier.value = SyncState.error;
+      }
+    }
+
+    final legacyVaultKey = _prefs?.getString('sync_vault_key');
+    if (secureVaultKey != null && secureVaultKey.isNotEmpty) {
+      _inMemorySyncVaultKey = secureVaultKey;
+      _prefs?.remove('sync_vault_key');
+    } else if (legacyVaultKey != null && legacyVaultKey.isNotEmpty) {
+      _inMemorySyncVaultKey = legacyVaultKey;
+      final ok = await SecureStorageService.instance.write('sync_vault_key', legacyVaultKey);
+      if (ok) {
+        _prefs?.remove('sync_vault_key');
+      } else {
+        debugPrint('[SettingsStore] Failed to migrate sync_vault_key to Keystore! Retaining in prefs.');
+        SyncEngine.instance.stateNotifier.value = SyncState.error;
+      }
+    }
+  }
+
+  /// Reset in-memory cached state for unit testing.
+  static void resetSyncKeysForTesting() {
+    _inMemorySyncDevicePrivateKey = null;
+    _inMemorySyncIdentityPrivateKey = null;
+    _inMemorySyncVaultKey = null;
+    _inMemorySyncAccountId = null;
+    _inMemorySyncDeviceId = null;
+    _inMemorySyncEnabled = null;
+    _inMemorySyncRegisteredOnServer = null;
+    _inMemorySyncWatermarkSeq = null;
+    _inMemorySyncInitialSeeded = null;
+    _inMemorySyncLastSyncedAt = null;
   }
 }

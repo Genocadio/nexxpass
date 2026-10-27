@@ -3370,6 +3370,9 @@ pub fn enroll_biometric_slot(master_password: Vec<u8>) -> Result<Vec<u8>, NexxEr
 pub fn unlock_with_biometric_secret(secret: Vec<u8>) -> Result<(), NexxError> {
     let path = db_path()?;
     let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    if requires_master_password()? {
+        return Err(NexxError::InvalidMasterPassword);
+    }
     let header_bytes = database::load_header(&conn)?;
     let header = VaultHeader::from_bytes(&header_bytes)?;
     verify_schema_consistency(&conn, &header)?;
@@ -3526,6 +3529,148 @@ pub fn clear_biometric_meta() -> Result<(), NexxError> {
     let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
     database::clear_biometric_meta(&conn)?;
     Ok(())
+}
+
+// ── Persistent Vault Sync State (Phase 3) ──────────────────────────────────
+
+#[derive(Debug, Clone)]
+pub struct SyncMutationItem {
+    pub operation_id: String,
+    pub op: String,
+    pub item_id: String,
+    pub base_version: i64,
+    pub key_version: i64,
+    pub blob: Option<String>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct SyncVersionItem {
+    pub item_id: String,
+    pub version: i64,
+}
+
+pub fn sync_outbox_enqueue(
+    op: String,
+    item_id: String,
+    base_version: i64,
+    key_version: i64,
+    blob: Option<String>,
+) -> Result<SyncMutationItem, NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    let op_id = uuid::Uuid::new_v4().to_string();
+    let now = now_unix();
+    let row = database::SyncMutationRow {
+        operation_id: op_id.clone(),
+        op: op.clone(),
+        item_id: item_id.clone(),
+        base_version,
+        key_version,
+        blob: blob.clone(),
+        created_at: now,
+    };
+    database::sync_outbox_save(&conn, &row)?;
+    Ok(SyncMutationItem {
+        operation_id: op_id,
+        op,
+        item_id,
+        base_version,
+        key_version,
+        blob,
+        created_at: now,
+    })
+}
+
+pub fn sync_outbox_get_pending() -> Result<Vec<SyncMutationItem>, NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    let rows = database::sync_outbox_get_all(&conn)?;
+    Ok(rows
+        .into_iter()
+        .map(|r| SyncMutationItem {
+            operation_id: r.operation_id,
+            op: r.op,
+            item_id: r.item_id,
+            base_version: r.base_version,
+            key_version: r.key_version,
+            blob: r.blob,
+            created_at: r.created_at,
+        })
+        .collect())
+}
+
+pub fn sync_outbox_acknowledge(operation_ids: Vec<String>) -> Result<(), NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    database::sync_outbox_acknowledge(&conn, &operation_ids)
+}
+
+pub fn sync_outbox_clear() -> Result<(), NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    database::sync_outbox_clear(&conn)
+}
+
+pub fn sync_version_get(item_id: String) -> Result<i64, NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    database::sync_version_get(&conn, &item_id)
+}
+
+pub fn sync_version_set(item_id: String, version: i64) -> Result<(), NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    let now = now_unix();
+    database::sync_version_set(&conn, &item_id, version, now)
+}
+
+pub fn sync_version_set_batch(items: Vec<String>, versions: Vec<i64>) -> Result<(), NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    let now = now_unix();
+    for (item_id, version) in items.into_iter().zip(versions.into_iter()) {
+        database::sync_version_set(&conn, &item_id, version, now)?;
+    }
+    Ok(())
+}
+
+pub fn sync_version_remove(item_id: String) -> Result<(), NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    database::sync_version_remove(&conn, &item_id)
+}
+
+pub fn sync_version_get_all() -> Result<Vec<SyncVersionItem>, NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    let rows = database::sync_version_get_all(&conn)?;
+    Ok(rows
+        .into_iter()
+        .map(|r| SyncVersionItem {
+            item_id: r.item_id,
+            version: r.version,
+        })
+        .collect())
+}
+
+pub fn sync_meta_get_watermark() -> Result<i64, NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    let (watermark, _) = database::sync_meta_get(&conn)?;
+    Ok(watermark)
+}
+
+pub fn sync_meta_set_watermark(watermark_seq: i64) -> Result<(), NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    database::sync_meta_set_watermark(&conn, watermark_seq)
+}
+
+pub fn sync_meta_set_last_synced(timestamp: i64) -> Result<(), NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    database::sync_meta_set_last_synced(&conn, timestamp)
 }
 
 /// The configured master-password re-verification interval in days (7/14/30).
@@ -6444,7 +6589,10 @@ pub fn apply_import(
                     let rid = *existing_rid;
                     if pt.updated_at >= existing_pt.updated_at {
                         if let Err(e) = validate_record_payload(&pt) {
-                            debug_eprintln!("[import] skipping v2 record update {:?}: {e}", pt.title);
+                            debug_eprintln!(
+                                "[import] skipping v2 record update {:?}: {e}",
+                                pt.title
+                            );
                             errors.push(format!("{} — {e}", pt.title));
                             continue;
                         }
@@ -6581,10 +6729,8 @@ pub fn apply_import(
                         errors.push(format!("{} — merge target missing", pt.title));
                         continue;
                     };
-                    let Some((prev_version, existing)) = merged_working
-                        .get(&target)
-                        .cloned()
-                        .or_else(|| {
+                    let Some((prev_version, existing)) =
+                        merged_working.get(&target).cloned().or_else(|| {
                             let version = raw_by_uuid.get(&target)?.record_version as u32;
                             let (_, plaintext) = existing_by_uuid.get(&target).cloned()?;
                             Some((version, plaintext))
@@ -6761,6 +6907,18 @@ pub fn export_vault_json() -> Result<String, NexxError> {
 
         serde_json::to_string_pretty(&payload)
             .map_err(|e| NexxError::CryptoError(format!("JSON serialization error: {e}")))
+    })
+}
+
+/// Serializes a single record as JSON for incremental sync encryption.
+pub fn export_record_json(uuid: String) -> Result<String, NexxError> {
+    state::with_session(|session| {
+        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        let pt = load_plaintext_by_uuid(&conn, &header, &header_bytes, session, &uuid)?;
+        serde_json::to_string(&pt)
+            .map_err(|e| NexxError::CryptoError(format!("Record serialization error: {e}")))
     })
 }
 

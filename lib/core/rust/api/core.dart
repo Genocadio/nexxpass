@@ -8,9 +8,9 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `as_bytes`, `attachment_info`, `attachment_manifest_entries`, `authenticator_subtitle`, `boot_time_ms`, `build_import_login`, `canonical_username`, `civil_from_days`, `clean_folder_name`, `compute_password_health`, `contains_word`, `days_from_civil`, `days_until`, `db_path`, `delete_record_attachments`, `display_username`, `domain_match_score`, `effective_login_from_record`, `effective_login`, `enforce_unlock_throttle`, `existing_key`, `expiry_month_end_days`, `extract_domain_label`, `extract_package_label`, `folder_from_plaintext`, `from_stored_api_credential`, `from_stored_attachments`, `from_stored_card`, `from_stored_custom_fields`, `from_stored_database`, `from_stored_identity`, `from_stored_linked_records`, `from_stored_login`, `from_stored_passkey`, `from_stored_password_history`, `from_stored_secure_note`, `from_stored_security_questions`, `from_stored_ssh_key`, `from_stored_uris`, `from_stored_wifi`, `generate`, `header_is_v2`, `import_dedupe_key`, `incoming_key`, `incoming_url`, `incoming_username`, `insert_plaintext_record`, `is_android_uri`, `is_generic_package_label`, `iso_date`, `join_address`, `json_is_empty`, `load_all_decrypted`, `load_folders_decrypted`, `load_plaintext_by_uuid`, `looks_like_package`, `merge_fields`, `merge_plaintext`, `non_empty`, `normalise_domain`, `normalize_url`, `notes_match_score`, `now_unix`, `package_match_score_fields`, `package_match_score`, `parse_imported_records`, `parse_iso_date`, `parse_uri_match_mode`, `persist_record_plaintext`, `primary_uri`, `project_autofill_item`, `project_record_list_item`, `record_expiry_candidates`, `record_from_plaintext`, `record_type_name`, `record_unlock_failure`, `record_url`, `registrable_domain`, `require_v2`, `rewrite_plaintext_record`, `rewrite_record_v2`, `sanitize_filename`, `set_record_trashed`, `slot_aad`, `stored_record_type`, `strip_scheme`, `title_match_score`, `to_stored_api_credential`, `to_stored_attachments`, `to_stored_card`, `to_stored_custom_fields`, `to_stored_database`, `to_stored_format`, `to_stored_identity`, `to_stored_linked_records`, `to_stored_login`, `to_stored_passkey`, `to_stored_password_history`, `to_stored_secure_note`, `to_stored_security_questions`, `to_stored_ssh_key`, `to_stored_uris`, `to_stored_wifi`, `union_json_lists`, `unlock_policy_for`, `update_folder_inner`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `uri_entry_score`, `uri_match_mode_name`, `validate_record_payload`, `vault_db_path`, `verify_master_password_throttled`, `verify_schema_consistency`, `verify_vault_integrity`, `warm_caches_after_unlock`, `warm_session_caches`
+// These functions are ignored because they are not marked as `pub`: `as_bytes`, `attachment_info`, `attachment_manifest_entries`, `authenticator_subtitle`, `boot_time_ms`, `build_import_login`, `canonical_username`, `civil_from_days`, `clean_folder_name`, `compute_password_health`, `contains_word`, `days_from_civil`, `days_until`, `db_path`, `delete_record_attachments`, `display_username`, `domain_match_score`, `effective_login_from_record`, `effective_login`, `enforce_unlock_throttle`, `existing_key`, `expiry_month_end_days`, `extract_domain_label`, `extract_package_label`, `folder_from_plaintext`, `from_stored_api_credential`, `from_stored_attachments`, `from_stored_card`, `from_stored_custom_fields`, `from_stored_database`, `from_stored_identity`, `from_stored_linked_records`, `from_stored_login`, `from_stored_passkey`, `from_stored_password_history`, `from_stored_secure_note`, `from_stored_security_questions`, `from_stored_ssh_key`, `from_stored_uris`, `from_stored_wifi`, `generate`, `header_is_v2`, `import_dedupe_key`, `incoming_key`, `incoming_url`, `incoming_username`, `insert_plaintext_record`, `is_android_uri`, `is_generic_package_label`, `iso_date`, `join_address`, `json_is_empty`, `load_all_decrypted`, `load_folders_decrypted`, `load_plaintext_by_uuid`, `looks_like_package`, `merge_fields`, `merge_plaintext`, `non_empty`, `normalise_domain`, `normalize_url`, `notes_match_score`, `now_unix`, `package_match_score_fields`, `package_match_score`, `parse_imported_records`, `parse_iso_date`, `parse_uri_match_mode`, `persist_record_plaintext`, `primary_uri`, `project_autofill_item`, `project_record_list_item`, `record_expiry_candidates`, `record_from_plaintext`, `record_type_name`, `record_unlock_failure`, `record_url`, `registrable_domain`, `require_v2`, `rewrite_plaintext_record`, `rewrite_record_v2`, `sanitize_filename`, `set_record_trashed`, `slot_aad`, `stored_record_type`, `strip_scheme`, `title_match_score`, `title_user_key`, `to_stored_api_credential`, `to_stored_attachments`, `to_stored_card`, `to_stored_custom_fields`, `to_stored_database`, `to_stored_format`, `to_stored_identity`, `to_stored_linked_records`, `to_stored_login`, `to_stored_passkey`, `to_stored_password_history`, `to_stored_secure_note`, `to_stored_security_questions`, `to_stored_ssh_key`, `to_stored_uris`, `to_stored_wifi`, `union_json_lists`, `unlock_policy_for`, `update_folder_inner`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `uri_entry_score`, `uri_match_mode_name`, `user_url_key`, `validate_record_payload`, `vault_db_path`, `verify_master_password_throttled`, `verify_schema_consistency`, `verify_vault_integrity`, `warm_caches_after_unlock`, `warm_session_caches`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BiometricSecret`, `NexxPassExportPayload`, `StoredRecord`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// Register (or update) the vault database path.
 Future<void> setDbPath({required String path}) =>
@@ -96,18 +96,6 @@ Future<bool> isUnlocked() => RustLib.instance.api.crateApiCoreIsUnlocked();
 Future<bool> isFavorite({required List<String> tags}) =>
     RustLib.instance.api.crateApiCoreIsFavorite(tags: tags);
 
-/// The decrypted list of every record, for a view that does not need secrets.
-///
-/// Two record types project a different value into `RecordListItem::username`
-/// so the list never renders a blank subtitle, because this is a view model:
-/// the stored record is untouched, and a caller that wants the real field
-/// reads [`get_record`].
-///
-///  - **Identity** keeps its email in `identity.email` rather than in
-///    `username` (see [`crate::vault::records::IdentityData`]); the email —
-///    or the name, when there is no email — stands in here.
-///  - **Authenticator** has no username at all; its `otpauth://` label
-///    ("Issuer (account)") is projected instead.
 Future<List<RecordListItem>> listRecords() =>
     RustLib.instance.api.crateApiCoreListRecords();
 
@@ -395,6 +383,69 @@ Future<BiometricMeta?> loadBiometricMeta() =>
 /// teardown alongside Kotlin-side `destroy()`).
 Future<void> clearBiometricMeta() =>
     RustLib.instance.api.crateApiCoreClearBiometricMeta();
+
+Future<SyncMutationItem> syncOutboxEnqueue({
+  required String op,
+  required String itemId,
+  required PlatformInt64 baseVersion,
+  required PlatformInt64 keyVersion,
+  String? blob,
+}) => RustLib.instance.api.crateApiCoreSyncOutboxEnqueue(
+  op: op,
+  itemId: itemId,
+  baseVersion: baseVersion,
+  keyVersion: keyVersion,
+  blob: blob,
+);
+
+Future<List<SyncMutationItem>> syncOutboxGetPending() =>
+    RustLib.instance.api.crateApiCoreSyncOutboxGetPending();
+
+Future<void> syncOutboxAcknowledge({required List<String> operationIds}) =>
+    RustLib.instance.api.crateApiCoreSyncOutboxAcknowledge(
+      operationIds: operationIds,
+    );
+
+Future<void> syncOutboxClear() =>
+    RustLib.instance.api.crateApiCoreSyncOutboxClear();
+
+Future<PlatformInt64> syncVersionGet({required String itemId}) =>
+    RustLib.instance.api.crateApiCoreSyncVersionGet(itemId: itemId);
+
+Future<void> syncVersionSet({
+  required String itemId,
+  required PlatformInt64 version,
+}) => RustLib.instance.api.crateApiCoreSyncVersionSet(
+  itemId: itemId,
+  version: version,
+);
+
+Future<void> syncVersionSetBatch({
+  required List<String> items,
+  required Int64List versions,
+}) => RustLib.instance.api.crateApiCoreSyncVersionSetBatch(
+  items: items,
+  versions: versions,
+);
+
+Future<void> syncVersionRemove({required String itemId}) =>
+    RustLib.instance.api.crateApiCoreSyncVersionRemove(itemId: itemId);
+
+Future<List<SyncVersionItem>> syncVersionGetAll() =>
+    RustLib.instance.api.crateApiCoreSyncVersionGetAll();
+
+Future<PlatformInt64> syncMetaGetWatermark() =>
+    RustLib.instance.api.crateApiCoreSyncMetaGetWatermark();
+
+Future<void> syncMetaSetWatermark({required PlatformInt64 watermarkSeq}) =>
+    RustLib.instance.api.crateApiCoreSyncMetaSetWatermark(
+      watermarkSeq: watermarkSeq,
+    );
+
+Future<void> syncMetaSetLastSynced({required PlatformInt64 timestamp}) =>
+    RustLib.instance.api.crateApiCoreSyncMetaSetLastSynced(
+      timestamp: timestamp,
+    );
 
 /// The configured master-password re-verification interval in days (7/14/30).
 Future<int> reverificationIntervalDays() =>
@@ -685,6 +736,10 @@ Future<void> verifyMasterPassword({required List<int> password}) =>
 /// Includes all active folders and records (trashed records are excluded).
 Future<String> exportVaultJson() =>
     RustLib.instance.api.crateApiCoreExportVaultJson();
+
+/// Serializes a single record as JSON for incremental sync encryption.
+Future<String> exportRecordJson({required String uuid}) =>
+    RustLib.instance.api.crateApiCoreExportRecordJson(uuid: uuid);
 
 /// Serializes the unlocked vault as a FIDO Credential Exchange Format (CXF
 /// 1.0) document — the payload Android's Credentials Transfer API hands a
@@ -2805,6 +2860,67 @@ class SshKeyData {
           keyType == other.keyType &&
           comment == other.comment &&
           passphrase == other.passphrase;
+}
+
+class SyncMutationItem {
+  final String operationId;
+  final String op;
+  final String itemId;
+  final PlatformInt64 baseVersion;
+  final PlatformInt64 keyVersion;
+  final String? blob;
+  final PlatformInt64 createdAt;
+
+  const SyncMutationItem({
+    required this.operationId,
+    required this.op,
+    required this.itemId,
+    required this.baseVersion,
+    required this.keyVersion,
+    this.blob,
+    required this.createdAt,
+  });
+
+  @override
+  int get hashCode =>
+      operationId.hashCode ^
+      op.hashCode ^
+      itemId.hashCode ^
+      baseVersion.hashCode ^
+      keyVersion.hashCode ^
+      blob.hashCode ^
+      createdAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SyncMutationItem &&
+          runtimeType == other.runtimeType &&
+          operationId == other.operationId &&
+          op == other.op &&
+          itemId == other.itemId &&
+          baseVersion == other.baseVersion &&
+          keyVersion == other.keyVersion &&
+          blob == other.blob &&
+          createdAt == other.createdAt;
+}
+
+class SyncVersionItem {
+  final String itemId;
+  final PlatformInt64 version;
+
+  const SyncVersionItem({required this.itemId, required this.version});
+
+  @override
+  int get hashCode => itemId.hashCode ^ version.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SyncVersionItem &&
+          runtimeType == other.runtimeType &&
+          itemId == other.itemId &&
+          version == other.version;
 }
 
 /// The tunable unlock-attempt throttling policy. See `crate::vault::throttle`.

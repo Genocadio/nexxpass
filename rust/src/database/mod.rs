@@ -61,6 +61,25 @@ pub struct RawAttachmentRecord {
     pub envelope: Vec<u8>,
 }
 
+/// Sync outbox mutation row stored in `sync_outbox`.
+#[derive(Debug, Clone)]
+pub struct SyncMutationRow {
+    pub operation_id: String,
+    pub op: String,
+    pub item_id: String,
+    pub base_version: i64,
+    pub key_version: i64,
+    pub blob: Option<String>,
+    pub created_at: i64,
+}
+
+/// Version entry stored in `sync_version_store`.
+#[derive(Debug, Clone)]
+pub struct SyncVersionEntry {
+    pub item_id: String,
+    pub version: i64,
+}
+
 /// Non-secret application settings for master-password re-verification and
 /// unlock-attempt throttling.
 #[derive(Debug, Clone)]
@@ -194,6 +213,28 @@ fn create_shared_schema(conn: &Connection) -> Result<(), NexxError> {
             wrapped_secret BLOB NOT NULL,
             enrolled_at    INTEGER NOT NULL,
             backing        TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS sync_meta (
+            id             INTEGER PRIMARY KEY CHECK (id = 1),
+            watermark_seq  INTEGER NOT NULL DEFAULT 0,
+            last_synced_at INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE TABLE IF NOT EXISTS sync_outbox (
+            operation_id TEXT PRIMARY KEY,
+            op           TEXT NOT NULL,
+            item_id      TEXT NOT NULL UNIQUE,
+            base_version INTEGER NOT NULL,
+            key_version  INTEGER NOT NULL,
+            blob         TEXT,
+            created_at   INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS sync_version_store (
+            item_id    TEXT PRIMARY KEY,
+            version    INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
         );
         ",
         free = throttle::DEFAULT_FREE_ATTEMPTS,
@@ -726,5 +767,153 @@ pub fn load_biometric_meta(conn: &Connection) -> Result<Option<BiometricMetaRow>
 /// Remove the biometric blob row.
 pub fn clear_biometric_meta(conn: &Connection) -> Result<(), NexxError> {
     conn.execute("DELETE FROM biometric_meta WHERE id = 1", [])?;
+    Ok(())
+}
+
+// ── Persistent Sync State ──────────────────────────────────────────────────
+
+pub fn sync_outbox_save(conn: &Connection, mutation: &SyncMutationRow) -> Result<(), NexxError> {
+    conn.execute(
+        "INSERT INTO sync_outbox (operation_id, op, item_id, base_version, key_version, blob, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT(item_id) DO UPDATE SET
+            operation_id = excluded.operation_id,
+            op = excluded.op,
+            base_version = excluded.base_version,
+            key_version = excluded.key_version,
+            blob = excluded.blob,
+            created_at = excluded.created_at",
+        params![
+            mutation.operation_id,
+            mutation.op,
+            mutation.item_id,
+            mutation.base_version,
+            mutation.key_version,
+            mutation.blob,
+            mutation.created_at,
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn sync_outbox_get_all(conn: &Connection) -> Result<Vec<SyncMutationRow>, NexxError> {
+    let mut stmt = conn.prepare(
+        "SELECT operation_id, op, item_id, base_version, key_version, blob, created_at
+         FROM sync_outbox ORDER BY created_at ASC",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(SyncMutationRow {
+            operation_id: row.get(0)?,
+            op: row.get(1)?,
+            item_id: row.get(2)?,
+            base_version: row.get(3)?,
+            key_version: row.get(4)?,
+            blob: row.get(5)?,
+            created_at: row.get(6)?,
+        })
+    })?;
+    let mut result = Vec::new();
+    for r in rows {
+        result.push(r?);
+    }
+    Ok(result)
+}
+
+pub fn sync_outbox_acknowledge(
+    conn: &Connection,
+    operation_ids: &[String],
+) -> Result<(), NexxError> {
+    for op_id in operation_ids {
+        conn.execute(
+            "DELETE FROM sync_outbox WHERE operation_id = ?1",
+            params![op_id],
+        )?;
+    }
+    Ok(())
+}
+
+pub fn sync_outbox_clear(conn: &Connection) -> Result<(), NexxError> {
+    conn.execute("DELETE FROM sync_outbox", [])?;
+    Ok(())
+}
+
+pub fn sync_version_get(conn: &Connection, item_id: &str) -> Result<i64, NexxError> {
+    let mut stmt = conn.prepare("SELECT version FROM sync_version_store WHERE item_id = ?1")?;
+    let mut rows = stmt.query(params![item_id])?;
+    if let Some(row) = rows.next()? {
+        Ok(row.get(0)?)
+    } else {
+        Ok(0)
+    }
+}
+
+pub fn sync_version_set(
+    conn: &Connection,
+    item_id: &str,
+    version: i64,
+    updated_at: i64,
+) -> Result<(), NexxError> {
+    conn.execute(
+        "INSERT INTO sync_version_store (item_id, version, updated_at)
+         VALUES (?1, ?2, ?3)
+         ON CONFLICT(item_id) DO UPDATE SET
+            version = excluded.version,
+            updated_at = excluded.updated_at",
+        params![item_id, version, updated_at],
+    )?;
+    Ok(())
+}
+
+pub fn sync_version_remove(conn: &Connection, item_id: &str) -> Result<(), NexxError> {
+    conn.execute(
+        "DELETE FROM sync_version_store WHERE item_id = ?1",
+        params![item_id],
+    )?;
+    Ok(())
+}
+
+pub fn sync_version_get_all(conn: &Connection) -> Result<Vec<SyncVersionEntry>, NexxError> {
+    let mut stmt = conn.prepare("SELECT item_id, version FROM sync_version_store")?;
+    let rows = stmt.query_map([], |row| {
+        Ok(SyncVersionEntry {
+            item_id: row.get(0)?,
+            version: row.get(1)?,
+        })
+    })?;
+    let mut result = Vec::new();
+    for r in rows {
+        result.push(r?);
+    }
+    Ok(result)
+}
+
+pub fn sync_meta_get(conn: &Connection) -> Result<(i64, i64), NexxError> {
+    let mut stmt =
+        conn.prepare("SELECT watermark_seq, last_synced_at FROM sync_meta WHERE id = 1")?;
+    let mut rows = stmt.query([])?;
+    if let Some(row) = rows.next()? {
+        Ok((row.get(0)?, row.get(1)?))
+    } else {
+        Ok((0, 0))
+    }
+}
+
+pub fn sync_meta_set_watermark(conn: &Connection, watermark_seq: i64) -> Result<(), NexxError> {
+    conn.execute(
+        "INSERT INTO sync_meta (id, watermark_seq, last_synced_at)
+         VALUES (1, ?1, 0)
+         ON CONFLICT(id) DO UPDATE SET watermark_seq = excluded.watermark_seq",
+        params![watermark_seq],
+    )?;
+    Ok(())
+}
+
+pub fn sync_meta_set_last_synced(conn: &Connection, last_synced_at: i64) -> Result<(), NexxError> {
+    conn.execute(
+        "INSERT INTO sync_meta (id, watermark_seq, last_synced_at)
+         VALUES (1, 0, ?1)
+         ON CONFLICT(id) DO UPDATE SET last_synced_at = excluded.last_synced_at",
+        params![last_synced_at],
+    )?;
     Ok(())
 }

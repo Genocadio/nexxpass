@@ -16,21 +16,32 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: stable
           components: rustfmt, clippy
 
       - name: Rustfmt Check
         working-directory: rust
         run: cargo fmt --check
 
+      - name: Clippy Check
+        working-directory: rust
+        run: cargo clippy --all-targets -- -D warnings
+
       - name: Cargo Test
         working-directory: rust
         run: cargo test
 
   flutter-check:
-    name: Flutter Analyze & Test
+    name: Flutter & Android Verification
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -46,3 +57,10 @@ jobs:
 
       - name: Run Flutter Tests
         run: flutter test
+
+      - name: Run Android Unit Tests
+        working-directory: android
+        run: ./gradlew testDebugUnitTest
+
+      - name: Build Android APK
+        run: flutter build apk --debug

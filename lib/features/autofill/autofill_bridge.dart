@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -47,12 +48,12 @@ void registerAutofillBridgeHandler() {
   kAutofillBridgeChannel.setMethodCallHandler(_handleAutofillCall);
   // The AutofillService treats a silent bridge as a locked vault, so this line
   // is the one signal that distinguishes "locked" from "not answering".
-  debugPrint('[NexxBridge] handler registered');
+  if (kDebugMode) debugPrint('[NexxBridge] handler registered');
 }
 
 Future<Object?> _handleAutofillCall(MethodCall call) async {
   // Names only — never the values a method returns.
-  debugPrint('[NexxBridge] <- ${call.method}');
+  if (kDebugMode) debugPrint('[NexxBridge] <- ${call.method}');
   switch (call.method) {
     case 'isUnlocked':
       return VaultService.instance.isUnlockedAsync();
@@ -411,7 +412,7 @@ Future<List<Map<String, Object?>>> _discoverPasskeysForRp(
 /// comparison is being diagnosed; dropped if logging ever throws.
 void _logPasskeyTrace(String message) {
   try {
-    debugPrint('[PasskeyTrace] $message');
+    if (kDebugMode) debugPrint('[PasskeyTrace] $message');
   } catch (_) {}
 }
 

@@ -35,6 +35,13 @@ jobs:
     name: Flutter & Android Verification
     runs-on: ubuntu-latest
     steps:
+      # The Android debug build compiles the Rust core for several ABIs and
+      # exhausts the default runner disk ("No space left on device").
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
       - uses: actions/checkout@v4
 
       - name: Set up Java

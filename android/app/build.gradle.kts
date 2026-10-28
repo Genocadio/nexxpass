@@ -56,6 +56,12 @@ android {
 
     buildTypes {
         release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             // Prefer the real release keystore; fall back to the debug key only
             // when key.properties is missing (local development).
             signingConfig = if (hasReleaseKeystore) {

@@ -1,0 +1,10 @@
+# ==============================================================================
+# NexxPass Android Production Release Keystore Configuration
+#
+# Copy this file to `android/key.properties` and fill in your secure credentials.
+# `key.properties` and `*.jks`/`*.keystore` are strictly excluded from git.
+# ==============================================================================
+storePassword=CHANGE_ME_KEYSTORE_PASSWORD
+keyPassword=CHANGE_ME_KEY_PASSWORD
+keyAlias=upload
+storeFile=../upload-keystore.jks

@@ -708,7 +708,9 @@ fn detect_format(payload: &[u8]) -> Result<ImportFormat, String> {
         let has_1pux_data = (0..archive.len()).any(|i| {
             archive
                 .by_index(i)
-                .map(|file| file.name() == "export.data" || file.name() == "export.attributes")
+                .map(|file| {
+                    matches!(file.name().as_deref(), Ok("export.data") | Ok("export.attributes"))
+                })
                 .unwrap_or(false)
         });
         if has_1pux_data {
@@ -1626,7 +1628,11 @@ fn parse_1password_1pux(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
         let file = archive
             .by_index(i)
             .map_err(|e| format!("Error extracting zip file: {e}"))?;
-        if file.name() == "export.data" || file.name().ends_with("/export.data") {
+        if file
+            .name()
+            .map(|n| n == "export.data" || n.ends_with("/export.data"))
+            .unwrap_or(false)
+        {
             const MAX_DECOMPRESSED_BYTES: u64 = 100 * 1024 * 1024; // 100 MB decompressed limit
             let mut contents = Vec::new();
             file.take(MAX_DECOMPRESSED_BYTES + 1)

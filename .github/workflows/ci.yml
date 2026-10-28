@@ -72,4 +72,4 @@ jobs:
 
       - name: Run Android Unit Tests
         working-directory: android
-        run: ./gradlew testDebugUnitTest
+        run: ./gradlew :app:testDebugUnitTest

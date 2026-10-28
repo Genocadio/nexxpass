@@ -3,9 +3,12 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../core/constants/settings_store.dart';
 import '../core/errors/vault_errors.dart';
 import '../core/rust/api/core.dart' as rust;
 import '../core/rust/errors.dart' as frb;
+import 'secure_storage_service.dart';
+import 'sync/sync_crypto.dart';
 import 'sync/sync_engine.dart';
 
 /// The filename used for the vault SQLite database inside internal storage.
@@ -199,6 +202,14 @@ abstract class VaultService {
 
   /// Create a folder, optionally nested under [parentUuid]. Returns its UUID.
   Future<String> addFolder({required String name, String? parentUuid});
+
+  /// Create or update a folder preserving its canonical UUID across sync.
+  Future<void> upsertFolder({
+    required String uuid,
+    required String name,
+    String? parentUuid,
+    bool favorite = false,
+  });
 
   /// Rename and/or move a folder. Throws [FolderCycleError] when the move
   /// would place a folder inside one of its own descendants.
@@ -433,6 +444,12 @@ class RustVaultService extends VaultService {
         }
       }
       _isUnlocked = true;
+      try {
+        await SettingsStore.loadSecureKeys();
+        if (SettingsStore.syncEnabled) {
+          unawaited(SyncCrypto.instance.init().catchError((_) {}));
+        }
+      } catch (_) {}
       // Upgrade an existing v1 vault to the current format. Idempotent — a
       // no-op for v2 vaults. Best-effort: if migration fails the vault remains
       // v1 and usable, so it must not turn a successful unlock into an error.
@@ -476,6 +493,9 @@ class RustVaultService extends VaultService {
       throw _mapError(e);
     } finally {
       _isUnlocked = false;
+      SettingsStore.clearSensitiveCaches();
+      SyncCrypto.instance.clearMemoryCaches();
+      SecureStorageService.instance.clearMemoryCaches();
     }
   }
 
@@ -844,7 +864,28 @@ class RustVaultService extends VaultService {
   @override
   Future<String> addFolder({required String name, String? parentUuid}) async {
     try {
-      return await rust.addFolder(name: name, parentUuid: parentUuid);
+      final uuid = await rust.addFolder(name: name, parentUuid: parentUuid);
+      unawaited(SyncEngine.instance.enqueueFolderMutation(uuid: uuid, isDeleted: false));
+      return uuid;
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<void> upsertFolder({
+    required String uuid,
+    required String name,
+    String? parentUuid,
+    bool favorite = false,
+  }) async {
+    try {
+      await rust.upsertFolder(
+        uuid: uuid,
+        name: name,
+        parentUuid: parentUuid,
+        favorite: favorite,
+      );
     } catch (e) {
       throw _mapError(e);
     }
@@ -858,6 +899,7 @@ class RustVaultService extends VaultService {
   }) async {
     try {
       await rust.updateFolder(uuid: uuid, name: name, parentUuid: parentUuid);
+      unawaited(SyncEngine.instance.enqueueFolderMutation(uuid: uuid, isDeleted: false));
     } catch (e) {
       throw _mapError(e);
     }
@@ -870,6 +912,7 @@ class RustVaultService extends VaultService {
   }) async {
     try {
       await rust.setFolderFavorite(uuid: uuid, favorite: favorite);
+      unawaited(SyncEngine.instance.enqueueFolderMutation(uuid: uuid, isDeleted: false));
     } catch (e) {
       throw _mapError(e);
     }
@@ -879,6 +922,7 @@ class RustVaultService extends VaultService {
   Future<void> deleteFolder(String uuid) async {
     try {
       await rust.deleteFolder(uuid: uuid);
+      unawaited(SyncEngine.instance.enqueueFolderMutation(uuid: uuid, isDeleted: true));
     } catch (e) {
       throw _mapError(e);
     }
@@ -940,6 +984,7 @@ class RustVaultService extends VaultService {
   Future<void> trashRecord(String uuid) async {
     try {
       await rust.trashRecord(uuid: uuid);
+      unawaited(SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: false));
     } catch (e) {
       throw _mapError(e);
     }
@@ -949,6 +994,7 @@ class RustVaultService extends VaultService {
   Future<void> restoreRecord(String uuid) async {
     try {
       await rust.restoreRecord(uuid: uuid);
+      unawaited(SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: false));
     } catch (e) {
       throw _mapError(e);
     }

@@ -2571,6 +2571,73 @@ pub fn update_folder(
     update_folder_inner(uuid, name, parent_uuid)
 }
 
+/// Create or update a folder with a specific UUID (used for cross-device sync).
+pub fn upsert_folder(
+    uuid: String,
+    name: String,
+    parent_uuid: Option<String>,
+    favorite: bool,
+) -> Result<(), NexxError> {
+    state::with_session(|session| {
+        let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        require_v2(&header)?;
+
+        let folders = load_folders_decrypted(&conn, &header_bytes, &session.dek)?;
+        if let Some(parent) = parent_uuid.as_deref() {
+            if parent == uuid {
+                return Err(NexxError::FolderCycle);
+            }
+        }
+
+        let now = now_unix();
+        let existing = folders.iter().find(|(_, f)| f.uuid == uuid);
+
+        let tx = conn.transaction()?;
+        if let Some((fid, prev)) = existing {
+            let mut updated = prev.clone();
+            updated.name = clean_folder_name(&name)?;
+            updated.parent_uuid = parent_uuid;
+            updated.favorite = favorite;
+            updated.updated_at = now;
+            let envelope =
+                blobs::encrypt_folder(&session.dek, &header_bytes, *fid as u64, &updated)?;
+            database::update_folder(&tx, *fid, &envelope)?;
+            let hash = blake3::hash(&envelope).to_hex().to_string();
+            update_manifest_v2_after_write(&tx, &session.dek, &header_bytes, |manifest| {
+                manifest.folders.retain(|f| f.id != *fid as u64);
+                manifest.folders.push(ManifestBlobEntry {
+                    id: *fid as u64,
+                    envelope_hash: hash.clone(),
+                });
+            })?;
+        } else {
+            let folder = stored::FolderPlaintext {
+                uuid: uuid.clone(),
+                name: clean_folder_name(&name)?,
+                favorite,
+                parent_uuid,
+                created_at: now,
+                updated_at: now,
+            };
+            let fid = database::insert_folder(&tx, &[])?;
+            let envelope = blobs::encrypt_folder(&session.dek, &header_bytes, fid as u64, &folder)?;
+            database::update_folder(&tx, fid, &envelope)?;
+            let hash = blake3::hash(&envelope).to_hex().to_string();
+            update_manifest_v2_after_write(&tx, &session.dek, &header_bytes, |manifest| {
+                manifest.folders.retain(|f| f.id != fid as u64);
+                manifest.folders.push(ManifestBlobEntry {
+                    id: fid as u64,
+                    envelope_hash: hash.clone(),
+                });
+            })?;
+        }
+        tx.commit()?;
+        Ok(())
+    })
+}
+
 /// Set whether a folder is the default, without changing its name or
 /// position in the folder tree.
 ///
@@ -4988,6 +5055,7 @@ pub fn authenticate_passkey(
             pk.sign_count as u32,
             client_data_hash.as_deref(),
             Some(&opts.user_verification),
+            Some(opts.user_verified),
         )?;
 
         let user_handle = pk
@@ -6326,10 +6394,9 @@ pub fn apply_import(
     );
     for (i, rec) in imported_records.iter().enumerate().take(5) {
         debug_eprintln!(
-            "[import] rec[{i}] type={:?} title={:?} login={} secure_note={} card={} identity={} \
+            "[import] rec[{i}] type={:?} login={} secure_note={} card={} identity={} \
              ssh={} wifi={} db={} api={} custom_fields={}",
             rec.record_type,
-            rec.title,
             rec.login.is_some(),
             rec.secure_note.is_some(),
             rec.card.is_some(),
@@ -6530,7 +6597,7 @@ pub fn apply_import(
                     linked_records: rec.linked_records.clone(),
                     folder_uuid,
                     attachments: Vec::new(),
-                    trashed_at: None,
+                    trashed_at: rec.trashed_at,
                 };
                 debug_eprintln!(
                     "[import] validate(v2): type={:?} login={} secure_note={} card={} identity={} ssh={} wifi={} db={} api={} schema={}",
@@ -6706,7 +6773,7 @@ pub fn apply_import(
                     // v1 has no folders; the folder name (if any) is dropped.
                     folder_uuid: None,
                     attachments: Vec::new(),
-                    trashed_at: None,
+                    trashed_at: rec.trashed_at,
                 };
                 debug_eprintln!(
                     "[import] validate(v1): type={:?} login={} secure_note={} card={} identity={} ssh={} wifi={} db={} api={} schema={}",

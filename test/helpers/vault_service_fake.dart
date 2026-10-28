@@ -1041,6 +1041,43 @@ class FakeVaultService extends VaultService {
   }
 
   @override
+  Future<void> upsertFolder({
+    required String uuid,
+    required String name,
+    String? parentUuid,
+    bool favorite = false,
+  }) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    if (name.trim().isEmpty) {
+      throw const StorageError('Folder name cannot be empty');
+    }
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final idx = _folders.indexWhere((f) => f.uuid == uuid);
+    if (idx >= 0) {
+      final old = _folders[idx];
+      _folders[idx] = rust.Folder(
+        uuid: uuid,
+        name: name.trim(),
+        favorite: favorite,
+        parentUuid: parentUuid,
+        createdAt: old.createdAt,
+        updatedAt: now,
+      );
+    } else {
+      _folders.add(
+        rust.Folder(
+          uuid: uuid,
+          name: name.trim(),
+          favorite: favorite,
+          parentUuid: parentUuid,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+    }
+  }
+
+  @override
   Future<void> updateFolder({
     required String uuid,
     required String name,

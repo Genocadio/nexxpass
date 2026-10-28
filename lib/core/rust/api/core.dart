@@ -162,6 +162,19 @@ Future<void> updateFolder({
   parentUuid: parentUuid,
 );
 
+/// Create or update a folder with a specific UUID (used for cross-device sync).
+Future<void> upsertFolder({
+  required String uuid,
+  required String name,
+  String? parentUuid,
+  required bool favorite,
+}) => RustLib.instance.api.crateApiCoreUpsertFolder(
+  uuid: uuid,
+  name: name,
+  parentUuid: parentUuid,
+  favorite: favorite,
+);
+
 /// Set whether a folder is the default, without changing its name or
 /// position in the folder tree.
 ///

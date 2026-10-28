@@ -70,6 +70,7 @@ pub struct ImportedRecord {
     pub security_questions: Vec<SecurityQuestion>,
     pub password_history: Vec<PasswordHistoryEntry>,
     pub linked_records: Vec<LinkedRecordRef>,
+    pub trashed_at: Option<i64>,
 }
 
 /// Result summary of an import operation.
@@ -860,6 +861,7 @@ fn parse_nexxpass_json(payload: &[u8]) -> Result<Vec<ImportedRecord>, String> {
             security_questions: pt.security_questions.clone(),
             password_history: pt.password_history.clone(),
             linked_records: pt.linked_records.clone(),
+            trashed_at: pt.trashed_at,
         });
     }
 

@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -289334723;
+  int get rustContentHash => 690562912;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -407,6 +407,13 @@ abstract class RustLibApi extends BaseApi {
   Future<void> crateApiCoreUpdateRecordTags({
     required String uuid,
     required List<String> tags,
+  });
+
+  Future<void> crateApiCoreUpsertFolder({
+    required String uuid,
+    required String name,
+    String? parentUuid,
+    required bool favorite,
   });
 
   Future<bool> crateApiCoreVaultExists({required String dbPath});
@@ -3570,6 +3577,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateApiCoreUpsertFolder({
+    required String uuid,
+    required String name,
+    String? parentUuid,
+    required bool favorite,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(uuid, serializer);
+          sse_encode_String(name, serializer);
+          sse_encode_opt_String(parentUuid, serializer);
+          sse_encode_bool(favorite, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 104,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreUpsertFolderConstMeta,
+        argValues: [uuid, name, parentUuid, favorite],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreUpsertFolderConstMeta => const TaskConstMeta(
+    debugName: "upsert_folder",
+    argNames: ["uuid", "name", "parentUuid", "favorite"],
+  );
+
+  @override
   Future<bool> crateApiCoreVaultExists({required String dbPath}) {
     return handler.executeNormal(
       NormalTask(
@@ -3579,7 +3624,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 104,
+            funcId: 105,
             port: port_,
           );
         },
@@ -3607,7 +3652,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 105,
+            funcId: 106,
             port: port_,
           );
         },
@@ -3637,7 +3682,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 106,
+            funcId: 107,
             port: port_,
           );
         },

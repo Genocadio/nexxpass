@@ -50,14 +50,17 @@ class SyncCrypto {
   /// Converts a standard UUID string (32 hex characters with hyphens) to 16 raw bytes.
   static Uint8List uuidToBytes(String uuid) {
     final clean = uuid.replaceAll('-', '').trim();
-    if (clean.length != 32) {
-      throw ArgumentError('Invalid UUID length: $uuid');
+    if (clean.length == 32 && RegExp(r'^[0-9a-fA-F]{32}$').hasMatch(clean)) {
+      final result = Uint8List(16);
+      for (var i = 0; i < 16; i++) {
+        result[i] = int.parse(clean.substring(i * 2, i * 2 + 2), radix: 16);
+      }
+      return result;
     }
-    final result = Uint8List(16);
-    for (var i = 0; i < 16; i++) {
-      result[i] = int.parse(clean.substring(i * 2, i * 2 + 2), radix: 16);
-    }
-    return result;
+    // Fallback: derive 16 deterministic bytes from the UUID string
+    return Uint8List.fromList(
+      crypto_pkg.sha256.convert(utf8.encode(uuid)).bytes.sublist(0, 16),
+    );
   }
 
   /// Returns lower-case hex string of SHA-256 digest.
@@ -92,12 +95,18 @@ class SyncCrypto {
     if (storedIdentitySeed.isNotEmpty) {
       try {
         identitySeed = decodeBase64Url(storedIdentitySeed);
-      } catch (_) {
-        identitySeed = _generateRandomBytes(32);
+        if (identitySeed.length != 32) {
+          throw StateError('Stored identity seed is invalid length: ${identitySeed.length}');
+        }
+      } catch (e) {
+        throw StateError('Stored sync identity private key is corrupted: $e');
       }
     } else {
       identitySeed = _generateRandomBytes(32);
-      SettingsStore.syncIdentityPrivateKey = base64UrlNoPad(identitySeed);
+      final ok = await SettingsStore.setSyncIdentityPrivateKeySecure(base64UrlNoPad(identitySeed));
+      if (!ok) {
+        throw StateError('Failed to persist sync identity private key to secure storage');
+      }
     }
     _identitySeed = identitySeed;
     _identitySigningKeyPair = await _ed25519.newKeyPairFromSeed(identitySeed);
@@ -112,12 +121,15 @@ class SyncCrypto {
     final storedAccId = SettingsStore.syncAccountId;
     if (storedAccId.isNotEmpty) {
       try {
-        _accountId = decodeBase64Url(storedAccId);
-      } catch (_) {
-        _accountId = null;
+        final decoded = decodeBase64Url(storedAccId);
+        if (decoded.length != 32) {
+          throw StateError('Stored sync account ID is invalid length: ${decoded.length}');
+        }
+        _accountId = decoded;
+      } catch (e) {
+        throw StateError('Stored sync account ID is corrupted: $e');
       }
-    }
-    if (_accountId == null || _accountId!.length != 32) {
+    } else {
       // Generate 32 CSPRNG bytes for account ID (independent of identity public key)
       final accountSeed = _generateRandomBytes(32);
       _accountId = accountSeed;
@@ -130,12 +142,18 @@ class SyncCrypto {
     if (storedSeed.isNotEmpty) {
       try {
         seedBytes = decodeBase64Url(storedSeed);
-      } catch (_) {
-        seedBytes = _generateRandomBytes(32);
+        if (seedBytes.length != 32) {
+          throw StateError('Stored device seed is invalid length: ${seedBytes.length}');
+        }
+      } catch (e) {
+        throw StateError('Stored sync device private key is corrupted: $e');
       }
     } else {
       seedBytes = _generateRandomBytes(32);
-      SettingsStore.syncDevicePrivateKey = base64UrlNoPad(seedBytes);
+      final ok = await SettingsStore.setSyncDevicePrivateKeySecure(base64UrlNoPad(seedBytes));
+      if (!ok) {
+        throw StateError('Failed to persist sync device private key to secure storage');
+      }
     }
 
     _deviceSigningKeyPair = await _ed25519.newKeyPairFromSeed(seedBytes);
@@ -145,7 +163,53 @@ class SyncCrypto {
     final devXSeed = crypto_pkg.sha256.convert([...seedBytes, 0x01]).bytes;
     _deviceX25519KeyPair = await _x25519.newKeyPairFromSeed(devXSeed);
     _deviceX25519PublicKey = await _deviceX25519KeyPair!.extractPublicKey();
+
+    // 7. Vault Key K_v (32 bytes) - Pre-initialize and persist fail-closed
+    final storedVaultKey = SettingsStore.syncVaultKey;
+    if (storedVaultKey.isNotEmpty) {
+      try {
+        final keyBytes = decodeBase64Url(storedVaultKey);
+        if (keyBytes.length != 32) {
+          throw StateError('Stored sync vault key is invalid length: ${keyBytes.length}');
+        }
+      } catch (e) {
+        if (e is StateError) rethrow;
+        throw StateError('Stored sync vault key is corrupted: $e');
+      }
+    } else if (!SettingsStore.syncRegisteredOnServer) {
+      final freshKey = _generateRandomBytes(32);
+      final ok = await SettingsStore.setSyncVaultKeySecure(base64UrlNoPad(freshKey));
+      if (!ok) {
+        throw StateError('Failed to persist sync vault key to secure storage');
+      }
+    }
   }
+
+  /// Clears in-memory keys, KeyPairs, and seeds when the vault is locked or account switches.
+  void clearMemoryCaches() {
+    if (_identitySeed != null) {
+      for (var i = 0; i < _identitySeed!.length; i++) {
+        _identitySeed![i] = 0;
+      }
+      _identitySeed = null;
+    }
+    _identitySigningKeyPair = null;
+    _identityPublicKey = null;
+    _identityX25519KeyPair = null;
+    _identityX25519PublicKey = null;
+    _deviceSigningKeyPair = null;
+    _devicePublicKey = null;
+    _deviceX25519KeyPair = null;
+    _deviceX25519PublicKey = null;
+    _accountId = null;
+    _deviceId = null;
+  }
+
+  /// Returns true if cryptographic signing or identity keys are currently resident in memory.
+  bool get hasCachedKeys =>
+      _identitySigningKeyPair != null ||
+      _identitySeed != null ||
+      _deviceSigningKeyPair != null;
 
   /// Generates a brand new device session (fresh UUID and Ed25519/X25519 keypairs)
   /// for this physical device while keeping account credentials intact.
@@ -157,7 +221,10 @@ class SyncCrypto {
     final newSeedBytes = _generateRandomBytes(32);
 
     SettingsStore.syncDeviceId = newDeviceId;
-    SettingsStore.syncDevicePrivateKey = base64UrlNoPad(newSeedBytes);
+    final ok = await SettingsStore.setSyncDevicePrivateKeySecure(base64UrlNoPad(newSeedBytes));
+    if (!ok) {
+      throw StateError('Failed to persist fresh device session key to secure storage');
+    }
 
     _deviceId = newDeviceId;
     _deviceSigningKeyPair = await _ed25519.newKeyPairFromSeed(newSeedBytes);
@@ -418,6 +485,10 @@ class SyncCrypto {
   /// derived from the identity seed. For active accounts that were registered
   /// before this migration, we preserve backwards compatibility by migrating the
   /// previous HMAC key into the independent K_v slot once.
+  /// Retrieves the sync vault key K_v synchronously from secure storage.
+  ///
+  /// Throws [StateError] if the key has not been initialized via [init] or
+  /// [getSyncKeyAsync] to guarantee no unpersisted key is ever returned.
   List<int> getSyncKey({int keyVersion = 1}) {
     final storedVaultKey = SettingsStore.syncVaultKey;
     if (storedVaultKey.isNotEmpty) {
@@ -439,18 +510,48 @@ class SyncCrypto {
       );
     }
 
-    // Fresh CSPRNG 32-byte key
+    throw StateError(
+      'Sync vault key K_v is uninitialized. Call SyncCrypto.init() or getSyncKeyAsync() first.',
+    );
+  }
+
+  /// Retrieves or generates the sync vault key K_v, ensuring secure persistence is awaited.
+  Future<List<int>> getSyncKeyAsync({int keyVersion = 1}) async {
+    final storedVaultKey = SettingsStore.syncVaultKey;
+    if (storedVaultKey.isNotEmpty) {
+      try {
+        final keyBytes = decodeBase64Url(storedVaultKey);
+        if (keyBytes.length == 32) {
+          return keyBytes;
+        }
+      } catch (_) {}
+    }
+
+    if (SettingsStore.syncRegisteredOnServer) {
+      throw StateError(
+        'Sync key K_v is missing on this enrolled device. '
+        'Refusing to derive an arbitrary legacy fallback key to prevent silent data corruption. '
+        'Please re-pair this device or restore via account recovery.',
+      );
+    }
+
     final freshKey = _generateRandomBytes(32);
-    SettingsStore.syncVaultKey = base64UrlNoPad(freshKey);
+    final ok = await SettingsStore.setSyncVaultKeySecure(base64UrlNoPad(freshKey));
+    if (!ok) {
+      throw StateError('Failed to persist sync vault key to secure storage');
+    }
     return freshKey;
   }
 
   /// Sets the active 32-byte sync encryption key K_v (e.g. after unwrapping on paired/restored device).
-  void setSyncKey(List<int> syncKey) {
+  Future<void> setSyncKey(List<int> syncKey) async {
     if (syncKey.length != 32) {
       throw ArgumentError('Sync key must be exactly 32 bytes');
     }
-    SettingsStore.syncVaultKey = base64UrlNoPad(syncKey);
+    final ok = await SettingsStore.setSyncVaultKeySecure(base64UrlNoPad(syncKey));
+    if (!ok) {
+      throw StateError('Failed to persist sync vault key to secure storage');
+    }
   }
 
   /// Encrypts and wraps the 32-byte sync key K_v for a recipient (recovery or device)

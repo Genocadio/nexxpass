@@ -5,8 +5,10 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/widgets.dart';
 import 'package:uuid/uuid.dart';
 import '../../core/constants/settings_store.dart';
+import '../../core/rust/api/core.dart' as rust;
 import '../../services/vault_service.dart';
 import 'sync_client.dart';
+import 'sync_conflict_service.dart';
 import 'sync_crypto.dart';
 import 'sync_outbox.dart';
 import 'sync_version_store.dart';
@@ -47,6 +49,7 @@ class SyncEngine {
     // 0. Preload persistence caches
     unawaited(_outbox.init());
     unawaited(SyncVersionStore.instance.init());
+    unawaited(SyncConflictStore.instance.init());
 
     // 1. Listen for network connectivity changes
     _connectivitySub = Connectivity().onConnectivityChanged.listen((results) {
@@ -178,6 +181,7 @@ class SyncEngine {
       // before checking incoming versions, eliminating the cold-start rollback hole (§13).
       await SyncVersionStore.instance.init();
       await _outbox.init();
+      await SyncConflictStore.instance.init();
 
       // 2. PULL PHASE: Retrieve remote changes from server
       debugPrint(
@@ -380,10 +384,15 @@ class SyncEngine {
 
           if (item.deleted) {
             try {
-              await VaultService.instance.deleteRecord(item.itemId);
+              final folders = await VaultService.instance.listFolders();
+              if (folders.any((f) => f.uuid == item.itemId)) {
+                await VaultService.instance.deleteFolder(item.itemId);
+              } else {
+                await VaultService.instance.deleteRecord(item.itemId);
+              }
               await SyncVersionStore.instance.removeVersion(item.itemId);
             } catch (e) {
-              debugPrint('[SyncEngine] Error deleting record ${item.itemId}: $e');
+              debugPrint('[SyncEngine] Error deleting record/folder ${item.itemId}: $e');
               pageErrorOccurred = true;
               break;
             }
@@ -396,6 +405,94 @@ class SyncEngine {
                 keyVersion: item.keyVersion ?? 1,
               );
               final recordMap = jsonDecode(jsonStr) as Map<String, dynamic>;
+
+              if (recordMap['item_type'] == 'folder') {
+                // Folder delta synchronization (§10)
+                await VaultService.instance.upsertFolder(
+                  uuid: recordMap['uuid'] as String,
+                  name: recordMap['name'] as String,
+                  parentUuid: recordMap['parent_uuid'] as String?,
+                  favorite: recordMap['favorite'] as bool? ?? false,
+                );
+                versionUpdates[item.itemId] = item.version;
+                continue;
+              }
+
+              // Conflict detection: check if local device has pending unpushed mutations for this record
+              final pendingLocalMutations = await _outbox.getPending();
+              final conflictingMutation = pendingLocalMutations
+                  .cast<SyncMutation?>()
+                  .firstWhere((m) => m?.itemId == item.itemId, orElse: () => null);
+
+              if (conflictingMutation != null) {
+                try {
+                  final localRecord =
+                      await VaultService.instance.getRecord(item.itemId);
+                  final incomingTitle = recordMap['title'] as String? ?? '';
+                  final incomingUsername = (recordMap['login'] is Map)
+                      ? (recordMap['login']['username'] as String? ?? '')
+                      : '';
+                  final incomingPassword = (recordMap['login'] is Map)
+                      ? (recordMap['login']['password'] as String? ?? '')
+                      : '';
+
+                  final localUsername = localRecord.login?.username ?? '';
+                  final localPassword = localRecord.login?.password ?? '';
+
+                  final isDifferent = localRecord.title != incomingTitle ||
+                      localUsername != incomingUsername ||
+                      localPassword != incomingPassword ||
+                      (localRecord.notes ?? '') !=
+                          (recordMap['notes'] as String? ?? '');
+
+                  if (isDifferent) {
+                    debugPrint(
+                        '[SyncEngine] Conflict detected on ${item.itemId} ("${localRecord.title}"). Preserving local fork...');
+                    final forkTitle = '${localRecord.title} (Conflicted Copy)';
+                    final forkRecord = rust.NewRecord(
+                      title: forkTitle,
+                      username: localRecord.username,
+                      password: localRecord.password,
+                      url: localRecord.url,
+                      totpSecret: localRecord.totpSecret,
+                      uris: localRecord.uris,
+                      notes: localRecord.notes,
+                      tags: localRecord.tags,
+                      favorite: false,
+                      archived: localRecord.archived,
+                      recordType: localRecord.recordType,
+                      login: localRecord.login,
+                      secureNote: localRecord.secureNote,
+                      card: localRecord.card,
+                      identity: localRecord.identity,
+                      sshKey: localRecord.sshKey,
+                      wifi: localRecord.wifi,
+                      database: localRecord.database,
+                      apiCredential: localRecord.apiCredential,
+                      passkey: localRecord.passkey,
+                      customFields: localRecord.customFields,
+                      securityQuestions: localRecord.securityQuestions,
+                      passwordHistory: localRecord.passwordHistory,
+                      linkedRecords: localRecord.linkedRecords,
+                      folderUuid: localRecord.folderUuid,
+                    );
+                    final forkedId = await VaultService.instance.addRecord(forkRecord);
+
+                    await SyncConflictStore.instance.recordConflict(
+                      originalUuid: item.itemId,
+                      originalTitle: localRecord.title,
+                      conflictedCopyUuid: forkedId,
+                      remoteVersion: item.version,
+                    );
+
+                    // Acknowledge obsolete conflicting mutation so it doesn't fight canonical version
+                    await _outbox.acknowledge([conflictingMutation.operationId]);
+                  }
+                } catch (conflictErr) {
+                  debugPrint('[SyncEngine] Error during conflict fork: $conflictErr');
+                }
+              }
+
               incomingRecords.add(recordMap);
               versionUpdates[item.itemId] = item.version;
             } catch (e) {
@@ -611,6 +708,61 @@ class SyncEngine {
       }
     } catch (e) {
       debugPrint('[SyncEngine] Error enqueuing local mutation for $uuid: $e');
+    }
+  }
+
+  /// Safely enqueues a user-initiated local folder creation, update, or deletion.
+  Future<void> enqueueFolderMutation({
+    required String uuid,
+    required bool isDeleted,
+  }) async {
+    if (!SettingsStore.syncEnabled || _isExecutingPull) return;
+    try {
+      if (isDeleted) {
+        final baseVersion = SyncVersionStore.instance.getVersion(uuid);
+        await recordMutation(
+          op: 'delete',
+          itemId: uuid,
+          baseVersion: baseVersion,
+        );
+        await SyncVersionStore.instance.removeVersion(uuid);
+      } else {
+        if (!VaultService.instance.isUnlocked()) return;
+        final folders = await VaultService.instance.listFolders();
+        final folder = folders.cast<rust.Folder?>().firstWhere(
+              (f) => f?.uuid == uuid,
+              orElse: () => null,
+            );
+        if (folder == null) return;
+        final folderPayload = {
+          'item_type': 'folder',
+          'uuid': folder.uuid,
+          'name': folder.name,
+          'parent_uuid': folder.parentUuid,
+          'favorite': folder.favorite,
+          'created_at': folder.createdAt,
+          'updated_at': folder.updatedAt,
+        };
+        final baseVersion = SyncVersionStore.instance.getVersion(uuid);
+        final nextVersion = baseVersion + 1;
+        final jsonBytes = utf8.encode(jsonEncode(folderPayload));
+        final blob = await SyncCrypto.instance.encryptItemBlob(
+          jsonBytes: jsonBytes,
+          itemId: uuid,
+          newItemVersion: nextVersion,
+          keyVersion: 1,
+        );
+        await recordMutation(
+          op: 'put',
+          itemId: uuid,
+          baseVersion: baseVersion,
+          keyVersion: 1,
+          blob: blob,
+        );
+        await SyncVersionStore.instance.setVersion(uuid, nextVersion);
+      }
+    } catch (e) {
+      debugPrint('[SyncEngine] Error enqueuing folder mutation for $uuid: $e');
     }
   }
 }

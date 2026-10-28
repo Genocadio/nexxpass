@@ -58,9 +58,11 @@ jobs:
       - name: Run Flutter Tests
         run: flutter test
 
+      # Build first: android/gradlew is gitignored, and `flutter build`
+      # generates the Gradle wrapper that the unit-test step needs.
+      - name: Build Android APK
+        run: flutter build apk --debug
+
       - name: Run Android Unit Tests
         working-directory: android
         run: ./gradlew testDebugUnitTest
-
-      - name: Build Android APK
-        run: flutter build apk --debug

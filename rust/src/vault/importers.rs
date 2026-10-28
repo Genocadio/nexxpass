@@ -709,7 +709,10 @@ fn detect_format(payload: &[u8]) -> Result<ImportFormat, String> {
             archive
                 .by_index(i)
                 .map(|file| {
-                    matches!(file.name().as_deref(), Ok("export.data") | Ok("export.attributes"))
+                    matches!(
+                        file.name().as_deref(),
+                        Ok("export.data") | Ok("export.attributes")
+                    )
                 })
                 .unwrap_or(false)
         });

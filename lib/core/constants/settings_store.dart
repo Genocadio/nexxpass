@@ -38,6 +38,25 @@ class SettingsStore {
 
   static const String defaultSyncServerUrl = 'https://pass.nexxserve.dev';
 
+  /// Validates whether a sync server URL uses secure TLS (HTTPS).
+  /// Plain HTTP is strictly forbidden in production, and only permitted
+  /// for local loopback addresses (localhost/127.0.0.1/10.0.2.2) in debug mode.
+  static bool isAllowedSyncUrl(String url) {
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) return false;
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || !uri.hasScheme || !uri.hasAuthority) return false;
+    if (uri.scheme == 'https') return true;
+    if (kDebugMode &&
+        uri.scheme == 'http' &&
+        (uri.host == 'localhost' ||
+            uri.host == '127.0.0.1' ||
+            uri.host == '10.0.2.2')) {
+      return true;
+    }
+    return false;
+  }
+
   static bool get syncEnabled =>
       _prefs?.getBool('sync_enabled') ?? _inMemorySyncEnabled ?? false;
   static String get syncServerUrl {
@@ -47,7 +66,7 @@ class SettingsStore {
       return defaultSyncServerUrl;
     }
     final trimmed = configured.trim();
-    if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+    if (!isAllowedSyncUrl(trimmed)) {
       return defaultSyncServerUrl;
     }
     return trimmed;
@@ -88,7 +107,7 @@ class SettingsStore {
 
   static set syncServerUrl(String v) {
     final trimmed = v.trim();
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    if (isAllowedSyncUrl(trimmed)) {
       _inMemorySyncServerUrl = trimmed;
       _prefs?.setString('sync_server_url', trimmed);
     } else {
@@ -114,8 +133,9 @@ class SettingsStore {
       await _prefs?.remove('sync_device_private_key');
       return true;
     } else {
-      debugPrint('[SettingsStore] Failed to write sync_device_private_key to Keystore! Retaining in prefs.');
-      await _prefs?.setString('sync_device_private_key', v);
+      debugPrint('[SettingsStore] Failed to write sync_device_private_key to Keystore! Aborting without saving to plaintext prefs.');
+      _inMemorySyncDevicePrivateKey = null;
+      await _prefs?.remove('sync_device_private_key');
       SyncEngine.instance.stateNotifier.value = SyncState.error;
       return false;
     }
@@ -128,8 +148,9 @@ class SettingsStore {
       await _prefs?.remove('sync_identity_private_key');
       return true;
     } else {
-      debugPrint('[SettingsStore] Failed to write sync_identity_private_key to Keystore! Retaining in prefs.');
-      await _prefs?.setString('sync_identity_private_key', v);
+      debugPrint('[SettingsStore] Failed to write sync_identity_private_key to Keystore! Aborting without saving to plaintext prefs.');
+      _inMemorySyncIdentityPrivateKey = null;
+      await _prefs?.remove('sync_identity_private_key');
       SyncEngine.instance.stateNotifier.value = SyncState.error;
       return false;
     }
@@ -142,8 +163,9 @@ class SettingsStore {
       await _prefs?.remove('sync_vault_key');
       return true;
     } else {
-      debugPrint('[SettingsStore] Failed to write sync_vault_key to Keystore! Retaining in prefs.');
-      await _prefs?.setString('sync_vault_key', v);
+      debugPrint('[SettingsStore] Failed to write sync_vault_key to Keystore! Aborting without saving to plaintext prefs.');
+      _inMemorySyncVaultKey = null;
+      await _prefs?.remove('sync_vault_key');
       SyncEngine.instance.stateNotifier.value = SyncState.error;
       return false;
     }
@@ -206,6 +228,19 @@ class SettingsStore {
     }
 
     // Load Keystore-backed cryptographic seeds
+    await loadSecureKeys();
+  }
+
+  /// Clears sensitive plaintext key material from Dart memory when the vault locks
+  /// or when switching accounts.
+  static void clearSensitiveCaches() {
+    _inMemorySyncDevicePrivateKey = null;
+    _inMemorySyncIdentityPrivateKey = null;
+    _inMemorySyncVaultKey = null;
+  }
+
+  /// Reloads cryptographic secrets from hardware Keystore into memory upon vault unlock.
+  static Future<void> loadSecureKeys() async {
     final secureDevKey = await SecureStorageService.instance.read('sync_device_private_key');
     final secureIdKey = await SecureStorageService.instance.read('sync_identity_private_key');
     final secureVaultKey = await SecureStorageService.instance.read('sync_vault_key');
@@ -216,12 +251,13 @@ class SettingsStore {
       _inMemorySyncDevicePrivateKey = secureDevKey;
       _prefs?.remove('sync_device_private_key');
     } else if (legacyDevKey != null && legacyDevKey.isNotEmpty) {
-      _inMemorySyncDevicePrivateKey = legacyDevKey;
       final ok = await SecureStorageService.instance.write('sync_device_private_key', legacyDevKey);
+      _prefs?.remove('sync_device_private_key');
       if (ok) {
-        _prefs?.remove('sync_device_private_key');
+        _inMemorySyncDevicePrivateKey = legacyDevKey;
       } else {
-        debugPrint('[SettingsStore] Failed to migrate sync_device_private_key to Keystore! Retaining in prefs.');
+        debugPrint('[SettingsStore] Failed to migrate sync_device_private_key to Keystore! Purging plaintext copy.');
+        _inMemorySyncDevicePrivateKey = null;
         SyncEngine.instance.stateNotifier.value = SyncState.error;
       }
     }
@@ -231,12 +267,13 @@ class SettingsStore {
       _inMemorySyncIdentityPrivateKey = secureIdKey;
       _prefs?.remove('sync_identity_private_key');
     } else if (legacyIdKey != null && legacyIdKey.isNotEmpty) {
-      _inMemorySyncIdentityPrivateKey = legacyIdKey;
       final ok = await SecureStorageService.instance.write('sync_identity_private_key', legacyIdKey);
+      _prefs?.remove('sync_identity_private_key');
       if (ok) {
-        _prefs?.remove('sync_identity_private_key');
+        _inMemorySyncIdentityPrivateKey = legacyIdKey;
       } else {
-        debugPrint('[SettingsStore] Failed to migrate sync_identity_private_key to Keystore! Retaining in prefs.');
+        debugPrint('[SettingsStore] Failed to migrate sync_identity_private_key to Keystore! Purging plaintext copy.');
+        _inMemorySyncIdentityPrivateKey = null;
         SyncEngine.instance.stateNotifier.value = SyncState.error;
       }
     }
@@ -246,12 +283,13 @@ class SettingsStore {
       _inMemorySyncVaultKey = secureVaultKey;
       _prefs?.remove('sync_vault_key');
     } else if (legacyVaultKey != null && legacyVaultKey.isNotEmpty) {
-      _inMemorySyncVaultKey = legacyVaultKey;
       final ok = await SecureStorageService.instance.write('sync_vault_key', legacyVaultKey);
+      _prefs?.remove('sync_vault_key');
       if (ok) {
-        _prefs?.remove('sync_vault_key');
+        _inMemorySyncVaultKey = legacyVaultKey;
       } else {
-        debugPrint('[SettingsStore] Failed to migrate sync_vault_key to Keystore! Retaining in prefs.');
+        debugPrint('[SettingsStore] Failed to migrate sync_vault_key to Keystore! Purging plaintext copy.');
+        _inMemorySyncVaultKey = null;
         SyncEngine.instance.stateNotifier.value = SyncState.error;
       }
     }

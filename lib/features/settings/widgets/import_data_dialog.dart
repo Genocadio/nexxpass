@@ -254,7 +254,14 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
 
     final cxfDoc = cxf;
     if (cxfDoc == null || cxfDoc.isEmpty) return;
-    _logCxfPasskeys(cxfDoc);
+    if (cxfDoc.length > 50 * 1024 * 1024) {
+      if (mounted) {
+        setState(() {
+          _errorMessage = 'Transferred credential file exceeds 50 MB limit.';
+        });
+      }
+      return;
+    }
     if (!mounted) return;
     setState(() {
       _selectedFileName = 'Credential transfer';
@@ -262,53 +269,6 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
       _selectedFileBytes = Uint8List.fromList(utf8.encode(cxfDoc));
     });
     await _onImportFromFile();
-  }
-
-  /// [PasskeyTrace] dumps the passkey credentials of a received CXF document
-  /// exactly as the exporter wrote them, before any parsing — the "what the
-  /// source app transfers" half of the credential-id comparison against the
-  /// allowCredentials of a later sign-in request.
-  ///
-  /// One passkey per debugPrint: logcat truncates a single line around 1000
-  /// bytes, which previously cut the dump off mid-entry and hid exactly the
-  /// google.com credentials the comparison was about.
-  void _logCxfPasskeys(String cxfDoc) {
-    try {
-      final root = jsonDecode(cxfDoc);
-      final passkeys = <Map<String, Object?>>[];
-      if (root is Map<String, dynamic>) {
-        final accounts = root['accounts'];
-        if (accounts is List) {
-          for (final account in accounts) {
-            if (account is! Map) continue;
-            final items = account['items'];
-            if (items is! List) continue;
-            for (final item in items) {
-              if (item is! Map) continue;
-              final creds = item['credentials'];
-              if (creds is! List) continue;
-              for (final c in creds) {
-                if (c is! Map || c['type'] != 'passkey') continue;
-                passkeys.add({
-                  'title': item['title'],
-                  'username': c['username'] ?? item['username'],
-                  'credentialId': c['credentialId'],
-                  'rpId': c['rpId'],
-                });
-              }
-            }
-          }
-        }
-      }
-      debugPrint(
-        '[PasskeyTrace] CXF received: ${passkeys.length} passkey(s)',
-      );
-      for (var i = 0; i < passkeys.length; i++) {
-        debugPrint('[PasskeyTrace] CXF passkey[$i] ${passkeys[i]}');
-      }
-    } catch (e) {
-      debugPrint('[PasskeyTrace] CXF passkey dump failed: $e');
-    }
   }
 
   Future<void> _onImportFromFile() async {
@@ -322,6 +282,13 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
         final file = File(_selectedFilePath!);
         if (!await file.exists()) {
           throw StateError('The selected file no longer exists.');
+        }
+        final fileLength = await file.length();
+        if (fileLength > 50 * 1024 * 1024) {
+          throw StateError(
+            'Selected file is too large (${(fileLength / (1024 * 1024)).toStringAsFixed(1)} MB). '
+            'Maximum allowed import size is 50 MB.',
+          );
         }
         bytes = await file.readAsBytes();
       } on VaultError catch (e) {

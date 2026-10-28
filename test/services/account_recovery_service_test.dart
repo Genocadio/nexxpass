@@ -1,10 +1,13 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' as standard_crypto;
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexxpass/core/constants/settings_store.dart';
+import 'package:nexxpass/services/secure_storage_service.dart';
 import 'package:nexxpass/services/sync/account_recovery_service.dart';
+import 'package:nexxpass/services/sync/sync_crypto.dart';
 
 import '../helpers/sync_client_fake.dart';
 
@@ -22,10 +25,17 @@ void main() {
   );
 
   setUp(() {
+    SecureStorageService.simulateWriteFailure = false;
+    SecureStorageService.simulateWriteFailureKeys.clear();
     SettingsStore.syncAccountId = sampleData.accountId;
     SettingsStore.syncIdentityPrivateKey = sampleData.identityPrivateKey;
     SettingsStore.syncServerUrl = sampleData.serverUrl;
     SettingsStore.syncEnabled = true;
+  });
+
+  tearDown(() {
+    SecureStorageService.simulateWriteFailure = false;
+    SecureStorageService.simulateWriteFailureKeys.clear();
   });
 
   group('AccountRecoveryService - Encrypted Export & Import', () {
@@ -142,7 +152,7 @@ void main() {
         nonce: salt,
       );
       final aesGcm = AesGcm.with256bits();
-      final aad = Uint8List.fromList(utf8.encode('NexxPass/AccountRecovery/v1'));
+      final aad = Uint8List.fromList(utf8.encode('NexxPass/AccountRecovery/v${AccountRecoveryService.currentFormatVersion}'));
       final secretBox = await aesGcm.encrypt(
         innerBytes,
         secretKey: derivedKey,
@@ -155,7 +165,7 @@ void main() {
       var offset = 0;
       fileBytes.setRange(offset, offset + 8, AccountRecoveryService.magicBytes);
       offset += 8;
-      fileBytes[offset] = 1;
+      fileBytes[offset] = AccountRecoveryService.currentFormatVersion;
       offset += 1;
       fileBytes.setRange(offset, offset + 16, salt);
       offset += 16;
@@ -172,6 +182,58 @@ void main() {
         ),
         throwsA(isA<RecoveryTamperedException>()),
       );
+    });
+
+    test('Successfully imports legacy Format Version 1 recovery backup (100k PBKDF2 iterations)', () async {
+      final dataBytes = Uint8List.fromList(utf8.encode(jsonEncode(sampleData.toJson())));
+      final dataHash = Uint8List.fromList(standard_crypto.sha256.convert(dataBytes).bytes);
+      final innerBuffer = ByteData(4 + 32 + dataBytes.length);
+      innerBuffer.setUint32(0, dataBytes.length, Endian.big);
+      final innerBytes = innerBuffer.buffer.asUint8List();
+      innerBytes.setRange(4, 36, dataHash);
+      innerBytes.setRange(36, 36 + dataBytes.length, dataBytes);
+
+      final pbkdf2 = Pbkdf2(
+        macAlgorithm: Hmac.sha256(),
+        iterations: AccountRecoveryService.legacyPbkdf2Iterations,
+        bits: 256,
+      );
+      final salt = Uint8List(16);
+      final nonce = Uint8List(12);
+      final derivedKey = await pbkdf2.deriveKey(
+        secretKey: SecretKey(utf8.encode(testPassword)),
+        nonce: salt,
+      );
+      final aesGcm = AesGcm.with256bits();
+      final aad = Uint8List.fromList(utf8.encode('NexxPass/AccountRecovery/v1'));
+      final secretBox = await aesGcm.encrypt(
+        innerBytes,
+        secretKey: derivedKey,
+        nonce: nonce,
+        aad: aad,
+      );
+
+      final totalLen = 8 + 1 + 16 + 12 + secretBox.cipherText.length + secretBox.mac.bytes.length;
+      final fileBytes = Uint8List(totalLen);
+      var offset = 0;
+      fileBytes.setRange(offset, offset + 8, AccountRecoveryService.magicBytes);
+      offset += 8;
+      fileBytes[offset] = 1; // legacy format version 1
+      offset += 1;
+      fileBytes.setRange(offset, offset + 16, salt);
+      offset += 16;
+      fileBytes.setRange(offset, offset + 12, nonce);
+      offset += 12;
+      fileBytes.setRange(offset, offset + secretBox.cipherText.length, secretBox.cipherText);
+      offset += secretBox.cipherText.length;
+      fileBytes.setRange(offset, offset + secretBox.mac.bytes.length, secretBox.mac.bytes);
+
+      final imported = await AccountRecoveryService.instance.importEncryptedRecovery(
+        fileBytes: fileBytes,
+        masterPassword: testPassword,
+      );
+
+      expect(imported.accountId, sampleData.accountId);
     });
 
     test('applyRecoveryData restores account credentials and initiates sync setup', () async {
@@ -195,6 +257,44 @@ void main() {
       // Ensures the recovery file is for account and a brand new device session was created
       expect(SettingsStore.syncDeviceId, isNotEmpty);
       expect(SettingsStore.syncDeviceId, isNot(equals(oldDeviceId)));
+    });
+
+    test('applyRecoveryData rolls back identity key and fails closed on vault key storage failure', () async {
+      SettingsStore.syncAccountId = '';
+      SettingsStore.syncIdentityPrivateKey = '';
+      SettingsStore.syncVaultKey = '';
+      SettingsStore.syncEnabled = false;
+
+      final dataWithVaultKey = AccountRecoveryData(
+        accountId: 'recovery-acc-test-id-12345678901234567890',
+        identityPrivateKey: 'identity-key-sample-test-12345678901234567890',
+        vaultKey: 'vault-key-sample-test-12345678901234567890',
+        serverUrl: 'https://pass.nexxserve.dev',
+        createdAt: 1793033541716,
+      );
+
+      // Simulate failure writing sync_vault_key
+      SecureStorageService.simulateWriteFailureKeys.add('sync_vault_key');
+
+      await expectLater(
+        () => AccountRecoveryService.instance.applyRecoveryData(dataWithVaultKey),
+        throwsA(isA<StateError>()),
+      );
+
+      // Verify complete rollback: no partial identity key or account ID is left behind
+      expect(SettingsStore.syncAccountId, isEmpty);
+      expect(SettingsStore.syncIdentityPrivateKey, isEmpty);
+      expect(SettingsStore.syncVaultKey, isEmpty);
+      expect(await SecureStorageService.instance.read('sync_identity_private_key'), isNull);
+    });
+
+    test('SyncCrypto.clearMemoryCaches zeroes identity seed and drops key pairs', () async {
+      await SyncCrypto.instance.init();
+      expect(SyncCrypto.instance.hasCachedKeys, isTrue);
+
+      SyncCrypto.instance.clearMemoryCaches();
+      // Verifies internal memory caches are dropped
+      expect(SyncCrypto.instance.hasCachedKeys, isFalse);
     });
   });
 }

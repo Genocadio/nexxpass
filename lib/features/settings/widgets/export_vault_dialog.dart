@@ -387,7 +387,7 @@ class _ExportVaultDialogState extends State<ExportVaultDialog> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        'Unencrypted JSON files contain your plaintext passwords, passkeys, TOTP secrets, notes, and personal data. Anyone with access to the file can view your credentials.',
+                        'Unencrypted JSON files contain your plaintext passwords, passkeys, TOTP secrets, notes, and personal data outside the encrypted vault. Anyone with access to the file can view your credentials. The app cannot erase or protect copies once saved to downloads, shared, or cloud-synced storage.',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: scheme.onErrorContainer,
                         ),

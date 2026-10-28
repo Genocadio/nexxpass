@@ -215,7 +215,10 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     await _initializeLocalVault(masterPassword);
 
     SettingsStore.syncAccountId = accountId;
-    SettingsStore.syncVaultKey = SyncCrypto.base64UrlNoPad(vaultKey);
+    final ok = await SettingsStore.setSyncVaultKeySecure(SyncCrypto.base64UrlNoPad(vaultKey));
+    if (!ok) {
+      throw StateError('Failed to persist sync vault key to secure storage during pairing');
+    }
     SettingsStore.syncServerUrl = SettingsStore.defaultSyncServerUrl;
     SettingsStore.syncEnabled = true;
     SettingsStore.syncRegisteredOnServer = true;
@@ -331,15 +334,42 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     try {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.any,
-        withData: true,
+        withData: false,
       );
 
       if (result == null || result.files.isEmpty) return;
 
       final file = result.files.first;
-      Uint8List? bytes = file.bytes;
-      if (bytes == null && file.path != null && file.path!.isNotEmpty) {
-        bytes = await File(file.path!).readAsBytes();
+      Uint8List? bytes;
+
+      if (file.path != null && file.path!.isNotEmpty) {
+        final ioFile = File(file.path!);
+        final length = await ioFile.length();
+        if (length > AccountRecoveryService.maxRecoveryFileSizeBytes) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Selected recovery file exceeds 10 MiB limit.'),
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
+          }
+          return;
+        }
+        bytes = await ioFile.readAsBytes();
+      } else if (file.bytes != null) {
+        if (file.bytes!.length > AccountRecoveryService.maxRecoveryFileSizeBytes) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Selected recovery file exceeds 10 MiB limit.'),
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
+          }
+          return;
+        }
+        bytes = file.bytes;
       }
 
       if (bytes == null || bytes.isEmpty) {

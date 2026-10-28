@@ -18,6 +18,13 @@ class SecureStorageService {
   static const MethodChannel _channel =
       MethodChannel('com.nexxserve.nexxpass/secure_storage');
 
+  /// Test hooks for injecting hardware Keystore write failures.
+  @visibleForTesting
+  static bool simulateWriteFailure = false;
+
+  @visibleForTesting
+  static Set<String> simulateWriteFailureKeys = {};
+
   final Map<String, String> _inMemoryFallback = {};
 
   bool get _isAndroid => !kIsWeb && Platform.isAndroid;
@@ -25,6 +32,10 @@ class SecureStorageService {
   /// Write a secret key-value pair into hardware-backed encrypted storage.
   /// Fail-closed: returns false if the hardware-backed write cannot be verified.
   Future<bool> write(String key, String value) async {
+    if (simulateWriteFailure || simulateWriteFailureKeys.contains(key)) {
+      debugPrint('[SecureStorageService] Simulating hardware write failure for key: $key');
+      return false;
+    }
     if (!_isAndroid) {
       _inMemoryFallback[key] = value;
       return true;
@@ -46,6 +57,7 @@ class SecureStorageService {
   }
 
   /// Read a secret string from hardware-backed encrypted storage.
+  /// Fail-closed: does not fall back to in-memory cache if hardware read fails or returns null.
   Future<String?> read(String key) async {
     if (!_isAndroid) {
       return _inMemoryFallback[key];
@@ -58,10 +70,11 @@ class SecureStorageService {
         _inMemoryFallback[key] = res;
         return res;
       }
-      return _inMemoryFallback[key];
+      _inMemoryFallback.remove(key);
+      return null;
     } catch (e) {
       debugPrint('[SecureStorageService] readSecure failed: $e');
-      return _inMemoryFallback[key];
+      return null;
     }
   }
 
@@ -85,6 +98,11 @@ class SecureStorageService {
       debugPrint('[SecureStorageService] deleteSecure failed: $e');
       return false;
     }
+  }
+
+  /// Purge all sensitive cached keys from the in-memory fallback map upon vault lock.
+  void clearMemoryCaches() {
+    _inMemoryFallback.clear();
   }
 
   /// Clear all entries from hardware-backed encrypted storage.

@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:file_picker/file_picker.dart';
@@ -1176,10 +1178,37 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     }
     if (_attachmentBusy) return;
     try {
-      final picked = await FilePicker.platform.pickFiles(withData: true);
+      final picked = await FilePicker.platform.pickFiles(withData: false);
       final file = picked?.files.single;
       if (file == null) return;
-      final bytes = file.bytes;
+      Uint8List? bytes;
+      if (file.path != null && file.path!.isNotEmpty) {
+        final ioFile = File(file.path!);
+        if (!await ioFile.exists()) {
+          setState(() => _errorMessage = 'That file could not be found.');
+          return;
+        }
+        final len = await ioFile.length();
+        if (len > 10 * 1024 * 1024) {
+          setState(() => _errorMessage = 'Attachment exceeds the 10 MB limit.');
+          return;
+        }
+        if (len == 0) {
+          setState(() => _errorMessage = 'Attachment cannot be empty.');
+          return;
+        }
+        bytes = await ioFile.readAsBytes();
+      } else if (file.bytes != null) {
+        if (file.bytes!.length > 10 * 1024 * 1024) {
+          setState(() => _errorMessage = 'Attachment exceeds the 10 MB limit.');
+          return;
+        }
+        if (file.bytes!.isEmpty) {
+          setState(() => _errorMessage = 'Attachment cannot be empty.');
+          return;
+        }
+        bytes = file.bytes!;
+      }
       if (bytes == null) {
         setState(() => _errorMessage = 'That file could not be read.');
         return;

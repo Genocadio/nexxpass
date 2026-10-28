@@ -357,6 +357,7 @@ mod tests {
                 "displayName": "Passkey User"
             },
             "challenge": URL_SAFE_NO_PAD.encode(b"challenge-bytes-1"),
+            "userVerified": true,
             "authenticatorSelection": {
                 "residentKey": "preferred",
                 "userVerification": "required"

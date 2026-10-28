@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/constants/settings_store.dart';
 import '../../services/vault_service.dart';
+import '../secure_storage_service.dart';
 import 'sync_client.dart';
 import 'sync_crypto.dart';
 import 'sync_engine.dart';
@@ -94,23 +95,36 @@ class AccountRecoveryData {
 /// 3. Encrypts using AES-256-GCM with PBKDF2(master_password, salt).
 /// 4. On import: reverses the process, authenticates the ciphertext, and validates
 ///    the inner payload hash to guarantee data integrity and authenticity.
+/// Result of applying recovered account credentials.
+enum AccountRecoveryResult {
+  /// Account credentials restored and device enrolled and synced with server.
+  enrolledAndSynced,
+
+  /// Account credentials restored locally, but server enrollment is pending/deferred.
+  restoredLocallyPendingEnrollment,
+}
+
 class AccountRecoveryService {
   static final AccountRecoveryService instance = AccountRecoveryService._();
   AccountRecoveryService._();
 
   static const List<int> magicBytes = [0x4E, 0x58, 0x50, 0x52, 0x45, 0x43, 0x30, 0x31]; // 'NXPREC01'
-  static const int currentFormatVersion = 1;
+  static const int currentFormatVersion = 2;
+  static const int legacyFormatVersion = 1;
   static const int saltLength = 16;
   static const int nonceLength = 12; // 96-bit standard AES-GCM nonce
   static const int macLength = 16; // 128-bit authentication tag
-  static int pbkdf2Iterations = 100000;
+  static const int maxRecoveryFileSizeBytes = 10 * 1024 * 1024; // 10 MiB limit
+  static int pbkdf2Iterations = 600000; // OWASP current recommended standard
+  static const int legacyPbkdf2Iterations = 100000;
 
   static final AesGcm _aesGcm = AesGcm.with256bits();
-  static final Uint8List _aad = Uint8List.fromList(utf8.encode('NexxPass/AccountRecovery/v1'));
+  static Uint8List _aadForVersion(int version) =>
+      Uint8List.fromList(utf8.encode('NexxPass/AccountRecovery/v$version'));
 
-  static Pbkdf2 get _pbkdf2 => Pbkdf2(
+  static Pbkdf2 _getPbkdf2([int? iterations]) => Pbkdf2(
         macAlgorithm: Hmac.sha256(),
-        iterations: pbkdf2Iterations,
+        iterations: iterations ?? pbkdf2Iterations,
         bits: 256,
       );
 
@@ -141,7 +155,7 @@ class AccountRecoveryService {
 
     final vaultKey = SettingsStore.syncVaultKey.isNotEmpty
         ? SettingsStore.syncVaultKey
-        : SyncCrypto.base64UrlNoPad(SyncCrypto.instance.getSyncKey());
+        : SyncCrypto.base64UrlNoPad(await SyncCrypto.instance.getSyncKeyAsync());
 
     final data = customData ??
         AccountRecoveryData(
@@ -172,18 +186,18 @@ class AccountRecoveryService {
     final salt = _generateRandomBytes(saltLength);
     final passwordBytes = encodeMasterPassword(masterPassword);
     final secretKey = SecretKey(passwordBytes);
-    final derivedSecretKey = await _pbkdf2.deriveKey(
+    final derivedSecretKey = await _getPbkdf2().deriveKey(
       secretKey: secretKey,
       nonce: salt,
     );
 
-    // 5. Encrypt with AES-256-GCM + AAD
+    // 5. Encrypt with AES-256-GCM + version-bound AAD
     final nonce = _generateRandomBytes(nonceLength);
     final secretBox = await _aesGcm.encrypt(
       innerBytes,
       secretKey: derivedSecretKey,
       nonce: nonce,
-      aad: _aad,
+      aad: _aadForVersion(currentFormatVersion),
     );
 
     // 6. Assemble complete file:
@@ -224,6 +238,10 @@ class AccountRecoveryService {
     required Uint8List fileBytes,
     required String masterPassword,
   }) async {
+    if (fileBytes.length > maxRecoveryFileSizeBytes) {
+      throw const RecoveryInvalidFormatException(
+          'Recovery file exceeds maximum allowed size (10 MiB)');
+    }
     final minLen = magicBytes.length + 1 + saltLength + nonceLength + macLength;
     if (fileBytes.length < minLen) {
       throw const RecoveryInvalidFormatException('File is too short to be a valid recovery backup');
@@ -240,7 +258,7 @@ class AccountRecoveryService {
     final formatVersion = fileBytes[offset];
     offset += 1;
 
-    if (formatVersion != currentFormatVersion) {
+    if (formatVersion != currentFormatVersion && formatVersion != legacyFormatVersion) {
       throw RecoveryInvalidFormatException('Unsupported recovery format version: $formatVersion');
     }
 
@@ -260,15 +278,18 @@ class AccountRecoveryService {
     final cipherText = encryptedPayload.sublist(0, cipherTextLen);
     final macBytes = encryptedPayload.sublist(cipherTextLen);
 
-    // 3. Derive key using master password
+    // 3. Derive key using master password (using version-specific iterations)
+    final iterations = formatVersion == legacyFormatVersion
+        ? legacyPbkdf2Iterations
+        : pbkdf2Iterations;
     final passwordBytes = encodeMasterPassword(masterPassword);
     final secretKey = SecretKey(passwordBytes);
-    final derivedSecretKey = await _pbkdf2.deriveKey(
+    final derivedSecretKey = await _getPbkdf2(iterations).deriveKey(
       secretKey: secretKey,
       nonce: salt,
     );
 
-    // 4. Authenticate and decrypt
+    // 4. Authenticate and decrypt with version-bound AAD
     final secretBox = SecretBox(
       cipherText,
       nonce: nonce,
@@ -280,7 +301,7 @@ class AccountRecoveryService {
       final decrypted = await _aesGcm.decrypt(
         secretBox,
         secretKey: derivedSecretKey,
-        aad: _aad,
+        aad: _aadForVersion(formatVersion),
       );
       innerBytes = Uint8List.fromList(decrypted);
     } catch (_) {
@@ -335,23 +356,30 @@ class AccountRecoveryService {
   }
 
   /// Applies verified recovery credentials to the local device and re-initializes sync.
-  Future<void> applyRecoveryData(AccountRecoveryData data, {SyncClient? syncClient}) async {
+  Future<AccountRecoveryResult> applyRecoveryData(AccountRecoveryData data, {SyncClient? syncClient}) async {
     if (data.accountId.isEmpty || data.identityPrivateKey.isEmpty) {
       throw ArgumentError('Account ID and Identity Key are required.');
     }
 
     SettingsStore.syncAccountId = data.accountId;
-    SettingsStore.syncIdentityPrivateKey = data.identityPrivateKey;
+    final idKeyOk = await SettingsStore.setSyncIdentityPrivateKeySecure(data.identityPrivateKey);
+    if (!idKeyOk) {
+      SettingsStore.syncAccountId = '';
+      throw StateError('Failed to persist recovered identity private key to secure storage');
+    }
     if (data.vaultKey.isNotEmpty) {
-      SettingsStore.syncVaultKey = data.vaultKey;
+      final vaultKeyOk = await SettingsStore.setSyncVaultKeySecure(data.vaultKey);
+      if (!vaultKeyOk) {
+        // Roll back identity private key to prevent inconsistent partial state
+        await SecureStorageService.instance.delete('sync_identity_private_key');
+        SettingsStore.clearSensitiveCaches();
+        SettingsStore.syncAccountId = '';
+        throw StateError('Failed to persist recovered sync vault key to secure storage');
+      }
     }
     if (data.serverUrl.isNotEmpty) {
       SettingsStore.syncServerUrl = data.serverUrl;
     }
-    SettingsStore.syncEnabled = true;
-    SettingsStore.syncRegisteredOnServer = false;
-    SettingsStore.syncInitialSeeded = true;
-    SettingsStore.syncWatermarkSeq = 0;
 
     // Always generate a fresh device session so this device has its own unique session
     await SyncCrypto.instance.generateNewDeviceSession();
@@ -359,9 +387,11 @@ class AccountRecoveryService {
 
     // Enroll this device on the server using the restored identity key
     final client = syncClient ?? SyncClient();
+    var enrolled = false;
     try {
       // If vault key was not restored locally, retrieve and unwrap recovery wrap (§9)
       if (SettingsStore.syncVaultKey.isEmpty) {
+        var unwrapSucceeded = false;
         try {
           final recoveryWraps = await client.getRecoveryWraps();
           for (final w in recoveryWraps) {
@@ -373,13 +403,17 @@ class AccountRecoveryService {
                 wrapBytes: wrapBytes,
                 keyVersion: keyVer,
               );
-              SyncCrypto.instance.setSyncKey(unwrappedKv);
+              await SyncCrypto.instance.setSyncKey(unwrappedKv);
+              unwrapSucceeded = true;
               debugPrint('[Recovery] Successfully unwrapped Kv from recovery wrap for key_version $keyVer');
               break;
             }
           }
         } catch (e) {
-          debugPrint('[Recovery] Note on recovery wrap unwrap: $e');
+          debugPrint('[Recovery] Error fetching or unwrapping recovery wrap: $e');
+        }
+        if (!unwrapSucceeded || SettingsStore.syncVaultKey.isEmpty) {
+          throw StateError('Recovery failed: Unable to unwrap or retrieve vault key from server.');
         }
       }
 
@@ -398,15 +432,32 @@ class AccountRecoveryService {
         deviceLabel: label,
       );
       SettingsStore.syncRegisteredOnServer = true;
+      enrolled = true;
       debugPrint('[Recovery] Device enrolled successfully on sync server.');
     } catch (e) {
-      debugPrint('[Recovery] Device enrollment note: $e');
+      if (SettingsStore.syncVaultKey.isEmpty) {
+        // Roll back identity private key if vault key could not be recovered
+        await SecureStorageService.instance.delete('sync_identity_private_key');
+        SettingsStore.clearSensitiveCaches();
+        SettingsStore.syncAccountId = '';
+        rethrow;
+      }
+      debugPrint('[Recovery] Device enrollment deferred: $e');
     } finally {
       if (syncClient == null) {
         client.close();
       }
     }
 
-    unawaited(SyncEngine.instance.triggerSync(silent: false));
+    SettingsStore.syncInitialSeeded = true;
+    SettingsStore.syncWatermarkSeq = 0;
+    SettingsStore.syncEnabled = true;
+
+    if (enrolled) {
+      unawaited(SyncEngine.instance.triggerSync(silent: false));
+      return AccountRecoveryResult.enrolledAndSynced;
+    } else {
+      return AccountRecoveryResult.restoredLocallyPendingEnrollment;
+    }
   }
 }

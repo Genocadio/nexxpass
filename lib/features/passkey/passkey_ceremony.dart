@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -512,32 +513,53 @@ class PasskeyCeremonyController extends ChangeNotifier {
       return;
     }
 
-    // User verification. The Rust core always sets the UV flag in the
-    // authenticator data, so a ceremony that claims UV without a fresh
-    // prompt would be lying to the Relying Party. Prompt when the request
-    // asks for it and the device can; when no biometric hardware exists the
-    // vault unlock that got us here stands in as the verification (bounded
-    // by the app's auto-lock timer) — the same shortcut every local-first
-    // password manager takes. When the vault was just unlocked during this
+    // User verification. The Rust core sets the UV flag in the
+    // authenticator data only when user verification was performed. Prompt
+    // when the request asks for it and the device can; when no biometric hardware
+    // exists the vault unlock that got us here stands in as verification (bounded
+    // by the app's auto-lock timer). When the vault was just unlocked during this
     // ceremony, that unlock already verified the user in a single step.
+    var effectiveRequestJson = requestJson;
+    bool userVerified = _verifiedDuringUnlock;
     if (flow != 'unlock_relay' && !_verifiedDuringUnlock) {
       final wantsVerification =
           s.userVerification == 'required' || s.userVerification == 'preferred';
-      if (wantsVerification && await _biometricAvailable()) {
-        _state = s.copyWith(
-          status: PasskeyCeremonyStatus.verifying,
-          clearError: true,
-        );
-        notifyListeners();
-        final verified = await _biometric.verify();
-        if (!verified) {
-          if (s.userVerification == 'required') {
-            await _cancelWith('Verification was required but not completed.');
-            return;
+      if (wantsVerification) {
+        if (await _biometricAvailable()) {
+          _state = s.copyWith(
+            status: PasskeyCeremonyStatus.verifying,
+            clearError: true,
+          );
+          notifyListeners();
+          final verified = await _biometric.verify();
+          if (verified) {
+            userVerified = true;
+          } else {
+            if (s.userVerification == 'required') {
+              await _cancelWith('Verification was required but not completed.');
+              return;
+            }
+            userVerified = false;
           }
-          // "preferred": proceed without a fresh prompt.
+        } else {
+          // When no biometric hardware exists on the device, the master-password
+          // vault unlock stands in as user verification (PIN/knowledge factor).
+          userVerified = true;
         }
       }
+    }
+
+    try {
+      final decoded = jsonDecode(effectiveRequestJson);
+      if (decoded is Map<String, dynamic>) {
+        decoded['userVerified'] = userVerified;
+        if (decoded['publicKey'] is Map<String, dynamic>) {
+          (decoded['publicKey'] as Map<String, dynamic>)['userVerified'] = userVerified;
+        }
+        effectiveRequestJson = jsonEncode(decoded);
+      }
+    } catch (e) {
+      debugPrint('[PasskeyCeremony] failed to inject userVerified: $e');
     }
 
     _state = _state.copyWith(
@@ -549,11 +571,11 @@ class PasskeyCeremonyController extends ChangeNotifier {
     try {
       switch (flow) {
         case 'create':
-          await _runCreate(origin: origin, requestJson: requestJson);
+          await _runCreate(origin: origin, requestJson: effectiveRequestJson);
         case 'get_assertion':
           await _runAssertion(
             origin: origin,
-            requestJson: requestJson,
+            requestJson: effectiveRequestJson,
             credentialId: s.credentialId!,
             clientDataHash: s.clientDataHash,
           );

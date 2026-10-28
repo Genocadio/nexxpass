@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexxpass/core/constants/settings_store.dart';
 import 'package:nexxpass/services/secure_storage_service.dart';
+import 'package:nexxpass/services/sync/sync_engine.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -8,8 +9,15 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    SecureStorageService.simulateWriteFailure = false;
+    SecureStorageService.simulateWriteFailureKeys.clear();
     await SecureStorageService.instance.clear();
     SettingsStore.resetSyncKeysForTesting();
+  });
+
+  tearDown(() {
+    SecureStorageService.simulateWriteFailure = false;
+    SecureStorageService.simulateWriteFailureKeys.clear();
   });
 
   group('SecureStorageService & Keystore Migration', () {
@@ -62,6 +70,52 @@ void main() {
       // Ensure SharedPreferences does not hold it
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.containsKey('sync_vault_key'), isFalse);
+    });
+
+    test('SyncServerUrl strictly enforces HTTPS and rejects insecure HTTP URLs', () async {
+      await SettingsStore.init();
+
+      // Setting an HTTPS URL succeeds
+      SettingsStore.syncServerUrl = 'https://custom-sync.example.com';
+      expect(SettingsStore.syncServerUrl, 'https://custom-sync.example.com');
+
+      // Setting an insecure remote HTTP URL is rejected and defaults to defaultSyncServerUrl
+      SettingsStore.syncServerUrl = 'http://insecure-sync.example.com';
+      expect(SettingsStore.syncServerUrl, SettingsStore.defaultSyncServerUrl);
+
+      // Validation helper checks
+      expect(SettingsStore.isAllowedSyncUrl('https://valid.com'), isTrue);
+      expect(SettingsStore.isAllowedSyncUrl('http://insecure.com'), isFalse);
+      expect(SettingsStore.isAllowedSyncUrl('ftp://insecure.com'), isFalse);
+      expect(SettingsStore.isAllowedSyncUrl(''), isFalse);
+    });
+
+    test('Simulated secure write failure fails closed and sets sync error', () async {
+      await SettingsStore.init();
+
+      // Simulate failure writing sync_vault_key
+      SecureStorageService.simulateWriteFailureKeys.add('sync_vault_key');
+
+      final ok = await SettingsStore.setSyncVaultKeySecure('secret_key_123');
+      expect(ok, isFalse);
+      expect(SettingsStore.syncVaultKey, isEmpty);
+      expect(SyncEngine.instance.stateNotifier.value, SyncState.error);
+    });
+
+    test('Sensitive cache clearing wipes keys from memory and reloads on demand', () async {
+      await SettingsStore.init();
+
+      final ok = await SettingsStore.setSyncVaultKeySecure('persisted_vault_key');
+      expect(ok, isTrue);
+      expect(SettingsStore.syncVaultKey, 'persisted_vault_key');
+
+      // Clear memory caches (e.g. on vault lock)
+      SettingsStore.clearSensitiveCaches();
+      expect(SettingsStore.syncVaultKey, isEmpty);
+
+      // Reload from Keystore (e.g. on vault unlock)
+      await SettingsStore.loadSecureKeys();
+      expect(SettingsStore.syncVaultKey, 'persisted_vault_key');
     });
   });
 }

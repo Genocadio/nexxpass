@@ -687,17 +687,17 @@ These features have code in place but need further integration or testing.
 
 These features are designed but not yet built.
 
-### Vault Sync (Task 5+)
-- No sync protocol
-- No network code
-- No server
-- Vault format reserves fields for future sync (UUID, record_version, updated_at)
+### Vault Sync (Protocol v1 — Implemented)
+- Zero-Knowledge End-to-End Encrypted sync engine (`SyncEngine`, `SyncClient`, `SyncCrypto`)
+- Protocol v1 specification: per-device Ed25519 request signing, X25519 key wraps, outbox mutation queue
+- Enforces TLS/HTTPS for remote sync endpoints
+- Fail-closed Keystore persistence for device and identity signing keys
 
-### Recovery Codes (Task 5+)
-- No account recovery mechanism
-- Forgotten master password = permanent data loss
-- Vault format reserves key slot type 3 for recovery
-- Design documented in `vault-architecture-design.md`
+### Account Recovery & Encrypted Backup (Implemented)
+- Master-password-gated encrypted backup (`AccountRecoveryService`, Format Version 2)
+- Upgraded 600,000-round PBKDF2-HMAC-SHA256 KDF with version-bound AEAD envelope
+- Backwards compatibility supporting Format Version 1 import
+- Size-bounded import guard (10 MiB limit)
 
 ### Autofill Browser Integration
 - No browser extension (WebExtension) and no desktop support

@@ -355,21 +355,12 @@ Future<List<Map<String, Object?>>> _discoverPasskeysForRp(
   final rpId = _argString(arguments, 'rpId');
   final requestJson = _argString(arguments, 'requestJson');
   if (rpId.isEmpty) return const [];
-  // [PasskeyTrace] the request side, logged before any lock check so a
-  // sign-in attempt always leaves both halves of the credential-id
-  // comparison in logcat: the raw allowCredentials exactly as the RP sent
-  // them, and the decoded/canonical form the filter compares with.
-  _logPasskeyTrace('discover begin rp=$rpId '
-      'allowRaw=${_rawAllowCredentialIds(requestJson)} '
-      'requestBytes=${requestJson.length}');
   final unlocked = await VaultService.instance.isUnlockedAsync();
   if (!unlocked) {
-    _logPasskeyTrace('discover skipped: vault locked');
     return const [];
   }
   try {
     final stored = await VaultService.instance.discoverPasskeys(rpId);
-    var allowed = const <String>{};
     var matched = stored;
     if (requestJson.isNotEmpty) {
       try {
@@ -377,19 +368,15 @@ Future<List<Map<String, Object?>>> _discoverPasskeysForRp(
           requestJson,
         );
         if (opts.allowCredentialIds.isNotEmpty) {
-          allowed = opts.allowCredentialIds.toSet();
+          final allowed = opts.allowCredentialIds.toSet();
           matched = stored
               .where((d) => allowed.contains(d.credentialId))
               .toList();
         }
-      } catch (e) {
-        _logPasskeyTrace('discover allow-list parse failed: $e');
+      } catch (_) {
+        // Fall back to returning all stored candidates for this RP if parsing fails.
       }
     }
-    _logPasskeyTrace('discover rp=$rpId '
-        'allowParsed=$allowed '
-        'stored=${[for (final d in stored) '${d.credentialId} (${d.title})']} '
-        'matched=${matched.length}');
     return [
       for (final d in matched)
         {
@@ -402,35 +389,6 @@ Future<List<Map<String, Object?>>> _discoverPasskeysForRp(
           'userDisplayName': d.userDisplayName,
           'username': d.userName ?? d.userDisplayName ?? d.title,
         },
-    ];
-  } catch (_) {
-    return const [];
-  }
-}
-
-/// [PasskeyTrace] one line to logcat while the imported-passkey credential-id
-/// comparison is being diagnosed; dropped if logging ever throws.
-void _logPasskeyTrace(String message) {
-  try {
-    if (kDebugMode) debugPrint('[PasskeyTrace] $message');
-  } catch (_) {}
-}
-
-/// The `allowCredentials[].id` strings in [requestJson] exactly as the RP
-/// sent them — before any decode — so logcat shows the raw request side
-/// beside the decoded `allowParsed` set. Understands the `publicKey` wrapper.
-List<String> _rawAllowCredentialIds(String requestJson) {
-  if (requestJson.isEmpty) return const [];
-  try {
-    var v = jsonDecode(requestJson);
-    if (v is Map && v['publicKey'] is Map) {
-      v = v['publicKey'];
-    }
-    final list = v is Map ? v['allowCredentials'] : null;
-    if (list is! List) return const [];
-    return [
-      for (final c in list)
-        if (c is Map && c['id'] is String) c['id'] as String,
     ];
   } catch (_) {
     return const [];
@@ -552,9 +510,22 @@ Future<Map<String, Object?>> _passkeyCompleteCreate(Object? arguments) async {
       }
       folderUuid ??= await VaultService.instance.addFolder(name: 'Personal');
     }
+    var effectiveRequestJson = requestJson;
+    final userVerified = _argBool(arguments, 'userVerified');
+    try {
+      final decoded = jsonDecode(effectiveRequestJson);
+      if (decoded is Map<String, dynamic>) {
+        decoded['userVerified'] = userVerified;
+        if (decoded['publicKey'] is Map<String, dynamic>) {
+          (decoded['publicKey'] as Map<String, dynamic>)['userVerified'] = userVerified;
+        }
+        effectiveRequestJson = jsonEncode(decoded);
+      }
+    } catch (_) {}
+
     final result = await VaultService.instance.registerPasskey(
       origin: origin,
-      creationOptionsJson: requestJson,
+      creationOptionsJson: effectiveRequestJson,
       recordUuid: attachUuid,
       folderUuid: folderUuid,
     );
@@ -592,9 +563,22 @@ Future<Map<String, Object?>> _passkeyCompleteAssertion(
     return const {'ok': false, 'error': 'Vault is locked'};
   }
   try {
+    var effectiveRequestJson = requestJson;
+    final userVerified = _argBool(arguments, 'userVerified');
+    try {
+      final decoded = jsonDecode(effectiveRequestJson);
+      if (decoded is Map<String, dynamic>) {
+        decoded['userVerified'] = userVerified;
+        if (decoded['publicKey'] is Map<String, dynamic>) {
+          (decoded['publicKey'] as Map<String, dynamic>)['userVerified'] = userVerified;
+        }
+        effectiveRequestJson = jsonEncode(decoded);
+      }
+    } catch (_) {}
+
     final result = await VaultService.instance.authenticatePasskey(
       origin: origin,
-      assertionOptionsJson: requestJson,
+      assertionOptionsJson: effectiveRequestJson,
       credentialId: credentialId,
       clientDataHash: clientDataHash,
     );

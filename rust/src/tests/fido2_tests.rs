@@ -43,6 +43,7 @@ mod tests {
                 "displayName": "Alice"
             },
             "challenge": URL_SAFE_NO_PAD.encode(challenge),
+            "userVerified": true,
             "authenticatorSelection": {
                 "residentKey": "preferred",
                 "userVerification": "required"
@@ -119,6 +120,7 @@ mod tests {
                 exclude_credential_ids: vec![],
                 user_verification: "preferred".into(),
                 resident_key: "preferred".into(),
+                user_verified: true,
             },
             "https://example.com",
         )
@@ -222,6 +224,7 @@ mod tests {
                 exclude_credential_ids: vec![],
                 user_verification: "preferred".into(),
                 resident_key: "preferred".into(),
+                user_verified: true,
             },
             "https://example.com",
         )
@@ -270,6 +273,7 @@ mod tests {
                 exclude_credential_ids: vec![],
                 user_verification: "required".into(),
                 resident_key: "required".into(),
+                user_verified: true,
             },
             "https://example.com",
         )
@@ -286,6 +290,7 @@ mod tests {
             0,
             None,
             Some("required"),
+            Some(true),
         )
         .expect("assertion");
 
@@ -327,6 +332,7 @@ mod tests {
             asrt.sign_count,
             None,
             Some("required"),
+            Some(true),
         )
         .expect("assertion 2");
         assert_eq!(asrt2.sign_count, 2);
@@ -349,6 +355,17 @@ mod tests {
             assert_eq!(opts.resident_key, "preferred");
             assert_eq!(opts.user_name.as_deref(), Some("alice@example.com"));
         }
+
+        // Top-level userVerified preserved when wrapping in publicKey
+        let outer_verified = format!(
+            "{{\"publicKey\": {bare_json}, \"userVerified\": true}}",
+            bare_json = creation_opts_json("example.com", &challenge)
+        );
+        let opts_outer = parse_creation_options(&outer_verified).expect("parse outer verified");
+        assert!(
+            opts_outer.user_verified,
+            "outer userVerified must be preserved when unwrapping publicKey"
+        );
 
         assert!(parse_creation_options("not json").is_err());
         assert!(parse_creation_options("{}").is_err()); // missing rp
@@ -396,6 +413,7 @@ mod tests {
                 exclude_credential_ids: vec![],
                 user_verification: "preferred".into(),
                 resident_key: "preferred".into(),
+                user_verified: true,
             },
             "https://example.com",
         )
@@ -437,6 +455,7 @@ mod tests {
             0,
             None,
             Some("required"),
+            Some(true),
         )
         .expect("assertion");
         let asrt_json: serde_json::Value = serde_json::from_str(
@@ -509,7 +528,8 @@ mod tests {
             "allowCredentials": [
                 { "type": "public-key", "id": pk.credential_id.clone() }
             ],
-            "userVerification": "required"
+            "userVerification": "required",
+            "userVerified": true
         })
         .to_string();
         let asrt = authenticate_passkey(
@@ -536,6 +556,7 @@ mod tests {
             serde_json::json!({
                 "rpId": "example.com",
                 "challenge": URL_SAFE_NO_PAD.encode(b"challenge-3"),
+                "userVerified": true
             })
             .to_string(),
             pk.credential_id.clone(),
@@ -610,7 +631,8 @@ mod tests {
                 "allowCredentials": [
                     { "type": "public-key", "id": pk.credential_id.clone() }
                 ],
-                "userVerification": "required"
+                "userVerification": "required",
+                "userVerified": true
             })
             .to_string(),
             pk.credential_id.clone(),
@@ -630,6 +652,7 @@ mod tests {
             4,
             None,
             Some("required"),
+            Some(true),
         )
         .expect("assertion from imported scalar");
         let cose = crate::vault::fido2::b64u_decode(&pk.public_key_cose).expect("cose");
@@ -823,6 +846,7 @@ mod tests {
                 exclude_credential_ids: vec![],
                 user_verification: "preferred".into(),
                 resident_key: "preferred".into(),
+                user_verified: true,
             },
             "https://webauthn.io",
         )
@@ -840,6 +864,7 @@ mod tests {
             0,
             Some(&browser_hash),
             Some("required"),
+            Some(true),
         )
         .expect("assertion with client_data_hash");
 
@@ -866,14 +891,51 @@ mod tests {
     #[test]
     fn origin_validation_rules() {
         assert!(validate_origin_matches_rpid("https://example.com", "example.com").is_ok());
+        assert!(validate_origin_matches_rpid("https://example.com/", "example.com").is_ok());
         assert!(validate_origin_matches_rpid("https://sub.example.com", "example.com").is_ok());
         assert!(validate_origin_matches_rpid("http://localhost:8080", "localhost").is_ok());
+        assert!(validate_origin_matches_rpid("http://127.0.0.1:3000", "127.0.0.1").is_ok());
+        assert!(validate_origin_matches_rpid("http://[::1]:8080", "localhost").is_ok());
+        assert!(validate_origin_matches_rpid("https://example.com.", "example.com").is_ok());
         assert!(validate_origin_matches_rpid(
-            "android:apk-key-hash:abcdef1234567890",
+            "android:apk-key-hash:abcdef1234567890abcdef1234567890abcdef123",
             "example.com"
         )
         .is_ok());
 
+        // Invalid android:apk-key-hash rejected
+        assert!(validate_origin_matches_rpid("android:apk-key-hash:short", "example.com").is_err());
+        assert!(validate_origin_matches_rpid(
+            "android:apk-key-hash:invalid!char!fingerprint!123456789012345",
+            "example.com"
+        )
+        .is_err());
+
+        // Multiple trailing slashes rejected
+        assert!(validate_origin_matches_rpid("https://example.com//", "example.com").is_err());
+        assert!(validate_origin_matches_rpid("https://example.com///", "example.com").is_err());
+
+        // Malformed IPv6 literal rejected
+        assert!(validate_origin_matches_rpid("http://[not-an-ip]:8080", "localhost").is_err());
+
+        // Insecure remote HTTP origins are rejected
+        assert!(validate_origin_matches_rpid("http://example.com", "example.com").is_err());
+        assert!(
+            validate_origin_matches_rpid("http://sub.example.com:8080", "example.com").is_err()
+        );
+        assert!(validate_origin_matches_rpid("http://[2001:db8::1]:8080", "example.com").is_err());
+        // Userinfo injection is rejected
+        assert!(validate_origin_matches_rpid("https://user@example.com", "example.com").is_err());
+        // Malformed port is rejected
+        assert!(validate_origin_matches_rpid("https://example.com:abc", "example.com").is_err());
+        // Path, query, and fragment in origin are rejected
+        assert!(validate_origin_matches_rpid("https://example.com/path", "example.com").is_err());
+        assert!(
+            validate_origin_matches_rpid("https://example.com?query=1", "example.com").is_err()
+        );
+        assert!(
+            validate_origin_matches_rpid("https://example.com#fragment", "example.com").is_err()
+        );
         assert!(validate_origin_matches_rpid("https://notexample.com", "example.com").is_err());
         assert!(validate_origin_matches_rpid("https://attacker.com", "example.com").is_err());
         assert!(validate_origin_matches_rpid("javascript:alert(1)", "example.com").is_err());
@@ -892,6 +954,7 @@ mod tests {
                 exclude_credential_ids: vec![],
                 user_verification: "discouraged".into(),
                 resident_key: "preferred".into(),
+                user_verified: false,
             },
             "https://example.com",
         )
@@ -908,9 +971,93 @@ mod tests {
             0,
             None,
             Some("discouraged"),
+            Some(false),
         )
         .expect("assertion");
 
         assert_eq!(asrt.authenticator_data[32] & FLAG_UV, 0);
+    }
+
+    #[test]
+    fn user_verification_required_enforcement() {
+        // Required user verification fails if user_verified is false
+        let reg_err = perform_registration(
+            &ParsedCreationOptions {
+                rp_id: "example.com".into(),
+                rp_name: Some("Example".into()),
+                user_id: b"user-handle".to_vec(),
+                user_name: Some("alice".into()),
+                user_display_name: Some("Alice".into()),
+                challenge: b"reg-challenge".to_vec(),
+                exclude_credential_ids: vec![],
+                user_verification: "required".into(),
+                resident_key: "preferred".into(),
+                user_verified: false,
+            },
+            "https://example.com",
+        );
+        assert!(
+            reg_err.is_err(),
+            "registration must fail when UV required but unverified"
+        );
+
+        let valid_reg = perform_registration(
+            &ParsedCreationOptions {
+                rp_id: "example.com".into(),
+                rp_name: Some("Example".into()),
+                user_id: b"user-handle".to_vec(),
+                user_name: Some("alice".into()),
+                user_display_name: Some("Alice".into()),
+                challenge: b"reg-challenge".to_vec(),
+                exclude_credential_ids: vec![],
+                user_verification: "preferred".into(),
+                resident_key: "preferred".into(),
+                user_verified: false,
+            },
+            "https://example.com",
+        )
+        .expect("preferred with user_verified=false should succeed without UV flag");
+        assert_eq!(valid_reg.authenticator_data[32] & FLAG_UV, 0);
+
+        let asrt_err = perform_assertion(
+            &valid_reg.private_key,
+            "example.com",
+            b"get-challenge",
+            "https://example.com",
+            0,
+            None,
+            Some("required"),
+            Some(false),
+        );
+        assert!(
+            asrt_err.is_err(),
+            "assertion must fail when UV required but unverified"
+        );
+
+        let asrt_preferred = perform_assertion(
+            &valid_reg.private_key,
+            "example.com",
+            b"get-challenge",
+            "https://example.com",
+            0,
+            None,
+            Some("preferred"),
+            Some(false),
+        )
+        .expect("preferred assertion with user_verified=false should succeed");
+        assert_eq!(asrt_preferred.authenticator_data[32] & FLAG_UV, 0);
+
+        // Raw options without explicit userVerified field default to user_verified = false
+        let raw_opts_json = r#"{"rp":{"id":"example.com"},"user":{"id":"dXNlcg"},"challenge":"Y2hhbGxlbmdl","pubKeyCredParams":[],"authenticatorSelection":{"userVerification":"required"}}"#;
+        let parsed = parse_creation_options(raw_opts_json).expect("parse options");
+        assert!(
+            !parsed.user_verified,
+            "absence of userVerified field MUST default to false"
+        );
+        let reg_from_raw = perform_registration(&parsed, "https://example.com");
+        assert!(
+            reg_from_raw.is_err(),
+            "registration with required UV but omitted userVerified must fail"
+        );
     }
 }

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import '../../core/constants/settings_store.dart';
 import 'sync_crypto.dart';
 
@@ -181,7 +182,7 @@ class SyncClient {
 
   String get baseUrl {
     final url = SettingsStore.syncServerUrl.replaceAll(RegExp(r'/+$'), '');
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+    if (!SettingsStore.isAllowedSyncUrl(url)) {
       return SettingsStore.defaultSyncServerUrl;
     }
     return url;
@@ -204,7 +205,11 @@ class SyncClient {
     );
 
     final uri = Uri.parse('$baseUrl$path');
+    if (!SettingsStore.isAllowedSyncUrl(uri.toString())) {
+      throw HttpException('Insecure HTTP sync URL is not permitted: $uri', uri: uri);
+    }
     final req = await _httpClient.openUrl(method, uri);
+    req.followRedirects = false;
 
     headers.forEach((k, v) {
       req.headers.set(k, v);
@@ -215,7 +220,7 @@ class SyncClient {
     }
     final resp = await req.close().timeout(const Duration(seconds: 15));
 
-    final respText = await resp.transform(utf8.decoder).join();
+    final respText = await _readBoundedResponseBody(resp);
     Map<String, dynamic> json = {};
     if (respText.isNotEmpty) {
       try {
@@ -304,7 +309,11 @@ class SyncClient {
     );
 
     final uri = Uri.parse('$baseUrl/v1/accounts');
+    if (!SettingsStore.isAllowedSyncUrl(uri.toString())) {
+      throw HttpException('Insecure HTTP sync URL is not permitted: $uri', uri: uri);
+    }
     final req = await _httpClient.postUrl(uri);
+    req.followRedirects = false;
 
     headers.forEach((k, v) {
       req.headers.set(k, v);
@@ -312,7 +321,7 @@ class SyncClient {
 
     req.add(bodyBytes);
     final resp = await req.close().timeout(const Duration(seconds: 15));
-    final respText = await resp.transform(utf8.decoder).join();
+    final respText = await _readBoundedResponseBody(resp);
 
     if (resp.statusCode == 201) {
       SettingsStore.syncRegisteredOnServer = true;
@@ -458,14 +467,18 @@ class SyncClient {
     };
 
     final uri = Uri.parse('$baseUrl/v1/pairings');
+    if (!SettingsStore.isAllowedSyncUrl(uri.toString())) {
+      throw HttpException('Insecure HTTP sync URL is not permitted: $uri', uri: uri);
+    }
     final req = await _httpClient.postUrl(uri);
+    req.followRedirects = false;
     req.headers.set('content-type', 'application/json');
     req.headers.set('x-nexxpass-protocol', '1');
     req.add(utf8.encode(jsonEncode(body)));
-    final resp = await req.close();
-    final bodyText = await resp.transform(utf8.decoder).join();
+    final resp = await req.close().timeout(const Duration(seconds: 15));
+    final bodyText = await _readBoundedResponseBody(resp, maxBytes: 1 * 1024 * 1024);
     if (resp.statusCode != 200 && resp.statusCode != 201 && resp.statusCode != 202) {
-      throw HttpException('Pairing challenge failed (${resp.statusCode}): $bodyText');
+      throw HttpException('Pairing challenge failed: HTTP ${resp.statusCode}', uri: uri);
     }
     return jsonDecode(bodyText) as Map<String, dynamic>;
   }
@@ -529,19 +542,45 @@ class SyncClient {
   ///
   /// Unauthenticated request made by the device waiting to be paired.
   Future<Map<String, dynamic>> getPairingRelay(String deviceId) async {
-    try {
-      final uri = Uri.parse('$baseUrl/v1/pairings/relay/$deviceId');
-      final req = await _httpClient.getUrl(uri);
-      req.headers.set('content-type', 'application/json');
-      final resp = await req.close();
-      final bodyText = await resp.transform(utf8.decoder).join();
-      if (resp.statusCode != 200 && resp.statusCode != 201) {
-        return {'status': 'pending'};
-      }
-      return jsonDecode(bodyText) as Map<String, dynamic>;
-    } catch (_) {
+    final uri = Uri.parse('$baseUrl/v1/pairings/relay/$deviceId');
+    if (!SettingsStore.isAllowedSyncUrl(uri.toString())) {
+      throw HttpException('Insecure HTTP sync URL is not permitted: $uri', uri: uri);
+    }
+    final req = await _httpClient.getUrl(uri);
+    req.followRedirects = false;
+    req.headers.set('content-type', 'application/json');
+    final resp = await req.close().timeout(const Duration(seconds: 15));
+    if (resp.statusCode == 404) {
+      await _readBoundedResponseBody(resp, maxBytes: 64 * 1024);
       return {'status': 'pending'};
     }
+    final bodyText = await _readBoundedResponseBody(resp, maxBytes: 2 * 1024 * 1024);
+    if (resp.statusCode != 200 && resp.statusCode != 201) {
+      throw HttpException(
+        'Failed to fetch pairing relay: HTTP ${resp.statusCode}',
+        uri: uri,
+      );
+    }
+    return jsonDecode(bodyText) as Map<String, dynamic>;
+  }
+
+  static Future<String> _readBoundedResponseBody(
+    HttpClientResponse resp, {
+    int maxBytes = 10 * 1024 * 1024,
+    Duration chunkTimeout = const Duration(seconds: 15),
+  }) async {
+    final builder = BytesBuilder(copy: false);
+    var totalBytes = 0;
+    await for (final chunk in resp.timeout(chunkTimeout)) {
+      totalBytes += chunk.length;
+      if (totalBytes > maxBytes) {
+        throw HttpException(
+          'Response exceeded maximum allowed size of $maxBytes bytes',
+        );
+      }
+      builder.add(chunk);
+    }
+    return utf8.decode(builder.takeBytes());
   }
 
   /// Fetches recovery wraps from GET /v1/accounts/recovery using identity signature.

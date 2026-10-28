@@ -430,16 +430,14 @@ fn parse_passkey(cred: &Json) -> Option<PasskeyData> {
     let rp_id = match str_of(cred, "rpId") {
         Some(v) => crate::vault::fido2::canonical_rp_id(&v),
         None => {
-            debug_eprintln!("[import] cxf passkey skipped: no rpId (credentialId={credential_id})");
+            debug_eprintln!("[import] cxf passkey skipped: no rpId");
             return None;
         }
     };
     let key = match str_of(cred, "key") {
         Some(v) => v,
         None => {
-            debug_eprintln!(
-                "[import] cxf passkey skipped: no key (credentialId={credential_id} rpId={rp_id})"
-            );
+            debug_eprintln!("[import] cxf passkey skipped: no key (rpId={rp_id})");
             return None;
         }
     };

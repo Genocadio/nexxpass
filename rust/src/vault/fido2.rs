@@ -282,6 +282,8 @@ pub struct ParsedCreationOptions {
     pub user_verification: String,
     /// `"required"`, `"preferred"` or `"discouraged"`.
     pub resident_key: String,
+    /// Explicit proof of user verification (biometric or vault master-auth).
+    pub user_verified: bool,
 }
 
 /// Parsed `PublicKeyCredentialRequestOptions` (WebAuthn §5.5.4).
@@ -292,13 +294,25 @@ pub struct ParsedAssertionOptions {
     pub allow_credential_ids: Vec<Vec<u8>>,
     /// `"required"`, `"preferred"` or `"discouraged"`.
     pub user_verification: String,
+    /// Explicit proof of user verification (biometric or vault master-auth).
+    pub user_verified: bool,
 }
 
 /// The platform hands us the bare options object; some wrappers nest it
-/// under `"publicKey"`. Accept both.
+/// under `"publicKey"`. Accept both, preserving top-level fields like `userVerified`.
 fn unwrap_options(v: Json) -> Json {
     match v.get("publicKey") {
-        Some(inner) if inner.is_object() => inner.clone(),
+        Some(inner) if inner.is_object() => {
+            let mut unwrapped = inner.clone();
+            if let Some(uv) = v.get("userVerified") {
+                if unwrapped.get("userVerified").is_none() {
+                    if let Some(m) = unwrapped.as_object_mut() {
+                        m.insert("userVerified".to_string(), uv.clone());
+                    }
+                }
+            }
+            unwrapped
+        }
         _ => v,
     }
 }
@@ -308,6 +322,12 @@ fn parse_uv(v: &Json) -> String {
         .and_then(Json::as_str)
         .unwrap_or("preferred")
         .to_string()
+}
+
+fn parse_verified_state(v: &Json) -> bool {
+    v.get("userVerified")
+        .and_then(Json::as_bool)
+        .unwrap_or(false)
 }
 
 /// Parses a `PublicKeyCredentialCreationOptions` JSON document.
@@ -377,8 +397,9 @@ pub fn parse_creation_options(request_json: &str) -> Result<ParsedCreationOption
                 .unwrap_or_else(|| "preferred".to_string());
             (uv, rk)
         }
-        None => ("preferred".to_string(), "preferred".to_string()),
+        None => (parse_uv(&v), "preferred".to_string()),
     };
+    let user_verified = parse_verified_state(&v);
 
     Ok(ParsedCreationOptions {
         rp_id,
@@ -390,6 +411,7 @@ pub fn parse_creation_options(request_json: &str) -> Result<ParsedCreationOption
         exclude_credential_ids,
         user_verification,
         resident_key,
+        user_verified,
     })
 }
 
@@ -422,12 +444,14 @@ pub fn parse_assertion_options(request_json: &str) -> Result<ParsedAssertionOpti
         })
         .unwrap_or_default();
     let user_verification = parse_uv(&v);
+    let user_verified = parse_verified_state(&v);
 
     Ok(ParsedAssertionOptions {
         rp_id,
         challenge,
         allow_credential_ids,
         user_verification,
+        user_verified,
     })
 }
 
@@ -627,27 +651,117 @@ fn build_attestation_object(auth_data: &[u8]) -> Vec<u8> {
 
 /// Validates that the client origin matches the Relying Party ID per WebAuthn §5.2.2.
 pub fn validate_origin_matches_rpid(origin: &str, rp_id: &str) -> Result<(), NexxError> {
-    if origin.starts_with("android:apk-key-hash:") {
-        // Handled and authenticated by Android Credential Manager & Digital Asset Links
+    if let Some(hash) = origin.strip_prefix("android:apk-key-hash:") {
+        // Handled and authenticated by Android Credential Manager & Digital Asset Links.
+        // SHA-256 fingerprint in base64url or hex has length between 40 and 64 characters.
+        if hash.len() < 40
+            || hash.len() > 64
+            || !hash
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '=')
+        {
+            return Err(NexxError::InvalidRecord(format!(
+                "Invalid android:apk-key-hash fingerprint in origin: '{origin}'"
+            )));
+        }
         return Ok(());
     }
 
-    let host = if let Some(stripped) = origin.strip_prefix("https://") {
-        stripped
-    } else if let Some(stripped) = origin.strip_prefix("http://") {
-        stripped
+    let trimmed = origin.trim();
+    let (raw_authority, is_http) = if let Some(stripped) = trimmed.strip_prefix("https://") {
+        (stripped, false)
+    } else if let Some(stripped) = trimmed.strip_prefix("http://") {
+        (stripped, true)
     } else {
         return Err(NexxError::InvalidRecord(format!(
             "Invalid origin scheme in passkey ceremony: {origin}"
         )));
     };
 
-    let host = host.split('/').next().unwrap_or(host);
-    let host = host.split(':').next().unwrap_or(host);
-    let host = host.trim().to_ascii_lowercase();
-    let rp_id = rp_id.trim().to_ascii_lowercase();
+    if raw_authority.contains('?') || raw_authority.contains('#') {
+        return Err(NexxError::InvalidRecord(format!(
+            "WebAuthn origin must not contain a query or fragment: '{origin}'"
+        )));
+    }
 
-    if host == rp_id || host.ends_with(&format!(".{rp_id}")) {
+    // A serialized origin must not contain multiple trailing slashes or any path
+    let authority = if let Some(stripped) = raw_authority.strip_suffix('/') {
+        if stripped.contains('/') {
+            return Err(NexxError::InvalidRecord(format!(
+                "WebAuthn origin must not contain a path or multiple slashes: '{origin}'"
+            )));
+        }
+        stripped
+    } else {
+        if raw_authority.contains('/') {
+            return Err(NexxError::InvalidRecord(format!(
+                "WebAuthn origin must not contain a path: '{origin}'"
+            )));
+        }
+        raw_authority
+    };
+
+    if authority.contains('@') {
+        return Err(NexxError::InvalidRecord(
+            "Passkey origin must not contain userinfo".into(),
+        ));
+    }
+
+    // Handle IPv6 authority: e.g. [::1]:8080 or [::1]
+    let host = if authority.starts_with('[') {
+        if let Some(close_bracket) = authority.find(']') {
+            let ipv6 = &authority[1..close_bracket];
+            if ipv6.parse::<std::net::Ipv6Addr>().is_err() {
+                return Err(NexxError::InvalidRecord(format!(
+                    "Invalid IPv6 literal in origin: '{ipv6}'"
+                )));
+            }
+            let rest = &authority[close_bracket + 1..];
+            if !rest.is_empty() {
+                if !rest.starts_with(':') {
+                    return Err(NexxError::InvalidRecord("Malformed IPv6 authority".into()));
+                }
+                let port_str = &rest[1..];
+                if port_str.is_empty() || port_str.parse::<u16>().is_err() {
+                    return Err(NexxError::InvalidRecord("Malformed IPv6 port".into()));
+                }
+            }
+            ipv6
+        } else {
+            return Err(NexxError::InvalidRecord(
+                "Unclosed IPv6 bracket in origin".into(),
+            ));
+        }
+    } else {
+        // Strip optional port and validate port digits
+        let mut parts = authority.split(':');
+        let h = parts.next().unwrap_or(authority);
+        if let Some(port) = parts.next() {
+            if parts.next().is_some() || port.is_empty() || port.parse::<u16>().is_err() {
+                return Err(NexxError::InvalidRecord("Malformed port in origin".into()));
+            }
+        }
+        h
+    };
+
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let rp_id = rp_id.trim_end_matches('.').to_ascii_lowercase();
+
+    // Plain HTTP is only permitted on loopback/localhost per WebAuthn §5.2.2
+    if is_http && host != "localhost" && host != "127.0.0.1" && host != "::1" {
+        return Err(NexxError::InvalidRecord(format!(
+            "Insecure HTTP origin '{origin}' is not permitted for WebAuthn"
+        )));
+    }
+
+    if host.is_empty() || rp_id.is_empty() {
+        return Err(NexxError::InvalidRecord("Empty host or rp_id".into()));
+    }
+
+    let is_loopback = (host == "localhost" || host == "127.0.0.1" || host == "::1")
+        && (rp_id == "localhost" || rp_id == "127.0.0.1" || rp_id == "::1");
+
+    if host == rp_id || host.ends_with(&format!(".{rp_id}")) || is_loopback {
         Ok(())
     } else {
         Err(NexxError::InvalidRecord(format!(
@@ -664,13 +778,18 @@ pub fn perform_registration(
     origin: &str,
 ) -> Result<RegistrationOutput, NexxError> {
     validate_origin_matches_rpid(origin, &opts.rp_id)?;
+    if opts.user_verification == "required" && !opts.user_verified {
+        return Err(NexxError::InvalidRecord(
+            "User verification was required but not completed".into(),
+        ));
+    }
     let credential = generate_credential()?;
     let client_data_json =
         build_client_data_json("webauthn.create", &b64u_encode(&opts.challenge), origin)?;
-    let uv_flag = if opts.user_verification == "discouraged" {
-        0
-    } else {
+    let uv_flag = if opts.user_verified && opts.user_verification != "discouraged" {
         FLAG_UV
+    } else {
+        0
     };
     let flags = FLAG_UP | uv_flag | FLAG_BE | FLAG_BS | FLAG_AT;
     let rp_hash = rp_id_hash(&opts.rp_id);
@@ -699,6 +818,7 @@ pub fn perform_registration(
 /// If [client_data_hash] is provided (e.g. from Android Credential Manager's
 /// `BeginGetPublicKeyCredentialOption.clientDataHash`), that 32-byte digest is
 /// used directly for the signature rather than hashing the synthetic [client_data_json].
+#[allow(clippy::too_many_arguments)]
 pub fn perform_assertion(
     private_key: &[u8],
     rp_id: &str,
@@ -707,8 +827,16 @@ pub fn perform_assertion(
     sign_count: u32,
     raw_client_data_hash: Option<&[u8]>,
     user_verification: Option<&str>,
+    user_verified: Option<bool>,
 ) -> Result<AssertionOutput, NexxError> {
     validate_origin_matches_rpid(origin, rp_id)?;
+    let uv_policy = user_verification.unwrap_or("preferred");
+    let is_verified = user_verified.unwrap_or(false);
+    if uv_policy == "required" && !is_verified {
+        return Err(NexxError::InvalidRecord(
+            "User verification was required but not completed".into(),
+        ));
+    }
     let client_data_json = build_client_data_json("webauthn.get", &b64u_encode(challenge), origin)?;
     let digest: [u8; 32] = match raw_client_data_hash {
         Some(h) if h.len() == 32 => {
@@ -718,13 +846,13 @@ pub fn perform_assertion(
         }
         _ => client_data_hash(&client_data_json),
     };
-    let uv_flag = if user_verification == Some("discouraged") {
-        0
-    } else {
+    let uv_flag = if is_verified && uv_policy != "discouraged" {
         FLAG_UV
+    } else {
+        0
     };
     let flags = FLAG_UP | uv_flag | FLAG_BE | FLAG_BS;
-    let new_count = sign_count.wrapping_add(1);
+    let new_count = sign_count.saturating_add(1);
     let rp_hash = rp_id_hash(rp_id);
     let authenticator_data = build_auth_data(&rp_hash, flags, new_count, None);
 

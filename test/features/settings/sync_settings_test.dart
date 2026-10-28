@@ -187,11 +187,12 @@ void main() {
     testWidgets('SyncSettingsScreen exposes pairing, sync actions and turn-off toggle',
         (tester) async {
       SettingsStore.syncEnabled = true;
+      final fakeClient = FakeSyncClient();
 
       await tester.pumpWidget(
-        const ProviderScope(
+        ProviderScope(
           child: MaterialApp(
-            home: SyncSettingsScreen(),
+            home: SyncSettingsScreen(syncClient: fakeClient),
           ),
         ),
       );

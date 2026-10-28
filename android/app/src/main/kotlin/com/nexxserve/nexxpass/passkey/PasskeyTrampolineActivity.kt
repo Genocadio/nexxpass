@@ -428,10 +428,18 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                     }
                 }
                 is PasskeyFlow.GetAssertion -> {
+                    val enrichedRequestJson = try {
+                        val obj = org.json.JSONObject(req.requestJson)
+                        obj.put("userVerified", true)
+                        obj.toString()
+                    } catch (_: Throwable) {
+                        req.requestJson
+                    }
                     val args = mutableMapOf<String, Any?>(
                         "origin" to req.origin,
-                        "requestJson" to req.requestJson,
+                        "requestJson" to enrichedRequestJson,
                         "credentialId" to flow.credentialId,
+                        "userVerified" to true,
                     )
                     if (req.clientDataHash != null) {
                         args["clientDataHash"] = req.clientDataHash
@@ -536,18 +544,8 @@ class PasskeyTrampolineActivity : FragmentActivity() {
         attachToRecordUuid: String?,
     ) {
         try {
-            val challengeInRequest = try {
-                org.json.JSONObject(req.requestJson).optString("challenge")
-            } catch (_: Exception) {
-                "<unparseable>"
-            }
             if (Log.isLoggable(TAG, Log.DEBUG)) {
-                Log.d(
-                    TAG,
-                    "executeCreate: origin=${req.origin} rpId=${req.rpId} " +
-                        "pkg=${req.callingPackage} challenge=$challengeInRequest " +
-                        "clientDataHash=${req.clientDataHash?.joinToString("") { "%02x".format(it) } ?: "null"}",
-                )
+                Log.d(TAG, "executeCreate: starting passkey creation")
             }
             val engine = obtainEngine()
             if (engine == null) {
@@ -556,13 +554,21 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                 }
                 return
             }
+            val enrichedRequestJson = try {
+                val obj = org.json.JSONObject(req.requestJson)
+                obj.put("userVerified", true)
+                obj.toString()
+            } catch (_: Throwable) {
+                req.requestJson
+            }
             val res = NexxPassAutofillService.queryBridge(
                 engine,
                 "passkeyCompleteCreate",
                 mapOf(
                     "origin" to req.origin,
-                    "requestJson" to req.requestJson,
+                    "requestJson" to enrichedRequestJson,
                     "attachToRecordUuid" to (attachToRecordUuid ?: ""),
+                    "userVerified" to true,
                 ),
                 NexxPassAutofillService.UNLOCK_TIMEOUT_MS,
             ) as? Map<*, *>

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
@@ -11,6 +12,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/errors/vault_errors.dart';
 import '../../../core/rust/api/core.dart' as rust;
+import '../../../services/clipboard_service.dart';
 import '../../../services/favicon_cache.dart';
 import '../../../services/sync/sync_conflict_service.dart';
 import '../../../services/sync/sync_engine.dart';
@@ -1213,26 +1215,25 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
 
     showDialog<void>(
       context: context,
-      barrierColor: Colors.black.withValues(alpha: isDark ? 0.45 : 0.25),
+      barrierColor: Colors.black.withValues(alpha: isDark ? 0.35 : 0.20),
       builder: (ctx) {
         return Align(
           alignment: Alignment.topRight,
           child: Padding(
-            padding: const EdgeInsets.only(top: 68, right: 24, bottom: 24),
+            padding: const EdgeInsets.only(top: 66, right: 20),
             child: Material(
               color: Colors.transparent,
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(22),
+                borderRadius: BorderRadius.circular(18),
                 child: BackdropFilter(
                   filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
                   child: Container(
-                    width: 440,
-                    constraints: const BoxConstraints(maxHeight: 640),
+                    width: 380,
                     decoration: BoxDecoration(
                       color: isDark
-                          ? const Color(0xFF181824).withValues(alpha: 0.92)
-                          : Colors.white.withValues(alpha: 0.95),
-                      borderRadius: BorderRadius.circular(22),
+                          ? const Color(0xFF181824).withValues(alpha: 0.94)
+                          : Colors.white.withValues(alpha: 0.96),
+                      borderRadius: BorderRadius.circular(18),
                       border: Border.all(
                         color: isDark
                             ? Colors.white.withValues(alpha: 0.14)
@@ -1249,44 +1250,8 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                         ),
                       ],
                     ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(18, 14, 12, 6),
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.auto_fix_high_rounded,
-                                size: 18,
-                                color: theme.colorScheme.primary,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                'Password Generator',
-                                style: theme.textTheme.titleMedium?.copyWith(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 15,
-                                ),
-                              ),
-                              const Spacer(),
-                              IconButton(
-                                icon: const Icon(Icons.close_rounded, size: 18),
-                                tooltip: 'Close',
-                                onPressed: () => Navigator.of(ctx).pop(),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const Divider(height: 1, thickness: 1),
-                        const Flexible(
-                          child: PasswordGeneratorScreen(
-                            showAppBar: false,
-                            padding: EdgeInsets.fromLTRB(16, 12, 16, 16),
-                          ),
-                        ),
-                      ],
-                    ),
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                    child: const _DesktopCompactGenerator(),
                   ),
                 ),
               ),
@@ -1393,16 +1358,19 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           ),
           child: Row(
             children: [
-              // Re-open toggle button when sidebar is collapsed
-              if (!_desktopSidebarOpen) ...[
-                _buildTopDockCircleButton(
-                  context: context,
-                  icon: Icons.view_sidebar_outlined,
-                  tooltip: 'Show Sidebar (⌘\\)',
-                  onTap: () => setState(() => _desktopSidebarOpen = true),
-                ),
-                const SizedBox(width: 12),
-              ],
+              // Sidebar toggle button: always on front of sidebar in the top dock
+              _buildTopDockCircleButton(
+                context: context,
+                icon: _desktopSidebarOpen
+                    ? Icons.view_sidebar_rounded
+                    : Icons.view_sidebar_outlined,
+                tooltip: _desktopSidebarOpen
+                    ? 'Hide Sidebar (⌘\\)'
+                    : 'Show Sidebar (⌘\\)',
+                onTap: () =>
+                    setState(() => _desktopSidebarOpen = !_desktopSidebarOpen),
+              ),
+              const SizedBox(width: 12),
 
               // Breadcrumb / Current View Title
               Text(
@@ -1549,7 +1517,6 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   Widget _buildDesktopSidebar(BuildContext context, ColorScheme scheme) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final isMac = !kIsWeb && Platform.isMacOS;
     final allRecords = ref.watch(recordsProvider);
 
     return Container(
@@ -1567,40 +1534,16 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       ),
       child: Column(
         children: [
-          // Sidebar Top Header Bar (Full-Height Sidebar Header with Traffic Lights offset & Toggle)
+          // Sidebar Top Drag Header (Seamless Full-Height Sidebar without horizontal line)
           Listener(
             onPointerDown: (_) => dragMacWindow(),
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,
               onDoubleTap: () => zoomMacWindow(),
               onPanStart: (_) => dragMacWindow(),
-              child: Container(
+              child: const SizedBox(
                 height: 58,
-                decoration: BoxDecoration(
-                  border: Border(
-                    bottom: BorderSide(
-                      color: isDark
-                          ? Colors.white.withValues(alpha: 0.08)
-                          : Colors.black.withValues(alpha: 0.06),
-                      width: 1.0,
-                    ),
-                  ),
-                ),
-                padding: EdgeInsets.only(
-                  left: isMac ? 78.0 : 12.0,
-                  right: 10.0,
-                ),
-                child: Row(
-                  children: [
-                    const Spacer(),
-                    _buildTopDockCircleButton(
-                      context: context,
-                      icon: Icons.view_sidebar_rounded,
-                      tooltip: 'Hide Sidebar (⌘\\)',
-                      onTap: () => setState(() => _desktopSidebarOpen = false),
-                    ),
-                  ],
-                ),
+                width: double.infinity,
               ),
             ),
           ),
@@ -4921,6 +4864,459 @@ class _RecentCard extends StatelessWidget {
     'passkey' => 'Passkey',
     _ => 'Login',
   };
+}
+
+class _DesktopCompactGenerator extends StatefulWidget {
+  const _DesktopCompactGenerator();
+
+  @override
+  State<_DesktopCompactGenerator> createState() =>
+      _DesktopCompactGeneratorState();
+}
+
+class _DesktopCompactGeneratorState extends State<_DesktopCompactGenerator> {
+  int _length = 20;
+  bool _upper = true;
+  bool _lower = true;
+  bool _digits = true;
+  bool _symbols = true;
+  bool _excludeAmbiguous = false;
+  String _generated = '';
+  bool _loading = false;
+  bool _copied = false;
+
+  static const List<int> _presets = [12, 16, 20, 24, 32];
+
+  @override
+  void initState() {
+    super.initState();
+    _generate();
+  }
+
+  Future<void> _generate() async {
+    setState(() => _loading = true);
+    try {
+      final pw = await VaultService.instance.generatePassword(
+        rust.PasswordGeneratorOptions(
+          length: _length,
+          useUppercase: _upper,
+          useLowercase: _lower,
+          useDigits: _digits,
+          useSymbols: _symbols,
+          excludeAmbiguous: _excludeAmbiguous,
+        ),
+      );
+      if (mounted) {
+        setState(() {
+          _generated = pw;
+          _loading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _copy() {
+    if (_generated.isEmpty) return;
+    ClipboardService.instance.copyWithAutoClear(_generated);
+    setState(() => _copied = true);
+    Future.delayed(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _copied = false);
+    });
+  }
+
+  void _toggleClass({
+    bool? upper,
+    bool? lower,
+    bool? digits,
+    bool? symbols,
+    bool? ambiguous,
+  }) {
+    final nextUpper = upper ?? _upper;
+    final nextLower = lower ?? _lower;
+    final nextDigits = digits ?? _digits;
+    final nextSymbols = symbols ?? _symbols;
+    if (!nextUpper && !nextLower && !nextDigits && !nextSymbols) return;
+
+    setState(() {
+      _upper = nextUpper;
+      _lower = nextLower;
+      _digits = nextDigits;
+      _symbols = nextSymbols;
+      if (ambiguous != null) _excludeAmbiguous = ambiguous;
+    });
+    _generate();
+  }
+
+  int get _poolSize {
+    int pool = 0;
+    if (_upper) pool += _excludeAmbiguous ? 24 : 26;
+    if (_lower) pool += _excludeAmbiguous ? 24 : 26;
+    if (_digits) pool += _excludeAmbiguous ? 8 : 10;
+    if (_symbols) pool += _excludeAmbiguous ? 31 : 32;
+    return pool;
+  }
+
+  double get _entropyBits {
+    final pool = _poolSize;
+    if (pool <= 0 || _length <= 0) return 0.0;
+    return _length * (math.log(pool) / math.ln2);
+  }
+
+  (String, Color, double) get _strengthMeta {
+    final bits = _entropyBits;
+    if (bits < 45) return ('Weak', AppColors.strength[0], 0.25);
+    if (bits < 60) return ('Fair', AppColors.strength[1], 0.50);
+    if (bits < 75) return ('Good', AppColors.strength[2], 0.75);
+    if (bits < 90) return ('Strong', AppColors.strength[3], 0.90);
+    return ('Very Strong', AppColors.strength[4], 1.0);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final scheme = theme.colorScheme;
+    final (strengthLabel, strengthColor, strengthRatio) = _strengthMeta;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Top row: close button only (no title)
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => Navigator.of(context).pop(),
+              child: Padding(
+                padding: const EdgeInsets.all(4),
+                child: Icon(
+                  Icons.close_rounded,
+                  size: 16,
+                  color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+
+        // 1. Password Display Box with Copy & Regenerate inline
+        Container(
+          padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
+          decoration: BoxDecoration(
+            color: isDark
+                ? Colors.black.withValues(alpha: 0.35)
+                : Colors.black.withValues(alpha: 0.04),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.10)
+                  : Colors.black.withValues(alpha: 0.07),
+              width: 1.0,
+            ),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: _loading
+                    ? const SizedBox(
+                        height: 20,
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        ),
+                      )
+                    : SelectableText(
+                        _generated,
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.8,
+                        ),
+                        maxLines: 1,
+                      ),
+              ),
+              const SizedBox(width: 6),
+              IconButton(
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                tooltip: 'Regenerate',
+                visualDensity: VisualDensity.compact,
+                onPressed: _loading ? null : _generate,
+              ),
+              IconButton(
+                icon: Icon(
+                  _copied ? Icons.check_rounded : Icons.copy_rounded,
+                  size: 18,
+                  color: _copied ? AppColors.success : scheme.primary,
+                ),
+                tooltip: _copied ? 'Copied' : 'Copy Password',
+                visualDensity: VisualDensity.compact,
+                onPressed: _copy,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+
+        // 2. Strength Bar & Label
+        ClipRRect(
+          borderRadius: BorderRadius.circular(2),
+          child: LinearProgressIndicator(
+            value: strengthRatio,
+            backgroundColor: isDark
+                ? Colors.white.withValues(alpha: 0.08)
+                : Colors.black.withValues(alpha: 0.06),
+            valueColor: AlwaysStoppedAnimation<Color>(strengthColor),
+            minHeight: 3.5,
+          ),
+        ),
+        const SizedBox(height: 5),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              strengthLabel,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: strengthColor,
+              ),
+            ),
+            if (_copied)
+              Text(
+                'Copied to clipboard',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.success,
+                ),
+              )
+            else
+              Text(
+                '${_entropyBits.round()} bits entropy',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontSize: 10.5,
+                  color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 14),
+
+        // 3. Length Slider & Presets
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'Length',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+                fontSize: 12.5,
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.10)
+                    : Colors.black.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                '$_length',
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
+        SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            trackHeight: 3.5,
+            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6.5),
+            overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+          ),
+          child: Slider(
+            value: _length.toDouble(),
+            min: 8,
+            max: 64,
+            divisions: 56,
+            onChanged: (v) {
+              setState(() => _length = v.round());
+              _generate();
+            },
+          ),
+        ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            for (final p in _presets)
+              InkWell(
+                borderRadius: BorderRadius.circular(6),
+                onTap: () {
+                  setState(() => _length = p);
+                  _generate();
+                },
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: _length == p
+                        ? scheme.primary.withValues(alpha: isDark ? 0.25 : 0.16)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: _length == p
+                          ? scheme.primary.withValues(alpha: 0.4)
+                          : (isDark
+                              ? Colors.white.withValues(alpha: 0.08)
+                              : Colors.black.withValues(alpha: 0.06)),
+                    ),
+                  ),
+                  child: Text(
+                    '$p',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight:
+                          _length == p ? FontWeight.w700 : FontWeight.w500,
+                      color: _length == p
+                          ? scheme.primary
+                          : scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 14),
+
+        // 4. Options (Adjust options, scannable & scalable)
+        Row(
+          children: [
+            _buildOptionToggle(
+              label: 'A-Z',
+              selected: _upper,
+              onTap: () => _toggleClass(upper: !_upper),
+              scheme: scheme,
+              isDark: isDark,
+            ),
+            const SizedBox(width: 6),
+            _buildOptionToggle(
+              label: 'a-z',
+              selected: _lower,
+              onTap: () => _toggleClass(lower: !_lower),
+              scheme: scheme,
+              isDark: isDark,
+            ),
+            const SizedBox(width: 6),
+            _buildOptionToggle(
+              label: '0-9',
+              selected: _digits,
+              onTap: () => _toggleClass(digits: !_digits),
+              scheme: scheme,
+              isDark: isDark,
+            ),
+            const SizedBox(width: 6),
+            _buildOptionToggle(
+              label: '!@#',
+              selected: _symbols,
+              onTap: () => _toggleClass(symbols: !_symbols),
+              scheme: scheme,
+              isDark: isDark,
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+
+        // Ambiguous toggle
+        InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => _toggleClass(ambiguous: !_excludeAmbiguous),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+            child: Row(
+              children: [
+                Icon(
+                  _excludeAmbiguous
+                      ? Icons.check_box_rounded
+                      : Icons.check_box_outline_blank_rounded,
+                  size: 16,
+                  color: _excludeAmbiguous
+                      ? scheme.primary
+                      : scheme.onSurfaceVariant.withValues(alpha: 0.6),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Avoid ambiguous characters (1, l, 0, O)',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontSize: 11.5,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildOptionToggle({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+    required ColorScheme scheme,
+    required bool isDark,
+  }) {
+    return Expanded(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 6.5),
+          decoration: BoxDecoration(
+            color: selected
+                ? scheme.primary.withValues(alpha: isDark ? 0.22 : 0.15)
+                : (isDark
+                    ? Colors.white.withValues(alpha: 0.05)
+                    : Colors.black.withValues(alpha: 0.04)),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: selected
+                  ? scheme.primary.withValues(alpha: 0.45)
+                  : (isDark
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : Colors.black.withValues(alpha: 0.06)),
+              width: 1.0,
+            ),
+          ),
+          child: Center(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected ? scheme.primary : scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _VaultRecordCard extends StatelessWidget {

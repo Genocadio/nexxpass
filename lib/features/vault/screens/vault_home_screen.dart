@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -1191,8 +1192,19 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         body: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (_desktopSidebarOpen)
-              _buildDesktopSidebar(context, scheme),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              width: _desktopSidebarOpen ? 240.0 : 0.0,
+              child: ClipRect(
+                child: OverflowBox(
+                  minWidth: 240.0,
+                  maxWidth: 240.0,
+                  alignment: Alignment.topLeft,
+                  child: _buildDesktopSidebar(context, scheme),
+                ),
+              ),
+            ),
             Expanded(
               child: Column(
                 children: [
@@ -1339,7 +1351,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         behavior: HitTestBehavior.translucent,
         onDoubleTap: () => zoomMacWindow(),
         onPanStart: (_) => dragMacWindow(),
-        child: Container(
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
           height: 58,
           decoration: BoxDecoration(
             color: theme.scaffoldBackgroundColor,
@@ -1361,12 +1375,11 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
               // Sidebar toggle button: always on front of sidebar in the top dock
               _buildTopDockCircleButton(
                 context: context,
-                icon: _desktopSidebarOpen
-                    ? Icons.view_sidebar_rounded
-                    : Icons.view_sidebar_outlined,
+                icon: CupertinoIcons.sidebar_left,
                 tooltip: _desktopSidebarOpen
                     ? 'Hide Sidebar (⌘\\)'
                     : 'Show Sidebar (⌘\\)',
+                isActive: _desktopSidebarOpen,
                 onTap: () =>
                     setState(() => _desktopSidebarOpen = !_desktopSidebarOpen),
               ),
@@ -1542,7 +1555,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
               onDoubleTap: () => zoomMacWindow(),
               onPanStart: (_) => dragMacWindow(),
               child: const SizedBox(
-                height: 58,
+                height: 32,
                 width: double.infinity,
               ),
             ),
@@ -1551,9 +1564,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           // Scrollable Sidebar Content
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+              padding: const EdgeInsets.fromLTRB(10, 2, 10, 12),
               children: [
-                _buildSidebarSectionHeader('VAULT'),
+                _buildSidebarSectionHeader('VAULT', isFirst: true),
                 for (final scope in [
                   'all',
                   'favorite',
@@ -1614,13 +1627,14 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
 
   Widget _buildSidebarSectionHeader(
     String title, {
+    bool isFirst = false,
     VoidCallback? onAction,
     String? actionTooltip,
   }) {
     final theme = Theme.of(context);
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 14, 6, 6),
+      padding: EdgeInsets.fromLTRB(10, isFirst ? 4 : 14, 6, 6),
       child: Row(
         children: [
           Text(

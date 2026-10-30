@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -18,6 +20,7 @@ import '../../../services/sync/sync_crypto.dart';
 import '../../../services/sync/sync_engine.dart';
 import '../../../services/vault_service.dart';
 import '../../../widgets/filled_button_spinner.dart';
+import '../../../widgets/desktop_title_bar.dart';
 import '../../settings/widgets/settings_frosted_widgets.dart';
 import '../../vault/providers/vault_provider.dart';
 import '../../authentication/providers/auth_provider.dart';
@@ -856,10 +859,12 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     final primaryBlack = isDark ? Colors.white : const Color(0xFF111114);
 
     return Scaffold(
-      appBar: buildFrostedAppBar(
-        context: context,
-        title: 'Existing Account',
-      ),
+      appBar: (!kIsWeb && Platform.isMacOS)
+          ? const DesktopTitleBar(title: 'Existing Account')
+          : buildFrostedAppBar(
+              context: context,
+              title: 'Existing Account',
+            ),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 520),

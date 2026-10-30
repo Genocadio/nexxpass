@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../services/vault_service.dart';
 import '../../../widgets/desktop_auth_card.dart';
+import '../../../widgets/desktop_title_bar.dart';
 
 /// Onboarding screen — shown on first launch or when no vault exists.
 class OnboardingScreen extends StatefulWidget {
@@ -119,6 +120,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     }
 
     return Scaffold(
+      appBar: const DesktopTitleBar(title: 'NexxPass'),
       body: SafeArea(
         child: DesktopAuthCard(
           maxWidth: 460,

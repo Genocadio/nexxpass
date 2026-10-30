@@ -17,6 +17,7 @@ import '../../autofill/autofill_platform_service.dart';
 import '../../../widgets/filled_button_spinner.dart';
 import '../../../widgets/app_logo.dart';
 import '../../../widgets/desktop_auth_card.dart';
+import '../../../widgets/desktop_title_bar.dart';
 
 class UnlockScreen extends ConsumerStatefulWidget {
   const UnlockScreen({super.key});
@@ -304,6 +305,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
         ref.watch(biometricEnrolledProvider);
 
     return Scaffold(
+      appBar: const DesktopTitleBar(title: 'NexxPass'),
       body: SafeArea(
         child: DesktopAuthCard(
           maxWidth: 420,

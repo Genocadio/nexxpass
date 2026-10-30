@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -10,6 +12,7 @@ import '../../../core/errors/vault_errors.dart';
 import '../../../widgets/filled_button_spinner.dart';
 import '../../../widgets/app_logo.dart';
 import '../../../widgets/desktop_auth_card.dart';
+import '../../../widgets/desktop_title_bar.dart';
 import '../../vault/providers/vault_provider.dart';
 import '../providers/auth_provider.dart';
 
@@ -177,7 +180,9 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
     final isLoading = ref.watch(authLoadingProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Create Vault')),
+      appBar: (!kIsWeb && Platform.isMacOS)
+          ? const DesktopTitleBar(title: 'Create Vault')
+          : AppBar(title: const Text('Create Vault')),
       body: SafeArea(
         child: DesktopAuthCard(
           maxWidth: 480,

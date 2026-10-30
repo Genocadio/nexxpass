@@ -16,6 +16,7 @@ import '../../autofill/autofill_bridge.dart';
 import '../../autofill/autofill_platform_service.dart';
 import '../../../widgets/filled_button_spinner.dart';
 import '../../../widgets/app_logo.dart';
+import '../../../widgets/desktop_auth_card.dart';
 
 class UnlockScreen extends ConsumerStatefulWidget {
   const UnlockScreen({super.key});
@@ -304,9 +305,10 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
 
     return Scaffold(
       body: SafeArea(
-        child: Center(
+        child: DesktopAuthCard(
+          maxWidth: 420,
           child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               mainAxisSize: MainAxisSize.min,
@@ -322,7 +324,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                   style: theme.textTheme.bodyLarge,
                   textAlign: TextAlign.center,
                 ),
-                const SizedBox(height: 40),
+                const SizedBox(height: 36),
                 TextField(
                   controller: _passwordController,
                   obscureText: _obscurePassword,
@@ -375,7 +377,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                 FilledButton(
                   onPressed: isLoading ? null : _unlock,
                   style: FilledButton.styleFrom(
-                    minimumSize: const Size(double.infinity, 52),
+                    minimumSize: const Size(double.infinity, 50),
                   ),
                   child: isLoading
                       ? const FilledButtonSpinner()

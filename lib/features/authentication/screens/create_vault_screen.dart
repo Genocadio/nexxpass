@@ -9,6 +9,7 @@ import '../../../app/tokens.dart';
 import '../../../core/errors/vault_errors.dart';
 import '../../../widgets/filled_button_spinner.dart';
 import '../../../widgets/app_logo.dart';
+import '../../../widgets/desktop_auth_card.dart';
 import '../../vault/providers/vault_provider.dart';
 import '../providers/auth_provider.dart';
 
@@ -177,24 +178,27 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Create Vault')),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Center(
-              child: Padding(
-                padding: EdgeInsets.only(top: 8, bottom: 20),
-                child: AppLogo(size: 64),
-              ),
-            ),
-            Text('Choose a master password', style: theme.textTheme.titleLarge),
-            const SizedBox(height: 8),
-            Text(
-              'This password protects your entire vault. Choose something strong and memorable.',
-              style: theme.textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 24),
+      body: SafeArea(
+        child: DesktopAuthCard(
+          maxWidth: 480,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Center(
+                  child: Padding(
+                    padding: EdgeInsets.only(top: 8, bottom: 20),
+                    child: AppLogo(size: 64),
+                  ),
+                ),
+                Text('Choose a master password', style: theme.textTheme.titleLarge),
+                const SizedBox(height: 8),
+                Text(
+                  'This password protects your entire vault. Choose something strong and memorable.',
+                  style: theme.textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 24),
 
             // ── Warning ──────────────────────────────────────────────────────
             Container(
@@ -335,7 +339,9 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
           ],
         ),
       ),
-    );
+    ),
+  ),
+);
   }
 }
 

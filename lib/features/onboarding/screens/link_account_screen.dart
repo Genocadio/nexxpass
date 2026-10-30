@@ -67,7 +67,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   void initState() {
     super.initState();
     _deviceId = SyncCrypto.instance.deviceId;
-    _deviceLabel = Platform.isAndroid ? 'Android Phone' : 'Mobile Device';
+    _deviceLabel = Platform.isAndroid
+        ? 'Android Phone'
+        : (Platform.isMacOS ? 'Mac' : 'Desktop Device');
 
     _buildPairingUri();
 

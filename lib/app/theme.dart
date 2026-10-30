@@ -75,7 +75,8 @@ class AppTheme {
             width: 1.2,
           ),
         ),
-        insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 24),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+        constraints: const BoxConstraints(maxWidth: 420),
         titleTextStyle: TextStyle(
           fontWeight: FontWeight.bold,
           fontSize: 18,
@@ -165,6 +166,7 @@ class AppTheme {
         shape: AppShapes.sheet,
         backgroundColor: scheme.surface,
         surfaceTintColor: Colors.transparent,
+        constraints: const BoxConstraints(maxWidth: 520),
       ),
       snackBarTheme: const SnackBarThemeData(
         behavior: SnackBarBehavior.floating,

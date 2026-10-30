@@ -1164,9 +1164,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           _loadMonitorData(ref.read(recordsProvider));
         },
         const SingleActivator(LogicalKeyboardKey.digit3, meta: true): () {
-          setState(() {
-            _currentTab = _HomeTab.generator;
-          });
+          _showFloatingGeneratorDialog();
         },
         const SingleActivator(LogicalKeyboardKey.backslash, meta: true): () {
           setState(() {
@@ -1188,15 +1186,15 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       },
       child: Scaffold(
         backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-        body: Column(
+        body: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _buildDesktopTopBar(context, scheme),
+            if (_desktopSidebarOpen)
+              _buildDesktopSidebar(context, scheme),
             Expanded(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+              child: Column(
                 children: [
-                  if (_desktopSidebarOpen)
-                    _buildDesktopSidebar(context, scheme),
+                  _buildDesktopTopBar(context, scheme),
                   Expanded(
                     child: _buildDesktopMainContent(context, scheme),
                   ),
@@ -1209,6 +1207,96 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     );
   }
 
+  void _showFloatingGeneratorDialog() {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: isDark ? 0.45 : 0.25),
+      builder: (ctx) {
+        return Align(
+          alignment: Alignment.topRight,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 68, right: 24, bottom: 24),
+            child: Material(
+              color: Colors.transparent,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(22),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                  child: Container(
+                    width: 440,
+                    constraints: const BoxConstraints(maxHeight: 640),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? const Color(0xFF181824).withValues(alpha: 0.92)
+                          : Colors.white.withValues(alpha: 0.95),
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(
+                        color: isDark
+                            ? Colors.white.withValues(alpha: 0.14)
+                            : Colors.black.withValues(alpha: 0.09),
+                        width: 1.2,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(
+                            alpha: isDark ? 0.45 : 0.12,
+                          ),
+                          blurRadius: 28,
+                          offset: const Offset(0, 10),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(18, 14, 12, 6),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.auto_fix_high_rounded,
+                                size: 18,
+                                color: theme.colorScheme.primary,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Password Generator',
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 15,
+                                ),
+                              ),
+                              const Spacer(),
+                              IconButton(
+                                icon: const Icon(Icons.close_rounded, size: 18),
+                                tooltip: 'Close',
+                                onPressed: () => Navigator.of(ctx).pop(),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Divider(height: 1, thickness: 1),
+                        const Flexible(
+                          child: PasswordGeneratorScreen(
+                            showAppBar: false,
+                            padding: EdgeInsets.fromLTRB(16, 12, 16, 16),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildTopDockCircleButton({
     required BuildContext context,
     required IconData icon,
@@ -1216,10 +1304,33 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     required VoidCallback onTap,
     Color? iconColor,
     bool isActive = false,
+    bool isPrimary = false,
   }) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final scheme = theme.colorScheme;
+
+    final bgColor = isPrimary
+        ? scheme.primary
+        : (isActive
+            ? scheme.primary.withValues(alpha: isDark ? 0.25 : 0.18)
+            : (isDark
+                ? Colors.white.withValues(alpha: 0.08)
+                : Colors.black.withValues(alpha: 0.05)));
+
+    final fgColor = isPrimary
+        ? scheme.onPrimary
+        : (isActive
+            ? scheme.primary
+            : (iconColor ?? scheme.onSurfaceVariant));
+
+    final borderColor = isPrimary
+        ? scheme.primary
+        : (isActive
+            ? scheme.primary.withValues(alpha: 0.45)
+            : (isDark
+                ? Colors.white.withValues(alpha: 0.12)
+                : Colors.black.withValues(alpha: 0.08)));
 
     return Tooltip(
       message: tooltip,
@@ -1233,27 +1344,17 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
             height: 38,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: isActive
-                  ? scheme.primary.withValues(alpha: isDark ? 0.25 : 0.18)
-                  : (isDark
-                      ? Colors.white.withValues(alpha: 0.08)
-                      : Colors.black.withValues(alpha: 0.05)),
+              color: bgColor,
               border: Border.all(
-                color: isActive
-                    ? scheme.primary.withValues(alpha: 0.45)
-                    : (isDark
-                        ? Colors.white.withValues(alpha: 0.12)
-                        : Colors.black.withValues(alpha: 0.08)),
+                color: borderColor,
                 width: 1.0,
               ),
             ),
             child: Center(
               child: Icon(
                 icon,
-                size: 18,
-                color: isActive
-                    ? scheme.primary
-                    : (iconColor ?? scheme.onSurfaceVariant),
+                size: 19,
+                color: fgColor,
               ),
             ),
           ),
@@ -1287,24 +1388,21 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
             ),
           ),
           padding: EdgeInsets.only(
-            left: isMac ? 78.0 : 14.0,
+            left: (!_desktopSidebarOpen && isMac) ? 78.0 : 14.0,
             right: 14.0,
           ),
           child: Row(
             children: [
-              // Fully rounded circular sidebar toggle button
-              _buildTopDockCircleButton(
-                context: context,
-                icon: _desktopSidebarOpen
-                    ? Icons.view_sidebar_rounded
-                    : Icons.view_sidebar_outlined,
-                tooltip: _desktopSidebarOpen
-                    ? 'Hide Sidebar (⌘\\)'
-                    : 'Show Sidebar (⌘\\)',
-                onTap: () =>
-                    setState(() => _desktopSidebarOpen = !_desktopSidebarOpen),
-              ),
-              const SizedBox(width: 12),
+              // Re-open toggle button when sidebar is collapsed
+              if (!_desktopSidebarOpen) ...[
+                _buildTopDockCircleButton(
+                  context: context,
+                  icon: Icons.view_sidebar_outlined,
+                  tooltip: 'Show Sidebar (⌘\\)',
+                  onTap: () => setState(() => _desktopSidebarOpen = true),
+                ),
+                const SizedBox(width: 12),
+              ],
 
               // Breadcrumb / Current View Title
               Text(
@@ -1404,36 +1502,23 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
 
               const Spacer(),
 
-              // Quick Actions: All fully rounded
-              // New Item (+): Pill shaped stadium button
-              FilledButton.icon(
-                icon: const Icon(Icons.add_rounded, size: 17),
-                label: const Text(
-                  'Item',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                style: FilledButton.styleFrom(
-                  shape: const StadiumBorder(),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  minimumSize: const Size(0, 38),
-                ),
-                onPressed: _showAddSheet,
+              // Quick Actions: All fully circular
+              // Add Item (+): Circular primary button, only '+', no text
+              _buildTopDockCircleButton(
+                context: context,
+                icon: Icons.add_rounded,
+                tooltip: 'New Item (⌘N)',
+                isPrimary: true,
+                onTap: _showAddSheet,
               ),
               const SizedBox(width: 8),
 
-              // Sync Button (fully circular)
+              // Generator Button: Circular icon only, opens floating drop down
               _buildTopDockCircleButton(
                 context: context,
-                icon: Icons.sync_rounded,
-                tooltip: 'Sync Vault',
-                onTap: () {
-                  if (SettingsStore.syncEnabled) {
-                    SyncEngine.instance.triggerSync();
-                  }
-                },
+                icon: Icons.auto_fix_high_rounded,
+                tooltip: 'Password Generator (⌘3)',
+                onTap: _showFloatingGeneratorDialog,
               ),
               const SizedBox(width: 8),
 
@@ -1464,6 +1549,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   Widget _buildDesktopSidebar(BuildContext context, ColorScheme scheme) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final isMac = !kIsWeb && Platform.isMacOS;
     final allRecords = ref.watch(recordsProvider);
 
     return Container(
@@ -1479,70 +1565,105 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           ),
         ),
       ),
-      child: ListView(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+      child: Column(
         children: [
-          _buildSidebarSectionHeader('VAULT'),
-          for (final scope in [
-            'all',
-            'favorite',
-            'login',
-            'passkey',
-            'card',
-            'identity',
-            'authenticator',
-            'secure_note',
-            'ssh_key',
-            'wifi',
-          ])
-            _buildSidebarScopeItem(
-              scope: scope,
-              records: allRecords,
-              scheme: scheme,
+          // Sidebar Top Header Bar (Full-Height Sidebar Header with Traffic Lights offset & Toggle)
+          Listener(
+            onPointerDown: (_) => dragMacWindow(),
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onDoubleTap: () => zoomMacWindow(),
+              onPanStart: (_) => dragMacWindow(),
+              child: Container(
+                height: 58,
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.08)
+                          : Colors.black.withValues(alpha: 0.06),
+                      width: 1.0,
+                    ),
+                  ),
+                ),
+                padding: EdgeInsets.only(
+                  left: isMac ? 78.0 : 12.0,
+                  right: 10.0,
+                ),
+                child: Row(
+                  children: [
+                    const Spacer(),
+                    _buildTopDockCircleButton(
+                      context: context,
+                      icon: Icons.view_sidebar_rounded,
+                      tooltip: 'Hide Sidebar (⌘\\)',
+                      onTap: () => setState(() => _desktopSidebarOpen = false),
+                    ),
+                  ],
+                ),
+              ),
             ),
-          const SizedBox(height: 14),
-          _buildSidebarSectionHeader(
-            'FOLDERS',
-            onAction: _createFolderFromHome,
-            actionTooltip: 'New Folder',
           ),
-          for (final folder in _folders)
-            _buildSidebarFolderItem(
-              folder: folder,
-              records: allRecords,
-              scheme: scheme,
+
+          // Scrollable Sidebar Content
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+              children: [
+                _buildSidebarSectionHeader('VAULT'),
+                for (final scope in [
+                  'all',
+                  'favorite',
+                  'login',
+                  'passkey',
+                  'card',
+                  'identity',
+                  'authenticator',
+                  'secure_note',
+                  'ssh_key',
+                  'wifi',
+                ])
+                  _buildSidebarScopeItem(
+                    scope: scope,
+                    records: allRecords,
+                    scheme: scheme,
+                  ),
+                const SizedBox(height: 14),
+                _buildSidebarSectionHeader(
+                  'FOLDERS',
+                  onAction: _createFolderFromHome,
+                  actionTooltip: 'New Folder',
+                ),
+                for (final folder in _folders)
+                  _buildSidebarFolderItem(
+                    folder: folder,
+                    records: allRecords,
+                    scheme: scheme,
+                  ),
+                const SizedBox(height: 14),
+                _buildSidebarSectionHeader('TOOLS'),
+                _buildSidebarToolItem(
+                  icon: Icons.shield_outlined,
+                  title: 'Security Health',
+                  isSelected: _currentTab == _HomeTab.monitor,
+                  onTap: () {
+                    setState(() {
+                      _currentTab = _HomeTab.monitor;
+                    });
+                    _loadMonitorData(ref.read(recordsProvider));
+                  },
+                ),
+                if (_trashCount > 0)
+                  _buildSidebarToolItem(
+                    icon: Icons.delete_outline,
+                    title: 'Recently Deleted',
+                    count: _trashCount,
+                    isSelected: false,
+                    onTap: () => context.push('/trash'),
+                  ),
+              ],
             ),
-          const SizedBox(height: 14),
-          _buildSidebarSectionHeader('TOOLS'),
-          _buildSidebarToolItem(
-            icon: Icons.shield_outlined,
-            title: 'Security Health',
-            isSelected: _currentTab == _HomeTab.monitor,
-            onTap: () {
-              setState(() {
-                _currentTab = _HomeTab.monitor;
-              });
-              _loadMonitorData(ref.read(recordsProvider));
-            },
           ),
-          _buildSidebarToolItem(
-            icon: Icons.auto_fix_high_outlined,
-            title: 'Generator',
-            isSelected: _currentTab == _HomeTab.generator,
-            onTap: () {
-              setState(() {
-                _currentTab = _HomeTab.generator;
-              });
-            },
-          ),
-          if (_trashCount > 0)
-            _buildSidebarToolItem(
-              icon: Icons.delete_outline,
-              title: 'Recently Deleted',
-              count: _trashCount,
-              isSelected: false,
-              onTap: () => context.push('/trash'),
-            ),
         ],
       ),
     );

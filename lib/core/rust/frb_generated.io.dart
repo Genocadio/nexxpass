@@ -185,6 +185,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LinkedRecordRef> dco_decode_list_linked_record_ref(dynamic raw);
 
   @protected
+  List<Uint8List> dco_decode_list_list_prim_u_8_strict(dynamic raw);
+
+  @protected
   List<PasskeyDescriptor> dco_decode_list_passkey_descriptor(dynamic raw);
 
   @protected
@@ -225,7 +228,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SecurityQuestion> dco_decode_list_security_question(dynamic raw);
 
   @protected
+  List<SyncMutationInput> dco_decode_list_sync_mutation_input(dynamic raw);
+
+  @protected
   List<SyncMutationItem> dco_decode_list_sync_mutation_item(dynamic raw);
+
+  @protected
+  List<SyncPullAttachment> dco_decode_list_sync_pull_attachment(dynamic raw);
+
+  @protected
+  List<SyncPullItem> dco_decode_list_sync_pull_item(dynamic raw);
+
+  @protected
+  List<SyncPullRecord> dco_decode_list_sync_pull_record(dynamic raw);
 
   @protected
   List<SyncVersionItem> dco_decode_list_sync_version_item(dynamic raw);
@@ -353,7 +368,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SshKeyData dco_decode_ssh_key_data(dynamic raw);
 
   @protected
+  SyncMutationInput dco_decode_sync_mutation_input(dynamic raw);
+
+  @protected
   SyncMutationItem dco_decode_sync_mutation_item(dynamic raw);
+
+  @protected
+  SyncPullAttachment dco_decode_sync_pull_attachment(dynamic raw);
+
+  @protected
+  SyncPullItem dco_decode_sync_pull_item(dynamic raw);
+
+  @protected
+  SyncPullRecord dco_decode_sync_pull_record(dynamic raw);
 
   @protected
   SyncVersionItem dco_decode_sync_version_item(dynamic raw);
@@ -584,6 +611,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<Uint8List> sse_decode_list_list_prim_u_8_strict(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PasskeyDescriptor> sse_decode_list_passkey_descriptor(
     SseDeserializer deserializer,
   );
@@ -634,7 +666,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<SyncMutationInput> sse_decode_list_sync_mutation_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<SyncMutationItem> sse_decode_list_sync_mutation_item(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SyncPullAttachment> sse_decode_list_sync_pull_attachment(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SyncPullItem> sse_decode_list_sync_pull_item(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SyncPullRecord> sse_decode_list_sync_pull_record(
     SseDeserializer deserializer,
   );
 
@@ -798,7 +850,23 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SshKeyData sse_decode_ssh_key_data(SseDeserializer deserializer);
 
   @protected
+  SyncMutationInput sse_decode_sync_mutation_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SyncMutationItem sse_decode_sync_mutation_item(SseDeserializer deserializer);
+
+  @protected
+  SyncPullAttachment sse_decode_sync_pull_attachment(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SyncPullItem sse_decode_sync_pull_item(SseDeserializer deserializer);
+
+  @protected
+  SyncPullRecord sse_decode_sync_pull_record(SseDeserializer deserializer);
 
   @protected
   SyncVersionItem sse_decode_sync_version_item(SseDeserializer deserializer);
@@ -1090,6 +1158,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_list_prim_u_8_strict(
+    List<Uint8List> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_passkey_descriptor(
     List<PasskeyDescriptor> self,
     SseSerializer serializer,
@@ -1159,8 +1233,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_sync_mutation_input(
+    List<SyncMutationInput> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_sync_mutation_item(
     List<SyncMutationItem> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_sync_pull_attachment(
+    List<SyncPullAttachment> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_sync_pull_item(
+    List<SyncPullItem> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_sync_pull_record(
+    List<SyncPullRecord> self,
     SseSerializer serializer,
   );
 
@@ -1372,8 +1470,29 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_ssh_key_data(SshKeyData self, SseSerializer serializer);
 
   @protected
+  void sse_encode_sync_mutation_input(
+    SyncMutationInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_sync_mutation_item(
     SyncMutationItem self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_sync_pull_attachment(
+    SyncPullAttachment self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_sync_pull_item(SyncPullItem self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sync_pull_record(
+    SyncPullRecord self,
     SseSerializer serializer,
   );
 

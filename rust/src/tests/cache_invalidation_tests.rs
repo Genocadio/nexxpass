@@ -2,9 +2,8 @@
 //!
 //! Asserts that:
 //! 1. `list_records()`, `fill_records_for_domain()`, and `password_health()` populate session caches.
-//! 2. Every mutation API (`add_record`, `update_record`, `update_record_tags`, `move_record_to_trash`,
-//!    `restore_record_from_trash`, `delete_record`, `purge_expired_trash`,
-//!    `import_from_json`) invalidates all session caches (`list_cache`, `autofill_cache`, `health_cache`, `record_index`).
+//! 2. Record mutations invalidate derived projections while preserving and
+//!    incrementally updating the UUID-to-row index.
 //! 3. Subsequent reads reflect the latest vault state without stale cache bleed.
 
 #[cfg(test)]
@@ -81,6 +80,15 @@ mod tests {
         .unwrap();
     }
 
+    fn assert_record_index(uuid: &str, expected_rid: Option<i64>) {
+        crate::vault::state::with_session(|session| {
+            let index = session.record_index.lock().unwrap();
+            assert_eq!(index.get(uuid).copied(), expected_rid);
+            Ok(())
+        })
+        .unwrap();
+    }
+
     #[test]
     fn test_cache_populated_and_invalidated_by_mutations() {
         let (_tmp, _path, _guard) = fresh_vault(b"correct horse battery staple");
@@ -101,6 +109,7 @@ mod tests {
         })
         .expect("add_record");
         assert_caches_cleared();
+        assert_record_index(&uuid, Some(1));
 
         // Reading list_records repopulates cache with new record
         let list1 = list_records().expect("list_records");
@@ -129,6 +138,7 @@ mod tests {
         rec.title = "GitHub Enterprise".to_string();
         update_record(rec).expect("update_record");
         assert_caches_cleared();
+        assert_record_index(&uuid, Some(1));
 
         // Verify update reflected in list_records
         let list2 = list_records().expect("list_records");
@@ -174,6 +184,7 @@ mod tests {
         // 8. delete_record invalidates cache
         delete_record(uuid.clone()).expect("delete");
         assert_caches_cleared();
+        assert_record_index(&uuid, None);
 
         let list6 = list_records().expect("list_records");
         assert_eq!(list6.len(), 0);

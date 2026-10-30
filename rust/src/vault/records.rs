@@ -217,10 +217,27 @@ pub struct IdentityData {
 pub struct AttachmentRef {
     /// Row id in the `attachments` table.
     pub aid: u64,
+    /// Stable cross-device identifier; unlike `aid`, this is not a local row id.
+    #[serde(default)]
+    pub sync_id: String,
     pub filename: String,
     pub mime: String,
     pub size: u64,
     pub created_at: i64,
+}
+
+#[cfg(test)]
+mod attachment_ref_tests {
+    use super::AttachmentRef;
+
+    #[test]
+    fn older_attachment_refs_default_to_no_sync_id() {
+        let reference: AttachmentRef = serde_json::from_str(
+            r#"{"aid":3,"filename":"file.pdf","mime":"application/pdf","size":10,"created_at":1}"#,
+        )
+        .unwrap();
+        assert!(reference.sync_id.is_empty());
+    }
 }
 
 /// How a stored URI is compared against the site requesting a fill.

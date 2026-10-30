@@ -344,17 +344,14 @@ internal class VaultUnlockCascade(
     }
 
     private fun isDeviceCredentialAllowed(key: SecretKey, backing: String): Boolean {
-        if (backing == "device_credential") return true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {
                 val factory = KeyFactory.getInstance(key.algorithm, KEYSTORE_PROVIDER)
                 val info = factory.getKeySpec(key, android.security.keystore.KeyInfo::class.java)
-                if ((info.userAuthenticationType and KeyProperties.AUTH_DEVICE_CREDENTIAL) != 0) {
-                    return true
-                }
+                return (info.userAuthenticationType and KeyProperties.AUTH_DEVICE_CREDENTIAL) != 0
             } catch (_: Exception) {}
         }
-        return false
+        return backing == "device_credential"
     }
 
     private fun extractByteArray(value: Any?): ByteArray? {

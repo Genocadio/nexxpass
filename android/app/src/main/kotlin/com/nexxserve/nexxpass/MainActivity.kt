@@ -316,6 +316,7 @@ class MainActivity : FlutterFragmentActivity() {
         // AGENTS2 §4 & AGENTS §19: Block screen capture and prevent switcher
         // leaks by default. Flutter can toggle this via the platform channel.
         applySecureFlag(true)
+        window.decorView.filterTouchesWhenObscured = true
         handlePasskeyIntent(intent)
     }
 
@@ -963,33 +964,41 @@ class MainActivity : FlutterFragmentActivity() {
         KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     }
 
-    /** Device can show a Class 3 biometric prompt (BIOMETRIC_STRONG only).
-     *  Class 2 / weak biometrics are rejected per the security policy. */
-    private fun isBiometricAvailable(): Boolean {
+    /** True when the device has an enrolled Class 3 (BIOMETRIC_STRONG) authenticator. */
+    private fun hasStrongBiometric(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val bm = getSystemService(BiometricManager::class.java) ?: return false
-            val strong = bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            if (strong == BiometricManager.BIOMETRIC_SUCCESS) return true
-
-            val weak = bm.canAuthenticate(
-                BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                BiometricManager.Authenticators.BIOMETRIC_WEAK
-            )
-            if (weak == BiometricManager.BIOMETRIC_SUCCESS) return true
-
-            val cred = bm.canAuthenticate(
-                BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                BiometricManager.Authenticators.DEVICE_CREDENTIAL
-            )
-            return cred == BiometricManager.BIOMETRIC_SUCCESS
+            return bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
+                BiometricManager.BIOMETRIC_SUCCESS
         }
-
         @Suppress("DEPRECATION")
         val fm = getSystemService(Context.FINGERPRINT_SERVICE) as? FingerprintManager
         @Suppress("DEPRECATION")
         return fm?.isHardwareDetected == true && fm.hasEnrolledFingerprints()
+    }
+
+    /**
+     * Device can authenticate a Keystore-backed quick-unlock key or user
+     * verification prompt: Class 3 biometric (`BIOMETRIC_STRONG`), or on
+     * API 30+ a device credential (`DEVICE_CREDENTIAL`). Class 2 / weak
+     * biometrics alone are rejected because Android Keystore keys cannot be
+     * unlocked by `BIOMETRIC_WEAK`.
+     */
+    private fun isBiometricAvailable(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
+        if (hasStrongBiometric()) return true
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bm = getSystemService(BiometricManager::class.java) ?: return false
+            val cred = bm.canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
+            return cred == BiometricManager.BIOMETRIC_SUCCESS
+        }
+
+        return false
     }
 
     /** Delete any existing biometric key, then (re)generate one.
@@ -1056,12 +1065,17 @@ class MainActivity : FlutterFragmentActivity() {
         allowDeviceCredential: Boolean,
         result: MethodChannel.Result
     ) {
+        // On a device with no Class 3 biometric (e.g. PIN/pattern only or
+        // Class 2 biometric + PIN on API 30+), the Keystore key must permit
+        // DEVICE_CREDENTIAL or it can never be unlocked.
+        val effectiveAllowDeviceCredential = allowDeviceCredential ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !hasStrongBiometric())
         // Key generation and cipher setup hit the Keystore; keep them off the
         // UI thread.  The prompt itself must be shown on the UI thread, which
         // `offMainThread` guarantees by delivering onSuccess there.
         offMainThread(
             work = {
-                ensureFreshKey(allowDeviceCredential)
+                ensureFreshKey(effectiveAllowDeviceCredential)
                 Cipher.getInstance("AES/GCM/NoPadding").apply {
                     init(Cipher.ENCRYPT_MODE, loadBiometricKey())
                 }
@@ -1070,7 +1084,7 @@ class MainActivity : FlutterFragmentActivity() {
                 showBiometricPrompt(
                     subtitle = "Securely store your quick-unlock secret",
                     cipher = cipher,
-                    allowDeviceCredential = allowDeviceCredential,
+                    allowDeviceCredential = effectiveAllowDeviceCredential,
                     onSuccess = { successCipher ->
                         try {
                             result.success(
@@ -1078,7 +1092,7 @@ class MainActivity : FlutterFragmentActivity() {
                                     "keyAlias" to BIOMETRIC_ALIAS,
                                     "iv" to successCipher.iv,
                                     "wrappedSecret" to successCipher.doFinal(secret),
-                                    "backing" to keyBacking(allowDeviceCredential),
+                                    "backing" to keyBacking(effectiveAllowDeviceCredential),
                                     "enrolledAt" to System.currentTimeMillis() / 1000,
                                 )
                             )
@@ -1199,10 +1213,23 @@ class MainActivity : FlutterFragmentActivity() {
             .setTitle("Verify it's you")
             .setSubtitle("Confirm it's you to continue")
             .setConfirmationRequired(false)
-            .setAllowedAuthenticators(
-                android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG
+        val canUseDeviceCredential = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            getSystemService(BiometricManager::class.java)?.canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            ) == BiometricManager.BIOMETRIC_SUCCESS
+        if (canUseDeviceCredential) {
+            builder.setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
             )
-            .setNegativeButtonText("Cancel")
+        } else {
+            builder
+                .setAllowedAuthenticators(
+                    BiometricManager.Authenticators.BIOMETRIC_STRONG
+                )
+                .setNegativeButtonText("Cancel")
+        }
         try {
             prompt.authenticate(builder.build())
         } catch (e: Exception) {

@@ -1,8 +1,16 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
+
 import '../../core/constants/settings_store.dart';
 import 'sync_crypto.dart';
+
+const int _maxSyncBatchRequestBytes = 900 * 1024;
+const int _maxSyncBatchOperations = 100;
+const int _maxAttachmentEnvelopeBytes = 10 * 1024 * 1024 + 64 * 1024;
+const int _maxAttachmentHttpResponseBytes = 16 * 1024 * 1024;
 
 /// Mutation operation representation for NPSSv1 batch synchronization.
 class SyncMutation {
@@ -54,6 +62,7 @@ class PulledSyncItem {
   final int version;
   final int seq;
   final bool deleted;
+  final String? deleteProof;
   final int? keyVersion;
   final String? blob;
   final String updatedAt;
@@ -63,6 +72,7 @@ class PulledSyncItem {
     required this.version,
     required this.seq,
     required this.deleted,
+    this.deleteProof,
     this.keyVersion,
     this.blob,
     required this.updatedAt,
@@ -74,6 +84,7 @@ class PulledSyncItem {
       version: (json['version'] as num).toInt(),
       seq: (json['seq'] as num).toInt(),
       deleted: json['deleted'] as bool? ?? false,
+      deleteProof: json['delete_proof'] as String?,
       keyVersion: (json['key_version'] as num?)?.toInt(),
       blob: json['blob'] as String?,
       updatedAt: json['updated_at'] as String? ?? '',
@@ -157,28 +168,68 @@ class SyncDeviceSession {
   }
 
   Map<String, dynamic> toJson() => {
-        'device_id': deviceId,
-        'device_label': deviceLabel,
-        'created_at': createdAt,
-        'last_seen_at': lastSeenAt,
-        'first_sync_at': firstSyncAt,
-        'last_seen_seq': lastSeenSeq,
-        'acked_key_version': ackedKeyVersion,
-        'revoked_at': revokedAt,
-      };
+    'device_id': deviceId,
+    'device_label': deviceLabel,
+    'created_at': createdAt,
+    'last_seen_at': lastSeenAt,
+    'first_sync_at': firstSyncAt,
+    'last_seen_seq': lastSeenSeq,
+    'acked_key_version': ackedKeyVersion,
+    'revoked_at': revokedAt,
+  };
 }
 
 /// Client for communicating with the NexxPass Zero-Knowledge Sync Server.
 class SyncClient {
+  @visibleForTesting
+  static const int maxBatchRequestBytes = _maxSyncBatchRequestBytes;
+
   final SyncCrypto crypto;
   final HttpClient _httpClient;
 
-  SyncClient({
-    SyncCrypto? crypto,
-    HttpClient? httpClient,
-  })  : crypto = crypto ?? SyncCrypto.instance,
-        _httpClient = httpClient ??
-            (HttpClient()..connectionTimeout = const Duration(seconds: 10));
+  SyncClient({SyncCrypto? crypto, HttpClient? httpClient})
+    : crypto = crypto ?? SyncCrypto.instance,
+      _httpClient =
+          httpClient ??
+          (HttpClient()..connectionTimeout = const Duration(seconds: 10));
+
+  @visibleForTesting
+  static List<List<Map<String, dynamic>>> chunkBatchOperations(
+    List<Map<String, dynamic>> operations,
+  ) {
+    final chunks = <List<Map<String, dynamic>>>[];
+    var current = <Map<String, dynamic>>[];
+
+    for (final operation in operations) {
+      final candidate = [...current, operation];
+      final candidateBytes = utf8
+          .encode(jsonEncode({'operations': candidate}))
+          .length;
+      if (candidateBytes > _maxSyncBatchRequestBytes ||
+          candidate.length > _maxSyncBatchOperations) {
+        if (current.isEmpty) {
+          throw ArgumentError(
+            'A single sync operation exceeds the maximum request size.',
+          );
+        }
+        chunks.add(current);
+        current = [operation];
+        final singleBytes = utf8
+            .encode(jsonEncode({'operations': current}))
+            .length;
+        if (singleBytes > _maxSyncBatchRequestBytes) {
+          throw ArgumentError(
+            'A single sync operation exceeds the maximum request size.',
+          );
+        }
+      } else {
+        current = candidate;
+      }
+    }
+
+    if (current.isNotEmpty) chunks.add(current);
+    return chunks;
+  }
 
   String get baseUrl {
     final url = SettingsStore.syncServerUrl.replaceAll(RegExp(r'/+$'), '');
@@ -194,9 +245,11 @@ class SyncClient {
     required String path,
     Map<String, dynamic>? bodyJson,
     bool isIdentity = false,
+    int maxResponseBytes = 10 * 1024 * 1024,
   }) async {
-    final bodyBytes =
-        bodyJson != null ? utf8.encode(jsonEncode(bodyJson)) : const <int>[];
+    final bodyBytes = bodyJson != null
+        ? utf8.encode(jsonEncode(bodyJson))
+        : const <int>[];
     final headers = await crypto.signHeaders(
       method: method,
       path: path,
@@ -206,7 +259,10 @@ class SyncClient {
 
     final uri = Uri.parse('$baseUrl$path');
     if (!SettingsStore.isAllowedSyncUrl(uri.toString())) {
-      throw HttpException('Insecure HTTP sync URL is not permitted: $uri', uri: uri);
+      throw HttpException(
+        'Insecure HTTP sync URL is not permitted: $uri',
+        uri: uri,
+      );
     }
     final req = await _httpClient.openUrl(method, uri);
     req.followRedirects = false;
@@ -220,7 +276,10 @@ class SyncClient {
     }
     final resp = await req.close().timeout(const Duration(seconds: 15));
 
-    final respText = await _readBoundedResponseBody(resp);
+    final respText = await _readBoundedResponseBody(
+      resp,
+      maxBytes: maxResponseBytes,
+    );
     Map<String, dynamic> json = {};
     if (respText.isNotEmpty) {
       try {
@@ -238,7 +297,8 @@ class SyncClient {
     }
 
     final errCode = json['error']?['code'] ?? 'http_${resp.statusCode}';
-    final errMsg = json['error']?['message'] ??
+    final errMsg =
+        json['error']?['message'] ??
         (respText.isNotEmpty && respText.length < 200
             ? respText
             : 'HTTP ${resp.statusCode}');
@@ -255,8 +315,8 @@ class SyncClient {
     List<int>? deviceWrap,
   }) async {
     await crypto.init();
-    final label = deviceLabel ??
-        (Platform.isAndroid ? 'Android Phone' : 'Mobile Device');
+    final label =
+        deviceLabel ?? (Platform.isAndroid ? 'Android Phone' : 'Mobile Device');
     final accId = accountId != null
         ? SyncCrypto.base64UrlNoPad(accountId)
         : crypto.accountIdBase64Url;
@@ -268,14 +328,19 @@ class SyncClient {
         : await crypto.identityX25519PublicKeyBase64Url;
     final devXPub = await crypto.deviceX25519PublicKeyBase64Url;
     final syncKey = crypto.getSyncKey(keyVersion: 1);
-    final recWrapBytes = recoveryWrap ??
+    final recWrapBytes =
+        recoveryWrap ??
         await crypto.wrapForRecovery(
           syncKey: syncKey,
-          identityX25519Pub: identityX25519Pub ??
-              SyncCrypto.decodeBase64Url(await crypto.identityX25519PublicKeyBase64Url),
+          identityX25519Pub:
+              identityX25519Pub ??
+              SyncCrypto.decodeBase64Url(
+                await crypto.identityX25519PublicKeyBase64Url,
+              ),
           keyVersion: 1,
         );
-    final devWrapBytes = deviceWrap ??
+    final devWrapBytes =
+        deviceWrap ??
         await crypto.wrapForDevice(
           syncKey: syncKey,
           deviceX25519Pub: SyncCrypto.decodeBase64Url(devXPub),
@@ -310,7 +375,10 @@ class SyncClient {
 
     final uri = Uri.parse('$baseUrl/v1/accounts');
     if (!SettingsStore.isAllowedSyncUrl(uri.toString())) {
-      throw HttpException('Insecure HTTP sync URL is not permitted: $uri', uri: uri);
+      throw HttpException(
+        'Insecure HTTP sync URL is not permitted: $uri',
+        uri: uri,
+      );
     }
     final req = await _httpClient.postUrl(uri);
     req.followRedirects = false;
@@ -331,21 +399,89 @@ class SyncClient {
       return {'status': 'exists'};
     }
 
-    throw HttpException('Registration failed (${resp.statusCode}): $respText', uri: uri);
+    throw HttpException(
+      'Registration failed (${resp.statusCode}): $respText',
+      uri: uri,
+    );
   }
 
   /// Push a batch of item mutations (creates, updates, deletes) via POST /v1/sync/batch.
   Future<Map<String, dynamic>> pushBatch(List<SyncMutation> mutations) async {
     if (mutations.isEmpty) return {'results': []};
 
-    final body = {
-      'operations': mutations.map((m) => m.toJson()).toList(),
-    };
+    final operations = <Map<String, dynamic>>[];
+    for (final mutation in mutations) {
+      final operation = mutation.toJson();
+      if (mutation.op == 'delete') {
+        operation['delete_proof'] = await crypto.signDeleteProof(
+          itemId: mutation.itemId,
+          baseVersion: mutation.baseVersion,
+        );
+      }
 
-    return _sendSignedRequest(
+      operations.add(operation);
+    }
+
+    final results = <dynamic>[];
+    for (final chunk in chunkBatchOperations(operations)) {
+      final response = await _sendSignedRequest(
+        method: 'POST',
+        path: '/v1/sync/batch',
+        bodyJson: {'operations': chunk},
+      );
+      final chunkResults = response['results'];
+      if (chunkResults is! List) {
+        throw const FormatException(
+          'Sync batch response is missing its results list.',
+        );
+      }
+      results.addAll(chunkResults);
+    }
+    return {'results': results};
+  }
+
+  /// Upload an opaque, end-to-end encrypted attachment envelope.
+  Future<void> putAttachment({
+    required String recordId,
+    required String attachmentId,
+    required int keyVersion,
+    required List<int> envelope,
+  }) async {
+    if (envelope.isEmpty || envelope.length > _maxAttachmentEnvelopeBytes) {
+      throw const FormatException('Attachment envelope size is invalid.');
+    }
+    final response = await _sendSignedRequest(
+      method: 'PUT',
+      path: '/v1/sync/attachments/$recordId/$attachmentId',
+      bodyJson: {
+        'key_version': keyVersion,
+        'blob': SyncCrypto.base64UrlNoPad(envelope),
+      },
+    );
+    if (response['status'] != 'stored') {
+      throw const FormatException('Attachment upload response is invalid.');
+    }
+  }
+
+  /// Download one opaque encrypted attachment envelope.
+  Future<Map<String, dynamic>> getAttachment({
+    required String recordId,
+    required String attachmentId,
+  }) => _sendSignedRequest(
+    method: 'GET',
+    path: '/v1/sync/attachments/$recordId/$attachmentId',
+    maxResponseBytes: _maxAttachmentHttpResponseBytes,
+  );
+
+  /// Delete server-side blobs no longer referenced by the record's latest version.
+  Future<void> reconcileAttachments({
+    required String recordId,
+    required List<String> keepIds,
+  }) async {
+    await _sendSignedRequest(
       method: 'POST',
-      path: '/v1/sync/batch',
-      bodyJson: body,
+      path: '/v1/sync/attachments/$recordId/reconcile',
+      bodyJson: {'keep_ids': keepIds},
     );
   }
 
@@ -357,14 +493,9 @@ class SyncClient {
   }) async {
     final Map<String, dynamic> body;
     if (continuationToken != null && continuationToken.isNotEmpty) {
-      body = {
-        'continuation_token': continuationToken,
-      };
+      body = {'continuation_token': continuationToken};
     } else {
-      body = {
-        'checkpoint': checkpoint,
-        'page_size': pageSize,
-      };
+      body = {'checkpoint': checkpoint, 'page_size': pageSize};
     }
 
     final json = await _sendSignedRequest(
@@ -397,10 +528,7 @@ class SyncClient {
 
   /// List all active devices and sessions associated with the sync account via GET /v1/devices.
   Future<List<SyncDeviceSession>> listDevices() async {
-    final json = await _sendSignedRequest(
-      method: 'GET',
-      path: '/v1/devices',
-    );
+    final json = await _sendSignedRequest(method: 'GET', path: '/v1/devices');
     final list = json['devices'] as List<dynamic>? ?? [];
     return list
         .map((item) => SyncDeviceSession.fromJson(item as Map<String, dynamic>))
@@ -409,10 +537,7 @@ class SyncClient {
 
   /// Revoke a device / active session from the account via DELETE /v1/devices/{device_id}.
   Future<void> revokeDevice(String deviceId) async {
-    await _sendSignedRequest(
-      method: 'DELETE',
-      path: '/v1/devices/$deviceId',
-    );
+    await _sendSignedRequest(method: 'DELETE', path: '/v1/devices/$deviceId');
   }
 
   /// Registers a newly paired device session on the sync server via POST /v1/devices.
@@ -426,7 +551,8 @@ class SyncClient {
     List<int>? deviceWrap,
   }) async {
     final syncKey = crypto.getSyncKey(keyVersion: 1);
-    final wrapBytes = deviceWrap ??
+    final wrapBytes =
+        deviceWrap ??
         await crypto.wrapForDevice(
           syncKey: syncKey,
           deviceX25519Pub: SyncCrypto.decodeBase64Url(deviceX25519Pub),
@@ -468,7 +594,10 @@ class SyncClient {
 
     final uri = Uri.parse('$baseUrl/v1/pairings');
     if (!SettingsStore.isAllowedSyncUrl(uri.toString())) {
-      throw HttpException('Insecure HTTP sync URL is not permitted: $uri', uri: uri);
+      throw HttpException(
+        'Insecure HTTP sync URL is not permitted: $uri',
+        uri: uri,
+      );
     }
     final req = await _httpClient.postUrl(uri);
     req.followRedirects = false;
@@ -476,9 +605,17 @@ class SyncClient {
     req.headers.set('x-nexxpass-protocol', '1');
     req.add(utf8.encode(jsonEncode(body)));
     final resp = await req.close().timeout(const Duration(seconds: 15));
-    final bodyText = await _readBoundedResponseBody(resp, maxBytes: 1 * 1024 * 1024);
-    if (resp.statusCode != 200 && resp.statusCode != 201 && resp.statusCode != 202) {
-      throw HttpException('Pairing challenge failed: HTTP ${resp.statusCode}', uri: uri);
+    final bodyText = await _readBoundedResponseBody(
+      resp,
+      maxBytes: 1 * 1024 * 1024,
+    );
+    if (resp.statusCode != 200 &&
+        resp.statusCode != 201 &&
+        resp.statusCode != 202) {
+      throw HttpException(
+        'Pairing challenge failed: HTTP ${resp.statusCode}',
+        uri: uri,
+      );
     }
     return jsonDecode(bodyText) as Map<String, dynamic>;
   }
@@ -525,10 +662,7 @@ class SyncClient {
     required String deviceId,
     required String encryptedPayload,
   }) async {
-    final body = {
-      'device_id': deviceId,
-      'encrypted_payload': encryptedPayload,
-    };
+    final body = {'device_id': deviceId, 'encrypted_payload': encryptedPayload};
 
     await _sendSignedRequest(
       method: 'POST',
@@ -544,7 +678,10 @@ class SyncClient {
   Future<Map<String, dynamic>> getPairingRelay(String deviceId) async {
     final uri = Uri.parse('$baseUrl/v1/pairings/relay/$deviceId');
     if (!SettingsStore.isAllowedSyncUrl(uri.toString())) {
-      throw HttpException('Insecure HTTP sync URL is not permitted: $uri', uri: uri);
+      throw HttpException(
+        'Insecure HTTP sync URL is not permitted: $uri',
+        uri: uri,
+      );
     }
     final req = await _httpClient.getUrl(uri);
     req.followRedirects = false;
@@ -554,7 +691,10 @@ class SyncClient {
       await _readBoundedResponseBody(resp, maxBytes: 64 * 1024);
       return {'status': 'pending'};
     }
-    final bodyText = await _readBoundedResponseBody(resp, maxBytes: 2 * 1024 * 1024);
+    final bodyText = await _readBoundedResponseBody(
+      resp,
+      maxBytes: 2 * 1024 * 1024,
+    );
     if (resp.statusCode != 200 && resp.statusCode != 201) {
       throw HttpException(
         'Failed to fetch pairing relay: HTTP ${resp.statusCode}',
@@ -593,6 +733,18 @@ class SyncClient {
     final wraps = res['wraps'] as List<dynamic>? ?? [];
     return wraps.cast<Map<String, dynamic>>();
   }
+
+  /// Fetches current account status, active key version, and sync policies
+  /// via GET /v1/accounts/me.
+  Future<Map<String, dynamic>> getAccountMe() =>
+      _sendSignedRequest(method: 'GET', path: '/v1/accounts/me');
+
+  /// Disables cloud sync on the server via POST /v1/accounts/disable-sync.
+  ///
+  /// Purges all server-stored encrypted items, attachments, wraps, and sessions,
+  /// and marks other active devices as revoked.
+  Future<Map<String, dynamic>> disableSync() =>
+      _sendSignedRequest(method: 'POST', path: '/v1/accounts/disable-sync');
 
   void close() {
     _httpClient.close();

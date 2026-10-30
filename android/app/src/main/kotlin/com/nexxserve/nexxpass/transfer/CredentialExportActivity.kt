@@ -71,6 +71,7 @@ class CredentialExportActivity : FragmentActivity() {
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE,
         )
+        window.decorView.filterTouchesWhenObscured = true
         if (savedInstanceState == null) {
             handleLaunch(intent)
         }
@@ -131,6 +132,7 @@ class CredentialExportActivity : FragmentActivity() {
                 cancelTransfer()
             }
             .show()
+        activeDialog?.window?.decorView?.filterTouchesWhenObscured = true
     }
 
     /**

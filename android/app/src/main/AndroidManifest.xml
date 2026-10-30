@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Network access for optional zero-knowledge cloud sync -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- Biometric unlock (Task 3): USE_FINGERPRINT covers older devices. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.USE_FINGERPRINT" />

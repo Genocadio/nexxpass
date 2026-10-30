@@ -1,11 +1,14 @@
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
+
 import 'package:crypto/crypto.dart' as crypto_pkg;
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/constants/settings_store.dart';
+import '../../core/rust/api/core.dart' as rust;
 
 /// Cryptographic helper for the NexxPass Zero-Knowledge Sync Protocol (NPSSv1).
 ///
@@ -32,6 +35,14 @@ class SyncCrypto {
   String? _deviceId;
   List<int>? _accountId;
   List<int>? _identitySeed;
+
+  @visibleForTesting
+  Future<String> Function({
+    required String itemId,
+    required int newItemVersion,
+    required int keyVersion,
+  })?
+  recordBlobEncryptorOverride;
 
   /// Helper to base64url encode without '=' padding (RFC 4648).
   static String base64UrlNoPad(List<int> bytes) {
@@ -96,16 +107,22 @@ class SyncCrypto {
       try {
         identitySeed = decodeBase64Url(storedIdentitySeed);
         if (identitySeed.length != 32) {
-          throw StateError('Stored identity seed is invalid length: ${identitySeed.length}');
+          throw StateError(
+            'Stored identity seed is invalid length: ${identitySeed.length}',
+          );
         }
       } catch (e) {
         throw StateError('Stored sync identity private key is corrupted: $e');
       }
     } else {
       identitySeed = _generateRandomBytes(32);
-      final ok = await SettingsStore.setSyncIdentityPrivateKeySecure(base64UrlNoPad(identitySeed));
+      final ok = await SettingsStore.setSyncIdentityPrivateKeySecure(
+        base64UrlNoPad(identitySeed),
+      );
       if (!ok) {
-        throw StateError('Failed to persist sync identity private key to secure storage');
+        throw StateError(
+          'Failed to persist sync identity private key to secure storage',
+        );
       }
     }
     _identitySeed = identitySeed;
@@ -123,7 +140,9 @@ class SyncCrypto {
       try {
         final decoded = decodeBase64Url(storedAccId);
         if (decoded.length != 32) {
-          throw StateError('Stored sync account ID is invalid length: ${decoded.length}');
+          throw StateError(
+            'Stored sync account ID is invalid length: ${decoded.length}',
+          );
         }
         _accountId = decoded;
       } catch (e) {
@@ -143,16 +162,22 @@ class SyncCrypto {
       try {
         seedBytes = decodeBase64Url(storedSeed);
         if (seedBytes.length != 32) {
-          throw StateError('Stored device seed is invalid length: ${seedBytes.length}');
+          throw StateError(
+            'Stored device seed is invalid length: ${seedBytes.length}',
+          );
         }
       } catch (e) {
         throw StateError('Stored sync device private key is corrupted: $e');
       }
     } else {
       seedBytes = _generateRandomBytes(32);
-      final ok = await SettingsStore.setSyncDevicePrivateKeySecure(base64UrlNoPad(seedBytes));
+      final ok = await SettingsStore.setSyncDevicePrivateKeySecure(
+        base64UrlNoPad(seedBytes),
+      );
       if (!ok) {
-        throw StateError('Failed to persist sync device private key to secure storage');
+        throw StateError(
+          'Failed to persist sync device private key to secure storage',
+        );
       }
     }
 
@@ -170,7 +195,9 @@ class SyncCrypto {
       try {
         final keyBytes = decodeBase64Url(storedVaultKey);
         if (keyBytes.length != 32) {
-          throw StateError('Stored sync vault key is invalid length: ${keyBytes.length}');
+          throw StateError(
+            'Stored sync vault key is invalid length: ${keyBytes.length}',
+          );
         }
       } catch (e) {
         if (e is StateError) rethrow;
@@ -178,7 +205,9 @@ class SyncCrypto {
       }
     } else if (!SettingsStore.syncRegisteredOnServer) {
       final freshKey = _generateRandomBytes(32);
-      final ok = await SettingsStore.setSyncVaultKeySecure(base64UrlNoPad(freshKey));
+      final ok = await SettingsStore.setSyncVaultKeySecure(
+        base64UrlNoPad(freshKey),
+      );
       if (!ok) {
         throw StateError('Failed to persist sync vault key to secure storage');
       }
@@ -221,9 +250,13 @@ class SyncCrypto {
     final newSeedBytes = _generateRandomBytes(32);
 
     SettingsStore.syncDeviceId = newDeviceId;
-    final ok = await SettingsStore.setSyncDevicePrivateKeySecure(base64UrlNoPad(newSeedBytes));
+    final ok = await SettingsStore.setSyncDevicePrivateKeySecure(
+      base64UrlNoPad(newSeedBytes),
+    );
     if (!ok) {
-      throw StateError('Failed to persist fresh device session key to secure storage');
+      throw StateError(
+        'Failed to persist fresh device session key to secure storage',
+      );
     }
 
     _deviceId = newDeviceId;
@@ -281,10 +314,9 @@ class SyncCrypto {
   }
 
   /// Base64url representation of the identity private key (seed).
-  String get identityPrivateKeyBase64Url =>
-      _identitySeed != null
-          ? base64UrlNoPad(_identitySeed!)
-          : SettingsStore.syncIdentityPrivateKey;
+  String get identityPrivateKeyBase64Url => _identitySeed != null
+      ? base64UrlNoPad(_identitySeed!)
+      : SettingsStore.syncIdentityPrivateKey;
 
   Future<String> get identityX25519PublicKeyBase64Url async {
     if (_identityX25519PublicKey == null) await init();
@@ -312,7 +344,8 @@ class SyncCrypto {
       await init();
     }
 
-    final keyPair = overrideKeyPair ??
+    final keyPair =
+        overrideKeyPair ??
         (isIdentity ? _identitySigningKeyPair! : _deviceSigningKeyPair!);
     final nowUnix = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
     final nonceBytes = _generateRandomBytes(16);
@@ -338,16 +371,74 @@ class SyncCrypto {
 
     if (path != '/v1/accounts') {
       headers['x-nexxpass-account'] = accountIdBase64Url;
-    }
-    if (isIdentity) {
-      headers['x-nexxpass-key'] = 'identity';
-    } else {
-      headers['x-nexxpass-key'] = 'device';
-      headers['x-nexxpass-device'] = deviceId;
+      if (isIdentity) {
+        headers['x-nexxpass-key'] = 'identity';
+      } else {
+        headers['x-nexxpass-key'] = 'device';
+        headers['x-nexxpass-device'] = deviceId;
+      }
     }
 
     return headers;
   }
+
+  /// Signs an account-authorized deletion so clients can reject forged server
+  /// tombstones even if the sync service or its database is compromised.
+  Future<String> signDeleteProof({
+    required String itemId,
+    required int baseVersion,
+  }) async {
+    if (baseVersion < 0) {
+      throw ArgumentError.value(baseVersion, 'baseVersion');
+    }
+    if (_identitySigningKeyPair == null) await init();
+    final message = _deleteProofMessage(
+      itemId: itemId,
+      baseVersion: baseVersion,
+      version: baseVersion + 1,
+    );
+    final signature = await _ed25519.sign(
+      message,
+      keyPair: _identitySigningKeyPair!,
+    );
+    return base64UrlNoPad(signature.bytes);
+  }
+
+  /// Verifies the account signature on a server-provided tombstone.
+  Future<bool> verifyDeleteProof({
+    required String itemId,
+    required int version,
+    required String proof,
+  }) async {
+    if (version <= 0) return false;
+    late final Uint8List signatureBytes;
+    try {
+      signatureBytes = decodeBase64Url(proof);
+    } on FormatException {
+      return false;
+    }
+    if (signatureBytes.length != 64) return false;
+    return _ed25519.verify(
+      _deleteProofMessage(
+        itemId: itemId,
+        baseVersion: version - 1,
+        version: version,
+      ),
+      signature: Signature(signatureBytes, publicKey: await identityPublicKey),
+    );
+  }
+
+  List<int> _deleteProofMessage({
+    required String itemId,
+    required int baseVersion,
+    required int version,
+  }) => utf8.encode(
+    'NexxPass/Tombstone/v1\n'
+    '$accountIdBase64Url\n'
+    '$itemId\n'
+    '$baseVersion\n'
+    '$version',
+  );
 
   /// Computes the 6-digit Short Authentication String (SAS) pairing verification code
   /// per Protocol v1 (§14):
@@ -373,7 +464,10 @@ class SyncCrypto {
     bb.add(deviceX25519Pub);
 
     final digest = crypto_pkg.sha256.convert(bb.toBytes()).bytes;
-    final hex8 = digest.take(8).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    final hex8 = digest
+        .take(8)
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
     final val = BigInt.parse(hex8, radix: 16);
     final code = (val % BigInt.from(1000000)).toInt();
     return code.toString().padLeft(6, '0');
@@ -390,8 +484,10 @@ class SyncCrypto {
     required String deviceId,
   }) async {
     final remotePubBytes = decodeBase64Url(remoteX25519PubB64u);
-    final remotePublicKey =
-        SimplePublicKey(remotePubBytes, type: KeyPairType.x25519);
+    final remotePublicKey = SimplePublicKey(
+      remotePubBytes,
+      type: KeyPairType.x25519,
+    );
 
     final ephemeralKeyPair = await _x25519.newKeyPair();
     final ephemeralPublicKey = await ephemeralKeyPair.extractPublicKey();
@@ -444,8 +540,10 @@ class SyncCrypto {
     final macBytes = decodeBase64Url(parts[4]);
     final cipherText = decodeBase64Url(parts[5]);
 
-    final remotePublicKey =
-        SimplePublicKey(ephemBytes, type: KeyPairType.x25519);
+    final remotePublicKey = SimplePublicKey(
+      ephemBytes,
+      type: KeyPairType.x25519,
+    );
     final sharedSecret = await _x25519.sharedSecretKey(
       keyPair: _deviceX25519KeyPair!,
       remotePublicKey: remotePublicKey,
@@ -462,11 +560,7 @@ class SyncCrypto {
     aadBuilder.add(uuidToBytes(deviceId));
 
     final cipher = AesGcm.with256bits();
-    final secretBox = SecretBox(
-      cipherText,
-      nonce: nonce,
-      mac: Mac(macBytes),
-    );
+    final secretBox = SecretBox(cipherText, nonce: nonce, mac: Mac(macBytes));
 
     final clearBytes = await cipher.decrypt(
       secretBox,
@@ -474,7 +568,8 @@ class SyncCrypto {
       aad: aadBuilder.toBytes(),
     );
 
-    final decodedJson = jsonDecode(utf8.decode(clearBytes)) as Map<String, dynamic>;
+    final decodedJson =
+        jsonDecode(utf8.decode(clearBytes)) as Map<String, dynamic>;
     decodedJson['pairing_id'] = pairingId;
     return decodedJson;
   }
@@ -536,7 +631,9 @@ class SyncCrypto {
     }
 
     final freshKey = _generateRandomBytes(32);
-    final ok = await SettingsStore.setSyncVaultKeySecure(base64UrlNoPad(freshKey));
+    final ok = await SettingsStore.setSyncVaultKeySecure(
+      base64UrlNoPad(freshKey),
+    );
     if (!ok) {
       throw StateError('Failed to persist sync vault key to secure storage');
     }
@@ -548,7 +645,9 @@ class SyncCrypto {
     if (syncKey.length != 32) {
       throw ArgumentError('Sync key must be exactly 32 bytes');
     }
-    final ok = await SettingsStore.setSyncVaultKeySecure(base64UrlNoPad(syncKey));
+    final ok = await SettingsStore.setSyncVaultKeySecure(
+      base64UrlNoPad(syncKey),
+    );
     if (!ok) {
       throw StateError('Failed to persist sync vault key to secure storage');
     }
@@ -571,7 +670,9 @@ class SyncCrypto {
       throw ArgumentError('Sync key must be exactly 32 bytes');
     }
     if (recipientX25519Pub.length != 32) {
-      throw ArgumentError('Recipient X25519 public key must be exactly 32 bytes');
+      throw ArgumentError(
+        'Recipient X25519 public key must be exactly 32 bytes',
+      );
     }
     if (accountId.length != 32) {
       throw ArgumentError('Account ID must be exactly 32 bytes');
@@ -587,7 +688,10 @@ class SyncCrypto {
     final ephemPub = await ephemKeyPair.extractPublicKey();
 
     // 2. ECDH Shared Secret
-    final remotePub = SimplePublicKey(recipientX25519Pub, type: KeyPairType.x25519);
+    final remotePub = SimplePublicKey(
+      recipientX25519Pub,
+      type: KeyPairType.x25519,
+    );
     final sharedSecret = await _x25519.sharedSecretKey(
       keyPair: ephemKeyPair,
       remotePublicKey: remotePub,
@@ -657,7 +761,9 @@ class SyncCrypto {
     String? recipientDeviceId,
   }) async {
     if (wrapBytes.length != 105) {
-      throw FormatException('Wrap must be exactly 105 bytes: got ${wrapBytes.length}');
+      throw FormatException(
+        'Wrap must be exactly 105 bytes: got ${wrapBytes.length}',
+      );
     }
     if (wrapBytes[0] != 0x01) {
       throw FormatException('Unsupported wrap version: ${wrapBytes[0]}');
@@ -705,11 +811,7 @@ class SyncCrypto {
     aadBuilder.add(recipientBinding);
 
     final cipher = Xchacha20.poly1305Aead();
-    final secretBox = SecretBox(
-      cipherText,
-      nonce: nonce,
-      mac: Mac(macBytes),
-    );
+    final secretBox = SecretBox(cipherText, nonce: nonce, mac: Mac(macBytes));
 
     return await cipher.decrypt(
       secretBox,
@@ -824,12 +926,20 @@ class SyncCrypto {
     final secretKey = SecretKey(keyBytes);
 
     final algorithm = Xchacha20.poly1305Aead();
-    final secretBox = await algorithm.encrypt(
-      plaintext,
-      secretKey: secretKey,
-      nonce: nonce,
-      aad: aad.toBytes(),
-    );
+    final aadBytes = aad.toBytes();
+    late final SecretBox secretBox;
+    try {
+      secretBox = await algorithm.encrypt(
+        plaintext,
+        secretKey: secretKey,
+        nonce: nonce,
+        aad: aadBytes,
+      );
+    } finally {
+      plaintext.fillRange(0, plaintext.length, 0);
+      keyBytes.fillRange(0, keyBytes.length, 0);
+      aadBytes.fillRange(0, aadBytes.length, 0);
+    }
 
     final envelope = BytesBuilder(copy: false);
     envelope.add(secretBox.nonce);
@@ -837,6 +947,36 @@ class SyncCrypto {
     envelope.add(secretBox.mac.bytes);
 
     return base64UrlNoPad(envelope.toBytes());
+  }
+
+  /// Encrypt a local record inside Rust so its decrypted JSON never crosses
+  /// the FFI boundary during sync.
+  Future<String> encryptRecordBlob({
+    required String itemId,
+    required int newItemVersion,
+    int keyVersion = 1,
+  }) async {
+    final override = recordBlobEncryptorOverride;
+    if (override != null) {
+      return override(
+        itemId: itemId,
+        newItemVersion: newItemVersion,
+        keyVersion: keyVersion,
+      );
+    }
+
+    final syncKey = getSyncKey(keyVersion: keyVersion);
+    try {
+      return await rust.syncEncryptRecord(
+        itemId: itemId,
+        accountId: accountId,
+        version: newItemVersion,
+        keyVersion: keyVersion,
+        syncKey: syncKey,
+      );
+    } finally {
+      syncKey.fillRange(0, syncKey.length, 0);
+    }
   }
 
   /// Decrypts an NPSSv1 encrypted item envelope (§10).
@@ -850,15 +990,22 @@ class SyncCrypto {
   }) async {
     final envelope = decodeBase64Url(envelopeB64u);
     if (envelope.length < 552) {
-      throw FormatException('Decoded envelope too short: ${envelope.length} < 552');
+      throw FormatException(
+        'Decoded envelope too short: ${envelope.length} < 552',
+      );
     }
     if (envelope.length > 65536) {
-      throw FormatException('Decoded envelope exceeds 64 KiB cap: ${envelope.length} > 65536');
+      throw FormatException(
+        'Decoded envelope exceeds 64 KiB cap: ${envelope.length} > 65536',
+      );
     }
 
     final nonce = envelope.sublist(0, 24);
     final cipherTextWithTag = envelope.sublist(24);
-    final cipherText = cipherTextWithTag.sublist(0, cipherTextWithTag.length - 16);
+    final cipherText = cipherTextWithTag.sublist(
+      0,
+      cipherTextWithTag.length - 16,
+    );
     final macBytes = cipherTextWithTag.sublist(cipherTextWithTag.length - 16);
 
     final aad = BytesBuilder(copy: false);
@@ -874,32 +1021,51 @@ class SyncCrypto {
     final secretKey = SecretKey(keyBytes);
 
     final algorithm = Xchacha20.poly1305Aead();
-    final secretBox = SecretBox(
-      cipherText,
-      nonce: nonce,
-      mac: Mac(macBytes),
-    );
+    final secretBox = SecretBox(cipherText, nonce: nonce, mac: Mac(macBytes));
 
-    final decrypted = await algorithm.decrypt(
-      secretBox,
-      secretKey: secretKey,
-      aad: aad.toBytes(),
-    );
-
-    final bdata = ByteData.sublistView(Uint8List.fromList(decrypted));
-    final jsonLen = bdata.getUint32(0, Endian.little);
-    if (4 + jsonLen > decrypted.length) {
-      throw FormatException('Invalid jsonLen: $jsonLen exceeds plaintext length');
+    final aadBytes = aad.toBytes();
+    late final List<int> decrypted;
+    try {
+      decrypted = await algorithm.decrypt(
+        secretBox,
+        secretKey: secretKey,
+        aad: aadBytes,
+      );
+    } finally {
+      keyBytes.fillRange(0, keyBytes.length, 0);
+      aadBytes.fillRange(0, aadBytes.length, 0);
     }
 
-    // Verify zero-padding per §10: all padding bytes following the JSON body must be 0x00
-    for (var i = 4 + jsonLen; i < decrypted.length; i++) {
-      if (decrypted[i] != 0) {
-        throw FormatException('Invalid non-zero padding byte at offset $i: ${decrypted[i]}');
+    final plaintext = Uint8List.fromList(decrypted);
+    try {
+      final bdata = ByteData.sublistView(plaintext);
+      final jsonLen = bdata.getUint32(0, Endian.little);
+      if (4 + jsonLen > plaintext.length) {
+        throw FormatException(
+          'Invalid jsonLen: $jsonLen exceeds plaintext length',
+        );
+      }
+
+      // Verify zero-padding per §10: all padding bytes following the JSON body must be 0x00
+      for (var i = 4 + jsonLen; i < plaintext.length; i++) {
+        if (plaintext[i] != 0) {
+          throw FormatException(
+            'Invalid non-zero padding byte at offset $i: ${plaintext[i]}',
+          );
+        }
+      }
+
+      final jsonBytes = Uint8List.fromList(plaintext.sublist(4, 4 + jsonLen));
+      try {
+        return utf8.decode(jsonBytes);
+      } finally {
+        jsonBytes.fillRange(0, jsonBytes.length, 0);
+      }
+    } finally {
+      plaintext.fillRange(0, plaintext.length, 0);
+      if (decrypted is Uint8List) {
+        decrypted.fillRange(0, decrypted.length, 0);
       }
     }
-
-    final jsonBytes = decrypted.sublist(4, 4 + jsonLen);
-    return utf8.decode(jsonBytes);
   }
 }

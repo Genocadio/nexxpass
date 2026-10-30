@@ -1,20 +1,115 @@
 import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nexxpass/core/constants/settings_store.dart';
+import 'package:nexxpass/services/sync/sync_client.dart';
 import 'package:nexxpass/services/sync/sync_crypto.dart';
 import 'package:nexxpass/services/sync/sync_engine.dart';
 import 'package:nexxpass/services/sync/sync_outbox.dart';
+import 'package:nexxpass/services/sync/sync_version_store.dart';
+import 'package:nexxpass/services/vault_service.dart';
+
+import '../helpers/sync_client_fake.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    SettingsStore.syncSecretsReadOverride = () async => null;
+    SettingsStore.syncSecretsWriteOverride = (_) async {};
     SettingsStore.syncEnabled = false;
     SettingsStore.syncServerUrl = 'https://pass.nexxserve.dev';
     await SyncOutbox.instance.clear();
   });
 
+  tearDown(() {
+    SettingsStore.syncSecretsReadOverride = null;
+    SettingsStore.syncSecretsWriteOverride = null;
+  });
+
   group('SyncCrypto - Protocol Headers & Signing', () {
+    test('conflict comparison ignores local attachment row ids but tracks sync ids', () {
+      final local = <String, dynamic>{
+        'uuid': 'record-id',
+        'title': 'Shared title',
+        'login': {'username': 'user', 'password': 'secret', 'totp': null},
+        'card': {'number': '4111'},
+        'identity': {'full_name': 'Ada'},
+        'ssh_key': {'private_key': 'private'},
+        'wifi': {'password': 'wifi-secret'},
+        'database': {'password': 'db-secret'},
+        'api_credential': {'token': 'api-secret'},
+        'passkey': {'credential_id': 'credential'},
+        'custom_fields': [
+          {'name': 'custom', 'value': 'local'},
+        ],
+        'attachments': [
+          {
+            'aid': 1,
+            'sync_id': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+            'filename': 'shared.pdf',
+          },
+        ],
+      };
+      final remote = <String, dynamic>{
+        ...local,
+        'attachments': [
+          {
+            'aid': 99,
+            'sync_id': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+            'filename': 'shared.pdf',
+          },
+        ],
+      };
+
+      expect(syncConflictPayloadsDiffer(jsonEncode(local), remote), isFalse);
+      expect(
+        syncConflictPayloadsDiffer(jsonEncode(local), {
+          ...remote,
+          'attachments': [
+            {
+              'aid': 99,
+              'sync_id': 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+              'filename': 'shared.pdf',
+            },
+          ],
+        }),
+        isTrue,
+        reason: 'different stable attachment IDs must be treated as a conflict',
+      );
+
+      for (final field in [
+        'title',
+        'notes',
+        'url',
+        'login',
+        'uris',
+        'secure_note',
+        'tags',
+        'favorite',
+        'archived',
+        'card',
+        'identity',
+        'ssh_key',
+        'wifi',
+        'database',
+        'api_credential',
+        'passkey',
+        'custom_fields',
+      ]) {
+        final changed = Map<String, dynamic>.from(remote);
+        changed[field] = {'changed': true};
+        expect(
+          syncConflictPayloadsDiffer(jsonEncode(local), changed),
+          isTrue,
+          reason: '$field changes must be detected',
+        );
+      }
+    });
+
     test('Initializes device and identity keys consistently', () async {
       await SyncCrypto.instance.init();
       final devId = SyncCrypto.instance.deviceId;
@@ -40,22 +135,25 @@ void main() {
       expect(wrap[0], 0x01);
     });
 
-    test('signHeaders generates valid device NPSSv1 canonical headers', () async {
-      final body = utf8.encode(jsonEncode({'test': 'data'}));
-      final headers = await SyncCrypto.instance.signHeaders(
-        method: 'POST',
-        path: '/v1/sync/batch',
-        bodyBytes: body,
-      );
+    test(
+      'signHeaders generates valid device NPSSv1 canonical headers',
+      () async {
+        final body = utf8.encode(jsonEncode({'test': 'data'}));
+        final headers = await SyncCrypto.instance.signHeaders(
+          method: 'POST',
+          path: '/v1/sync/batch',
+          bodyBytes: body,
+        );
 
-      expect(headers['x-nexxpass-protocol'], '1');
-      expect(headers['x-nexxpass-key'], 'device');
-      expect(headers['x-nexxpass-account'], isNotEmpty);
-      expect(headers['x-nexxpass-device'], isNotEmpty);
-      expect(headers['x-nexxpass-timestamp'], isNotEmpty);
-      expect(headers['x-nexxpass-nonce'], isNotEmpty);
-      expect(headers['x-nexxpass-signature'], isNotEmpty);
-    });
+        expect(headers['x-nexxpass-protocol'], '1');
+        expect(headers['x-nexxpass-key'], 'device');
+        expect(headers['x-nexxpass-account'], isNotEmpty);
+        expect(headers['x-nexxpass-device'], isNotEmpty);
+        expect(headers['x-nexxpass-timestamp'], isNotEmpty);
+        expect(headers['x-nexxpass-nonce'], isNotEmpty);
+        expect(headers['x-nexxpass-signature'], isNotEmpty);
+      },
+    );
 
     test('signHeaders with isIdentity signs with identity key and omits device headers', () async {
       final body = utf8.encode(jsonEncode({'test': 'registration'}));
@@ -67,12 +165,90 @@ void main() {
       );
 
       expect(headers['x-nexxpass-protocol'], '1');
-      expect(headers['x-nexxpass-key'], 'identity');
       expect(headers['x-nexxpass-timestamp'], isNotEmpty);
       expect(headers['x-nexxpass-nonce'], isNotEmpty);
       expect(headers['x-nexxpass-signature'], isNotEmpty);
+      expect(headers.containsKey('x-nexxpass-key'), isFalse);
       expect(headers.containsKey('x-nexxpass-account'), isFalse);
       expect(headers.containsKey('x-nexxpass-device'), isFalse);
+    });
+
+    test('delete proofs bind the account, item, and version', () async {
+      await SyncCrypto.instance.init();
+      const itemId = 'c4b0d7b4-9c27-4ed8-9d8b-22499e436a20';
+      final proof = await SyncCrypto.instance.signDeleteProof(
+        itemId: itemId,
+        baseVersion: 4,
+      );
+
+      expect(
+        await SyncCrypto.instance.verifyDeleteProof(
+          itemId: itemId,
+          version: 5,
+          proof: proof,
+        ),
+        isTrue,
+      );
+      expect(
+        await SyncCrypto.instance.verifyDeleteProof(
+          itemId: itemId,
+          version: 6,
+          proof: proof,
+        ),
+        isFalse,
+      );
+      expect(
+        await SyncCrypto.instance.verifyDeleteProof(
+          itemId: '4a0b27a9-2467-4e27-8ea4-1cbf518bcd32',
+          version: 5,
+          proof: proof,
+        ),
+        isFalse,
+      );
+      expect(
+        await SyncCrypto.instance.verifyDeleteProof(
+          itemId: itemId,
+          version: 5,
+          proof: '%not-base64%',
+        ),
+        isFalse,
+      );
+    });
+  });
+
+  group('SyncClient - Request sizing', () {
+    test('chunks by encoded bytes while preserving operation order', () {
+      final operations = List.generate(
+        24,
+        (index) => {
+          'op': 'put',
+          'operation_id': 'operation-$index',
+          'item_id': 'item-$index',
+          'base_version': index,
+          'key_version': 1,
+          'blob': 'x' * 50000,
+        },
+      );
+
+      final chunks = SyncClient.chunkBatchOperations(operations);
+
+      expect(chunks.length, greaterThan(1));
+      expect(chunks.expand((chunk) => chunk), operations);
+      for (final chunk in chunks) {
+        expect(
+          utf8.encode(jsonEncode({'operations': chunk})).length,
+          lessThanOrEqualTo(SyncClient.maxBatchRequestBytes),
+        );
+      }
+    });
+
+    test('rejects a single operation larger than the request limit', () {
+      expect(
+        () => SyncClient.chunkBatchOperations([
+          {'blob': 'x' * (SyncClient.maxBatchRequestBytes + 1)},
+        ]),
+        throwsArgumentError,
+      );
     });
   });
 
@@ -97,6 +273,32 @@ void main() {
       await SyncOutbox.instance.acknowledge([pending.first.operationId]);
       expect(SyncOutbox.instance.pendingCount, 0);
     });
+
+    test('Enqueues a batch and preserves each item', () async {
+      await SyncOutbox.instance.enqueueBatch([
+        SyncMutation(
+          op: 'put',
+          operationId: 'batch-op-1',
+          itemId: 'batch-item-1',
+          baseVersion: 0,
+          keyVersion: 1,
+          blob: 'batch-blob-1',
+        ),
+        SyncMutation(
+          op: 'delete',
+          operationId: 'batch-op-2',
+          itemId: 'batch-item-2',
+          baseVersion: 3,
+        ),
+      ]);
+
+      final pending = await SyncOutbox.instance.getPending();
+      expect(pending, hasLength(2));
+      expect(
+        pending.map((item) => item.itemId),
+        containsAll(['batch-item-1', 'batch-item-2']),
+      );
+    });
   });
 
   group('SyncEngine - Background Sync Loop', () {
@@ -118,5 +320,268 @@ void main() {
 
       expect(SyncOutbox.instance.pendingCount, 1);
     });
+
+    test('defers record pushes while locked without reporting success', () async {
+      expect(VaultService.instance.isUnlocked(), isFalse);
+      SettingsStore.syncEnabled = true;
+      SettingsStore.syncRegisteredOnServer = true;
+      SettingsStore.syncInitialSeeded = true;
+      SettingsStore.syncLastSyncedAt = 123;
+      final client = FakeSyncClient();
+      final engine = SyncEngine.forTesting(client);
+
+      await engine.recordMutation(
+        op: 'put',
+        itemId: 'record-locked',
+        baseVersion: 0,
+        blob: 'encrypted-record',
+      );
+      await engine.triggerSync();
+
+      expect(client.pushedMutations, isEmpty);
+      expect(SyncOutbox.instance.pendingCount, 1);
+      expect(engine.currentState, SyncState.idle);
+      expect(SettingsStore.syncLastSyncedAt, 123);
+    });
+
+    test('retains the last server version when a record is deleted', () async {
+      const itemId = 'c6ea9a34-770d-4c62-9c33-9ffb5041f0a3';
+      await SyncVersionStore.instance.setVersion(itemId, 17);
+      SettingsStore.syncEnabled = true;
+
+      final engine = SyncEngine.forTesting(FakeSyncClient());
+      await engine.enqueueLocalMutation(uuid: itemId, isDeleted: true);
+
+      expect(SyncVersionStore.instance.getVersion(itemId), 18);
+      final pending = await SyncOutbox.instance.getPending();
+      expect(pending.single.itemId, itemId);
+      expect(pending.single.baseVersion, 17);
+      expect(pending.single.op, 'delete');
+    });
+
+    test('rejects a pre-delete live version replayed by sync', () async {
+      const itemId = 'c6ea9a34-770d-4c62-9c33-9ffb5041f0a4';
+      await SyncVersionStore.instance.setVersion(itemId, 18);
+      SettingsStore.syncEnabled = true;
+      SettingsStore.syncRegisteredOnServer = true;
+      SettingsStore.syncInitialSeeded = true;
+      SettingsStore.syncWatermarkSeq = 0;
+      final client = _StaleLiveRecordSyncClient(itemId);
+
+      final engine = SyncEngine.forTesting(client);
+      await engine.triggerSync();
+
+      expect(engine.currentState, SyncState.error);
+      expect(client.ackCalls, 0);
+      expect(SyncVersionStore.instance.getVersion(itemId), 18);
+    });
+
+    test('continues and acknowledges empty full-snapshot pages', () async {
+      final client = _EmptyFirstPageSyncClient();
+      SettingsStore.syncEnabled = true;
+      SettingsStore.syncRegisteredOnServer = true;
+      SettingsStore.syncInitialSeeded = true;
+      SettingsStore.syncWatermarkSeq = 0;
+
+      final engine = SyncEngine.forTesting(client);
+      await engine.triggerSync();
+
+      expect(client.pullCalls, 2);
+      expect(client.ackCalls, 2);
+      expect(SettingsStore.syncWatermarkSeq, 5);
+      expect(engine.currentState, SyncState.idle);
+    });
+
+    test(
+      'does not acknowledge or advance past an unverified tombstone',
+      () async {
+        final client = _UnverifiedTombstoneSyncClient();
+        SettingsStore.syncEnabled = true;
+        SettingsStore.syncRegisteredOnServer = true;
+        SettingsStore.syncInitialSeeded = true;
+        SettingsStore.syncWatermarkSeq = 0;
+
+        final engine = SyncEngine.forTesting(client);
+        await engine.triggerSync();
+
+        expect(client.ackCalls, 0);
+        expect(SettingsStore.syncWatermarkSeq, 0);
+        expect(engine.currentState, SyncState.error);
+      },
+    );
+
+    test(
+      'revoked device session (403 device_revoked / 401 invalid_signature) disables sync, wipes session keys, and prevents auto-reenrollment',
+      () async {
+        List<int>? persistedEnvelope;
+        SettingsStore.syncSecretsReadOverride = () async => persistedEnvelope;
+        SettingsStore.syncSecretsWriteOverride = (bytes) async {
+          persistedEnvelope = List<int>.from(bytes);
+        };
+
+        await SyncCrypto.instance.init();
+        SettingsStore.syncEnabled = true;
+        SettingsStore.syncRegisteredOnServer = true;
+        SettingsStore.syncInitialSeeded = true;
+        SettingsStore.syncWatermarkSeq = 10;
+
+        expect(SettingsStore.syncDevicePrivateKey, isNotEmpty);
+        expect(SettingsStore.syncVaultKey, isNotEmpty);
+
+        final client = _RevokedDeviceSyncClient();
+        final engine = SyncEngine.forTesting(client);
+
+        // 1st sync hits 403 device_revoked
+        await engine.triggerSync();
+
+        expect(engine.currentState, SyncState.error);
+        expect(SettingsStore.syncEnabled, isFalse);
+        expect(SettingsStore.syncRegisteredOnServer, isFalse);
+        expect(SettingsStore.syncDeviceId, isEmpty);
+        expect(SettingsStore.syncDevicePrivateKey, isEmpty);
+        expect(SettingsStore.syncVaultKey, isEmpty);
+        expect(SettingsStore.syncIdentityPrivateKey, isEmpty);
+        expect(SyncCrypto.instance.hasCachedKeys, isFalse);
+
+        // Subsequent triggerSync must NOT attempt to auto-register account or device
+        await engine.triggerSync();
+        expect(client.registerAccountCalled, isFalse);
+        expect(client.registerDeviceCalled, isFalse);
+        expect(client.pullCalls, 1);
+      },
+    );
   });
+}
+
+class _RevokedDeviceSyncClient extends FakeSyncClient {
+  int pullCalls = 0;
+
+  @override
+  Future<PullPageResponse> pullChanges({
+    int checkpoint = 0,
+    int pageSize = 100,
+    String? continuationToken,
+  }) async {
+    pullCalls++;
+    throw const HttpException(
+      'device_revoked: This device session has been revoked',
+    );
+  }
+}
+
+class _EmptyFirstPageSyncClient extends FakeSyncClient {
+  int pullCalls = 0;
+  int ackCalls = 0;
+
+  @override
+  Future<PullPageResponse> pullChanges({
+    int checkpoint = 0,
+    int pageSize = 100,
+    String? continuationToken,
+  }) async {
+    pullCalls++;
+    if (continuationToken == null) {
+      return PullPageResponse(
+        items: [],
+        highWatermark: 5,
+        pageCursor: 3,
+        done: false,
+        pageReceipt: 'receipt-first',
+        syncSessionId: 'session',
+        continuationToken: 'next-page',
+      );
+    }
+    return PullPageResponse(
+      items: [],
+      highWatermark: 5,
+      pageCursor: 5,
+      done: true,
+      pageReceipt: 'receipt-last',
+      syncSessionId: 'session',
+    );
+  }
+
+  @override
+  Future<void> ackChanges({
+    required String syncSessionId,
+    required int terminalSeq,
+    required String pageReceipt,
+  }) async {
+    ackCalls++;
+  }
+}
+
+class _UnverifiedTombstoneSyncClient extends FakeSyncClient {
+  int ackCalls = 0;
+
+  @override
+  Future<PullPageResponse> pullChanges({
+    int checkpoint = 0,
+    int pageSize = 100,
+    String? continuationToken,
+  }) async => PullPageResponse(
+    items: [
+      PulledSyncItem(
+        itemId: 'c4b0d7b4-9c27-4ed8-9d8b-22499e436a20',
+        version: 2,
+        seq: 2,
+        deleted: true,
+        updatedAt: '2026-10-30T00:00:00Z',
+      ),
+    ],
+    highWatermark: 2,
+    pageCursor: 2,
+    done: true,
+    pageReceipt: 'receipt',
+    syncSessionId: 'session',
+  );
+
+  @override
+  Future<void> ackChanges({
+    required String syncSessionId,
+    required int terminalSeq,
+    required String pageReceipt,
+  }) async {
+    ackCalls++;
+  }
+}
+
+class _StaleLiveRecordSyncClient extends FakeSyncClient {
+  _StaleLiveRecordSyncClient(this.itemId);
+
+  final String itemId;
+  int ackCalls = 0;
+
+  @override
+  Future<PullPageResponse> pullChanges({
+    int checkpoint = 0,
+    int pageSize = 100,
+    String? continuationToken,
+  }) async => PullPageResponse(
+    items: [
+      PulledSyncItem(
+        itemId: itemId,
+        version: 17,
+        seq: 4,
+        deleted: false,
+        keyVersion: 1,
+        blob: 'stale-ciphertext',
+        updatedAt: '2026-10-30T00:00:00Z',
+      ),
+    ],
+    highWatermark: 4,
+    pageCursor: 4,
+    done: true,
+    pageReceipt: 'receipt',
+    syncSessionId: 'session',
+  );
+
+  @override
+  Future<void> ackChanges({
+    required String syncSessionId,
+    required int terminalSeq,
+    required String pageReceipt,
+  }) async {
+    ackCalls++;
+  }
 }

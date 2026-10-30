@@ -164,6 +164,7 @@ object UnlockUi {
         // half-open ceremony). A valid submission freezes the dialog in its
         // pending state instead of clearing the field under the user.
         dialog.setOnShowListener {
+            dialog.window?.decorView?.filterTouchesWhenObscured = true
             dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
                 val password = input.text?.toString().orEmpty()
                 if (password.isBlank()) {

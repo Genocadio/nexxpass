@@ -1,6 +1,8 @@
 import 'dart:convert';
+
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
+
 import '../../core/rust/api/core.dart' as rust;
 import '../../core/rust/frb_generated.dart';
 import 'sync_client.dart';
@@ -26,14 +28,16 @@ class SyncOutbox {
       try {
         final rows = await rust.syncOutboxGetPending();
         _inMemoryQueue = rows
-            .map((r) => SyncMutation(
-                  op: r.op,
-                  operationId: r.operationId,
-                  itemId: r.itemId,
-                  baseVersion: r.baseVersion.toInt(),
-                  keyVersion: r.keyVersion.toInt(),
-                  blob: r.blob,
-                ))
+            .map(
+              (r) => SyncMutation(
+                op: r.op,
+                operationId: r.operationId,
+                itemId: r.itemId,
+                baseVersion: r.baseVersion.toInt(),
+                keyVersion: r.keyVersion.toInt(),
+                blob: r.blob,
+              ),
+            )
             .toList();
         _loaded = true;
 
@@ -83,11 +87,9 @@ class SyncOutbox {
   }
 
   Future<void> _save() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = jsonEncode(_inMemoryQueue.map((m) => m.toJson()).toList());
-      await prefs.setString(_storageKey, raw);
-    } catch (_) {}
+    final prefs = await SharedPreferences.getInstance();
+    final raw = jsonEncode(_inMemoryQueue.map((m) => m.toJson()).toList());
+    await prefs.setString(_storageKey, raw);
   }
 
   /// Enqueue a mutation to be pushed to the sync server.
@@ -153,15 +155,70 @@ class SyncOutbox {
     if (mutations.isEmpty) return;
     await _ensureLoaded();
 
-    for (final mutation in mutations) {
-      await enqueue(
-        op: mutation.op,
-        itemId: mutation.itemId,
-        baseVersion: mutation.baseVersion,
-        keyVersion: mutation.keyVersion,
-        blob: mutation.blob,
+    final queued = mutations
+        .map(
+          (mutation) => SyncMutation(
+            op: mutation.op,
+            operationId: _uuid.v4(),
+            itemId: mutation.itemId,
+            baseVersion: mutation.baseVersion,
+            keyVersion: mutation.op == 'delete'
+                ? null
+                : (mutation.keyVersion ?? 1),
+            blob: mutation.blob,
+          ),
+        )
+        .toList();
+
+    for (final mutation in queued) {
+      final existingIdx = _inMemoryQueue.indexWhere(
+        (item) => item.itemId == mutation.itemId,
       );
+      if (existingIdx == -1) {
+        _inMemoryQueue.add(mutation);
+      } else {
+        _inMemoryQueue[existingIdx] = mutation;
+      }
     }
+
+    if (RustLib.instance.initialized) {
+      try {
+        final rows = await rust.syncOutboxEnqueueBatch(
+          items: queued
+              .map(
+                (mutation) => rust.SyncMutationInput(
+                  op: mutation.op,
+                  itemId: mutation.itemId,
+                  baseVersion: mutation.baseVersion,
+                  keyVersion: mutation.keyVersion ?? 1,
+                  blob: mutation.blob,
+                ),
+              )
+              .toList(),
+        );
+        for (final row in rows) {
+          final existingIdx = _inMemoryQueue.indexWhere(
+            (item) => item.itemId == row.itemId,
+          );
+          if (existingIdx != -1) {
+            _inMemoryQueue[existingIdx] = SyncMutation(
+              op: row.op,
+              operationId: row.operationId,
+              itemId: row.itemId,
+              baseVersion: row.baseVersion.toInt(),
+              keyVersion: row.keyVersion.toInt(),
+              blob: row.blob,
+            );
+          }
+        }
+        return;
+      } catch (_) {
+        await _save();
+        return;
+      }
+    }
+
+    await _save();
   }
 
   /// Retrieve all pending mutations.

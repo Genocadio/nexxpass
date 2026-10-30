@@ -47,15 +47,13 @@ successfully on Android.
 - **Fixed slot AAD** (`config_prefix || slot_index`) — re-wrapping the master
   slot no longer invalidates biometric slot 2, fixing a v1 bug where changing
   the master password silently killed biometric enrolment
-- **Explicit, safe migration** — `migrate_vault_to_v2(db_path, master_password)`
-  takes a pre-migration backup (`VACUUM INTO`), verifies the v1 manifest and
-  every record *before* rewriting, rewrites in a single transaction, rolls back
-  on failure leaving the original v1 vault and the backup intact, and `VACUUM`s
-  after commit so freed v1 pages are not left recoverable. Idempotent; drops
-  biometric slots because re-wrapping slot 2 needs the Keystore secret Rust
-  never sees (re-enrolment required)
-- **v1 stays readable** — a vault still on v1 reports a clear "unlock once to
-  upgrade" error until migrated
+- **Safe automatic migration** — a successful master-password unlock migrates
+  v1 in Rust without a second client round-trip. Migration takes a pre-migration
+  backup (`VACUUM INTO`), verifies the v1 manifest and every record before
+  rewriting, uses a single transaction, and vacuums after commit. If migration
+  fails, the original v1 vault remains usable and a later master-password
+  unlock retries. Biometric slots are dropped because re-wrapping slot 2 needs
+  the Keystore secret Rust never sees (re-enrolment required)
 - Byte-level spec: `vault-format.md` §8; design: `vault-architecture-design.md` §6
 - **Residual gap** — a whole-file rollback (an older manifest *together with*
   matching records) still needs an external last-seen pointer; deferred to the
@@ -67,7 +65,12 @@ successfully on Android.
   their own padded AEAD envelope in the v2 `attachments` table. File name, MIME
   type and bytes are all encrypted; images preview inline, other types export
   through Android Downloads (`MediaStore` on API 29+). Listed on the record
-  detail screen, removable with confirmation
+  detail screen, removable with confirmation. Opt-in sync uploads a second
+  XChaCha20-Poly1305 envelope under the sync key using a stable random ID;
+  plaintext bytes remain in Rust. Record pushes are deferred while the vault is
+  locked so attachment blobs can be prepared before their references sync.
+  Server limits are 10 MiB per file,
+  50 MiB ciphertext per account, and 100 attachments per record.
 - **Hierarchical folders** — nestable (Work/AWS, Personal/Finance), with a
   vault-wide folder tree, rename/delete, and a folder picker in the editor.
   Deleting a folder re-parents its subfolders and records to the parent instead
@@ -439,7 +442,11 @@ payload (`InvalidRecord` otherwise), so a record cannot be half-typed:
 - **Origin is computed exactly once, in Kotlin** — from `CallingAppInfo` via
   `PasskeyOrigin`, then carried through the `PendingIntent` to Flutter and into
   the Rust core, which never derives an origin itself. A ceremony whose origin
-  does not resolve is refused before signing
+  does not resolve is refused before signing. Privileged web origins are
+  checked against Google's official signing-certificate list bundled for
+  stable Chrome, Firefox, Brave, Edge, and Samsung Internet, plus Chrome
+  Beta/Dev/Canary, Firefox Beta/Nightly, Vivaldi, and Opera; other browser
+  packages or signing builds remain fail-closed.
 - **Full ceremony surface** — `parsePasskeyCreationOptions` /
   `parsePasskeyAssertionOptions` (both accept the bare options object or one
   nested under `"publicKey"`), `registerPasskey` (new standalone
@@ -691,12 +698,13 @@ These features are designed but not yet built.
 - Zero-Knowledge End-to-End Encrypted sync engine (`SyncEngine`, `SyncClient`, `SyncCrypto`)
 - Protocol v1 specification: per-device Ed25519 request signing, X25519 key wraps, outbox mutation queue
 - Enforces TLS/HTTPS for remote sync endpoints
-- Fail-closed Keystore persistence for device and identity signing keys
+- Sync credentials are encrypted under the vault DEK; migration from legacy Keystore/preferences storage occurs after unlock
+- Local record sync encryption is performed in Rust; pull decryption and some protocol crypto still run in Dart
 
 ### Account Recovery & Encrypted Backup (Implemented)
-- Master-password-gated encrypted backup (`AccountRecoveryService`, Format Version 2)
-- Upgraded 600,000-round PBKDF2-HMAC-SHA256 KDF with version-bound AEAD envelope
-- Backwards compatibility supporting Format Version 1 import
+- Master-password-gated encrypted backup (`AccountRecoveryService`, Format Version 3)
+- New exports use Argon2id (64 MiB, 3 iterations, parallelism 1) with a version-bound AES-GCM envelope
+- Backwards compatibility supports Format Versions 1 and 2 (PBKDF2-HMAC-SHA256) imports
 - Size-bounded import guard (10 MiB limit)
 
 ### Autofill Browser Integration

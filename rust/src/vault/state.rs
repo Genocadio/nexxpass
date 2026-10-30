@@ -48,6 +48,18 @@ pub struct ExpiryCandidate {
     pub target_day: i64,
 }
 
+#[derive(Clone, Debug)]
+pub struct PasskeyProjection {
+    pub record_uuid: String,
+    pub credential_id: String,
+    pub rp_id: String,
+    pub rp_name: Option<String>,
+    pub user_name: Option<String>,
+    pub user_display_name: Option<String>,
+    pub title: String,
+    pub is_trashed: bool,
+}
+
 /// An active unlocked vault session.
 pub struct VaultSession {
     /// The 32-byte Data Encryption Key, zeroized on drop.
@@ -68,6 +80,9 @@ pub struct VaultSession {
     pub health_cache: Mutex<Option<crate::api::core::PasswordHealth>>,
     /// Session-level projection cache for expiring records.
     pub expiry_cache: Mutex<Option<Vec<ExpiryCandidate>>>,
+    /// Non-secret passkey lookup fields used to avoid decrypting every record
+    /// during credential discovery and assertion.
+    pub passkey_cache: Mutex<Option<Vec<PasskeyProjection>>>,
 }
 
 impl VaultSession {
@@ -81,10 +96,21 @@ impl VaultSession {
             autofill_cache: Mutex::new(None),
             health_cache: Mutex::new(None),
             expiry_cache: Mutex::new(None),
+            passkey_cache: Mutex::new(None),
         }
     }
 
     pub fn invalidate_cache(&self) {
+        self.invalidate_projection_cache();
+        if let Ok(mut guard) = self.passkey_cache.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.record_index.lock() {
+            guard.clear();
+        }
+    }
+
+    pub fn invalidate_projection_cache(&self) {
         if let Ok(mut guard) = self.list_cache.lock() {
             *guard = None;
         }
@@ -96,9 +122,6 @@ impl VaultSession {
         }
         if let Ok(mut guard) = self.expiry_cache.lock() {
             *guard = None;
-        }
-        if let Ok(mut guard) = self.record_index.lock() {
-            guard.clear();
         }
     }
 }

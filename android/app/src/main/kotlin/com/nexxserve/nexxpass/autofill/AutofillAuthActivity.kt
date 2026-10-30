@@ -60,10 +60,13 @@ class AutofillAuthActivity : FragmentActivity() {
     private val isSaveAction: Boolean
         get() = intent?.action == NexxPassAutofillService.ACTION_SAVE_AND_UNLOCK
 
+    private var sessionAcquired = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        AutofillSession.active = true
+        AutofillSession.acquire()
+        sessionAcquired = true
 
         val launchToken = intent.getStringExtra(AutofillLaunchGuard.EXTRA_TOKEN)
         val wasValidated = savedInstanceState?.getBoolean(KEY_VALIDATED, false) == true
@@ -76,6 +79,7 @@ class AutofillAuthActivity : FragmentActivity() {
         }
 
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        window.decorView.filterTouchesWhenObscured = true
         startUnlockFlow()
     }
 
@@ -86,7 +90,10 @@ class AutofillAuthActivity : FragmentActivity() {
 
     override fun onDestroy() {
         unlockCascade.dismiss()
-        AutofillSession.active = false
+        if (sessionAcquired) {
+            AutofillSession.release()
+            sessionAcquired = false
+        }
         executor.shutdownNow()
         super.onDestroy()
     }

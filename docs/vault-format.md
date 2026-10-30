@@ -414,10 +414,11 @@ Steps:
    commit. Reader refuses to treat a marker-2 file as v1.
 7. On any failure: roll back the transaction and leave the v1 file untouched.
 
-**When it runs:** reader supports both versions indefinitely for *read/unlock*.
-Migration is triggered explicitly by the Flutter layer after a successful
-master-password unlock (so biometric-only v1 users must do one master unlock to
-upgrade). This keeps `unlock_vault`'s FRB signature unchanged. **[DECISION 6]**
+**When it runs:** reader supports both versions for *read/unlock*. After a
+successful master-password unlock, Rust attempts the v1 migration internally;
+on failure, the v1 vault remains usable and a later master-password unlock
+retries. Biometric-only v1 users must do one master unlock to upgrade.
+**[DECISION 6]**
 
 ### 8.8 Errors & API
 
@@ -463,9 +464,9 @@ migration call); run the existing unit + on-device integration suites.
 | 1 | Magic length v2 | keep 8-byte `NEXXVLT\0` |
 | 2 | Record bucket granularity / floor | 256 B granularity, 512 B floor |
 | 3 | External rollback pointer | defer to sync phase; residual whole-file-rollback gap documented |
-| 4 | Migration API shape | explicit `migrate_vault_to_v2` after master unlock |
+| 4 | Migration API shape | keep `migrate_vault_to_v2`; invoke from Rust unlock for v1 |
 | 5 | Non-master slots during migration | drop; require re-enrollment |
-| 6 | When migration runs | explicit call from Flutter after master unlock |
+| 6 | When migration runs | automatic best-effort attempt during master-password unlock |
 
 ---
 

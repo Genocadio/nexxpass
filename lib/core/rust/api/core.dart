@@ -8,9 +8,9 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `as_bytes`, `attachment_info`, `attachment_manifest_entries`, `authenticator_subtitle`, `boot_time_ms`, `build_import_login`, `canonical_username`, `civil_from_days`, `clean_folder_name`, `compute_password_health`, `contains_word`, `days_from_civil`, `days_until`, `db_path`, `delete_record_attachments`, `display_username`, `domain_match_score`, `effective_login_from_record`, `effective_login`, `enforce_unlock_throttle`, `existing_key`, `expiry_month_end_days`, `extract_domain_label`, `extract_package_label`, `folder_from_plaintext`, `from_stored_api_credential`, `from_stored_attachments`, `from_stored_card`, `from_stored_custom_fields`, `from_stored_database`, `from_stored_identity`, `from_stored_linked_records`, `from_stored_login`, `from_stored_passkey`, `from_stored_password_history`, `from_stored_secure_note`, `from_stored_security_questions`, `from_stored_ssh_key`, `from_stored_uris`, `from_stored_wifi`, `generate`, `header_is_v2`, `import_dedupe_key`, `incoming_key`, `incoming_url`, `incoming_username`, `insert_plaintext_record`, `is_android_uri`, `is_generic_package_label`, `iso_date`, `join_address`, `json_is_empty`, `load_all_decrypted`, `load_folders_decrypted`, `load_plaintext_by_uuid`, `looks_like_package`, `merge_fields`, `merge_plaintext`, `non_empty`, `normalise_domain`, `normalize_url`, `notes_match_score`, `now_unix`, `package_match_score_fields`, `package_match_score`, `parse_imported_records`, `parse_iso_date`, `parse_uri_match_mode`, `persist_record_plaintext`, `primary_uri`, `project_autofill_item`, `project_record_list_item`, `record_expiry_candidates`, `record_from_plaintext`, `record_type_name`, `record_unlock_failure`, `record_url`, `registrable_domain`, `require_v2`, `rewrite_plaintext_record`, `rewrite_record_v2`, `sanitize_filename`, `set_record_trashed`, `slot_aad`, `stored_record_type`, `strip_scheme`, `title_match_score`, `title_user_key`, `to_stored_api_credential`, `to_stored_attachments`, `to_stored_card`, `to_stored_custom_fields`, `to_stored_database`, `to_stored_format`, `to_stored_identity`, `to_stored_linked_records`, `to_stored_login`, `to_stored_passkey`, `to_stored_password_history`, `to_stored_secure_note`, `to_stored_security_questions`, `to_stored_ssh_key`, `to_stored_uris`, `to_stored_wifi`, `union_json_lists`, `unlock_policy_for`, `update_folder_inner`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `uri_entry_score`, `uri_match_mode_name`, `user_url_key`, `validate_record_payload`, `vault_db_path`, `verify_master_password_throttled`, `verify_schema_consistency`, `verify_vault_integrity`, `warm_caches_after_unlock`, `warm_session_caches`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BiometricSecret`, `NexxPassExportPayload`, `StoredRecord`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `as_bytes`, `attachment_info`, `attachment_manifest_entries`, `authenticator_subtitle`, `boot_time_ms`, `build_import_login`, `canonical_username`, `civil_from_days`, `clean_folder_name`, `compute_password_health`, `contains_word`, `days_from_civil`, `days_until`, `db_path`, `decrypt_sync_item_json`, `delete_record_attachments`, `display_username`, `domain_match_score`, `effective_login_from_record`, `effective_login`, `encrypt_sync_blob_payload`, `enforce_unlock_throttle`, `ensure_attachment_sync_ids_for_session`, `existing_key`, `expiry_month_end_days`, `export_record_json_for_session`, `extract_domain_label`, `extract_package_label`, `folder_from_plaintext`, `from_stored_api_credential`, `from_stored_attachments`, `from_stored_card`, `from_stored_custom_fields`, `from_stored_database`, `from_stored_identity`, `from_stored_linked_records`, `from_stored_login`, `from_stored_passkey`, `from_stored_password_history`, `from_stored_secure_note`, `from_stored_security_questions`, `from_stored_ssh_key`, `from_stored_uris`, `from_stored_wifi`, `generate`, `header_is_v2`, `import_dedupe_key`, `incoming_key`, `incoming_url`, `incoming_username`, `insert_plaintext_record`, `is_android_uri`, `is_generic_package_label`, `iso_date`, `join_address`, `json_is_empty`, `load_all_decrypted`, `load_folders_decrypted`, `load_passkey_projections`, `load_plaintext_by_uuid`, `load_record_by_uuid`, `load_record_v2_with_rid`, `looks_like_package`, `merge_fields`, `merge_plaintext`, `non_empty`, `normalise_domain`, `normalize_url`, `notes_match_score`, `now_unix`, `package_match_score_fields`, `package_match_score`, `parse_imported_records`, `parse_iso_date`, `parse_uri_match_mode`, `persist_record_plaintext`, `primary_uri`, `project_autofill_item`, `project_record_list_item`, `record_expiry_candidates`, `record_from_plaintext`, `record_type_name`, `record_unlock_failure`, `record_url`, `registrable_domain`, `require_v2`, `rewrite_plaintext_record`, `rewrite_record_v2`, `sanitize_filename`, `set_record_trashed`, `slot_aad`, `stored_record_type`, `strip_scheme`, `sync_attachment_aad`, `sync_attachment_padding_valid`, `title_match_score`, `title_user_key`, `to_stored_api_credential`, `to_stored_attachments`, `to_stored_card`, `to_stored_custom_fields`, `to_stored_database`, `to_stored_format`, `to_stored_identity`, `to_stored_linked_records`, `to_stored_login`, `to_stored_passkey`, `to_stored_password_history`, `to_stored_secure_note`, `to_stored_security_questions`, `to_stored_ssh_key`, `to_stored_uris`, `to_stored_wifi`, `union_json_lists`, `unlock_policy_for`, `update_folder_inner`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `update_passkey_cache_for_record`, `uri_entry_score`, `uri_match_mode_name`, `user_url_key`, `validate_record_payload`, `vault_db_path`, `verify_master_password_throttled`, `verify_schema_consistency`, `verify_vault_integrity`, `warm_caches_after_unlock`, `warm_session_caches`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BiometricSecret`, `NexxPassExportPayload`, `StoredRecord`, `SyncFolderPayload`, `SyncItemKind`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// Register (or update) the vault database path.
 Future<void> setDbPath({required String path}) =>
@@ -411,6 +411,10 @@ Future<SyncMutationItem> syncOutboxEnqueue({
   blob: blob,
 );
 
+Future<List<SyncMutationItem>> syncOutboxEnqueueBatch({
+  required List<SyncMutationInput> items,
+}) => RustLib.instance.api.crateApiCoreSyncOutboxEnqueueBatch(items: items);
+
 Future<List<SyncMutationItem>> syncOutboxGetPending() =>
     RustLib.instance.api.crateApiCoreSyncOutboxGetPending();
 
@@ -459,6 +463,131 @@ Future<void> syncMetaSetLastSynced({required PlatformInt64 timestamp}) =>
     RustLib.instance.api.crateApiCoreSyncMetaSetLastSynced(
       timestamp: timestamp,
     );
+
+/// Return attachment metadata and stable IDs for sync without exposing file bytes.
+Future<String> syncAttachmentManifestJson({required String recordId}) => RustLib
+    .instance
+    .api
+    .crateApiCoreSyncAttachmentManifestJson(recordId: recordId);
+
+/// Encrypt an attachment directly from the local DEK envelope for sync.
+/// Plaintext file bytes never cross the Rust/Dart boundary.
+Future<Uint8List> syncEncryptAttachment({
+  required String recordId,
+  required PlatformInt64 aid,
+  required String attachmentId,
+  required List<int> accountId,
+  required PlatformInt64 keyVersion,
+  required List<int> syncKey,
+}) => RustLib.instance.api.crateApiCoreSyncEncryptAttachment(
+  recordId: recordId,
+  aid: aid,
+  attachmentId: attachmentId,
+  accountId: accountId,
+  keyVersion: keyVersion,
+  syncKey: syncKey,
+);
+
+/// Decrypt a sync attachment in Rust and store it under the local vault DEK.
+Future<void> syncImportAttachment({
+  required String recordId,
+  required String attachmentId,
+  required List<int> accountId,
+  required PlatformInt64 keyVersion,
+  required List<int> syncKey,
+  required String filename,
+  required String mime,
+  required PlatformInt64 size,
+  required PlatformInt64 createdAt,
+  required List<int> envelope,
+}) => RustLib.instance.api.crateApiCoreSyncImportAttachment(
+  recordId: recordId,
+  attachmentId: attachmentId,
+  accountId: accountId,
+  keyVersion: keyVersion,
+  syncKey: syncKey,
+  filename: filename,
+  mime: mime,
+  size: size,
+  createdAt: createdAt,
+  envelope: envelope,
+);
+
+/// Duplicate a record's local attachment blobs for a conflicted-copy record.
+Future<void> syncCloneAttachments({
+  required String sourceRecordId,
+  required String targetRecordId,
+}) => RustLib.instance.api.crateApiCoreSyncCloneAttachments(
+  sourceRecordId: sourceRecordId,
+  targetRecordId: targetRecordId,
+);
+
+/// Remove local attachment references not present in the authenticated remote record.
+Future<void> syncReconcileAttachments({
+  required String recordId,
+  required List<String> keepAttachmentIds,
+}) => RustLib.instance.api.crateApiCoreSyncReconcileAttachments(
+  recordId: recordId,
+  keepAttachmentIds: keepAttachmentIds,
+);
+
+/// Store sync credentials encrypted under the unlocked vault DEK.
+Future<void> syncSecretsSet({required List<int> secrets}) =>
+    RustLib.instance.api.crateApiCoreSyncSecretsSet(secrets: secrets);
+
+/// Retrieve sync credentials after the vault has been unlocked.
+Future<Uint8List?> syncSecretsGet() =>
+    RustLib.instance.api.crateApiCoreSyncSecretsGet();
+
+/// Remove the encrypted sync credential envelope.
+Future<void> syncSecretsClear() =>
+    RustLib.instance.api.crateApiCoreSyncSecretsClear();
+
+/// Encrypt one existing vault record into its NPSSv1 blob without returning its
+/// decrypted JSON to Dart.
+Future<String> syncEncryptRecord({
+  required String itemId,
+  required List<int> accountId,
+  required PlatformInt64 version,
+  required PlatformInt64 keyVersion,
+  required List<int> syncKey,
+}) => RustLib.instance.api.crateApiCoreSyncEncryptRecord(
+  itemId: itemId,
+  accountId: accountId,
+  version: version,
+  keyVersion: keyVersion,
+  syncKey: syncKey,
+);
+
+/// Compare an authenticated remote item to its local record without returning
+/// decrypted item data across the Flutter bridge.
+Future<bool> syncRecordConflicts({
+  required String itemId,
+  required PlatformInt64 version,
+  required PlatformInt64 keyVersion,
+  required String blob,
+  required List<int> accountId,
+  required List<int> syncKey,
+}) => RustLib.instance.api.crateApiCoreSyncRecordConflicts(
+  itemId: itemId,
+  version: version,
+  keyVersion: keyVersion,
+  blob: blob,
+  accountId: accountId,
+  syncKey: syncKey,
+);
+
+/// Decrypt and import a pull page in Rust. Item plaintext and record fields
+/// never cross the Flutter bridge; only IDs and attachment metadata return.
+Future<List<SyncPullRecord>> syncDecryptAndImportBatch({
+  required List<SyncPullItem> items,
+  required List<int> accountId,
+  required List<Uint8List> syncKeys,
+}) => RustLib.instance.api.crateApiCoreSyncDecryptAndImportBatch(
+  items: items,
+  accountId: accountId,
+  syncKeys: syncKeys,
+);
 
 /// The configured master-password re-verification interval in days (7/14/30).
 Future<int> reverificationIntervalDays() =>
@@ -1354,7 +1483,7 @@ class Folder {
   const Folder({
     required this.uuid,
     required this.name,
-    this.favorite = false,
+    required this.favorite,
     this.parentUuid,
     required this.createdAt,
     required this.updatedAt,
@@ -2657,9 +2786,7 @@ class RecordListItem {
   /// skipped.
   final String? primaryUri;
 
-  /// Alias for [primaryUri], so call sites can use the same `url` name the
-  /// full [Record] exposes. Codegen only emits `primary_uri` (Rust has no
-  /// separate `url` field), so this is a hand-patch.
+  /// Alias for [primaryUri] used by call sites shared with full records.
   final String? url;
 
   /// Free-text notes and tags, projected so the list screen can search
@@ -2875,6 +3002,41 @@ class SshKeyData {
           passphrase == other.passphrase;
 }
 
+class SyncMutationInput {
+  final String op;
+  final String itemId;
+  final PlatformInt64 baseVersion;
+  final PlatformInt64 keyVersion;
+  final String? blob;
+
+  const SyncMutationInput({
+    required this.op,
+    required this.itemId,
+    required this.baseVersion,
+    required this.keyVersion,
+    this.blob,
+  });
+
+  @override
+  int get hashCode =>
+      op.hashCode ^
+      itemId.hashCode ^
+      baseVersion.hashCode ^
+      keyVersion.hashCode ^
+      blob.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SyncMutationInput &&
+          runtimeType == other.runtimeType &&
+          op == other.op &&
+          itemId == other.itemId &&
+          baseVersion == other.baseVersion &&
+          keyVersion == other.keyVersion &&
+          blob == other.blob;
+}
+
 class SyncMutationItem {
   final String operationId;
   final String op;
@@ -2916,6 +3078,87 @@ class SyncMutationItem {
           keyVersion == other.keyVersion &&
           blob == other.blob &&
           createdAt == other.createdAt;
+}
+
+class SyncPullAttachment {
+  final String attachmentId;
+  final String filename;
+  final String mime;
+  final PlatformInt64 size;
+  final PlatformInt64 createdAt;
+
+  const SyncPullAttachment({
+    required this.attachmentId,
+    required this.filename,
+    required this.mime,
+    required this.size,
+    required this.createdAt,
+  });
+
+  @override
+  int get hashCode =>
+      attachmentId.hashCode ^
+      filename.hashCode ^
+      mime.hashCode ^
+      size.hashCode ^
+      createdAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SyncPullAttachment &&
+          runtimeType == other.runtimeType &&
+          attachmentId == other.attachmentId &&
+          filename == other.filename &&
+          mime == other.mime &&
+          size == other.size &&
+          createdAt == other.createdAt;
+}
+
+class SyncPullItem {
+  final String itemId;
+  final PlatformInt64 version;
+  final PlatformInt64 keyVersion;
+  final String blob;
+
+  const SyncPullItem({
+    required this.itemId,
+    required this.version,
+    required this.keyVersion,
+    required this.blob,
+  });
+
+  @override
+  int get hashCode =>
+      itemId.hashCode ^ version.hashCode ^ keyVersion.hashCode ^ blob.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SyncPullItem &&
+          runtimeType == other.runtimeType &&
+          itemId == other.itemId &&
+          version == other.version &&
+          keyVersion == other.keyVersion &&
+          blob == other.blob;
+}
+
+class SyncPullRecord {
+  final String recordId;
+  final List<SyncPullAttachment> attachments;
+
+  const SyncPullRecord({required this.recordId, required this.attachments});
+
+  @override
+  int get hashCode => recordId.hashCode ^ attachments.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SyncPullRecord &&
+          runtimeType == other.runtimeType &&
+          recordId == other.recordId &&
+          attachments == other.attachments;
 }
 
 class SyncVersionItem {

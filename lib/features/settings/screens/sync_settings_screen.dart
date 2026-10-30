@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -76,34 +75,18 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
         });
       }
     } catch (e) {
-      if (e.toString().contains('invalid_signature') &&
-          SettingsStore.syncIdentityPrivateKey.isNotEmpty) {
-        try {
-          final devEdPub = await SyncCrypto.instance.devicePublicKeyBase64Url;
-          final devXPub =
-              await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;
-          final label = Platform.isAndroid
-              ? 'Android Phone'
-              : Platform.isIOS
-                  ? 'iPhone'
-                  : 'NexxPass Device';
-          await _syncClient.registerDevice(
-            deviceId: SyncCrypto.instance.deviceId,
-            deviceEd25519Pub: devEdPub,
-            deviceX25519Pub: devXPub,
-            deviceLabel: label,
-          );
-          SettingsStore.syncRegisteredOnServer = true;
-          final list = await _syncClient.listDevices();
-          if (mounted) {
-            setState(() {
-              _devices = list;
-              _devicesError = null;
-              _loadingDevices = false;
-            });
-            return;
-          }
-        } catch (_) {}
+      if (SyncEngine.isDeviceRevokedOrUnauthorized(e)) {
+        await SyncEngine.instance.handleDeviceRevoked();
+        if (mounted) {
+          ref.read(syncEnabledProvider.notifier).state = false;
+          setState(() {
+            _devices = [];
+            _devicesError =
+                'This device session has been revoked. Please re-pair to resume sync.';
+            _loadingDevices = false;
+          });
+        }
+        return;
       }
       if (mounted) {
         setState(() {
@@ -180,7 +163,25 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
 
     if (confirm == true && mounted) {
       try {
+        final currentDeviceId = SettingsStore.syncDeviceId.isNotEmpty
+            ? SettingsStore.syncDeviceId
+            : SyncCrypto.instance.deviceId;
+        final isSelf = device.deviceId == currentDeviceId;
         await _syncClient.revokeDevice(device.deviceId);
+        if (isSelf) {
+          await SyncEngine.instance.handleDeviceRevoked();
+          if (mounted) {
+            ref.read(syncEnabledProvider.notifier).state = false;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('Session "${device.deviceLabel}" revoked.'),
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
+            Navigator.of(context).pop();
+          }
+          return;
+        }
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(

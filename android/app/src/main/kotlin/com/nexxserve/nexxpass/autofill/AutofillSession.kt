@@ -1,15 +1,33 @@
 package com.nexxserve.nexxpass.autofill
 
+import java.util.concurrent.atomic.AtomicInteger
+
 /**
- * Process-wide flag: an autofill unlock/save activity is in the foreground.
+ * Process-wide counter: an autofill unlock/search/passkey activity is in the
+ * foreground.
  *
  * The Flutter app's lifecycle observer would otherwise lock the vault when
  * [AutofillAuthActivity] pauses [MainActivity]. Password managers must keep
  * the session open until the user returns to the login field.
+ *
+ * Uses a reference counter ([acquire] / [release]) instead of a bare boolean so
+ * overlapping activity transitions (where the incoming activity's `onCreate`
+ * runs before the outgoing activity's `onDestroy`) never clear the flag while a
+ * surface is still live.
  */
 object AutofillSession {
-    @Volatile
-    var active: Boolean = false
+    private val activeCount = AtomicInteger(0)
+
+    val active: Boolean
+        get() = activeCount.get() > 0
+
+    fun acquire() {
+        activeCount.incrementAndGet()
+    }
+
+    fun release() {
+        activeCount.updateAndGet { current -> if (current > 0) current - 1 else 0 }
+    }
 
     /**
      * How long after the last autofill activity the auto-lock keeps deferring.

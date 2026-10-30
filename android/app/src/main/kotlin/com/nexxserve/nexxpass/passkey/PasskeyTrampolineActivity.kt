@@ -61,13 +61,17 @@ class PasskeyTrampolineActivity : FragmentActivity() {
         NexxPassAutofillService.UNLOCK_ENGINE_READY_TIMEOUT_MS,
     )
 
+    private var sessionAcquired = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        AutofillSession.active = true
+        AutofillSession.acquire()
+        sessionAcquired = true
         window.setFlags(
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE,
         )
+        window.decorView.filterTouchesWhenObscured = true
         if (savedInstanceState == null) {
             handleLaunch(intent)
         }
@@ -83,7 +87,10 @@ class PasskeyTrampolineActivity : FragmentActivity() {
         activeDialog?.dismiss()
         activeDialog = null
         unlockCascade.dismiss()
-        AutofillSession.active = false
+        if (sessionAcquired) {
+            AutofillSession.release()
+            sessionAcquired = false
+        }
         executor.shutdownNow()
         super.onDestroy()
     }
@@ -96,29 +103,29 @@ class PasskeyTrampolineActivity : FragmentActivity() {
             return
         }
 
-        val (enrichedRequest, systemBiometricSucceeded) = enrichFromFrameworkIntent(
-            intent,
-            baseRequest,
-        )
+        val enrichedRequest = enrichFromFrameworkIntent(intent, baseRequest)
         activeRequest = enrichedRequest
         PasskeyRequestStore.clear()
-        startInPlaceCeremony(enrichedRequest, systemBiometricSucceeded)
+        startInPlaceCeremony(enrichedRequest)
     }
 
     /**
      * Reads the `Provider*CredentialRequest` attached to [intent] by the
      * Android 14+ Credential Manager framework so we pick up any framework-supplied
-     * `clientDataHash`, fresh `CallingAppInfo` origin, or pre-verified
-     * `BiometricPromptResult` (a framework-supplied verification result).
+     * `clientDataHash` or fresh `CallingAppInfo` origin.
+     *
+     * Deliberately ignores `providerReq.biometricPromptResult`: our provider
+     * entries do not attach a Keystore-backed `BiometricPromptData`, and the
+     * extras arrive on a `FLAG_MUTABLE` PendingIntent, so user verification is
+     * always proven by [VaultUnlockCascade] in-process.
      */
     private fun enrichFromFrameworkIntent(
         intent: Intent?,
         base: PendingPasskeyRequest,
-    ): Pair<PendingPasskeyRequest, Boolean> {
+    ): PendingPasskeyRequest {
         var origin = PasskeyOrigin.normalizeOrigin(base.origin)
         var clientDataHash = base.clientDataHash
         var requestJson = base.requestJson
-        var biometricVerified = false
 
         if (intent != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             try {
@@ -127,9 +134,6 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                         val providerReq =
                             PendingIntentHandler.retrieveProviderCreateCredentialRequest(intent)
                         if (providerReq != null) {
-                            if (providerReq.biometricPromptResult?.isSuccessful == true) {
-                                biometricVerified = true
-                            }
                             val createReq =
                                 providerReq.callingRequest as? CreatePublicKeyCredentialRequest
                             if (createReq != null) {
@@ -140,7 +144,7 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                                     clientDataHash = createReq.clientDataHash
                                 }
                             }
-                            val derivedOrigin = PasskeyOrigin.compute(providerReq.callingAppInfo)
+                            val derivedOrigin = PasskeyOrigin.compute(providerReq.callingAppInfo, this)
                             if (!derivedOrigin.isNullOrEmpty()) {
                                 origin = PasskeyOrigin.normalizeOrigin(derivedOrigin)
                             }
@@ -150,9 +154,6 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                         val providerReq =
                             PendingIntentHandler.retrieveProviderGetCredentialRequest(intent)
                         if (providerReq != null) {
-                            if (providerReq.biometricPromptResult?.isSuccessful == true) {
-                                biometricVerified = true
-                            }
                             val pubKeyOpt = providerReq.credentialOptions
                                 .filterIsInstance<GetPublicKeyCredentialOption>()
                                 .firstOrNull()
@@ -164,7 +165,7 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                                     clientDataHash = pubKeyOpt.clientDataHash
                                 }
                             }
-                            val derivedOrigin = PasskeyOrigin.compute(providerReq.callingAppInfo)
+                            val derivedOrigin = PasskeyOrigin.compute(providerReq.callingAppInfo, this)
                             if (!derivedOrigin.isNullOrEmpty()) {
                                 origin = PasskeyOrigin.normalizeOrigin(derivedOrigin)
                             }
@@ -174,7 +175,7 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                         val beginReq =
                             PendingIntentHandler.retrieveBeginGetCredentialRequest(intent)
                         val derivedOrigin = beginReq?.callingAppInfo?.let {
-                            PasskeyOrigin.compute(it)
+                            PasskeyOrigin.compute(it, this)
                         }
                         if (!derivedOrigin.isNullOrEmpty()) {
                             origin = PasskeyOrigin.normalizeOrigin(derivedOrigin)
@@ -186,20 +187,14 @@ class PasskeyTrampolineActivity : FragmentActivity() {
             }
         }
 
-        return Pair(
-            base.copy(
-                origin = origin,
-                requestJson = requestJson,
-                clientDataHash = clientDataHash,
-            ),
-            biometricVerified,
+        return base.copy(
+            origin = origin,
+            requestJson = requestJson,
+            clientDataHash = clientDataHash,
         )
     }
 
-    private fun startInPlaceCeremony(
-        req: PendingPasskeyRequest,
-        systemBiometricSucceeded: Boolean,
-    ) {
+    private fun startInPlaceCeremony(req: PendingPasskeyRequest) {
         // A passkey only meets WebAuthn user-verification guarantees if the
         // device itself can verify a human (PIN / pattern / password /
         // biometrics). With no screen lock set, silently minting a passkey
@@ -227,7 +222,9 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                             verifyOnly = false,
                             callback = object : VaultUnlockCascade.Callback {
                                 override fun onUnlocked() {
-                                    executor.execute { completeCeremonyAfterAuth(req) }
+                                    executor.execute {
+                                        completeCeremonyAfterAuth(req, userVerified = true)
+                                    }
                                 }
                                 override fun onCanceled() = cancelCeremony(req)
                             },
@@ -304,7 +301,9 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                             verifyOnly = false,
                             callback = object : VaultUnlockCascade.Callback {
                                 override fun onUnlocked() {
-                                    executor.execute { completeCeremonyAfterAuth(req) }
+                                    executor.execute {
+                                        completeCeremonyAfterAuth(req, userVerified = true)
+                                    }
                                 }
                                 override fun onCanceled() = cancelCeremony(req)
                             },
@@ -315,14 +314,13 @@ class PasskeyTrampolineActivity : FragmentActivity() {
 
                 // Vault is already unlocked.
                 if (req.flow is PasskeyFlow.GetUnlockRelay) {
-                    completeCeremonyAfterAuth(req)
+                    completeCeremonyAfterAuth(req, userVerified = false)
                     return@execute
                 }
 
-                val needsVerification = !systemBiometricSucceeded &&
-                    userVerification != "discouraged"
+                val needsVerification = userVerification != "discouraged"
                 if (!needsVerification) {
-                    completeCeremonyAfterAuth(req)
+                    completeCeremonyAfterAuth(req, userVerified = false)
                     return@execute
                 }
 
@@ -333,7 +331,9 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                         verifyOnly = true,
                         callback = object : VaultUnlockCascade.Callback {
                             override fun onUnlocked() {
-                                executor.execute { completeCeremonyAfterAuth(req) }
+                                executor.execute {
+                                    completeCeremonyAfterAuth(req, userVerified = true)
+                                }
                             }
                             override fun onCanceled() = cancelCeremony(req)
                         },
@@ -390,9 +390,12 @@ class PasskeyTrampolineActivity : FragmentActivity() {
 
     /**
      * Runs the vault operation (`create`, `get_assertion`, or `unlock_relay`)
-     * now that the vault is unlocked and the user has been verified.
+     * now that the vault is unlocked and user verification has been settled.
      */
-    private fun completeCeremonyAfterAuth(req: PendingPasskeyRequest) {
+    private fun completeCeremonyAfterAuth(
+        req: PendingPasskeyRequest,
+        userVerified: Boolean,
+    ) {
         try {
             val engine = obtainEngine()
             if (engine == null) {
@@ -421,16 +424,17 @@ class PasskeyTrampolineActivity : FragmentActivity() {
 
                     if (candidates.isNotEmpty()) {
                         runOnUiThread {
-                            showAttachTargetDialog(req, rpDisplay, candidates)
+                            showAttachTargetDialog(req, rpDisplay, candidates, userVerified)
                         }
                     } else {
-                        executeCreate(req, attachToRecordUuid = null)
+                        executeCreate(req, attachToRecordUuid = null, userVerified = userVerified)
                     }
                 }
                 is PasskeyFlow.GetAssertion -> {
                     val enrichedRequestJson = try {
                         val obj = org.json.JSONObject(req.requestJson)
-                        obj.put("userVerified", true)
+                        obj.put("userVerified", userVerified)
+                        obj.optJSONObject("publicKey")?.put("userVerified", userVerified)
                         obj.toString()
                     } catch (_: Throwable) {
                         req.requestJson
@@ -439,7 +443,7 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                         "origin" to req.origin,
                         "requestJson" to enrichedRequestJson,
                         "credentialId" to flow.credentialId,
-                        "userVerified" to true,
+                        "userVerified" to userVerified,
                     )
                     if (req.clientDataHash != null) {
                         args["clientDataHash"] = req.clientDataHash
@@ -501,6 +505,7 @@ class PasskeyTrampolineActivity : FragmentActivity() {
         req: PendingPasskeyRequest,
         rpDisplay: String,
         candidates: List<Triple<String, String, String>>,
+        userVerified: Boolean,
     ) {
         if (isFinishing || isDestroyed) return
         activeDialog?.dismiss()
@@ -530,18 +535,20 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                     null
                 }
                 executor.execute {
-                    executeCreate(req, attachToRecordUuid = chosenUuid)
+                    executeCreate(req, attachToRecordUuid = chosenUuid, userVerified = userVerified)
                 }
             }
             .setNegativeButton("Cancel") { _, _ -> cancelCeremony(req) }
             .setOnCancelListener { cancelCeremony(req) }
             .create()
         activeDialog?.show()
+        activeDialog?.window?.decorView?.filterTouchesWhenObscured = true
     }
 
     private fun executeCreate(
         req: PendingPasskeyRequest,
         attachToRecordUuid: String?,
+        userVerified: Boolean,
     ) {
         try {
             if (Log.isLoggable(TAG, Log.DEBUG)) {
@@ -556,7 +563,8 @@ class PasskeyTrampolineActivity : FragmentActivity() {
             }
             val enrichedRequestJson = try {
                 val obj = org.json.JSONObject(req.requestJson)
-                obj.put("userVerified", true)
+                obj.put("userVerified", userVerified)
+                obj.optJSONObject("publicKey")?.put("userVerified", userVerified)
                 obj.toString()
             } catch (_: Throwable) {
                 req.requestJson
@@ -568,7 +576,7 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                     "origin" to req.origin,
                     "requestJson" to enrichedRequestJson,
                     "attachToRecordUuid" to (attachToRecordUuid ?: ""),
-                    "userVerified" to true,
+                    "userVerified" to userVerified,
                 ),
                 NexxPassAutofillService.UNLOCK_TIMEOUT_MS,
             ) as? Map<*, *>

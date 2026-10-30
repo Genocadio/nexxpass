@@ -106,6 +106,7 @@ class SaveFolderActivity : Activity() {
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE
         )
+        window.decorView.filterTouchesWhenObscured = true
 
         val payload = SaveConfirmationStore.getFolderPayload(token)
         val folders = payload?.first ?: try {
@@ -163,6 +164,7 @@ class SaveFolderActivity : Activity() {
         // A tap outside must not dismiss a dialog the user has not decided on.
         dialog?.setCanceledOnTouchOutside(false)
         dialog?.show()
+        dialog?.window?.decorView?.filterTouchesWhenObscured = true
         // Nothing picked yet: holding Save keeps "Save" from dismissing the
         // dialog into the same blank-screen state.
         dialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = false

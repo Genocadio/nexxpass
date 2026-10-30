@@ -23,12 +23,18 @@
 //! Both formats use the same table names because a vault is exactly one format
 //! at a time. Migration rebuilds the tables in a single transaction.
 
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
 use crate::errors::NexxError;
 use crate::vault::throttle::{self, UnlockPolicy};
 use rusqlite::{params, Connection};
 
 /// Schema version stored in `PRAGMA user_version` for v2 vaults.
 pub const SCHEMA_VERSION_V2: i64 = 2;
+
+static INITIALIZED_DATABASES: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
 
 /// Raw v1 record row as stored in the `records` table.
 #[derive(Debug, Clone)]
@@ -159,18 +165,27 @@ pub struct BiometricMetaRow {
     pub backing: String,
 }
 
-/// Open (or create) the SQLite database at `path` and initialise the schema
-/// appropriate to its current `user_version`.
+/// Open the SQLite database at `path`; initialize its schema once per path
+/// during this process. Foreign-key enforcement is configured per connection.
 pub fn open_db(path: &str) -> Result<Connection, NexxError> {
     let conn = Connection::open(path)?;
-    conn.execute_batch("PRAGMA journal_mode=WAL;")?;
     conn.execute_batch("PRAGMA foreign_keys=ON;")?;
+    let initialized = INITIALIZED_DATABASES.get_or_init(|| Mutex::new(HashSet::new()));
+    let mut initialized = initialized
+        .lock()
+        .map_err(|_| NexxError::StorageError("Database schema cache is unavailable".into()))?;
+    if initialized.contains(Path::new(path)) {
+        return Ok(conn);
+    }
+
+    conn.execute_batch("PRAGMA journal_mode=WAL;")?;
     create_shared_schema(&conn)?;
     if schema_version(&conn)? >= SCHEMA_VERSION_V2 {
         create_v2_schema(&conn)?;
     } else {
         create_v1_schema(&conn)?;
     }
+    initialized.insert(PathBuf::from(path));
     Ok(conn)
 }
 
@@ -183,6 +198,11 @@ pub fn open_db_v2(path: &str) -> Result<Connection, NexxError> {
     create_shared_schema(&conn)?;
     create_v2_schema(&conn)?;
     set_schema_version(&conn, SCHEMA_VERSION_V2)?;
+    INITIALIZED_DATABASES
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .map_err(|_| NexxError::StorageError("Database schema cache is unavailable".into()))?
+        .insert(PathBuf::from(path));
     Ok(conn)
 }
 
@@ -219,6 +239,12 @@ fn create_shared_schema(conn: &Connection) -> Result<(), NexxError> {
             id             INTEGER PRIMARY KEY CHECK (id = 1),
             watermark_seq  INTEGER NOT NULL DEFAULT 0,
             last_synced_at INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE TABLE IF NOT EXISTS sync_secrets (
+            id         INTEGER PRIMARY KEY CHECK (id = 1),
+            nonce      BLOB NOT NULL,
+            ciphertext BLOB NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS sync_outbox (
@@ -796,6 +822,18 @@ pub fn sync_outbox_save(conn: &Connection, mutation: &SyncMutationRow) -> Result
     Ok(())
 }
 
+pub fn sync_outbox_save_batch(
+    conn: &mut Connection,
+    mutations: &[SyncMutationRow],
+) -> Result<(), NexxError> {
+    let tx = conn.transaction()?;
+    for mutation in mutations {
+        sync_outbox_save(&tx, mutation)?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 pub fn sync_outbox_get_all(conn: &Connection) -> Result<Vec<SyncMutationRow>, NexxError> {
     let mut stmt = conn.prepare(
         "SELECT operation_id, op, item_id, base_version, key_version, blob, created_at
@@ -916,4 +954,121 @@ pub fn sync_meta_set_last_synced(conn: &Connection, last_synced_at: i64) -> Resu
         params![last_synced_at],
     )?;
     Ok(())
+}
+
+pub fn sync_secrets_set(
+    conn: &Connection,
+    nonce: &[u8],
+    ciphertext: &[u8],
+) -> Result<(), NexxError> {
+    conn.execute(
+        "INSERT INTO sync_secrets (id, nonce, ciphertext) VALUES (1, ?1, ?2)
+         ON CONFLICT(id) DO UPDATE SET nonce = excluded.nonce, ciphertext = excluded.ciphertext",
+        params![nonce, ciphertext],
+    )?;
+    Ok(())
+}
+
+pub fn sync_secrets_get(conn: &Connection) -> Result<Option<(Vec<u8>, Vec<u8>)>, NexxError> {
+    let mut stmt = conn.prepare("SELECT nonce, ciphertext FROM sync_secrets WHERE id = 1")?;
+    let mut rows = stmt.query([])?;
+    if let Some(row) = rows.next()? {
+        Ok(Some((row.get(0)?, row.get(1)?)))
+    } else {
+        Ok(None)
+    }
+}
+
+pub fn sync_secrets_clear(conn: &Connection) -> Result<(), NexxError> {
+    conn.execute("DELETE FROM sync_secrets WHERE id = 1", [])?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vault::crypto::{decrypt_with_dek, encrypt_with_dek};
+
+    #[test]
+    fn sync_outbox_batch_saves_all_rows_atomically() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("sync-outbox.sqlite");
+        let mut connection = open_db(path.to_str().unwrap()).unwrap();
+        let rows = vec![
+            SyncMutationRow {
+                operation_id: "operation-1".to_string(),
+                op: "put".to_string(),
+                item_id: "item-1".to_string(),
+                base_version: 0,
+                key_version: 1,
+                blob: Some("ciphertext-1".to_string()),
+                created_at: 1,
+            },
+            SyncMutationRow {
+                operation_id: "operation-2".to_string(),
+                op: "delete".to_string(),
+                item_id: "item-2".to_string(),
+                base_version: 3,
+                key_version: 1,
+                blob: None,
+                created_at: 1,
+            },
+        ];
+
+        sync_outbox_save_batch(&mut connection, &rows).unwrap();
+        let pending = sync_outbox_get_all(&connection).unwrap();
+        assert_eq!(pending.len(), 2);
+
+        let failed_batch = vec![
+            SyncMutationRow {
+                operation_id: "operation-3".to_string(),
+                op: "put".to_string(),
+                item_id: "item-3".to_string(),
+                base_version: 0,
+                key_version: 1,
+                blob: Some("ciphertext-3".to_string()),
+                created_at: 2,
+            },
+            SyncMutationRow {
+                operation_id: "operation-1".to_string(),
+                op: "put".to_string(),
+                item_id: "item-4".to_string(),
+                base_version: 0,
+                key_version: 1,
+                blob: Some("ciphertext-4".to_string()),
+                created_at: 2,
+            },
+        ];
+        assert!(sync_outbox_save_batch(&mut connection, &failed_batch).is_err());
+        assert_eq!(sync_outbox_get_all(&connection).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn sync_secrets_are_stored_as_dek_encrypted_ciphertext() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("sync-secrets.sqlite");
+        let connection = open_db(path.to_str().unwrap()).unwrap();
+        let dek = [0x51; 32];
+        let plaintext = b"{\"vault_key\":\"sensitive\"}";
+        let aad = b"NexxPass/SyncSecrets/v1";
+        let (nonce, ciphertext) = encrypt_with_dek(&dek, plaintext, aad).unwrap();
+
+        sync_secrets_set(&connection, &nonce, &ciphertext).unwrap();
+        let (stored_nonce, stored_ciphertext) = sync_secrets_get(&connection).unwrap().unwrap();
+
+        assert_ne!(stored_ciphertext, plaintext);
+        assert_eq!(
+            decrypt_with_dek(
+                &dek,
+                &stored_nonce.try_into().unwrap(),
+                &stored_ciphertext,
+                aad
+            )
+            .unwrap()
+            .as_slice(),
+            plaintext
+        );
+        sync_secrets_clear(&connection).unwrap();
+        assert!(sync_secrets_get(&connection).unwrap().is_none());
+    }
 }

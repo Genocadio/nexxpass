@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexxpass/core/constants/settings_store.dart';
 import 'package:nexxpass/services/sync/sync_crypto.dart';
@@ -16,6 +17,8 @@ void main() {
 
   group('Protocol v1 Phase 2 Pairing Protocol Conformance', () {
     setUp(() {
+      SettingsStore.syncSecretsReadOverride = () async => null;
+      SettingsStore.syncSecretsWriteOverride = (_) async {};
       SettingsStore.syncVaultKey = '';
       SettingsStore.syncAccountId = '';
       SettingsStore.syncIdentityPrivateKey = '';
@@ -23,12 +26,23 @@ void main() {
       SettingsStore.syncRegisteredOnServer = false;
     });
 
+    tearDown(() {
+      SettingsStore.syncSecretsReadOverride = null;
+      SettingsStore.syncSecretsWriteOverride = null;
+    });
+
     test('SAS verification code vector matches protocol-v1.json (§14)', () {
       final pairingId = "9a8b7c6d-5e4f-4321-9012-3456789abcde";
-      final accountId = hexToBytes("a91437c31ae621041752d833d9ad92adfd848c98d19d796885221d40144c4aba");
+      final accountId = hexToBytes(
+        "a91437c31ae621041752d833d9ad92adfd848c98d19d796885221d40144c4aba",
+      );
       final deviceId = "1f2e3d4c-5b6a-4978-8394-a5b6c7d8e9f0";
-      final deviceEd25519Pub = hexToBytes("2543b92ff1095511476adc8369db6ddc933665a11978dda1404ee1066ca9559d");
-      final deviceX25519Pub = hexToBytes("675dd574ed7789310b3d2e7681f3790b466c773b1521fecf36577958371ea52f");
+      final deviceEd25519Pub = hexToBytes(
+        "2543b92ff1095511476adc8369db6ddc933665a11978dda1404ee1066ca9559d",
+      );
+      final deviceX25519Pub = hexToBytes(
+        "675dd574ed7789310b3d2e7681f3790b466c773b1521fecf36577958371ea52f",
+      );
 
       final code = SyncCrypto.computePairingVerificationCode(
         pairingId: pairingId,
@@ -43,7 +57,8 @@ void main() {
 
     test('Relay encryption roundtrip binds AAD and delivers only K_v wrap (no identity key)', () async {
       await SyncCrypto.instance.init();
-      final targetXPub = await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;
+      final targetXPub =
+          await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;
       const pairingId = '9a8b7c6d-5e4f-4321-9012-3456789abcde';
       final deviceId = SyncCrypto.instance.deviceId;
       final syncKey = SyncCrypto.instance.getSyncKey(keyVersion: 1);
@@ -74,15 +89,19 @@ void main() {
       expect(encrypted, startsWith('x25519.$pairingId.'));
 
       // New device decrypts relay payload
-      final decrypted = await SyncCrypto.instance.decryptPairingPayloadWithPrivateKey(
-        encryptedString: encrypted,
-        deviceId: deviceId,
-      );
+      final decrypted = await SyncCrypto.instance
+          .decryptPairingPayloadWithPrivateKey(
+            encryptedString: encrypted,
+            deviceId: deviceId,
+          );
 
       expect(decrypted['account_id'], SyncCrypto.instance.accountIdBase64Url);
       expect(decrypted['key_version'], 1);
       expect(decrypted['wrap'], wrapB64u);
-      expect(decrypted.containsKey('identity_key'), isFalse); // Identity key is NEVER sent!
+      expect(
+        decrypted.containsKey('identity_key'),
+        isFalse,
+      ); // Identity key is NEVER sent!
 
       // New device unwraps K_v
       final unwrappedKv = await SyncCrypto.instance.unwrapDeviceWrap(
@@ -94,7 +113,8 @@ void main() {
 
     test('Relay tampering: modified AAD (wrong pairing_id or device_id) fails decryption', () async {
       await SyncCrypto.instance.init();
-      final targetXPub = await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;
+      final targetXPub =
+          await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;
       const pairingId = '9a8b7c6d-5e4f-4321-9012-3456789abcde';
       final deviceId = SyncCrypto.instance.deviceId;
 

@@ -8,9 +8,19 @@
     native <methods>;
 }
 
-# Retain all NexxPass package classes, JNI callbacks, and Rust FFI bridge
--keep class com.nexxserve.nexxpass.** { *; }
--keepclassmembers class com.nexxserve.nexxpass.** { *; }
+# Retain Android manifest entrypoints while allowing R8 to shrink and obfuscate
+# internal helper classes and methods.
+-keep class com.nexxserve.nexxpass.MainActivity { *; }
+-keep class com.nexxserve.nexxpass.ClipboardClearReceiver { *; }
+-keep class com.nexxserve.nexxpass.autofill.NexxPassAutofillService { *; }
+-keep class com.nexxserve.nexxpass.autofill.AccessibilityAutofillService { *; }
+-keep class com.nexxserve.nexxpass.autofill.AutofillAuthActivity { *; }
+-keep class com.nexxserve.nexxpass.autofill.AutofillSearchActivity { *; }
+-keep class com.nexxserve.nexxpass.autofill.SaveConfirmActivity { *; }
+-keep class com.nexxserve.nexxpass.autofill.SaveFolderActivity { *; }
+-keep class com.nexxserve.nexxpass.passkey.NexxPassCredentialProviderService { *; }
+-keep class com.nexxserve.nexxpass.passkey.PasskeyTrampolineActivity { *; }
+-keep class com.nexxserve.nexxpass.transfer.CredentialExportActivity { *; }
 
 # Retain flutter_rust_bridge generated JNI entrypoints and memory free symbols
 -keep class com.nexxserve.nexxpass.RustLib* { *; }

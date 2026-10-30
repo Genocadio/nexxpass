@@ -120,7 +120,7 @@ class NexxPassCredentialProviderService : CredentialProviderService() {
             callback.onError(CreateCredentialUnknownException("Cannot identify caller"))
             return
         }
-        val origin = PasskeyOrigin.compute(callingApp)
+        val origin = PasskeyOrigin.compute(callingApp, this)
         if (origin == null) {
             Log.w(TAG, "onBeginCreateCredentialRequest: cannot derive origin")
             callback.onError(CreateCredentialUnknownException("Cannot identify caller"))
@@ -191,7 +191,7 @@ class NexxPassCredentialProviderService : CredentialProviderService() {
             callback.onError(GetCredentialUnknownException("Cannot identify caller"))
             return
         }
-        val origin = PasskeyOrigin.compute(callingApp)
+        val origin = PasskeyOrigin.compute(callingApp, this)
         if (origin == null) {
             Log.w(TAG, "onBeginGetCredentialRequest: cannot derive origin")
             callback.onError(GetCredentialUnknownException("Cannot identify caller"))

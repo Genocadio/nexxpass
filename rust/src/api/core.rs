@@ -13,9 +13,11 @@
 //! key-adjacent material (the biometric secret S) across the bridge. It does so
 //! exactly once; Kotlin wraps S and never returns it.
 
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
 use rand::rngs::OsRng;
 use rand::RngCore;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -26,7 +28,8 @@ use crate::errors::NexxError;
 use crate::generator::{self, PasswordOptions as GenOpts};
 use crate::vault::blobs::{self, AttachmentMeta, MAX_ATTACHMENT_BYTES};
 use crate::vault::crypto::{
-    derive_kek, generate_dek, generate_nonce_into, unwrap_dek, wrap_dek_with_nonce,
+    decrypt_with_dek, derive_kek, encrypt_with_dek, generate_dek, generate_nonce_into, unwrap_dek,
+    wrap_dek_with_nonce,
 };
 use crate::vault::header::{
     header_aad_for_slot, VaultHeader, AEAD_ID_XCHACHA20_POLY1305, CRYPTO_PROFILE_ARGON2ID_V1,
@@ -1222,6 +1225,7 @@ fn to_stored_attachments(list: &[AttachmentInfo]) -> Vec<stored::AttachmentRef> 
         .filter(|a| a.aid > 0)
         .map(|a| stored::AttachmentRef {
             aid: a.aid as u64,
+            sync_id: String::new(),
             filename: a.filename.clone(),
             mime: a.mime.clone(),
             size: a.size.max(0) as u64,
@@ -1705,6 +1709,13 @@ pub fn unlock_vault(db_path: String, master_password: Vec<u8>) -> Result<(), Nex
     meta.last_master_unlock_at = now;
     database::save_app_meta(&conn, &meta)?;
 
+    if !header_is_v2(&header) {
+        drop(conn);
+        if let Err(error) = migrate_vault_to_v2(db_path.clone(), master_password.to_vec()) {
+            debug_eprintln!("[vault] deferred v1-to-v2 migration after unlock: {error}");
+        }
+    }
+
     // Store session.
     state::set_session(VaultSession::new(
         dek,
@@ -1737,6 +1748,7 @@ pub fn unlock_vault(db_path: String, master_password: Vec<u8>) -> Result<(), Nex
 ///
 /// This is idempotent: calling it on an already-v2 vault is a no-op.
 pub fn migrate_vault_to_v2(db_path: String, master_password: Vec<u8>) -> Result<(), NexxError> {
+    let master_password = Zeroizing::new(master_password);
     let path = vault_db_path(&db_path);
     let mut conn = database::open_db(&path)?;
 
@@ -2003,6 +2015,27 @@ fn warm_session_caches(session: &state::VaultSession, stored: &[StoredRecord]) {
         .collect();
 
     let health = compute_password_health(stored);
+    let passkeys = stored
+        .iter()
+        .filter_map(|record| {
+            record
+                .plaintext
+                .passkey
+                .as_ref()
+                .map(|passkey| state::PasskeyProjection {
+                    record_uuid: record.plaintext.uuid.clone(),
+                    credential_id: crate::vault::importers::normalize_b64_to_b64u(
+                        &passkey.credential_id,
+                    ),
+                    rp_id: passkey.rp_id.clone(),
+                    rp_name: passkey.rp_name.clone(),
+                    user_name: passkey.user_name.clone(),
+                    user_display_name: passkey.user_display_name.clone(),
+                    title: record.plaintext.title.clone(),
+                    is_trashed: record.plaintext.trashed_at.is_some(),
+                })
+        })
+        .collect();
 
     if let Ok(mut guard) = session.list_cache.lock() {
         *guard = Some(items);
@@ -2015,6 +2048,37 @@ fn warm_session_caches(session: &state::VaultSession, stored: &[StoredRecord]) {
     }
     if let Ok(mut guard) = session.health_cache.lock() {
         *guard = Some(health);
+    }
+    if let Ok(mut guard) = session.passkey_cache.lock() {
+        *guard = Some(passkeys);
+    }
+}
+
+fn update_passkey_cache_for_record(
+    session: &state::VaultSession,
+    record_uuid: &str,
+    record: Option<&RecordPlaintext>,
+) {
+    let Ok(mut cache) = session.passkey_cache.lock() else {
+        return;
+    };
+    let Some(passkeys) = cache.as_mut() else {
+        return;
+    };
+    passkeys.retain(|passkey| passkey.record_uuid != record_uuid);
+    if let Some((record, passkey)) =
+        record.and_then(|record| record.passkey.as_ref().map(|passkey| (record, passkey)))
+    {
+        passkeys.push(state::PasskeyProjection {
+            record_uuid: record.uuid.clone(),
+            credential_id: crate::vault::importers::normalize_b64_to_b64u(&passkey.credential_id),
+            rp_id: passkey.rp_id.clone(),
+            rp_name: passkey.rp_name.clone(),
+            user_name: passkey.user_name.clone(),
+            user_display_name: passkey.user_display_name.clone(),
+            title: record.title.clone(),
+            is_trashed: record.trashed_at.is_some(),
+        });
     }
 }
 
@@ -2105,14 +2169,14 @@ fn load_plaintext_by_uuid(
         .ok()
         .and_then(|index| index.get(uuid).copied());
     if let Some(rid) = cached_rid {
-        if let Ok(raw) = database::load_envelope(conn, rid) {
-            if let Ok(pt) = decrypt_record_v2(&session.dek, header_bytes, rid as u64, &raw.envelope)
-            {
-                if pt.uuid == uuid {
-                    return Ok(pt);
-                }
-            }
+        let raw = database::load_envelope(conn, rid)?;
+        let pt = decrypt_record_v2(&session.dek, header_bytes, rid as u64, &raw.envelope)?;
+        if pt.uuid != uuid {
+            return Err(NexxError::CryptoError(
+                "Record index does not match the encrypted record".into(),
+            ));
         }
+        return Ok(pt);
     }
 
     let stored = load_all_decrypted(conn, header, header_bytes, &session.dek)?;
@@ -2136,6 +2200,47 @@ fn load_plaintext_by_uuid(
         }
     }
     target.ok_or(NexxError::RecordNotFound)
+}
+
+fn load_record_by_uuid(
+    conn: &rusqlite::Connection,
+    header: &VaultHeader,
+    header_bytes: &[u8],
+    session: &state::VaultSession,
+    uuid: &str,
+) -> Result<StoredRecord, NexxError> {
+    if header_is_v2(header) {
+        let (rid, plaintext) = load_record_v2_with_rid(conn, header, header_bytes, session, uuid)?;
+        return Ok(StoredRecord {
+            rid: Some(rid),
+            plaintext,
+        });
+    }
+    load_all_decrypted(conn, header, header_bytes, &session.dek)?
+        .into_iter()
+        .find(|record| record.plaintext.uuid == uuid)
+        .ok_or(NexxError::RecordNotFound)
+}
+
+fn load_passkey_projections(
+    conn: &rusqlite::Connection,
+    header: &VaultHeader,
+    header_bytes: &[u8],
+    session: &state::VaultSession,
+) -> Result<Vec<state::PasskeyProjection>, NexxError> {
+    if let Ok(cache) = session.passkey_cache.lock() {
+        if let Some(passkeys) = &*cache {
+            return Ok(passkeys.clone());
+        }
+    }
+    let stored = load_all_decrypted(conn, header, header_bytes, &session.dek)?;
+    warm_session_caches(session, &stored);
+    session
+        .passkey_cache
+        .lock()
+        .map_err(|_| NexxError::StorageError("Passkey cache is unavailable".into()))?
+        .clone()
+        .ok_or_else(|| NexxError::StorageError("Passkey cache was not initialized".into()))
 }
 
 /// Get a full record by UUID.
@@ -2205,7 +2310,11 @@ pub fn add_record(record: NewRecord) -> Result<String, NexxError> {
             let rid = database::insert_envelope(&tx, &[])?;
             rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
             tx.commit()?;
-            session.invalidate_cache();
+            if let Ok(mut index) = session.record_index.lock() {
+                index.insert(uuid.clone(), rid);
+            }
+            update_passkey_cache_for_record(session, &uuid, Some(&pt));
+            session.invalidate_projection_cache();
             return Ok(uuid);
         }
 
@@ -2242,11 +2351,7 @@ pub fn update_record(record: Record) -> Result<(), NexxError> {
         let header_bytes = database::load_header(&conn)?;
         let header = VaultHeader::from_bytes(&header_bytes)?;
 
-        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
-        let existing = stored
-            .iter()
-            .find(|s| s.plaintext.uuid == record.uuid)
-            .ok_or(NexxError::RecordNotFound)?;
+        let existing = load_record_by_uuid(&conn, &header, &header_bytes, session, &record.uuid)?;
         let v2_rid = existing.rid;
 
         let now = now_unix();
@@ -2319,7 +2424,8 @@ pub fn update_record(record: Record) -> Result<(), NexxError> {
             &record.uuid,
             &pt,
         )?;
-        session.invalidate_cache();
+        update_passkey_cache_for_record(session, &record.uuid, Some(&pt));
+        session.invalidate_projection_cache();
         Ok(())
     })
 }
@@ -2348,15 +2454,11 @@ pub fn update_record_tags(uuid: String, tags: Vec<String>) -> Result<(), NexxErr
         let header_bytes = database::load_header(&conn)?;
         let header = VaultHeader::from_bytes(&header_bytes)?;
 
-        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
-        let existing = stored
-            .iter()
-            .find(|s| s.plaintext.uuid == uuid)
-            .ok_or(NexxError::RecordNotFound)?;
+        let existing = load_record_by_uuid(&conn, &header, &header_bytes, session, &uuid)?;
         let v2_rid = existing.rid;
 
         let now = now_unix();
-        let mut pt = existing.plaintext.clone();
+        let mut pt = existing.plaintext;
         pt.tags = tags;
         pt.favorite = pt.tags.iter().any(|tag| tag == FAVORITE_TAG);
         // A tag change bumps recency exactly as a full edit does, so the star
@@ -2373,7 +2475,8 @@ pub fn update_record_tags(uuid: String, tags: Vec<String>) -> Result<(), NexxErr
             &uuid,
             &pt,
         )?;
-        session.invalidate_cache();
+        update_passkey_cache_for_record(session, &uuid, Some(&pt));
+        session.invalidate_projection_cache();
         Ok(())
     })
 }
@@ -2446,27 +2549,22 @@ pub fn delete_record(uuid: String) -> Result<(), NexxError> {
         let header = VaultHeader::from_bytes(&header_bytes)?;
 
         if header_is_v2(&header) {
-            let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
-            let rid = stored
-                .iter()
-                .find(|s| s.plaintext.uuid == uuid)
-                .and_then(|s| s.rid)
-                .ok_or(NexxError::RecordNotFound)?;
+            let existing = load_record_by_uuid(&conn, &header, &header_bytes, session, &uuid)?;
+            let rid = existing.rid.ok_or(NexxError::RecordNotFound)?;
 
             let tx = conn.transaction()?;
             // Attachment blobs belong to the record; purging it purges them.
-            let pt = stored
-                .iter()
-                .find(|s| s.rid == Some(rid) && s.plaintext.uuid == uuid)
-                .map(|s| s.plaintext.clone())
-                .ok_or(NexxError::RecordNotFound)?;
-            delete_record_attachments(&tx, &pt)?;
+            delete_record_attachments(&tx, &existing.plaintext)?;
             database::delete_envelope(&tx, rid)?;
             update_manifest_v2_after_write(&tx, &session.dek, &header_bytes, |manifest| {
                 manifest.entries.retain(|e| e.rid != rid as u64);
             })?;
             tx.commit()?;
-            session.invalidate_cache();
+            if let Ok(mut index) = session.record_index.lock() {
+                index.remove(&uuid);
+            }
+            update_passkey_cache_for_record(session, &uuid, None);
+            session.invalidate_projection_cache();
             return Ok(());
         }
 
@@ -2477,7 +2575,8 @@ pub fn delete_record(uuid: String) -> Result<(), NexxError> {
             manifest.entries.retain(|e| e.uuid != uuid_clone);
         })?;
 
-        session.invalidate_cache();
+        update_passkey_cache_for_record(session, &uuid, None);
+        session.invalidate_projection_cache();
         Ok(())
     })
 }
@@ -2835,7 +2934,7 @@ pub fn delete_folder(uuid: String) -> Result<(), NexxError> {
         }
 
         tx.commit()?;
-        session.invalidate_cache();
+        session.invalidate_projection_cache();
         Ok(())
     })
 }
@@ -2867,6 +2966,11 @@ pub fn add_attachment(
     if data.is_empty() {
         return Err(NexxError::StorageError("Attachment is empty".into()));
     }
+    if mime.len() > 1024 {
+        return Err(NexxError::StorageError(
+            "Attachment MIME type is too long".into(),
+        ));
+    }
     if data.len() > MAX_ATTACHMENT_BYTES {
         return Err(NexxError::AttachmentTooLarge {
             limit: MAX_ATTACHMENT_BYTES as u64,
@@ -2879,13 +2983,14 @@ pub fn add_attachment(
         let header = VaultHeader::from_bytes(&header_bytes)?;
         require_v2(&header)?;
 
-        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
-        let existing = stored
-            .iter()
-            .find(|s| s.plaintext.uuid == uuid)
-            .ok_or(NexxError::RecordNotFound)?;
+        let existing = load_record_by_uuid(&conn, &header, &header_bytes, session, &uuid)?;
         let rid = existing.rid.ok_or(NexxError::RecordNotFound)?;
-        let mut pt = existing.plaintext.clone();
+        let mut pt = existing.plaintext;
+        if pt.attachments.len() >= 100 {
+            return Err(NexxError::StorageError(
+                "A record cannot contain more than 100 attachments".into(),
+            ));
+        }
 
         let now = now_unix();
         let meta = AttachmentMeta {
@@ -2906,6 +3011,7 @@ pub fn add_attachment(
 
         pt.attachments.push(stored::AttachmentRef {
             aid: aid as u64,
+            sync_id: uuid::Uuid::new_v4().to_string(),
             filename: meta.filename.clone(),
             mime: meta.mime.clone(),
             size: data.len() as u64,
@@ -2914,7 +3020,7 @@ pub fn add_attachment(
         pt.updated_at = now;
         rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
         tx.commit()?;
-        session.invalidate_cache();
+        session.invalidate_projection_cache();
 
         Ok(AttachmentInfo {
             aid,
@@ -2936,12 +3042,7 @@ pub fn list_attachments(uuid: String) -> Result<Vec<AttachmentInfo>, NexxError> 
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
         let header = VaultHeader::from_bytes(&header_bytes)?;
-        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
-        let pt = stored
-            .into_iter()
-            .find(|s| s.plaintext.uuid == uuid)
-            .ok_or(NexxError::RecordNotFound)?
-            .plaintext;
+        let pt = load_plaintext_by_uuid(&conn, &header, &header_bytes, session, &uuid)?;
         Ok(pt.attachments.iter().map(attachment_info).collect())
     })
 }
@@ -2953,12 +3054,7 @@ pub fn read_attachment(uuid: String, aid: i64) -> Result<Vec<u8>, NexxError> {
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
         let header = VaultHeader::from_bytes(&header_bytes)?;
-        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
-        let pt = stored
-            .into_iter()
-            .find(|s| s.plaintext.uuid == uuid)
-            .ok_or(NexxError::RecordNotFound)?
-            .plaintext;
+        let pt = load_plaintext_by_uuid(&conn, &header, &header_bytes, session, &uuid)?;
         let reference = pt
             .attachments
             .iter()
@@ -2982,13 +3078,9 @@ pub fn delete_attachment(uuid: String, aid: i64) -> Result<(), NexxError> {
         let header = VaultHeader::from_bytes(&header_bytes)?;
         require_v2(&header)?;
 
-        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
-        let existing = stored
-            .iter()
-            .find(|s| s.plaintext.uuid == uuid)
-            .ok_or(NexxError::RecordNotFound)?;
+        let existing = load_record_by_uuid(&conn, &header, &header_bytes, session, &uuid)?;
         let rid = existing.rid.ok_or(NexxError::RecordNotFound)?;
-        let mut pt = existing.plaintext.clone();
+        let mut pt = existing.plaintext;
 
         let before = pt.attachments.len();
         pt.attachments.retain(|a| a.aid != aid as u64);
@@ -3001,7 +3093,7 @@ pub fn delete_attachment(uuid: String, aid: i64) -> Result<(), NexxError> {
         database::delete_attachment_row(&tx, aid)?;
         rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
         tx.commit()?;
-        session.invalidate_cache();
+        session.invalidate_projection_cache();
         Ok(())
     })
 }
@@ -3027,13 +3119,9 @@ pub fn restore_record(uuid: String) -> Result<(), NexxError> {
         let header = VaultHeader::from_bytes(&header_bytes)?;
         require_v2(&header)?;
 
-        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
-        let existing = stored
-            .iter()
-            .find(|s| s.plaintext.uuid == uuid)
-            .ok_or(NexxError::RecordNotFound)?;
+        let existing = load_record_by_uuid(&conn, &header, &header_bytes, session, &uuid)?;
         let rid = existing.rid.ok_or(NexxError::RecordNotFound)?;
-        let mut pt = existing.plaintext.clone();
+        let mut pt = existing.plaintext;
         pt.trashed_at = None;
 
         let mut folders = load_folders_decrypted(&conn, &header_bytes, &session.dek)?;
@@ -3049,7 +3137,8 @@ pub fn restore_record(uuid: String) -> Result<(), NexxError> {
         let tx = conn.transaction()?;
         rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
         tx.commit()?;
-        session.invalidate_cache();
+        update_passkey_cache_for_record(session, &uuid, Some(&pt));
+        session.invalidate_projection_cache();
         Ok(())
     })
 }
@@ -3061,19 +3150,16 @@ fn set_record_trashed(uuid: String, trashed_at: Option<i64>) -> Result<(), NexxE
         let header = VaultHeader::from_bytes(&header_bytes)?;
         require_v2(&header)?;
 
-        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
-        let existing = stored
-            .iter()
-            .find(|s| s.plaintext.uuid == uuid)
-            .ok_or(NexxError::RecordNotFound)?;
+        let existing = load_record_by_uuid(&conn, &header, &header_bytes, session, &uuid)?;
         let rid = existing.rid.ok_or(NexxError::RecordNotFound)?;
-        let mut pt = existing.plaintext.clone();
+        let mut pt = existing.plaintext;
         pt.trashed_at = trashed_at;
 
         let tx = conn.transaction()?;
         rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
         tx.commit()?;
-        session.invalidate_cache();
+        update_passkey_cache_for_record(session, &uuid, Some(&pt));
+        session.invalidate_projection_cache();
         Ok(())
     })
 }
@@ -3612,9 +3698,41 @@ pub struct SyncMutationItem {
 }
 
 #[derive(Debug, Clone)]
+pub struct SyncMutationInput {
+    pub op: String,
+    pub item_id: String,
+    pub base_version: i64,
+    pub key_version: i64,
+    pub blob: Option<String>,
+}
+
+#[derive(Debug, Clone)]
 pub struct SyncVersionItem {
     pub item_id: String,
     pub version: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct SyncPullItem {
+    pub item_id: String,
+    pub version: i64,
+    pub key_version: i64,
+    pub blob: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct SyncPullAttachment {
+    pub attachment_id: String,
+    pub filename: String,
+    pub mime: String,
+    pub size: i64,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct SyncPullRecord {
+    pub record_id: String,
+    pub attachments: Vec<SyncPullAttachment>,
 }
 
 pub fn sync_outbox_enqueue(
@@ -3647,6 +3765,44 @@ pub fn sync_outbox_enqueue(
         blob,
         created_at: now,
     })
+}
+
+pub fn sync_outbox_enqueue_batch(
+    items: Vec<SyncMutationInput>,
+) -> Result<Vec<SyncMutationItem>, NexxError> {
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let path = db_path()?;
+    let mut conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    let now = now_unix();
+    let rows: Vec<database::SyncMutationRow> = items
+        .into_iter()
+        .map(|item| database::SyncMutationRow {
+            operation_id: uuid::Uuid::new_v4().to_string(),
+            op: item.op,
+            item_id: item.item_id,
+            base_version: item.base_version,
+            key_version: item.key_version,
+            blob: item.blob,
+            created_at: now,
+        })
+        .collect();
+    database::sync_outbox_save_batch(&mut conn, &rows)?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| SyncMutationItem {
+            operation_id: row.operation_id,
+            op: row.op,
+            item_id: row.item_id,
+            base_version: row.base_version,
+            key_version: row.key_version,
+            blob: row.blob,
+            created_at: row.created_at,
+        })
+        .collect())
 }
 
 pub fn sync_outbox_get_pending() -> Result<Vec<SyncMutationItem>, NexxError> {
@@ -3738,6 +3894,949 @@ pub fn sync_meta_set_last_synced(timestamp: i64) -> Result<(), NexxError> {
     let path = db_path()?;
     let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
     database::sync_meta_set_last_synced(&conn, timestamp)
+}
+
+const SYNC_SECRETS_AAD: &[u8] = b"NexxPass/SyncSecrets/v1";
+const MAX_SYNC_SECRETS_BYTES: usize = 64 * 1024;
+const MAX_SYNC_BLOB_BYTES: usize = 65_536;
+const MAX_SYNC_ATTACHMENTS_PER_RECORD: usize = 100;
+const MAX_SYNC_ATTACHMENT_ENVELOPE_BYTES: usize = MAX_ATTACHMENT_BYTES + 64 * 1024;
+const SYNC_ATTACHMENT_PAD_STEP: usize = 16 * 1024;
+
+fn sync_attachment_padding_valid(plaintext: &[u8], logical_size: usize) -> bool {
+    if plaintext.len() < logical_size || plaintext[logical_size..].iter().any(|byte| *byte != 0) {
+        return false;
+    }
+    if plaintext.len() == logical_size {
+        return true;
+    }
+    let padded_size = logical_size
+        .max(SYNC_ATTACHMENT_PAD_STEP)
+        .div_ceil(SYNC_ATTACHMENT_PAD_STEP)
+        * SYNC_ATTACHMENT_PAD_STEP;
+    plaintext.len() == padded_size
+}
+
+fn sync_attachment_aad(
+    account_id: &[u8],
+    record_uuid: &uuid::Uuid,
+    attachment_uuid: &uuid::Uuid,
+    key_version: u32,
+    filename: &str,
+    mime: &str,
+    size: u64,
+    created_at: i64,
+) -> Result<Vec<u8>, NexxError> {
+    if account_id.len() != 32 || filename.len() > 1024 || mime.len() > 1024 {
+        return Err(NexxError::CryptoError(
+            "Invalid sync attachment metadata".into(),
+        ));
+    }
+    let filename_len = u32::try_from(filename.len())
+        .map_err(|_| NexxError::CryptoError("Invalid attachment filename".into()))?;
+    let mime_len = u32::try_from(mime.len())
+        .map_err(|_| NexxError::CryptoError("Invalid attachment MIME type".into()))?;
+    let mut aad = Vec::with_capacity(
+        29 + account_id.len() + 16 + 16 + 4 + 4 + filename.len() + 4 + mime.len() + 8 + 8,
+    );
+    aad.extend_from_slice(b"NexxPass/SyncAttachment/v1");
+    aad.extend_from_slice(account_id);
+    aad.extend_from_slice(record_uuid.as_bytes());
+    aad.extend_from_slice(attachment_uuid.as_bytes());
+    aad.extend_from_slice(&key_version.to_be_bytes());
+    aad.extend_from_slice(&filename_len.to_be_bytes());
+    aad.extend_from_slice(filename.as_bytes());
+    aad.extend_from_slice(&mime_len.to_be_bytes());
+    aad.extend_from_slice(mime.as_bytes());
+    aad.extend_from_slice(&size.to_be_bytes());
+    aad.extend_from_slice(&created_at.to_be_bytes());
+    Ok(aad)
+}
+
+fn load_record_v2_with_rid(
+    conn: &rusqlite::Connection,
+    header: &VaultHeader,
+    header_bytes: &[u8],
+    session: &VaultSession,
+    record_uuid: &str,
+) -> Result<(i64, stored::RecordPlaintext), NexxError> {
+    require_v2(header)?;
+    let plaintext = load_plaintext_by_uuid(conn, header, header_bytes, session, record_uuid)?;
+    let cached_rid = session
+        .record_index
+        .lock()
+        .ok()
+        .and_then(|index| index.get(record_uuid).copied());
+    let rid = if let Some(rid) = cached_rid {
+        rid
+    } else {
+        load_all_decrypted(conn, header, header_bytes, &session.dek)?
+            .into_iter()
+            .find(|record| record.plaintext.uuid == record_uuid)
+            .and_then(|record| record.rid)
+            .ok_or(NexxError::RecordNotFound)?
+    };
+    Ok((rid, plaintext))
+}
+
+fn ensure_attachment_sync_ids_for_session(
+    session: &VaultSession,
+    record_uuid: &str,
+) -> Result<(), NexxError> {
+    let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+    let header_bytes = database::load_header(&conn)?;
+    let header = VaultHeader::from_bytes(&header_bytes)?;
+    let (rid, mut plaintext) =
+        load_record_v2_with_rid(&conn, &header, &header_bytes, session, record_uuid)?;
+    let mut changed = false;
+    for attachment in &mut plaintext.attachments {
+        if attachment.aid == 0 {
+            return Err(NexxError::CryptoError(
+                "Invalid local attachment reference".into(),
+            ));
+        }
+        if attachment.sync_id.is_empty() {
+            attachment.sync_id = uuid::Uuid::new_v4().to_string();
+            changed = true;
+        } else {
+            let parsed = uuid::Uuid::parse_str(&attachment.sync_id)
+                .map_err(|_| NexxError::CryptoError("Invalid attachment sync ID".into()))?;
+            if parsed.to_string() != attachment.sync_id {
+                return Err(NexxError::CryptoError("Invalid attachment sync ID".into()));
+            }
+        }
+    }
+    if changed {
+        let tx = conn.transaction()?;
+        rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &plaintext)?;
+        tx.commit()?;
+        session.invalidate_projection_cache();
+    }
+    Ok(())
+}
+
+/// Return attachment metadata and stable IDs for sync without exposing file bytes.
+pub fn sync_attachment_manifest_json(record_id: String) -> Result<String, NexxError> {
+    state::with_session(|session| {
+        ensure_attachment_sync_ids_for_session(session, &record_id)?;
+        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        let (_, record) =
+            load_record_v2_with_rid(&conn, &header, &header_bytes, session, &record_id)?;
+        if record.attachments.len() > MAX_SYNC_ATTACHMENTS_PER_RECORD {
+            return Err(NexxError::StorageError(
+                "A record cannot sync more than 100 attachments".into(),
+            ));
+        }
+        serde_json::to_string(
+            &record
+                .attachments
+                .iter()
+                .map(|attachment| {
+                    serde_json::json!({
+                        "aid": attachment.aid,
+                        "attachment_id": attachment.sync_id,
+                        "filename": attachment.filename,
+                        "mime": attachment.mime,
+                        "size": attachment.size,
+                        "created_at": attachment.created_at,
+                    })
+                })
+                .collect::<Vec<_>>(),
+        )
+        .map_err(|error| NexxError::CryptoError(format!("Attachment manifest error: {error}")))
+    })
+}
+
+/// Encrypt an attachment directly from the local DEK envelope for sync.
+/// Plaintext file bytes never cross the Rust/Dart boundary.
+pub fn sync_encrypt_attachment(
+    record_id: String,
+    aid: i64,
+    attachment_id: String,
+    account_id: Vec<u8>,
+    key_version: i64,
+    sync_key: Vec<u8>,
+) -> Result<Vec<u8>, NexxError> {
+    if aid <= 0 || account_id.len() != 32 || sync_key.len() != 32 {
+        return Err(NexxError::CryptoError(
+            "Invalid sync attachment credentials".into(),
+        ));
+    }
+    let record_uuid = uuid::Uuid::parse_str(&record_id)
+        .map_err(|_| NexxError::CryptoError("Invalid sync record UUID".into()))?;
+    let attachment_uuid = uuid::Uuid::parse_str(&attachment_id)
+        .map_err(|_| NexxError::CryptoError("Invalid attachment sync ID".into()))?;
+    let key_version = u32::try_from(key_version)
+        .map_err(|_| NexxError::CryptoError("Invalid sync key version".into()))?;
+    let account_id = Zeroizing::new(account_id);
+    let sync_key = Zeroizing::new(sync_key);
+    let sync_key: Zeroizing<[u8; 32]> = Zeroizing::new(
+        sync_key
+            .as_slice()
+            .try_into()
+            .map_err(|_| NexxError::CryptoError("Invalid sync key length".into()))?,
+    );
+
+    state::with_session(|session| {
+        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        let (_, record) =
+            load_record_v2_with_rid(&conn, &header, &header_bytes, session, &record_id)?;
+        let reference = record
+            .attachments
+            .iter()
+            .find(|attachment| attachment.aid == aid as u64)
+            .ok_or(NexxError::AttachmentNotFound)?;
+        if reference.sync_id != attachment_id
+            || reference.size == 0
+            || reference.size > MAX_ATTACHMENT_BYTES as u64
+        {
+            return Err(NexxError::CryptoError(
+                "Attachment metadata does not match the vault".into(),
+            ));
+        }
+        let envelope =
+            database::load_attachment(&conn, aid)?.ok_or(NexxError::AttachmentNotFound)?;
+        let (_meta, plaintext) =
+            blobs::decrypt_attachment(&session.dek, &header_bytes, aid as u64, &envelope)?;
+        let payload_size = reference.size as usize;
+        if payload_size > plaintext.len() || plaintext[payload_size..].iter().any(|byte| *byte != 0)
+        {
+            return Err(NexxError::CryptoError(
+                "Attachment size does not match its record".into(),
+            ));
+        }
+        let aad = sync_attachment_aad(
+            &account_id,
+            &record_uuid,
+            &attachment_uuid,
+            key_version,
+            &reference.filename,
+            &reference.mime,
+            reference.size,
+            reference.created_at,
+        )?;
+        let padded_size = payload_size
+            .max(SYNC_ATTACHMENT_PAD_STEP)
+            .div_ceil(SYNC_ATTACHMENT_PAD_STEP)
+            * SYNC_ATTACHMENT_PAD_STEP;
+        let mut padded_plaintext = Zeroizing::new(vec![0u8; padded_size]);
+        padded_plaintext[..payload_size].copy_from_slice(&plaintext[..payload_size]);
+        let (nonce, ciphertext) = encrypt_with_dek(&sync_key, &padded_plaintext, &aad)?;
+        let mut output = Vec::with_capacity(nonce.len() + ciphertext.len());
+        output.extend_from_slice(&nonce);
+        output.extend_from_slice(&ciphertext);
+        Ok(output)
+    })
+}
+
+/// Decrypt a sync attachment in Rust and store it under the local vault DEK.
+pub fn sync_import_attachment(
+    record_id: String,
+    attachment_id: String,
+    account_id: Vec<u8>,
+    key_version: i64,
+    sync_key: Vec<u8>,
+    filename: String,
+    mime: String,
+    size: i64,
+    created_at: i64,
+    envelope: Vec<u8>,
+) -> Result<(), NexxError> {
+    if account_id.len() != 32
+        || sync_key.len() != 32
+        || size <= 0
+        || size as usize > MAX_ATTACHMENT_BYTES
+        || envelope.len() < 41
+        || envelope.len() > MAX_SYNC_ATTACHMENT_ENVELOPE_BYTES
+        || filename != sanitize_filename(&filename)
+    {
+        return Err(NexxError::CryptoError(
+            "Invalid sync attachment payload".into(),
+        ));
+    }
+    let record_uuid = uuid::Uuid::parse_str(&record_id)
+        .map_err(|_| NexxError::CryptoError("Invalid sync record UUID".into()))?;
+    let attachment_uuid = uuid::Uuid::parse_str(&attachment_id)
+        .map_err(|_| NexxError::CryptoError("Invalid attachment sync ID".into()))?;
+    if record_uuid.to_string() != record_id || attachment_uuid.to_string() != attachment_id {
+        return Err(NexxError::CryptoError(
+            "Invalid canonical sync attachment ID".into(),
+        ));
+    }
+    let key_version = u32::try_from(key_version)
+        .map_err(|_| NexxError::CryptoError("Invalid sync key version".into()))?;
+    let account_id = Zeroizing::new(account_id);
+    let sync_key = Zeroizing::new(sync_key);
+    let sync_key: Zeroizing<[u8; 32]> = Zeroizing::new(
+        sync_key
+            .as_slice()
+            .try_into()
+            .map_err(|_| NexxError::CryptoError("Invalid sync key length".into()))?,
+    );
+    let aad = sync_attachment_aad(
+        &account_id,
+        &record_uuid,
+        &attachment_uuid,
+        key_version,
+        &filename,
+        &mime,
+        size as u64,
+        created_at,
+    )?;
+    let nonce: [u8; 24] = envelope[..24]
+        .try_into()
+        .map_err(|_| NexxError::CryptoError("Invalid sync attachment nonce".into()))?;
+    let plaintext = decrypt_with_dek(&sync_key, &nonce, &envelope[24..], &aad)?;
+    if !sync_attachment_padding_valid(&plaintext, size as usize) {
+        return Err(NexxError::CryptoError(
+            "Sync attachment size does not match its record".into(),
+        ));
+    }
+
+    state::with_session(|session| {
+        let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        require_v2(&header)?;
+        let (rid, mut record_plaintext) =
+            load_record_v2_with_rid(&conn, &header, &header_bytes, session, &record_id)?;
+        let attachment_index = record_plaintext
+            .attachments
+            .iter()
+            .position(|attachment| attachment.sync_id == attachment_id);
+        if attachment_index.is_none()
+            && record_plaintext.attachments.len() >= MAX_SYNC_ATTACHMENTS_PER_RECORD
+        {
+            return Err(NexxError::StorageError(
+                "A record cannot contain more than 100 attachments".into(),
+            ));
+        }
+        let meta = AttachmentMeta {
+            filename: filename.clone(),
+            mime: mime.clone(),
+            created_at,
+        };
+        let tx = conn.transaction()?;
+        let aid = if let Some(index) = attachment_index {
+            record_plaintext.attachments[index].aid as i64
+        } else {
+            database::insert_attachment(&tx, &[])?
+        };
+        let local_envelope = blobs::encrypt_attachment(
+            &session.dek,
+            &header_bytes,
+            aid as u64,
+            &meta,
+            &plaintext[..size as usize],
+        )?;
+        database::update_attachment(&tx, aid, &local_envelope)?;
+        if let Some(index) = attachment_index {
+            let reference = &mut record_plaintext.attachments[index];
+            reference.filename = filename;
+            reference.mime = mime;
+            reference.size = size as u64;
+            reference.created_at = created_at;
+        } else {
+            record_plaintext.attachments.push(stored::AttachmentRef {
+                aid: aid as u64,
+                sync_id: attachment_id,
+                filename,
+                mime,
+                size: size as u64,
+                created_at,
+            });
+        }
+        rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &record_plaintext)?;
+        tx.commit()?;
+        session.invalidate_projection_cache();
+        Ok(())
+    })
+}
+
+/// Duplicate a record's local attachment blobs for a conflicted-copy record.
+pub fn sync_clone_attachments(
+    source_record_id: String,
+    target_record_id: String,
+) -> Result<(), NexxError> {
+    if source_record_id == target_record_id {
+        return Err(NexxError::CryptoError(
+            "Source and target records must differ".into(),
+        ));
+    }
+    state::with_session(|session| {
+        ensure_attachment_sync_ids_for_session(session, &source_record_id)?;
+        let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        require_v2(&header)?;
+        let (_, source_plaintext) =
+            load_record_v2_with_rid(&conn, &header, &header_bytes, session, &source_record_id)?;
+        let (target_rid, mut target_plaintext) =
+            load_record_v2_with_rid(&conn, &header, &header_bytes, session, &target_record_id)?;
+        if !target_plaintext.attachments.is_empty() {
+            return Err(NexxError::StorageError(
+                "Target record already has attachments".into(),
+            ));
+        }
+        if source_plaintext.attachments.len() > MAX_SYNC_ATTACHMENTS_PER_RECORD {
+            return Err(NexxError::StorageError(
+                "A record cannot contain more than 100 attachments".into(),
+            ));
+        }
+
+        let tx = conn.transaction()?;
+        for source_ref in &source_plaintext.attachments {
+            let source_envelope = database::load_attachment(&tx, source_ref.aid as i64)?
+                .ok_or(NexxError::AttachmentNotFound)?;
+            let (meta, data) = blobs::decrypt_attachment(
+                &session.dek,
+                &header_bytes,
+                source_ref.aid,
+                &source_envelope,
+            )?;
+            let payload_size = source_ref.size as usize;
+            if payload_size > data.len() || data[payload_size..].iter().any(|byte| *byte != 0) {
+                return Err(NexxError::CryptoError(
+                    "Attachment size does not match its record".into(),
+                ));
+            }
+            let aid = database::insert_attachment(&tx, &[])?;
+            let envelope = blobs::encrypt_attachment(
+                &session.dek,
+                &header_bytes,
+                aid as u64,
+                &meta,
+                &data[..payload_size],
+            )?;
+            database::update_attachment(&tx, aid, &envelope)?;
+            target_plaintext.attachments.push(stored::AttachmentRef {
+                aid: aid as u64,
+                sync_id: uuid::Uuid::new_v4().to_string(),
+                filename: source_ref.filename.clone(),
+                mime: source_ref.mime.clone(),
+                size: source_ref.size,
+                created_at: source_ref.created_at,
+            });
+        }
+        if !target_plaintext.attachments.is_empty() {
+            rewrite_record_v2(
+                &tx,
+                &session.dek,
+                &header_bytes,
+                target_rid,
+                &target_plaintext,
+            )?;
+        }
+        tx.commit()?;
+        session.invalidate_projection_cache();
+        Ok(())
+    })
+}
+
+/// Remove local attachment references not present in the authenticated remote record.
+pub fn sync_reconcile_attachments(
+    record_id: String,
+    keep_attachment_ids: Vec<String>,
+) -> Result<(), NexxError> {
+    if keep_attachment_ids.len() > MAX_SYNC_ATTACHMENTS_PER_RECORD {
+        return Err(NexxError::StorageError(
+            "A record cannot contain more than 100 attachments".into(),
+        ));
+    }
+    let mut keep = std::collections::HashSet::with_capacity(keep_attachment_ids.len());
+    for id in keep_attachment_ids {
+        let parsed = uuid::Uuid::parse_str(&id)
+            .map_err(|_| NexxError::CryptoError("Invalid attachment sync ID".into()))?;
+        if parsed.to_string() != id || !keep.insert(id) {
+            return Err(NexxError::CryptoError(
+                "Invalid or duplicate attachment sync ID".into(),
+            ));
+        }
+    }
+    state::with_session(|session| {
+        let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        require_v2(&header)?;
+        let (rid, mut record_plaintext) =
+            load_record_v2_with_rid(&conn, &header, &header_bytes, session, &record_id)?;
+        let removed: Vec<i64> = record_plaintext
+            .attachments
+            .iter()
+            .filter(|attachment| !keep.contains(&attachment.sync_id))
+            .map(|attachment| attachment.aid as i64)
+            .collect();
+        if removed.is_empty() {
+            return Ok(());
+        }
+        record_plaintext
+            .attachments
+            .retain(|attachment| keep.contains(&attachment.sync_id));
+        let tx = conn.transaction()?;
+        for aid in removed {
+            database::delete_attachment_row(&tx, aid)?;
+        }
+        rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &record_plaintext)?;
+        tx.commit()?;
+        session.invalidate_projection_cache();
+        Ok(())
+    })
+}
+
+fn encrypt_sync_blob_payload(
+    account_id: &[u8],
+    item_uuid: &uuid::Uuid,
+    version: u32,
+    key_version: u32,
+    key: &[u8; 32],
+    json: &[u8],
+) -> Result<String, NexxError> {
+    let json_len = u32::try_from(json.len())
+        .map_err(|_| NexxError::CryptoError("Sync record is too large".into()))?;
+    let unpadded_len = 4usize
+        .checked_add(json.len())
+        .ok_or_else(|| NexxError::CryptoError("Sync record is too large".into()))?;
+    let padded_len = 512usize.max(unpadded_len.div_ceil(256) * 256);
+    if padded_len + 40 > MAX_SYNC_BLOB_BYTES {
+        return Err(NexxError::CryptoError("Sync record is too large".into()));
+    }
+
+    let mut plaintext = Zeroizing::new(vec![0u8; padded_len]);
+    plaintext[..4].copy_from_slice(&json_len.to_le_bytes());
+    plaintext[4..4 + json.len()].copy_from_slice(json);
+
+    let mut aad = Zeroizing::new(b"NexxPass/SyncBlob/v1".to_vec());
+    aad.extend_from_slice(account_id);
+    aad.extend_from_slice(item_uuid.as_bytes());
+    aad.extend_from_slice(&version.to_be_bytes());
+    aad.extend_from_slice(&key_version.to_be_bytes());
+    let (nonce, ciphertext) = encrypt_with_dek(key, &plaintext, &aad)?;
+
+    let mut envelope = Vec::with_capacity(nonce.len() + ciphertext.len());
+    envelope.extend_from_slice(&nonce);
+    envelope.extend_from_slice(&ciphertext);
+    Ok(URL_SAFE_NO_PAD.encode(envelope))
+}
+
+#[cfg(test)]
+mod sync_attachment_crypto_tests {
+    use super::*;
+
+    #[test]
+    fn sync_attachment_padding_accepts_legacy_and_padded_envelopes() {
+        let logical_size = 19usize;
+        let legacy = vec![7u8; logical_size];
+        assert!(sync_attachment_padding_valid(&legacy, logical_size));
+
+        let mut padded = vec![0u8; SYNC_ATTACHMENT_PAD_STEP];
+        padded[..logical_size].fill(7);
+        assert!(sync_attachment_padding_valid(&padded, logical_size));
+
+        padded[logical_size] = 1;
+        assert!(!sync_attachment_padding_valid(&padded, logical_size));
+        assert!(!sync_attachment_padding_valid(
+            &vec![0u8; SYNC_ATTACHMENT_PAD_STEP + 1],
+            logical_size
+        ));
+    }
+
+    #[test]
+    fn sync_item_decryption_validates_authentication_and_zero_padding() {
+        let account_id = [3u8; 32];
+        let item_id = uuid::Uuid::new_v4();
+        let sync_key = [9u8; 32];
+        let payload = br#"{"uuid":"test","title":"secret"}"#;
+        let envelope =
+            encrypt_sync_blob_payload(&account_id, &item_id, 4, 1, &sync_key, payload).unwrap();
+        let clear = decrypt_sync_item_json(
+            &item_id.to_string(),
+            4,
+            1,
+            &envelope,
+            &account_id,
+            &sync_key,
+        )
+        .unwrap();
+        assert_eq!(clear.as_slice(), payload);
+
+        assert!(decrypt_sync_item_json(
+            &item_id.to_string(),
+            5,
+            1,
+            &envelope,
+            &account_id,
+            &sync_key,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn sync_attachment_aad_binds_record_id_and_private_metadata() {
+        let account_id = [1u8; 32];
+        let record_id = uuid::Uuid::new_v4();
+        let attachment_id = uuid::Uuid::new_v4();
+        let key = [7u8; 32];
+        let aad = sync_attachment_aad(
+            &account_id,
+            &record_id,
+            &attachment_id,
+            1,
+            "receipt.pdf",
+            "application/pdf",
+            123,
+            456,
+        )
+        .unwrap();
+        let (nonce, ciphertext) = encrypt_with_dek(&key, b"private bytes", &aad).unwrap();
+        let clear = decrypt_with_dek(&key, &nonce, &ciphertext, &aad).unwrap();
+        assert_eq!(clear.as_slice(), b"private bytes");
+
+        let other_record_aad = sync_attachment_aad(
+            &account_id,
+            &uuid::Uuid::new_v4(),
+            &attachment_id,
+            1,
+            "receipt.pdf",
+            "application/pdf",
+            123,
+            456,
+        )
+        .unwrap();
+        assert!(decrypt_with_dek(&key, &nonce, &ciphertext, &other_record_aad).is_err());
+
+        let other_metadata_aad = sync_attachment_aad(
+            &account_id,
+            &record_id,
+            &attachment_id,
+            1,
+            "renamed.pdf",
+            "application/pdf",
+            123,
+            456,
+        )
+        .unwrap();
+        assert!(decrypt_with_dek(&key, &nonce, &ciphertext, &other_metadata_aad).is_err());
+    }
+}
+
+/// Store sync credentials encrypted under the unlocked vault DEK.
+pub fn sync_secrets_set(secrets: Vec<u8>) -> Result<(), NexxError> {
+    if secrets.is_empty() || secrets.len() > MAX_SYNC_SECRETS_BYTES {
+        return Err(NexxError::StorageError(
+            "Invalid sync secrets payload size".into(),
+        ));
+    }
+    let plaintext = Zeroizing::new(secrets);
+    state::with_session(|session| {
+        let (nonce, ciphertext) = encrypt_with_dek(&session.dek, &plaintext, SYNC_SECRETS_AAD)?;
+        let conn = database::open_db(
+            session
+                .db_path
+                .to_str()
+                .ok_or_else(|| NexxError::StorageError("Invalid vault path".into()))?,
+        )?;
+        database::sync_secrets_set(&conn, &nonce, &ciphertext)
+    })
+}
+
+/// Retrieve sync credentials after the vault has been unlocked.
+pub fn sync_secrets_get() -> Result<Option<Vec<u8>>, NexxError> {
+    state::with_session(|session| {
+        let conn = database::open_db(
+            session
+                .db_path
+                .to_str()
+                .ok_or_else(|| NexxError::StorageError("Invalid vault path".into()))?,
+        )?;
+        let Some((nonce, ciphertext)) = database::sync_secrets_get(&conn)? else {
+            return Ok(None);
+        };
+        let nonce: [u8; 24] = nonce
+            .try_into()
+            .map_err(|_| NexxError::CryptoError("Invalid sync secrets nonce".into()))?;
+        let plaintext = decrypt_with_dek(&session.dek, &nonce, &ciphertext, SYNC_SECRETS_AAD)?;
+        if plaintext.len() > MAX_SYNC_SECRETS_BYTES {
+            return Err(NexxError::StorageError(
+                "Invalid sync secrets payload size".into(),
+            ));
+        }
+        Ok(Some(plaintext.to_vec()))
+    })
+}
+
+/// Remove the encrypted sync credential envelope.
+pub fn sync_secrets_clear() -> Result<(), NexxError> {
+    state::with_session(|session| {
+        let conn = database::open_db(
+            session
+                .db_path
+                .to_str()
+                .ok_or_else(|| NexxError::StorageError("Invalid vault path".into()))?,
+        )?;
+        database::sync_secrets_clear(&conn)
+    })
+}
+
+/// Encrypt one existing vault record into its NPSSv1 blob without returning its
+/// decrypted JSON to Dart.
+pub fn sync_encrypt_record(
+    item_id: String,
+    account_id: Vec<u8>,
+    version: i64,
+    key_version: i64,
+    sync_key: Vec<u8>,
+) -> Result<String, NexxError> {
+    if account_id.len() != 32 || sync_key.len() != 32 {
+        return Err(NexxError::CryptoError(
+            "Invalid sync account or key length".into(),
+        ));
+    }
+    let version = u32::try_from(version)
+        .map_err(|_| NexxError::CryptoError("Invalid sync item version".into()))?;
+    let key_version = u32::try_from(key_version)
+        .map_err(|_| NexxError::CryptoError("Invalid sync key version".into()))?;
+    let item_uuid = uuid::Uuid::parse_str(&item_id)
+        .map_err(|_| NexxError::CryptoError("Invalid sync item UUID".into()))?;
+    let sync_key = Zeroizing::new(sync_key);
+    let key: Zeroizing<[u8; 32]> = Zeroizing::new(
+        sync_key
+            .as_slice()
+            .try_into()
+            .map_err(|_| NexxError::CryptoError("Invalid sync key length".into()))?,
+    );
+    let account_id = Zeroizing::new(account_id);
+    state::with_session(|session| {
+        ensure_attachment_sync_ids_for_session(session, &item_id)?;
+        let json = Zeroizing::new(export_record_json_for_session(session, &item_id)?.into_bytes());
+        encrypt_sync_blob_payload(&account_id, &item_uuid, version, key_version, &key, &json)
+    })
+}
+
+fn decrypt_sync_item_json(
+    item_id: &str,
+    version: i64,
+    key_version: i64,
+    blob: &str,
+    account_id: &[u8],
+    sync_key: &[u8; 32],
+) -> Result<Zeroizing<Vec<u8>>, NexxError> {
+    if account_id.len() != 32 {
+        return Err(NexxError::CryptoError(
+            "Invalid sync account or key length".into(),
+        ));
+    }
+    let version = u32::try_from(version)
+        .map_err(|_| NexxError::CryptoError("Invalid sync item version".into()))?;
+    let key_version = u32::try_from(key_version)
+        .map_err(|_| NexxError::CryptoError("Invalid sync key version".into()))?;
+    let item_uuid = uuid::Uuid::parse_str(item_id)
+        .map_err(|_| NexxError::CryptoError("Invalid sync item UUID".into()))?;
+    if item_uuid.to_string() != item_id {
+        return Err(NexxError::CryptoError(
+            "Invalid canonical sync item UUID".into(),
+        ));
+    }
+    let envelope = URL_SAFE_NO_PAD
+        .decode(blob)
+        .map_err(|_| NexxError::CryptoError("Invalid sync item envelope".into()))?;
+    if URL_SAFE_NO_PAD.encode(&envelope) != blob
+        || !(552..=MAX_SYNC_BLOB_BYTES).contains(&envelope.len())
+    {
+        return Err(NexxError::CryptoError(
+            "Invalid sync item envelope size or encoding".into(),
+        ));
+    }
+    let nonce: [u8; 24] = envelope[..24]
+        .try_into()
+        .map_err(|_| NexxError::CryptoError("Invalid sync item nonce".into()))?;
+    let mut aad = Zeroizing::new(b"NexxPass/SyncBlob/v1".to_vec());
+    aad.extend_from_slice(account_id);
+    aad.extend_from_slice(item_uuid.as_bytes());
+    aad.extend_from_slice(&version.to_be_bytes());
+    aad.extend_from_slice(&key_version.to_be_bytes());
+    let padded = decrypt_with_dek(sync_key, &nonce, &envelope[24..], &aad)?;
+    if padded.len() < 4 {
+        return Err(NexxError::CryptoError(
+            "Sync item plaintext is too short".into(),
+        ));
+    }
+    let json_len = u32::from_le_bytes([padded[0], padded[1], padded[2], padded[3]]) as usize;
+    let json_end = 4usize
+        .checked_add(json_len)
+        .filter(|end| *end <= padded.len())
+        .ok_or_else(|| NexxError::CryptoError("Invalid sync item JSON length".into()))?;
+    if padded[json_end..].iter().any(|byte| *byte != 0) {
+        return Err(NexxError::CryptoError("Invalid sync item padding".into()));
+    }
+    Ok(Zeroizing::new(padded[4..json_end].to_vec()))
+}
+
+#[derive(serde::Deserialize)]
+struct SyncItemKind {
+    item_type: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct SyncFolderPayload {
+    uuid: String,
+    name: String,
+    #[serde(default)]
+    parent_uuid: Option<String>,
+    #[serde(default)]
+    favorite: bool,
+}
+
+/// Compare an authenticated remote item to its local record without returning
+/// decrypted item data across the Flutter bridge.
+pub fn sync_record_conflicts(
+    item_id: String,
+    version: i64,
+    key_version: i64,
+    blob: String,
+    account_id: Vec<u8>,
+    sync_key: Vec<u8>,
+) -> Result<bool, NexxError> {
+    let account_id = Zeroizing::new(account_id);
+    let sync_key = Zeroizing::new(sync_key);
+    let sync_key: Zeroizing<[u8; 32]> = Zeroizing::new(
+        sync_key
+            .as_slice()
+            .try_into()
+            .map_err(|_| NexxError::CryptoError("Invalid sync key length".into()))?,
+    );
+    let json = decrypt_sync_item_json(
+        &item_id,
+        version,
+        key_version,
+        &blob,
+        &account_id,
+        &sync_key,
+    )?;
+    let kind: SyncItemKind = serde_json::from_slice(&json)?;
+    if kind.item_type.as_deref() == Some("folder") {
+        return Ok(false);
+    }
+    let mut remote: RecordPlaintext = serde_json::from_slice(&json)?;
+    if remote.uuid != item_id {
+        return Err(NexxError::CryptoError(
+            "Sync record UUID does not match its envelope".into(),
+        ));
+    }
+    state::with_session(|session| {
+        ensure_attachment_sync_ids_for_session(session, &item_id)?;
+        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        let mut local = load_plaintext_by_uuid(&conn, &header, &header_bytes, session, &item_id)?;
+        for attachment in &mut local.attachments {
+            attachment.aid = 0;
+        }
+        for attachment in &mut remote.attachments {
+            attachment.aid = 0;
+        }
+        Ok(serde_json::to_vec(&local)? != serde_json::to_vec(&remote)?)
+    })
+}
+
+/// Decrypt and import a pull page in Rust. Item plaintext and record fields
+/// never cross the Flutter bridge; only IDs and attachment metadata return.
+pub fn sync_decrypt_and_import_batch(
+    items: Vec<SyncPullItem>,
+    account_id: Vec<u8>,
+    sync_keys: Vec<Vec<u8>>,
+) -> Result<Vec<SyncPullRecord>, NexxError> {
+    let account_id = Zeroizing::new(account_id);
+    let sync_key_bytes: Vec<Zeroizing<Vec<u8>>> =
+        sync_keys.into_iter().map(Zeroizing::new).collect();
+    if items.len() > 250 || items.len() != sync_key_bytes.len() || account_id.len() != 32 {
+        return Err(NexxError::CryptoError("Invalid sync pull batch".into()));
+    }
+    let sync_keys: Vec<Zeroizing<[u8; 32]>> = sync_key_bytes
+        .into_iter()
+        .map(|key| {
+            let key: [u8; 32] = key
+                .as_slice()
+                .try_into()
+                .map_err(|_| NexxError::CryptoError("Invalid sync key length".into()))?;
+            Ok(Zeroizing::new(key))
+        })
+        .collect::<Result<_, NexxError>>()?;
+
+    let mut records = Vec::new();
+    let mut record_results = Vec::new();
+    for (item, sync_key) in items.iter().zip(&sync_keys) {
+        let json = decrypt_sync_item_json(
+            &item.item_id,
+            item.version,
+            item.key_version,
+            &item.blob,
+            &account_id,
+            sync_key,
+        )?;
+        let kind: SyncItemKind = serde_json::from_slice(&json)?;
+        if kind.item_type.as_deref() == Some("folder") {
+            let folder: SyncFolderPayload = serde_json::from_slice(&json)?;
+            if folder.uuid != item.item_id {
+                return Err(NexxError::CryptoError(
+                    "Sync folder UUID does not match its envelope".into(),
+                ));
+            }
+            upsert_folder(
+                folder.uuid,
+                folder.name,
+                folder.parent_uuid,
+                folder.favorite,
+            )?;
+            continue;
+        }
+
+        let record: RecordPlaintext = serde_json::from_slice(&json)?;
+        if record.uuid != item.item_id {
+            return Err(NexxError::CryptoError(
+                "Sync record UUID does not match its envelope".into(),
+            ));
+        }
+        let attachments = record
+            .attachments
+            .iter()
+            .map(|attachment| {
+                Ok(SyncPullAttachment {
+                    attachment_id: attachment.sync_id.clone(),
+                    filename: attachment.filename.clone(),
+                    mime: attachment.mime.clone(),
+                    size: i64::try_from(attachment.size).map_err(|_| {
+                        NexxError::CryptoError("Invalid sync attachment size".into())
+                    })?,
+                    created_at: attachment.created_at,
+                })
+            })
+            .collect::<Result<Vec<_>, NexxError>>()?;
+        record_results.push(SyncPullRecord {
+            record_id: record.uuid.clone(),
+            attachments,
+        });
+        records.push(record);
+    }
+
+    if !records.is_empty() {
+        #[derive(serde::Serialize)]
+        struct SyncImportPayload<'a> {
+            format: &'static str,
+            version: u8,
+            records: &'a [RecordPlaintext],
+        }
+        let payload = Zeroizing::new(serde_json::to_vec(&SyncImportPayload {
+            format: "nexxpass",
+            version: 1,
+            records: &records,
+        })?);
+        import_vault_records(payload.to_vec(), ImportFormat::NexxPassJson)?;
+    }
+    Ok(record_results)
 }
 
 /// The configured master-password re-verification interval in days (7/14/30).
@@ -4596,13 +5695,13 @@ fn insert_plaintext_record(
     header_bytes: &[u8],
     header: &VaultHeader,
     pt: &RecordPlaintext,
-) -> Result<(), NexxError> {
+) -> Result<Option<i64>, NexxError> {
     if header_is_v2(header) {
         let tx = conn.transaction()?;
         let rid = database::insert_envelope(&tx, &[])?;
         rewrite_record_v2(&tx, dek, header_bytes, rid, pt)?;
         tx.commit()?;
-        return Ok(());
+        return Ok(Some(rid));
     }
 
     let (nonce, ciphertext, ct_hash) = encrypt_record(dek, header_bytes, pt, 1)?;
@@ -4623,7 +5722,8 @@ fn insert_plaintext_record(
             record_version: 1,
             ciphertext_hash: ct_hash.to_hex().to_string(),
         });
-    })
+    })?;
+    Ok(None)
 }
 
 /// Rewrites an existing plaintext record in place (v2 keeps the row id; v1
@@ -4777,31 +5877,24 @@ pub fn discover_passkeys(rp_id: String) -> Result<Vec<PasskeyDescriptor>, NexxEr
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
         let header = VaultHeader::from_bytes(&header_bytes)?;
-        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        let passkeys = load_passkey_projections(&conn, &header, &header_bytes, session)?;
         let mut out = Vec::new();
-        for s in &stored {
-            if s.plaintext.trashed_at.is_some() {
+        for passkey in passkeys {
+            if passkey.is_trashed {
                 continue;
             }
-            if let Some(pk) = s.plaintext.passkey.as_ref() {
-                if crate::vault::fido2::canonical_rp_id(&pk.rp_id)
-                    == crate::vault::fido2::canonical_rp_id(&rp_id)
-                {
-                    out.push(PasskeyDescriptor {
-                        record_uuid: s.plaintext.uuid.clone(),
-                        // Older imported records may contain standard-base64 or
-                        // padded IDs. Expose canonical base64url to the provider
-                        // so it can match the browser's decoded allow-list.
-                        credential_id: crate::vault::importers::normalize_b64_to_b64u(
-                            &pk.credential_id,
-                        ),
-                        rp_id: pk.rp_id.clone(),
-                        rp_name: pk.rp_name.clone(),
-                        user_name: pk.user_name.clone(),
-                        user_display_name: pk.user_display_name.clone(),
-                        title: s.plaintext.title.clone(),
-                    });
-                }
+            if crate::vault::fido2::canonical_rp_id(&passkey.rp_id)
+                == crate::vault::fido2::canonical_rp_id(&rp_id)
+            {
+                out.push(PasskeyDescriptor {
+                    record_uuid: passkey.record_uuid,
+                    credential_id: passkey.credential_id,
+                    rp_id: passkey.rp_id,
+                    rp_name: passkey.rp_name,
+                    user_name: passkey.user_name,
+                    user_display_name: passkey.user_display_name,
+                    title: passkey.title,
+                });
             }
         }
         Ok(out)
@@ -4825,25 +5918,23 @@ pub fn register_passkey(
         let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
         let header = VaultHeader::from_bytes(&header_bytes)?;
-        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        let existing_passkeys = load_passkey_projections(&conn, &header, &header_bytes, session)?;
 
         let opts = crate::vault::fido2::parse_creation_options(&creation_options_json)?;
 
         // excludeCredentials: refuse to mint a second credential the RP has
         // already registered with us. The parser hands us decoded raw bytes;
         // the stored credential id is base64url, so decode it before compare.
-        for s in &stored {
-            if s.plaintext.trashed_at.is_some() {
+        for passkey in &existing_passkeys {
+            if passkey.is_trashed {
                 continue;
             }
-            if let Some(pk) = s.plaintext.passkey.as_ref() {
-                let pk_raw =
-                    crate::vault::fido2::b64u_decode(&pk.credential_id).unwrap_or_default();
-                if opts.exclude_credential_ids.iter().any(|ex| ex == &pk_raw) {
-                    return Err(NexxError::InvalidRecord(
-                        "a credential for this relying party already exists".into(),
-                    ));
-                }
+            let pk_raw =
+                crate::vault::fido2::b64u_decode(&passkey.credential_id).unwrap_or_default();
+            if opts.exclude_credential_ids.iter().any(|ex| ex == &pk_raw) {
+                return Err(NexxError::InvalidRecord(
+                    "a credential for this relying party already exists".into(),
+                ));
             }
         }
 
@@ -4851,10 +5942,7 @@ pub fn register_passkey(
         // hold a passkey (the UI confirms overwrite by passing a record that
         // the user chose to replace; a plain create must not silently clobber).
         if let Some(uuid) = record_uuid.as_deref() {
-            let target = stored
-                .iter()
-                .find(|s| s.plaintext.uuid == uuid)
-                .ok_or(NexxError::RecordNotFound)?;
+            let target = load_record_by_uuid(&conn, &header, &header_bytes, session, uuid)?;
             if target.plaintext.trashed_at.is_some() {
                 return Err(NexxError::RecordNotFound);
             }
@@ -4911,10 +5999,7 @@ pub fn register_passkey(
         let uuid = match record_uuid {
             Some(uuid) => {
                 // Attach to the existing record, preserving everything else.
-                let target = stored
-                    .iter()
-                    .find(|s| s.plaintext.uuid == uuid)
-                    .ok_or(NexxError::RecordNotFound)?;
+                let target = load_record_by_uuid(&conn, &header, &header_bytes, session, &uuid)?;
                 let mut pt = target.plaintext.clone();
                 pt.passkey = Some(passkey);
                 pt.updated_at = now;
@@ -4927,6 +6012,7 @@ pub fn register_passkey(
                     rid,
                     &pt,
                 )?;
+                update_passkey_cache_for_record(session, &uuid, Some(&pt));
                 uuid
             }
             None => {
@@ -4971,12 +6057,19 @@ pub fn register_passkey(
                     trashed_at: None,
                 };
                 validate_record_payload(&pt)?;
-                insert_plaintext_record(&mut conn, &session.dek, &header_bytes, &header, &pt)?;
+                let rid =
+                    insert_plaintext_record(&mut conn, &session.dek, &header_bytes, &header, &pt)?;
+                if let Some(rid) = rid {
+                    if let Ok(mut index) = session.record_index.lock() {
+                        index.insert(new_uuid.clone(), rid);
+                    }
+                }
+                update_passkey_cache_for_record(session, &new_uuid, Some(&pt));
                 new_uuid
             }
         };
 
-        session.invalidate_cache();
+        session.invalidate_projection_cache();
         Ok(PasskeyRegistrationResult {
             record_uuid: uuid,
             response_json,
@@ -5002,29 +6095,22 @@ pub fn authenticate_passkey(
         let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
         let header = VaultHeader::from_bytes(&header_bytes)?;
-        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        let passkeys = load_passkey_projections(&conn, &header, &header_bytes, session)?;
 
         let opts = crate::vault::fido2::parse_assertion_options(&assertion_options_json)?;
 
         // Locate the passkey by credential id, honouring allowCredentials
         // when the RP supplied one.
-        let target = stored
+        let target_uuid = passkeys
             .iter()
-            .find(|s| {
-                if s.plaintext.trashed_at.is_some() {
-                    return false;
-                }
-                s.plaintext
-                    .passkey
-                    .as_ref()
-                    .map(|pk| {
-                        crate::vault::importers::normalize_b64_to_b64u(&pk.credential_id)
-                            == credential_id
-                            && crate::vault::fido2::canonical_rp_id(&pk.rp_id) == opts.rp_id
-                    })
-                    .unwrap_or(false)
+            .find(|passkey| {
+                !passkey.is_trashed
+                    && passkey.credential_id == credential_id
+                    && crate::vault::fido2::canonical_rp_id(&passkey.rp_id) == opts.rp_id
             })
+            .map(|passkey| passkey.record_uuid.clone())
             .ok_or(NexxError::RecordNotFound)?;
+        let target = load_record_by_uuid(&conn, &header, &header_bytes, session, &target_uuid)?;
 
         // The parser hands decoded raw bytes; the caller's credential id is
         // base64url, so decode it before comparing against allowCredentials.
@@ -6384,6 +7470,7 @@ pub fn apply_import(
     folder_uuid: Option<String>,
     group_by_export_folder: bool,
 ) -> Result<ImportResult, NexxError> {
+    let payload = Zeroizing::new(payload);
     let (imported_records, _detected) = parse_imported_records(&payload, format)?;
 
     let total_found = imported_records.len() as u32;
@@ -6500,11 +7587,29 @@ pub fn apply_import(
 
         let plan_by_index: HashMap<u32, ImportPlanEntry> =
             plan.iter().map(|p| (p.index, p.clone())).collect();
-        // Only paid for when the UI actually asked for a merge, or when imported records provide UUIDs.
+        // Resolve only the UUIDs this batch can touch; scanning the whole v2
+        // vault here made each incoming sync page decrypt every local record.
         let mut existing_by_uuid: HashMap<String, (Option<i64>, RecordPlaintext)> = HashMap::new();
-        if plan.iter().any(|p| p.action == ImportAction::Merge)
-            || imported_records.iter().any(|r| r.uuid.is_some())
-        {
+        let mut lookup_uuids: HashSet<String> = imported_records
+            .iter()
+            .filter_map(|record| record.uuid.clone())
+            .collect();
+        lookup_uuids.extend(
+            plan.iter()
+                .filter(|entry| entry.action == ImportAction::Merge)
+                .filter_map(|entry| entry.merge_uuid.clone()),
+        );
+        if header_is_v2(&header) {
+            for uuid in lookup_uuids {
+                match load_record_by_uuid(&conn, &header, &header_bytes, session, &uuid) {
+                    Ok(record) => {
+                        existing_by_uuid.insert(uuid, (record.rid, record.plaintext));
+                    }
+                    Err(NexxError::RecordNotFound) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        } else if !lookup_uuids.is_empty() {
             for s in load_all_decrypted(&conn, &header, &header_bytes, &session.dek)? {
                 existing_by_uuid
                     .entry(s.plaintext.uuid.clone())
@@ -6596,7 +7701,14 @@ pub fn apply_import(
                     password_history: rec.password_history.clone(),
                     linked_records: rec.linked_records.clone(),
                     folder_uuid,
-                    attachments: Vec::new(),
+                    // Attachment blobs are device-local and are not part of
+                    // the sync protocol. Keep this vault's references when a
+                    // synced record updates an existing UUID; never import
+                    // foreign SQLite attachment IDs from another device.
+                    attachments: existing_by_uuid
+                        .get(&uuid)
+                        .map(|(_, existing)| existing.attachments.clone())
+                        .unwrap_or_default(),
                     trashed_at: rec.trashed_at,
                 };
                 debug_eprintln!(
@@ -6772,7 +7884,10 @@ pub fn apply_import(
                     linked_records: rec.linked_records.clone(),
                     // v1 has no folders; the folder name (if any) is dropped.
                     folder_uuid: None,
-                    attachments: Vec::new(),
+                    attachments: existing_by_uuid
+                        .get(&uuid)
+                        .map(|(_, existing)| existing.attachments.clone())
+                        .unwrap_or_default(),
                     trashed_at: rec.trashed_at,
                 };
                 debug_eprintln!(
@@ -6979,14 +8094,16 @@ pub fn export_vault_json() -> Result<String, NexxError> {
 
 /// Serializes a single record as JSON for incremental sync encryption.
 pub fn export_record_json(uuid: String) -> Result<String, NexxError> {
-    state::with_session(|session| {
-        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
-        let header_bytes = database::load_header(&conn)?;
-        let header = VaultHeader::from_bytes(&header_bytes)?;
-        let pt = load_plaintext_by_uuid(&conn, &header, &header_bytes, session, &uuid)?;
-        serde_json::to_string(&pt)
-            .map_err(|e| NexxError::CryptoError(format!("Record serialization error: {e}")))
-    })
+    state::with_session(|session| export_record_json_for_session(session, &uuid))
+}
+
+fn export_record_json_for_session(session: &VaultSession, uuid: &str) -> Result<String, NexxError> {
+    let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+    let header_bytes = database::load_header(&conn)?;
+    let header = VaultHeader::from_bytes(&header_bytes)?;
+    let pt = load_plaintext_by_uuid(&conn, &header, &header_bytes, session, uuid)?;
+    serde_json::to_string(&pt)
+        .map_err(|e| NexxError::CryptoError(format!("Record serialization error: {e}")))
 }
 
 /// Serializes the unlocked vault as a FIDO Credential Exchange Format (CXF
@@ -7162,6 +8279,37 @@ mod tests {
     #[test]
     fn test_core_version() {
         assert_eq!(core_version(), "NexxPass Rust Core 0.1.0");
+    }
+
+    #[test]
+    fn sync_record_blob_uses_npssv1_envelope_and_binds_versions() {
+        let account_id = [0x31; 32];
+        let item_id = uuid::Uuid::parse_str("c6ea9a34-770d-4c62-9c33-9ffb5041f0a3").unwrap();
+        let key = [0x72; 32];
+        let json = br#"{"password":"secret"}"#;
+        let blob = encrypt_sync_blob_payload(&account_id, &item_id, 9, 1, &key, json).unwrap();
+        let envelope = URL_SAFE_NO_PAD.decode(blob).unwrap();
+        assert!(envelope.len() >= 552);
+        assert!(!envelope.windows(json.len()).any(|window| window == json));
+
+        let nonce: [u8; 24] = envelope[..24].try_into().unwrap();
+        let aad = [
+            b"NexxPass/SyncBlob/v1".as_slice(),
+            account_id.as_slice(),
+            item_id.as_bytes(),
+            &9u32.to_be_bytes(),
+            &1u32.to_be_bytes(),
+        ]
+        .concat();
+        let plaintext = decrypt_with_dek(&key, &nonce, &envelope[24..], &aad).unwrap();
+        let json_len = u32::from_le_bytes(plaintext[..4].try_into().unwrap()) as usize;
+        assert_eq!(&plaintext[4..4 + json_len], json);
+        assert!(plaintext[4 + json_len..].iter().all(|byte| *byte == 0));
+
+        let mut wrong_aad = aad;
+        let last = wrong_aad.len() - 1;
+        wrong_aad[last] = 2;
+        assert!(decrypt_with_dek(&key, &nonce, &envelope[24..], &wrong_aad).is_err());
     }
 
     #[test]

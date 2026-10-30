@@ -328,7 +328,7 @@ class PasskeyCeremonyController extends ChangeNotifier {
     await _runCeremony();
   }
 
-  /// Unlock with the master password, then continue the ceremony.
+  /// Unlock or verify with the master password, then continue the ceremony.
   Future<void> submitPassword(String password) async {
     if (_state.status != PasskeyCeremonyStatus.needsUnlock) return;
     if (password.isEmpty) {
@@ -345,11 +345,14 @@ class PasskeyCeremonyController extends ChangeNotifier {
     );
     notifyListeners();
     try {
-      await VaultService.instance.unlockVault(
-        encodeMasterPassword(password),
-      );
+      final encoded = encodeMasterPassword(password);
+      if (await VaultService.instance.isUnlockedAsync()) {
+        await VaultService.instance.verifyMasterPassword(encoded);
+      } else {
+        await VaultService.instance.unlockVault(encoded);
+        onUnlocked?.call();
+      }
       _verifiedDuringUnlock = true;
-      onUnlocked?.call();
       await _runCeremony();
     } catch (_) {
       _state = _state.copyWith(
@@ -514,18 +517,21 @@ class PasskeyCeremonyController extends ChangeNotifier {
     }
 
     // User verification. The Rust core sets the UV flag in the
-    // authenticator data only when user verification was performed. Prompt
-    // when the request asks for it and the device can; when no biometric hardware
-    // exists the vault unlock that got us here stands in as verification (bounded
-    // by the app's auto-lock timer). When the vault was just unlocked during this
-    // ceremony, that unlock already verified the user in a single step.
+    // authenticator data only when user verification was actually performed.
+    // Prompt when the request asks for it and the device can; when the vault
+    // was just unlocked (or verified) during this ceremony, that step already
+    // verified the user. If the vault was already open and no system
+    // authenticator is available:
+    //  - `required` transitions to [PasskeyCeremonyStatus.needsUnlock] so the
+    //    user must verify their master password before UV=true is asserted.
+    //  - `preferred` proceeds with `userVerified = false` (UP=1, UV=0).
     var effectiveRequestJson = requestJson;
     bool userVerified = _verifiedDuringUnlock;
     if (flow != 'unlock_relay' && !_verifiedDuringUnlock) {
       final wantsVerification =
           s.userVerification == 'required' || s.userVerification == 'preferred';
       if (wantsVerification) {
-        if (await _biometricAvailable()) {
+        if (await _systemVerifierAvailable()) {
           _state = s.copyWith(
             status: PasskeyCeremonyStatus.verifying,
             clearError: true,
@@ -541,10 +547,15 @@ class PasskeyCeremonyController extends ChangeNotifier {
             }
             userVerified = false;
           }
+        } else if (s.userVerification == 'required') {
+          _state = s.copyWith(
+            status: PasskeyCeremonyStatus.needsUnlock,
+            clearError: true,
+          );
+          notifyListeners();
+          return;
         } else {
-          // When no biometric hardware exists on the device, the master-password
-          // vault unlock stands in as user verification (PIN/knowledge factor).
-          userVerified = true;
+          userVerified = false;
         }
       }
     }
@@ -676,10 +687,12 @@ class PasskeyCeremonyController extends ChangeNotifier {
     await _platform.cancel();
   }
 
-  Future<bool> _biometricAvailable() async {
+  /// Whether the device can show a system user-verification prompt (biometric
+  /// or device credential). Unlike vault quick-unlock, bare user verification
+  /// touches no Keystore secret and does not require prior quick-unlock
+  /// enrollment in Settings.
+  Future<bool> _systemVerifierAvailable() async {
     try {
-      final meta = await VaultService.instance.loadBiometricMeta();
-      if (meta == null) return false;
       return await _biometric.isAvailable();
     } catch (_) {
       return false;

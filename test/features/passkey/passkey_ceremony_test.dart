@@ -356,7 +356,7 @@ void main() {
       expect(fakePlatform.lastCreate, isNull);
     });
 
-    test('without biometric hardware the vault unlock stands in as UV',
+    test('without biometric hardware UV required prompts for master password',
         () async {
       fakeVault.creationUserVerification = 'required';
       fakeBiometric.available = false;
@@ -364,7 +364,27 @@ void main() {
       await controller.handleRequest(_request());
 
       expect(fakeBiometric.verifyCalls, 0);
+      expect(controller.state.status, PasskeyCeremonyStatus.needsUnlock);
+      expect(fakePlatform.lastCreate, isNull);
+
+      await controller.submitPassword('testpassword123');
+
       expect(fakePlatform.lastCreate, FakeVaultService.fakeResponseJson);
+      expect(controller.state.status, PasskeyCeremonyStatus.idle);
+    });
+
+    test('UV required still prompts system verifier when quick-unlock is not enrolled',
+        () async {
+      await fakeVault.clearBiometricMeta();
+      fakeVault.creationUserVerification = 'required';
+      fakeBiometric.available = true;
+      fakeBiometric.failVerify = true;
+
+      await controller.handleRequest(_request());
+
+      expect(fakeBiometric.verifyCalls, 1);
+      expect(controller.state.status, PasskeyCeremonyStatus.error);
+      expect(fakePlatform.lastCreate, isNull);
     });
 
     test('unlock relay never prompts for user verification', () async {

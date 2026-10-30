@@ -301,76 +301,38 @@ fn uniform_choice(rng: &mut OsRng, charset: &[u8]) -> u8 {
     }
 }
 
-/// Estimate password strength using a simple entropy model.
+/// Estimate password strength using pattern- and dictionary-aware zxcvbn scoring.
 ///
 /// This is advisory only — never gate security decisions on this score.
-/// A proper zxcvbn integration can replace this without API changes.
 pub fn estimate_strength(password: &str) -> StrengthReport {
-    let charset_size = charset_size_estimate(password);
-    let entropy = if charset_size > 0 && !password.is_empty() {
-        (password.len() as f64) * (charset_size as f64).log2()
-    } else {
-        0.0
-    };
-
-    let (score, crack_time_display, feedback) = if entropy < 30.0 {
-        (
-            0,
-            "less than 1 second".to_string(),
-            Some("Too short or too simple.".to_string()),
-        )
-    } else if entropy < 50.0 {
-        (
-            1,
-            "a few seconds to minutes".to_string(),
-            Some("Consider a longer password.".to_string()),
-        )
-    } else if entropy < 65.0 {
-        (2, "hours to days".to_string(), None)
-    } else if entropy < 80.0 {
-        (3, "months to years".to_string(), None)
-    } else {
-        (4, "centuries or more".to_string(), None)
-    };
-
+    let entropy = zxcvbn::zxcvbn(password, &[]);
+    let score = u8::from(entropy.score());
+    let feedback = entropy.feedback().map(ToString::to_string);
     StrengthReport {
         score,
-        crack_time_display,
-        feedback,
+        crack_time_display: entropy
+            .crack_times()
+            .offline_slow_hashing_1e4_per_second()
+            .to_string(),
+        feedback: feedback.filter(|value| !value.is_empty()),
     }
 }
 
-fn charset_size_estimate(password: &str) -> usize {
-    let mut has_lower = false;
-    let mut has_upper = false;
-    let mut has_digit = false;
-    let mut has_symbol = false;
-    for c in password.chars() {
-        if c.is_ascii_lowercase() {
-            has_lower = true;
-        }
-        if c.is_ascii_uppercase() {
-            has_upper = true;
-        }
-        if c.is_ascii_digit() {
-            has_digit = true;
-        }
-        if c.is_ascii_punctuation() {
-            has_symbol = true;
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dictionary_and_replacement_patterns_do_not_receive_high_scores() {
+        assert!(estimate_strength("Password123!").score < 3);
+        assert!(estimate_strength("Password1234!").score < 3);
+        assert!(estimate_strength("qwerty123").score < 3);
     }
-    let mut size = 0;
-    if has_lower {
-        size += 26;
+
+    #[test]
+    fn uncommon_passphrase_scores_higher_than_common_passwords() {
+        let common = estimate_strength("Password123!");
+        let passphrase = estimate_strength("correct horse battery staple");
+        assert!(passphrase.score > common.score);
     }
-    if has_upper {
-        size += 26;
-    }
-    if has_digit {
-        size += 10;
-    }
-    if has_symbol {
-        size += 32;
-    }
-    size
 }

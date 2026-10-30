@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -311,7 +312,10 @@ abstract class VaultService {
   /// Throws [VaultLockedError] if locked; [InvalidMasterPasswordError] if
   /// incorrect; [UnlockThrottledError] if the attempt was refused by the
   /// unlock-attempt throttle before any key derivation ran.
-  Future<void> verifyMasterPassword(List<int> password, {List<int>? fallbackPassword});
+  Future<void> verifyMasterPassword(
+    List<int> password, {
+    List<int>? fallbackPassword,
+  });
 
   // ── Unlock-attempt throttling ──────────────────────────────────────────────
 
@@ -429,16 +433,21 @@ class RustVaultService extends VaultService {
   }
 
   @override
-  Future<void> unlockVault(Uint8List password, {Uint8List? fallbackPassword}) async {
+  Future<void> unlockVault(
+    Uint8List password, {
+    Uint8List? fallbackPassword,
+  }) async {
     final path = await _dbPath;
-    Uint8List activePassword = password;
     try {
       try {
         await rust.unlockVault(dbPath: path, masterPassword: password);
       } catch (e) {
-        if (fallbackPassword != null && _mapError(e) is InvalidMasterPasswordError) {
-          await rust.unlockVault(dbPath: path, masterPassword: fallbackPassword);
-          activePassword = fallbackPassword;
+        if (fallbackPassword != null &&
+            _mapError(e) is InvalidMasterPasswordError) {
+          await rust.unlockVault(
+            dbPath: path,
+            masterPassword: fallbackPassword,
+          );
         } else {
           rethrow;
         }
@@ -447,20 +456,13 @@ class RustVaultService extends VaultService {
       try {
         await SettingsStore.loadSecureKeys();
         if (SettingsStore.syncEnabled) {
-          unawaited(SyncCrypto.instance.init().catchError((_) {}));
+          await SyncCrypto.instance.init();
         }
-      } catch (_) {}
-      // Upgrade an existing v1 vault to the current format. Idempotent — a
-      // no-op for v2 vaults. Best-effort: if migration fails the vault remains
-      // v1 and usable, so it must not turn a successful unlock into an error.
-      try {
-        await rust.migrateVaultToV2(dbPath: path, masterPassword: activePassword);
       } catch (e) {
-        if (kDebugMode) {
-          debugPrint(
-            '[VaultService] v1→v2 migration deferred: ${e.runtimeType}',
-          );
-        }
+        debugPrint(
+          '[VaultService] Sync credentials could not be loaded after unlock: $e',
+        );
+        SyncEngine.instance.stateNotifier.value = SyncState.error;
       }
     } catch (e) {
       _isUnlocked = false;
@@ -537,7 +539,9 @@ class RustVaultService extends VaultService {
   Future<String> addRecord(rust.NewRecord record) async {
     try {
       final uuid = await rust.addRecord(record: record);
-      unawaited(SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: false));
+      unawaited(
+        SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: false),
+      );
       return uuid;
     } catch (e) {
       throw _mapError(e);
@@ -548,7 +552,12 @@ class RustVaultService extends VaultService {
   Future<void> updateRecord(rust.Record record) async {
     try {
       await rust.updateRecord(record: record);
-      unawaited(SyncEngine.instance.enqueueLocalMutation(uuid: record.uuid, isDeleted: false));
+      unawaited(
+        SyncEngine.instance.enqueueLocalMutation(
+          uuid: record.uuid,
+          isDeleted: false,
+        ),
+      );
     } catch (e) {
       throw _mapError(e);
     }
@@ -558,7 +567,9 @@ class RustVaultService extends VaultService {
   Future<void> updateRecordTags(String uuid, List<String> tags) async {
     try {
       await rust.updateRecordTags(uuid: uuid, tags: tags);
-      unawaited(SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: false));
+      unawaited(
+        SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: false),
+      );
     } catch (e) {
       throw _mapError(e);
     }
@@ -568,7 +579,9 @@ class RustVaultService extends VaultService {
   Future<void> deleteRecord(String uuid) async {
     try {
       await rust.deleteRecord(uuid: uuid);
-      unawaited(SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: true));
+      unawaited(
+        SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: true),
+      );
     } catch (e) {
       throw _mapError(e);
     }
@@ -616,7 +629,8 @@ class RustVaultService extends VaultService {
           newPassword: newPassword,
         );
       } catch (e) {
-        if (fallbackOldPassword != null && _mapError(e) is InvalidMasterPasswordError) {
+        if (fallbackOldPassword != null &&
+            _mapError(e) is InvalidMasterPasswordError) {
           await rust.changeMasterPassword(
             dbPath: path,
             oldPassword: fallbackOldPassword,
@@ -666,6 +680,17 @@ class RustVaultService extends VaultService {
     try {
       await rust.unlockWithBiometricSecret(secret: secret);
       _isUnlocked = true;
+      try {
+        await SettingsStore.loadSecureKeys();
+        if (SettingsStore.syncEnabled) {
+          await SyncCrypto.instance.init();
+        }
+      } catch (e) {
+        debugPrint(
+          '[VaultService] Sync credentials could not be loaded after biometric unlock: $e',
+        );
+        SyncEngine.instance.stateNotifier.value = SyncState.error;
+      }
     } catch (e) {
       _isUnlocked = false;
       throw _mapError(e);
@@ -865,7 +890,9 @@ class RustVaultService extends VaultService {
   Future<String> addFolder({required String name, String? parentUuid}) async {
     try {
       final uuid = await rust.addFolder(name: name, parentUuid: parentUuid);
-      unawaited(SyncEngine.instance.enqueueFolderMutation(uuid: uuid, isDeleted: false));
+      unawaited(
+        SyncEngine.instance.enqueueFolderMutation(uuid: uuid, isDeleted: false),
+      );
       return uuid;
     } catch (e) {
       throw _mapError(e);
@@ -899,7 +926,9 @@ class RustVaultService extends VaultService {
   }) async {
     try {
       await rust.updateFolder(uuid: uuid, name: name, parentUuid: parentUuid);
-      unawaited(SyncEngine.instance.enqueueFolderMutation(uuid: uuid, isDeleted: false));
+      unawaited(
+        SyncEngine.instance.enqueueFolderMutation(uuid: uuid, isDeleted: false),
+      );
     } catch (e) {
       throw _mapError(e);
     }
@@ -912,7 +941,9 @@ class RustVaultService extends VaultService {
   }) async {
     try {
       await rust.setFolderFavorite(uuid: uuid, favorite: favorite);
-      unawaited(SyncEngine.instance.enqueueFolderMutation(uuid: uuid, isDeleted: false));
+      unawaited(
+        SyncEngine.instance.enqueueFolderMutation(uuid: uuid, isDeleted: false),
+      );
     } catch (e) {
       throw _mapError(e);
     }
@@ -922,7 +953,9 @@ class RustVaultService extends VaultService {
   Future<void> deleteFolder(String uuid) async {
     try {
       await rust.deleteFolder(uuid: uuid);
-      unawaited(SyncEngine.instance.enqueueFolderMutation(uuid: uuid, isDeleted: true));
+      unawaited(
+        SyncEngine.instance.enqueueFolderMutation(uuid: uuid, isDeleted: true),
+      );
     } catch (e) {
       throw _mapError(e);
     }
@@ -984,7 +1017,9 @@ class RustVaultService extends VaultService {
   Future<void> trashRecord(String uuid) async {
     try {
       await rust.trashRecord(uuid: uuid);
-      unawaited(SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: false));
+      unawaited(
+        SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: false),
+      );
     } catch (e) {
       throw _mapError(e);
     }
@@ -994,7 +1029,9 @@ class RustVaultService extends VaultService {
   Future<void> restoreRecord(String uuid) async {
     try {
       await rust.restoreRecord(uuid: uuid);
-      unawaited(SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: false));
+      unawaited(
+        SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: false),
+      );
     } catch (e) {
       throw _mapError(e);
     }
@@ -1013,7 +1050,9 @@ class RustVaultService extends VaultService {
   Future<void> purgeRecord(String uuid) async {
     try {
       await rust.purgeRecord(uuid: uuid);
-      unawaited(SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: true));
+      unawaited(
+        SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: true),
+      );
     } catch (e) {
       throw _mapError(e);
     }
@@ -1062,9 +1101,7 @@ class RustVaultService extends VaultService {
   }
 
   @override
-  Future<List<rust.PasskeyDescriptor>> discoverPasskeys(
-    String rpId,
-  ) async {
+  Future<List<rust.PasskeyDescriptor>> discoverPasskeys(String rpId) async {
     try {
       return await rust.discoverPasskeys(rpId: rpId);
     } catch (e) {
@@ -1113,11 +1150,15 @@ class RustVaultService extends VaultService {
   // ── Vault Export & Decryption ──────────────────────────────────────────────
 
   @override
-  Future<void> verifyMasterPassword(List<int> password, {List<int>? fallbackPassword}) async {
+  Future<void> verifyMasterPassword(
+    List<int> password, {
+    List<int>? fallbackPassword,
+  }) async {
     try {
       await rust.verifyMasterPassword(password: password);
     } catch (e) {
-      if (fallbackPassword != null && _mapError(e) is InvalidMasterPasswordError) {
+      if (fallbackPassword != null &&
+          _mapError(e) is InvalidMasterPasswordError) {
         await rust.verifyMasterPassword(password: fallbackPassword);
       } else {
         throw _mapError(e);

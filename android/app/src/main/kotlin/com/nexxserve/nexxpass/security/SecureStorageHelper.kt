@@ -7,10 +7,10 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
 /**
- * Thread-safe helper for hardware Keystore-backed encrypted SharedPreferences.
+ * Thread-safe helper retained for migration from legacy Keystore-backed keys.
  *
- * Used to store sensitive cryptographic seeds (sync identity key, sync device key,
- * and sync vault key K_v) under AES-256-GCM encryption at rest.
+ * New sync credentials are stored in the vault encrypted under its DEK by Rust.
+ * Existing secure-preferences values are read only for migration and then deleted.
  * The master key lives in Android Keystore / StrongBox and never leaves hardware.
  */
 object SecureStorageHelper {

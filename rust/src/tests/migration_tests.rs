@@ -223,6 +223,28 @@ mod tests {
     }
 
     #[test]
+    fn test_unlock_migrates_v1_without_a_second_client_call() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_session(&path);
+        build_v1_vault(
+            &path,
+            b"autoupgrade",
+            &[new_plaintext("u1", "One", "p")],
+            false,
+        );
+
+        unlock_vault(path.clone(), b"autoupgrade".to_vec()).expect("unlock and migrate");
+
+        let conn = database::open_db(&path).expect("open migrated db");
+        assert_eq!(
+            database::schema_version(&conn).expect("schema"),
+            database::SCHEMA_VERSION_V2
+        );
+        assert_eq!(list_records().expect("list").len(), 1);
+        lock_vault().expect("lock");
+    }
+
+    #[test]
     fn test_migrate_is_idempotent() {
         let (_tmp, path) = temp_db_path();
         let _guard = lock_session(&path);

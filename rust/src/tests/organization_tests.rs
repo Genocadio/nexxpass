@@ -434,6 +434,178 @@ mod tests {
     }
 
     #[test]
+    fn test_conflicted_copy_clones_attachment_with_a_new_sync_id() {
+        let (_tmp, _path, _guard) = open_vault();
+        let source_id = add_login("Source with attachment");
+        let target_id = add_login("Conflicted copy");
+        let bytes = b"copy without sharing local row ids".to_vec();
+        let source_attachment = add_attachment(
+            source_id.clone(),
+            "evidence.txt".to_string(),
+            "text/plain".to_string(),
+            bytes.clone(),
+        )
+        .expect("add source attachment");
+        let source_manifest: Vec<serde_json::Value> = serde_json::from_str(
+            &sync_attachment_manifest_json(source_id.clone()).expect("source manifest"),
+        )
+        .expect("parse source manifest");
+
+        sync_clone_attachments(source_id.clone(), target_id.clone()).expect("clone attachment");
+        let target_attachment = list_attachments(target_id.clone())
+            .expect("target metadata")
+            .remove(0);
+        assert_ne!(source_attachment.aid, target_attachment.aid);
+        assert_eq!(
+            read_attachment(target_id.clone(), target_attachment.aid).expect("target bytes"),
+            bytes
+        );
+        let target_manifest: Vec<serde_json::Value> = serde_json::from_str(
+            &sync_attachment_manifest_json(target_id).expect("target manifest"),
+        )
+        .expect("parse target manifest");
+        assert_ne!(
+            source_manifest[0]["attachment_id"],
+            target_manifest[0]["attachment_id"]
+        );
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_imported_record_update_preserves_local_attachment_refs_and_blobs() {
+        let (_tmp, _path, _guard) = open_vault();
+        let uuid = add_login("Offline edit");
+        let bytes = b"attachment bytes must remain local".to_vec();
+        let attachment = add_attachment(
+            uuid.clone(),
+            "evidence.txt".to_string(),
+            "text/plain".to_string(),
+            bytes.clone(),
+        )
+        .expect("add attachment");
+
+        let mut record: serde_json::Value =
+            serde_json::from_str(&export_record_json(uuid.clone()).expect("export record"))
+                .expect("parse record");
+        record["title"] = serde_json::Value::String("Remote title".to_string());
+        record["updated_at"] =
+            serde_json::Value::from(record["updated_at"].as_i64().unwrap_or_default() + 1);
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "format": "nexxpass",
+            "version": 1,
+            "records": [record],
+        }))
+        .expect("serialize sync import");
+
+        let result =
+            import_vault_records(payload, ImportFormat::AutoDetect).expect("import remote update");
+        assert_eq!(result.imported_count, 1);
+        assert_eq!(
+            get_record(uuid.clone()).expect("get record").title,
+            "Remote title"
+        );
+        assert_eq!(
+            list_attachments(uuid.clone())
+                .expect("list attachments")
+                .len(),
+            1
+        );
+        assert_eq!(
+            read_attachment(uuid, attachment.aid).expect("read attachment"),
+            bytes
+        );
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_sync_attachment_roundtrips_between_independent_vaults() {
+        let (_source_tmp, _source_path, _guard) = open_vault();
+        let record_id = add_login("Synced attachment");
+        let bytes = b"encrypted attachment transfer".to_vec();
+        let local = add_attachment(
+            record_id.clone(),
+            "evidence.txt".to_string(),
+            "text/plain".to_string(),
+            bytes.clone(),
+        )
+        .expect("add source attachment");
+        let source_record_json = export_record_json(record_id.clone()).expect("export record");
+        let manifest: Vec<serde_json::Value> = serde_json::from_str(
+            &sync_attachment_manifest_json(record_id.clone()).expect("source manifest"),
+        )
+        .expect("parse source manifest");
+        assert_eq!(manifest.len(), 1);
+        let source_ref = &manifest[0];
+        let attachment_id = source_ref["attachment_id"]
+            .as_str()
+            .expect("stable sync id")
+            .to_string();
+        let sync_key = vec![9u8; 32];
+        let account_id = vec![3u8; 32];
+        let envelope = sync_encrypt_attachment(
+            record_id.clone(),
+            local.aid,
+            attachment_id.clone(),
+            account_id.clone(),
+            1,
+            sync_key.clone(),
+        )
+        .expect("encrypt for sync");
+        assert_ne!(envelope, bytes);
+
+        let (_target_tmp, target_path) = temp_db_path();
+        lock_vault().expect("lock source vault");
+        set_db_path(target_path.clone());
+        create_vault(target_path.clone(), b"targetpass".to_vec()).expect("create target");
+        unlock_vault(target_path, b"targetpass".to_vec()).expect("unlock target");
+        let record: serde_json::Value =
+            serde_json::from_str(&source_record_json).expect("parse record");
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "format": "nexxpass",
+            "version": 1,
+            "records": [record],
+        }))
+        .expect("serialize record import");
+        import_vault_records(payload, ImportFormat::AutoDetect).expect("import target record");
+
+        let import = |filename: &str| {
+            sync_import_attachment(
+                record_id.clone(),
+                attachment_id.clone(),
+                account_id.clone(),
+                1,
+                sync_key.clone(),
+                filename.to_string(),
+                "text/plain".to_string(),
+                bytes.len() as i64,
+                source_ref["created_at"].as_i64().expect("creation time"),
+                envelope.clone(),
+            )
+        };
+        assert!(import("renamed.txt").is_err());
+        import("evidence.txt").expect("decrypt and store under target DEK");
+
+        let target_attachments = list_attachments(record_id.clone()).expect("target metadata");
+        assert_eq!(target_attachments.len(), 1);
+        assert_eq!(
+            read_attachment(record_id.clone(), target_attachments[0].aid).expect("target bytes"),
+            bytes
+        );
+        let target_manifest: Vec<serde_json::Value> = serde_json::from_str(
+            &sync_attachment_manifest_json(record_id.clone()).expect("target manifest"),
+        )
+        .expect("parse target manifest");
+        assert_eq!(target_manifest[0]["attachment_id"], attachment_id);
+
+        sync_reconcile_attachments(record_id.clone(), Vec::new()).expect("remove stale refs");
+        assert!(list_attachments(record_id)
+            .expect("empty attachment list")
+            .is_empty());
+        lock_vault().expect("lock target vault");
+    }
+
+    #[test]
     fn test_removed_attachment_row_is_detected_at_unlock() {
         let (_tmp, path, _guard) = open_vault();
         let uuid = add_login("Recovery key");

@@ -56,13 +56,13 @@ what's supported, and what's not yet implemented.
 | Change master password                                                                                              | ✅ Working                                                                                                                                        |
 | Android Autofill Service                                                                                            | ✅ Fills real credentials (native apps + Chrome); no-match responses offer "Search NexxPass" + "Generate password"; autosave verified on emulator |
 | Accessibility fill fallback (apps with no virtual views)                                                            | ✅ Working (off by default; user always picks from the vault)                                                                                     |
-| Passkeys (WebAuthn / FIDO2)                                                                                         | ✅ Working on Android 14+ (software ES256 authenticator)                                                                                          |
+| Passkeys (WebAuthn / FIDO2)                                                                                         | ⚠️ Android 14+ native and allowlisted browser origins; browser ceremonies are not yet device-validated end-to-end; unlisted builds fail closed   |
 | Unlock-attempt throttling                                                                                           | ✅ Working (exponential backoff before any KDF)                                                                                                   |
 | Import (Bitwarden, 1Password, CSV, NexxPass)                                                                        | ✅ Working (two-phase plan → apply, merges twins)                                                                                                 |
 | Export (encrypted `.nxp` + unencrypted JSON)                                                                        | ✅ Working (master password re-required)                                                                                                          |
 | Password health (weak / reused / no-2FA)                                                                            | ✅ Working (the audit never returns a password)                                                                                                   |
-| Vault sync (Zero-Knowledge Sync Protocol v1)                                                                        | ✅ Working (End-to-End Encrypted, opt-in; pairing relay, outbox queue, HTTPS-only)                                |
-| Account recovery & encrypted backup                                                                                 | ✅ Working (Format v2 with 600k-round PBKDF2-HMAC-SHA256 and legacy v1 import support)                            |
+| Vault sync (Zero-Knowledge Sync Protocol v1)                                                                        | ✅ Working (opt-in; encrypted records and attachments, pairing relay, outbox queue, HTTPS-only)                     |
+| Account recovery & encrypted backup                                                                                 | ✅ Working (new Format v3 uses Argon2id + AES-256-GCM; v1/v2 PBKDF2 backups remain importable)                     |
 | iOS / Desktop                                                                                                       | ❌ Not implemented                                                                                                                                |
 | Autofill browser integration                                                                                        | ⚠️ Via the Android framework (domain matching, compat url-bars); Chrome needs its *use another service* opt-in                                    |
 
@@ -89,7 +89,7 @@ flutter_rust_bridge_codegen generate
 # the hand-patches that keep optional fields optional. Re-apply them if
 # `flutter analyze` reports `missing_required_argument` on a generated
 # constructor: Folder.favorite, IdentityData.addressLine3, NewRecord/Record
-# (favorite, archived, customFields, securityQuestions, passwordHistory,
+# (tags, favorite, archived, customFields, securityQuestions, passwordHistory,
 # linkedRecords) and RecordListItem (hasTotp, favorite, archived, tags, the
 # `url` alias param + `get url`).
 
@@ -100,6 +100,10 @@ cd rust && cargo test && cd ..
 # Build APK
 flutter build apk --debug
 ```
+
+Release APKs require a real signing keystore configured in the ignored
+`android/key.properties` file. Release builds fail when the keystore or any
+required signing property is missing; the debug key is never used for release.
 
 ### Project Structure
 
@@ -162,8 +166,12 @@ android/app/src/main/kotlin/.../
 See [`docs/security.md`](docs/security.md) for full security principles.
 
 **Key properties:**
-- All cryptography runs in Rust (Argon2id, XChaCha20-Poly1305, BLAKE3)
+- Local vault encryption and key hierarchy run in Rust (Argon2id, XChaCha20-Poly1305, BLAKE3)
 - Master password is never stored; DEK never leaves Rust
+- Sync credentials are encrypted under the vault DEK at rest and loaded only after unlock; record encryption for sync runs in Rust
+- Attachment sync uses stable random IDs and Rust-side AEAD; sync plaintext file bytes do not cross the Rust/Dart boundary
+- The sync server stores only attachment ciphertext (10 MiB/file, 50 MiB/account); file sizes and random record/attachment IDs remain visible
+- Sync pull decryption/JSON import and parts of NPSSv1 signing still run in Dart; Dart-side plaintext cannot be deterministically zeroized
 - Biometric unlock uses a separate Keystore-wrapped secret (not the DEK)
 - All records are encrypted at rest (including titles and URLs)
 - Padded record envelopes + encrypted padded manifest reduce metadata leakage (format v2); v1 vaults migrate via a verified, transactional upgrade
@@ -172,8 +180,6 @@ See [`docs/security.md`](docs/security.md) for full security principles.
 
 **Not yet:**
 - Not audited by a third party
-- No recovery mechanism (forgotten password = permanent data loss)
-- No sync across devices
 - No iOS or desktop support
 
 ## Testing

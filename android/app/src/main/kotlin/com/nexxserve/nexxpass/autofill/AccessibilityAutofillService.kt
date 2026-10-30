@@ -31,7 +31,11 @@ import android.view.accessibility.AccessibilityEvent
 class AccessibilityAutofillService : AccessibilityService() {
 
     /** When the currently offered form was detected. */
+    @Volatile
     private var detectedAt = 0L
+
+    private val parseExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val latestPendingPkg = java.util.concurrent.atomic.AtomicReference<String?>(null)
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -42,6 +46,7 @@ class AccessibilityAutofillService : AccessibilityService() {
     override fun onDestroy() {
         if (instance === this) instance = null
         AccessibilityFormQueue.clear()
+        parseExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -59,20 +64,49 @@ class AccessibilityAutofillService : AccessibilityService() {
         ) {
             return
         }
-        val root = rootInActiveWindow ?: return
-        val snapshot = AccessibilitySnapshotReader.snapshot(root) ?: return
-        val form = AccessibilityFormParser.parse(snapshot, pkg)
-        if (form == null) {
-            AccessibilityFormQueue.clear()
+
+        // On focus events, skip walking the entire window hierarchy when the
+        // newly focused node is not editable/password and no form is currently
+        // offered for this package (A6).
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED) {
+            val src = event.source
+            if (src != null && !src.isEditable && !src.isPassword &&
+                AccessibilityFormQueue.peek()?.packageName != pkg
+            ) {
+                return
+            }
+        }
+
+        // Coalesce bursts of focus/window events onto the single worker thread
+        // so the main UI thread never blocks on deep accessibility binder walks
+        // (A6).
+        if (latestPendingPkg.getAndSet(pkg) != null) {
             return
         }
-        val sameForm = AccessibilityFormQueue.peek() == form
-        AccessibilityFormQueue.publish(form)
-        detectedAt = System.currentTimeMillis()
-        if (!sameForm) {
-            // A first offer per form only: re-posting on every keystroke would
-            // make the notification vibrate continuously while the user types.
-            offer(form)
+        parseExecutor.execute {
+            val targetPkg = latestPendingPkg.getAndSet(null) ?: return@execute
+            val root = rootInActiveWindow ?: return@execute
+            // Verify that the active window's root package matches the event's
+            // package so split-screen, overlay, or IME windows are never
+            // tagged with another package's identity (A5).
+            val rootPkg = root.packageName?.toString()
+            if (rootPkg.isNullOrEmpty() || rootPkg != targetPkg) {
+                return@execute
+            }
+            val snapshot = AccessibilitySnapshotReader.snapshot(root) ?: return@execute
+            val form = AccessibilityFormParser.parse(snapshot, targetPkg)
+            if (form == null) {
+                AccessibilityFormQueue.clear()
+                return@execute
+            }
+            val sameForm = AccessibilityFormQueue.peek() == form
+            AccessibilityFormQueue.publish(form)
+            detectedAt = System.currentTimeMillis()
+            if (!sameForm) {
+                // A first offer per form only: re-posting on every keystroke would
+                // make the notification vibrate continuously while the user types.
+                offer(form)
+            }
         }
     }
 

@@ -7,15 +7,40 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-// Release signing. Real credentials live in android/key.properties (never
-// committed — see .gitignore and README). When it is absent the release build
-// falls back to the debug key so local `--release` builds still work; such an
-// APK is for development only and must never be distributed.
+// Release signing credentials live in android/key.properties and must never be
+// committed. A release build must fail rather than use the debug key.
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
 val hasReleaseKeystore = keystorePropertiesFile.exists()
 if (hasReleaseKeystore) {
-    keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+    FileInputStream(keystorePropertiesFile).use(keystoreProperties::load)
+}
+
+val releaseBuildRequested = gradle.startParameter.taskNames.any {
+    it.contains("release", ignoreCase = true)
+}
+if (releaseBuildRequested && !hasReleaseKeystore) {
+    throw GradleException(
+        "Release signing is not configured. Create android/key.properties and " +
+            "provide a real release keystore; debug signing is never used for release builds."
+    )
+}
+
+if (hasReleaseKeystore) {
+    val requiredSigningProperties = listOf("keyAlias", "keyPassword", "storeFile", "storePassword")
+    val missingSigningProperties = requiredSigningProperties.filter {
+        keystoreProperties.getProperty(it).isNullOrBlank()
+    }
+    if (missingSigningProperties.isNotEmpty()) {
+        throw GradleException(
+            "android/key.properties is missing required values: " +
+                missingSigningProperties.joinToString(", ")
+        )
+    }
+    val configuredKeystore = file(keystoreProperties.getProperty("storeFile"))
+    if (!configuredKeystore.isFile) {
+        throw GradleException("Release keystore does not exist: $configuredKeystore")
+    }
 }
 
 android {
@@ -62,13 +87,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Prefer the real release keystore; fall back to the debug key only
-            // when key.properties is missing (local development).
-            signingConfig = if (hasReleaseKeystore) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 }
@@ -123,4 +142,3 @@ dependencies {
     // JVM unit tests for pure-Kotlin security helpers (autofill launch guard).
     testImplementation("junit:junit:4.13.2")
 }
-

@@ -15,16 +15,23 @@ internal object AccessibilitySnapshotReader {
 
     fun snapshot(root: AccessibilityNodeInfo?): AccessibilityNodeSnapshot? {
         if (root == null) return null
-        return snapshotNode(root, depth = 0)
+        val budget = intArrayOf(MAX_NODES)
+        return snapshotNode(root, depth = 0, budget = budget)
     }
 
-    private fun snapshotNode(node: AccessibilityNodeInfo, depth: Int): AccessibilityNodeSnapshot? {
-        if (depth > MAX_DEPTH) return null
+    private fun snapshotNode(
+        node: AccessibilityNodeInfo,
+        depth: Int,
+        budget: IntArray,
+    ): AccessibilityNodeSnapshot? {
+        if (depth > MAX_DEPTH || budget[0] <= 0) return null
+        budget[0]--
         val childCount = node.childCount
         val children = buildList {
             for (i in 0 until childCount) {
+                if (budget[0] <= 0) break
                 val child = node.getChild(i) ?: continue
-                snapshotNode(child, depth + 1)?.let(::add)
+                snapshotNode(child, depth + 1, budget)?.let(::add)
             }
         }
         return AccessibilityNodeSnapshot(
@@ -44,4 +51,5 @@ internal object AccessibilitySnapshotReader {
     }
 
     private const val MAX_DEPTH = 24
+    private const val MAX_NODES = 512
 }

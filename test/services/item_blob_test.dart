@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
+
 import 'package:convert/convert.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,13 +9,22 @@ import 'package:nexxpass/services/sync/sync_crypto.dart';
 
 void main() {
   setUp(() async {
+    SettingsStore.syncSecretsReadOverride = () async => null;
+    SettingsStore.syncSecretsWriteOverride = (_) async {};
     SettingsStore.syncAccountId = 'qRQ3wxrmIQQXUtgz2a2Srf2EjJjRnXlohSIdQBRMSro';
-    SettingsStore.syncIdentityPrivateKey = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    SettingsStore.syncIdentityPrivateKey =
+        'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
     await SyncCrypto.instance.init();
   });
 
+  tearDown(() {
+    SettingsStore.syncSecretsReadOverride = null;
+    SettingsStore.syncSecretsWriteOverride = null;
+  });
+
   test('Decrypt item_blob test vector from protocol-v1.json', () async {
-    const syncKeyHex = '808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f';
+    const syncKeyHex =
+        '808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f';
     const aadHex =
         '4e657878506173732f53796e63426c6f622f7631a91437c31ae621041752d833d9ad92adfd848c98d19d796885221d40144c4aba0a1b2c3d4e5f46078899aabbccddeeff0000000100000001';
     const envelopeB64u =
@@ -25,16 +35,15 @@ void main() {
 
     final nonce = envelopeBytes.sublist(0, 24);
     final cipherTextWithTag = envelopeBytes.sublist(24);
-    final cipherText = cipherTextWithTag.sublist(0, cipherTextWithTag.length - 16);
+    final cipherText = cipherTextWithTag.sublist(
+      0,
+      cipherTextWithTag.length - 16,
+    );
     final macBytes = cipherTextWithTag.sublist(cipherTextWithTag.length - 16);
 
     final secretKey = SecretKey(hex.decode(syncKeyHex));
     final algorithm = Xchacha20.poly1305Aead();
-    final secretBox = SecretBox(
-      cipherText,
-      nonce: nonce,
-      mac: Mac(macBytes),
-    );
+    final secretBox = SecretBox(cipherText, nonce: nonce, mac: Mac(macBytes));
 
     final decrypted = await algorithm.decrypt(
       secretBox,
@@ -48,8 +57,10 @@ void main() {
 
     final jsonBytes = decrypted.sublist(4, 4 + jsonLen);
     final jsonStr = utf8.decode(jsonBytes);
-    expect(jsonStr,
-        '{"schema":3,"record_type":"login","title":"Example","login":{"username":"demo","password":"hunter2"}}');
+    expect(
+      jsonStr,
+      '{"schema":3,"record_type":"login","title":"Example","login":{"username":"demo","password":"hunter2"}}',
+    );
   });
 
   test('SyncCrypto.uuidToBytes parses valid UUID correctly', () {

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexxpass/core/constants/settings_store.dart';
 import 'package:nexxpass/core/rust/api/core.dart' as rust;
@@ -18,6 +19,8 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    SettingsStore.syncSecretsReadOverride = () async => null;
+    SettingsStore.syncSecretsWriteOverride = (_) async {};
     SettingsStore.syncEnabled = true;
     SettingsStore.syncRegisteredOnServer = true;
     SettingsStore.syncServerUrl = 'https://pass.nexxserve.dev';
@@ -25,10 +28,23 @@ void main() {
 
     await SyncOutbox.instance.clear();
     await SyncCrypto.instance.init();
+    SyncCrypto.instance.recordBlobEncryptorOverride = ({
+      required String itemId,
+      required int newItemVersion,
+      required int keyVersion,
+    }) async => 'test-encrypted-blob';
 
     fakeVault = FakeVaultService(hasVault: true);
-    await fakeVault.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
+    await fakeVault.unlockVault(
+      Uint8List.fromList('testpassword123'.codeUnits),
+    );
     VaultService.instance = fakeVault;
+  });
+
+  tearDown(() {
+    SettingsStore.syncSecretsReadOverride = null;
+    SettingsStore.syncSecretsWriteOverride = null;
+    SyncCrypto.instance.recordBlobEncryptorOverride = null;
   });
 
   group('Folder & Trash Delta Sync Tests', () {

@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 690562912;
+  int get rustContentHash => -1151493138;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -335,6 +335,51 @@ abstract class RustLibApi extends BaseApi {
 
   Future<SshKeyData> crateApiCoreSshKeyDataDefault();
 
+  Future<String> crateApiCoreSyncAttachmentManifestJson({
+    required String recordId,
+  });
+
+  Future<void> crateApiCoreSyncCloneAttachments({
+    required String sourceRecordId,
+    required String targetRecordId,
+  });
+
+  Future<List<SyncPullRecord>> crateApiCoreSyncDecryptAndImportBatch({
+    required List<SyncPullItem> items,
+    required List<int> accountId,
+    required List<Uint8List> syncKeys,
+  });
+
+  Future<Uint8List> crateApiCoreSyncEncryptAttachment({
+    required String recordId,
+    required PlatformInt64 aid,
+    required String attachmentId,
+    required List<int> accountId,
+    required PlatformInt64 keyVersion,
+    required List<int> syncKey,
+  });
+
+  Future<String> crateApiCoreSyncEncryptRecord({
+    required String itemId,
+    required List<int> accountId,
+    required PlatformInt64 version,
+    required PlatformInt64 keyVersion,
+    required List<int> syncKey,
+  });
+
+  Future<void> crateApiCoreSyncImportAttachment({
+    required String recordId,
+    required String attachmentId,
+    required List<int> accountId,
+    required PlatformInt64 keyVersion,
+    required List<int> syncKey,
+    required String filename,
+    required String mime,
+    required PlatformInt64 size,
+    required PlatformInt64 createdAt,
+    required List<int> envelope,
+  });
+
   Future<PlatformInt64> crateApiCoreSyncMetaGetWatermark();
 
   Future<void> crateApiCoreSyncMetaSetLastSynced({
@@ -359,7 +404,31 @@ abstract class RustLibApi extends BaseApi {
     String? blob,
   });
 
+  Future<List<SyncMutationItem>> crateApiCoreSyncOutboxEnqueueBatch({
+    required List<SyncMutationInput> items,
+  });
+
   Future<List<SyncMutationItem>> crateApiCoreSyncOutboxGetPending();
+
+  Future<void> crateApiCoreSyncReconcileAttachments({
+    required String recordId,
+    required List<String> keepAttachmentIds,
+  });
+
+  Future<bool> crateApiCoreSyncRecordConflicts({
+    required String itemId,
+    required PlatformInt64 version,
+    required PlatformInt64 keyVersion,
+    required String blob,
+    required List<int> accountId,
+    required List<int> syncKey,
+  });
+
+  Future<void> crateApiCoreSyncSecretsClear();
+
+  Future<Uint8List?> crateApiCoreSyncSecretsGet();
+
+  Future<void> crateApiCoreSyncSecretsSet({required List<int> secrets});
 
   Future<PlatformInt64> crateApiCoreSyncVersionGet({required String itemId});
 
@@ -2899,6 +2968,282 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "ssh_key_data_default", argNames: []);
 
   @override
+  Future<String> crateApiCoreSyncAttachmentManifestJson({
+    required String recordId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(recordId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 82,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreSyncAttachmentManifestJsonConstMeta,
+        argValues: [recordId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreSyncAttachmentManifestJsonConstMeta =>
+      const TaskConstMeta(
+        debugName: "sync_attachment_manifest_json",
+        argNames: ["recordId"],
+      );
+
+  @override
+  Future<void> crateApiCoreSyncCloneAttachments({
+    required String sourceRecordId,
+    required String targetRecordId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(sourceRecordId, serializer);
+          sse_encode_String(targetRecordId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 83,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreSyncCloneAttachmentsConstMeta,
+        argValues: [sourceRecordId, targetRecordId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreSyncCloneAttachmentsConstMeta =>
+      const TaskConstMeta(
+        debugName: "sync_clone_attachments",
+        argNames: ["sourceRecordId", "targetRecordId"],
+      );
+
+  @override
+  Future<List<SyncPullRecord>> crateApiCoreSyncDecryptAndImportBatch({
+    required List<SyncPullItem> items,
+    required List<int> accountId,
+    required List<Uint8List> syncKeys,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_list_sync_pull_item(items, serializer);
+          sse_encode_list_prim_u_8_loose(accountId, serializer);
+          sse_encode_list_list_prim_u_8_strict(syncKeys, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 84,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_sync_pull_record,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreSyncDecryptAndImportBatchConstMeta,
+        argValues: [items, accountId, syncKeys],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreSyncDecryptAndImportBatchConstMeta =>
+      const TaskConstMeta(
+        debugName: "sync_decrypt_and_import_batch",
+        argNames: ["items", "accountId", "syncKeys"],
+      );
+
+  @override
+  Future<Uint8List> crateApiCoreSyncEncryptAttachment({
+    required String recordId,
+    required PlatformInt64 aid,
+    required String attachmentId,
+    required List<int> accountId,
+    required PlatformInt64 keyVersion,
+    required List<int> syncKey,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(recordId, serializer);
+          sse_encode_i_64(aid, serializer);
+          sse_encode_String(attachmentId, serializer);
+          sse_encode_list_prim_u_8_loose(accountId, serializer);
+          sse_encode_i_64(keyVersion, serializer);
+          sse_encode_list_prim_u_8_loose(syncKey, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 85,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_prim_u_8_strict,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreSyncEncryptAttachmentConstMeta,
+        argValues: [
+          recordId,
+          aid,
+          attachmentId,
+          accountId,
+          keyVersion,
+          syncKey,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreSyncEncryptAttachmentConstMeta =>
+      const TaskConstMeta(
+        debugName: "sync_encrypt_attachment",
+        argNames: [
+          "recordId",
+          "aid",
+          "attachmentId",
+          "accountId",
+          "keyVersion",
+          "syncKey",
+        ],
+      );
+
+  @override
+  Future<String> crateApiCoreSyncEncryptRecord({
+    required String itemId,
+    required List<int> accountId,
+    required PlatformInt64 version,
+    required PlatformInt64 keyVersion,
+    required List<int> syncKey,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(itemId, serializer);
+          sse_encode_list_prim_u_8_loose(accountId, serializer);
+          sse_encode_i_64(version, serializer);
+          sse_encode_i_64(keyVersion, serializer);
+          sse_encode_list_prim_u_8_loose(syncKey, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 86,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreSyncEncryptRecordConstMeta,
+        argValues: [itemId, accountId, version, keyVersion, syncKey],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreSyncEncryptRecordConstMeta =>
+      const TaskConstMeta(
+        debugName: "sync_encrypt_record",
+        argNames: ["itemId", "accountId", "version", "keyVersion", "syncKey"],
+      );
+
+  @override
+  Future<void> crateApiCoreSyncImportAttachment({
+    required String recordId,
+    required String attachmentId,
+    required List<int> accountId,
+    required PlatformInt64 keyVersion,
+    required List<int> syncKey,
+    required String filename,
+    required String mime,
+    required PlatformInt64 size,
+    required PlatformInt64 createdAt,
+    required List<int> envelope,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(recordId, serializer);
+          sse_encode_String(attachmentId, serializer);
+          sse_encode_list_prim_u_8_loose(accountId, serializer);
+          sse_encode_i_64(keyVersion, serializer);
+          sse_encode_list_prim_u_8_loose(syncKey, serializer);
+          sse_encode_String(filename, serializer);
+          sse_encode_String(mime, serializer);
+          sse_encode_i_64(size, serializer);
+          sse_encode_i_64(createdAt, serializer);
+          sse_encode_list_prim_u_8_loose(envelope, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 87,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreSyncImportAttachmentConstMeta,
+        argValues: [
+          recordId,
+          attachmentId,
+          accountId,
+          keyVersion,
+          syncKey,
+          filename,
+          mime,
+          size,
+          createdAt,
+          envelope,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreSyncImportAttachmentConstMeta =>
+      const TaskConstMeta(
+        debugName: "sync_import_attachment",
+        argNames: [
+          "recordId",
+          "attachmentId",
+          "accountId",
+          "keyVersion",
+          "syncKey",
+          "filename",
+          "mime",
+          "size",
+          "createdAt",
+          "envelope",
+        ],
+      );
+
+  @override
   Future<PlatformInt64> crateApiCoreSyncMetaGetWatermark() {
     return handler.executeNormal(
       NormalTask(
@@ -2907,7 +3252,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 82,
+            funcId: 88,
             port: port_,
           );
         },
@@ -2937,7 +3282,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 83,
+            funcId: 89,
             port: port_,
           );
         },
@@ -2970,7 +3315,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 84,
+            funcId: 90,
             port: port_,
           );
         },
@@ -3003,7 +3348,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 85,
+            funcId: 91,
             port: port_,
           );
         },
@@ -3033,7 +3378,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 86,
+            funcId: 92,
             port: port_,
           );
         },
@@ -3071,7 +3416,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 87,
+            funcId: 93,
             port: port_,
           );
         },
@@ -3093,6 +3438,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<List<SyncMutationItem>> crateApiCoreSyncOutboxEnqueueBatch({
+    required List<SyncMutationInput> items,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_list_sync_mutation_input(items, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 94,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_sync_mutation_item,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreSyncOutboxEnqueueBatchConstMeta,
+        argValues: [items],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreSyncOutboxEnqueueBatchConstMeta =>
+      const TaskConstMeta(
+        debugName: "sync_outbox_enqueue_batch",
+        argNames: ["items"],
+      );
+
+  @override
   Future<List<SyncMutationItem>> crateApiCoreSyncOutboxGetPending() {
     return handler.executeNormal(
       NormalTask(
@@ -3101,7 +3479,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 88,
+            funcId: 95,
             port: port_,
           );
         },
@@ -3120,6 +3498,173 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "sync_outbox_get_pending", argNames: []);
 
   @override
+  Future<void> crateApiCoreSyncReconcileAttachments({
+    required String recordId,
+    required List<String> keepAttachmentIds,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(recordId, serializer);
+          sse_encode_list_String(keepAttachmentIds, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 96,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreSyncReconcileAttachmentsConstMeta,
+        argValues: [recordId, keepAttachmentIds],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreSyncReconcileAttachmentsConstMeta =>
+      const TaskConstMeta(
+        debugName: "sync_reconcile_attachments",
+        argNames: ["recordId", "keepAttachmentIds"],
+      );
+
+  @override
+  Future<bool> crateApiCoreSyncRecordConflicts({
+    required String itemId,
+    required PlatformInt64 version,
+    required PlatformInt64 keyVersion,
+    required String blob,
+    required List<int> accountId,
+    required List<int> syncKey,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(itemId, serializer);
+          sse_encode_i_64(version, serializer);
+          sse_encode_i_64(keyVersion, serializer);
+          sse_encode_String(blob, serializer);
+          sse_encode_list_prim_u_8_loose(accountId, serializer);
+          sse_encode_list_prim_u_8_loose(syncKey, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 97,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreSyncRecordConflictsConstMeta,
+        argValues: [itemId, version, keyVersion, blob, accountId, syncKey],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreSyncRecordConflictsConstMeta =>
+      const TaskConstMeta(
+        debugName: "sync_record_conflicts",
+        argNames: [
+          "itemId",
+          "version",
+          "keyVersion",
+          "blob",
+          "accountId",
+          "syncKey",
+        ],
+      );
+
+  @override
+  Future<void> crateApiCoreSyncSecretsClear() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 98,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreSyncSecretsClearConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreSyncSecretsClearConstMeta =>
+      const TaskConstMeta(debugName: "sync_secrets_clear", argNames: []);
+
+  @override
+  Future<Uint8List?> crateApiCoreSyncSecretsGet() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 99,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_list_prim_u_8_strict,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreSyncSecretsGetConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreSyncSecretsGetConstMeta =>
+      const TaskConstMeta(debugName: "sync_secrets_get", argNames: []);
+
+  @override
+  Future<void> crateApiCoreSyncSecretsSet({required List<int> secrets}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_list_prim_u_8_loose(secrets, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 100,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreSyncSecretsSetConstMeta,
+        argValues: [secrets],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreSyncSecretsSetConstMeta =>
+      const TaskConstMeta(debugName: "sync_secrets_set", argNames: ["secrets"]);
+
+  @override
   Future<PlatformInt64> crateApiCoreSyncVersionGet({required String itemId}) {
     return handler.executeNormal(
       NormalTask(
@@ -3129,7 +3674,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 89,
+            funcId: 101,
             port: port_,
           );
         },
@@ -3156,7 +3701,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 90,
+            funcId: 102,
             port: port_,
           );
         },
@@ -3184,7 +3729,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 91,
+            funcId: 103,
             port: port_,
           );
         },
@@ -3219,7 +3764,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 92,
+            funcId: 104,
             port: port_,
           );
         },
@@ -3253,7 +3798,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 93,
+            funcId: 105,
             port: port_,
           );
         },
@@ -3283,7 +3828,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 94,
+            funcId: 106,
             port: port_,
           );
         },
@@ -3310,7 +3855,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 95,
+            funcId: 107,
             port: port_,
           );
         },
@@ -3338,7 +3883,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 96,
+            funcId: 108,
             port: port_,
           );
         },
@@ -3365,7 +3910,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 97,
+            funcId: 109,
             port: port_,
           );
         },
@@ -3392,7 +3937,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 98,
+            funcId: 110,
             port: port_,
           );
         },
@@ -3424,7 +3969,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 99,
+            funcId: 111,
             port: port_,
           );
         },
@@ -3456,7 +4001,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 100,
+            funcId: 112,
             port: port_,
           );
         },
@@ -3493,7 +4038,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 101,
+            funcId: 113,
             port: port_,
           );
         },
@@ -3523,7 +4068,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 102,
+            funcId: 114,
             port: port_,
           );
         },
@@ -3555,7 +4100,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 103,
+            funcId: 115,
             port: port_,
           );
         },
@@ -3594,7 +4139,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 104,
+            funcId: 116,
             port: port_,
           );
         },
@@ -3624,7 +4169,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 105,
+            funcId: 117,
             port: port_,
           );
         },
@@ -3652,7 +4197,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 106,
+            funcId: 118,
             port: port_,
           );
         },
@@ -3682,7 +4227,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 107,
+            funcId: 119,
             port: port_,
           );
         },
@@ -4242,6 +4787,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<Uint8List> dco_decode_list_list_prim_u_8_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_list_prim_u_8_strict).toList();
+  }
+
+  @protected
   List<PasskeyDescriptor> dco_decode_list_passkey_descriptor(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_passkey_descriptor).toList();
@@ -4322,9 +4873,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<SyncMutationInput> dco_decode_list_sync_mutation_input(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_sync_mutation_input).toList();
+  }
+
+  @protected
   List<SyncMutationItem> dco_decode_list_sync_mutation_item(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_sync_mutation_item).toList();
+  }
+
+  @protected
+  List<SyncPullAttachment> dco_decode_list_sync_pull_attachment(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_sync_pull_attachment).toList();
+  }
+
+  @protected
+  List<SyncPullItem> dco_decode_list_sync_pull_item(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_sync_pull_item).toList();
+  }
+
+  @protected
+  List<SyncPullRecord> dco_decode_list_sync_pull_record(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_sync_pull_record).toList();
   }
 
   @protected
@@ -4860,6 +5435,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SyncMutationInput dco_decode_sync_mutation_input(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return SyncMutationInput(
+      op: dco_decode_String(arr[0]),
+      itemId: dco_decode_String(arr[1]),
+      baseVersion: dco_decode_i_64(arr[2]),
+      keyVersion: dco_decode_i_64(arr[3]),
+      blob: dco_decode_opt_String(arr[4]),
+    );
+  }
+
+  @protected
   SyncMutationItem dco_decode_sync_mutation_item(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -4873,6 +5463,47 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       keyVersion: dco_decode_i_64(arr[4]),
       blob: dco_decode_opt_String(arr[5]),
       createdAt: dco_decode_i_64(arr[6]),
+    );
+  }
+
+  @protected
+  SyncPullAttachment dco_decode_sync_pull_attachment(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return SyncPullAttachment(
+      attachmentId: dco_decode_String(arr[0]),
+      filename: dco_decode_String(arr[1]),
+      mime: dco_decode_String(arr[2]),
+      size: dco_decode_i_64(arr[3]),
+      createdAt: dco_decode_i_64(arr[4]),
+    );
+  }
+
+  @protected
+  SyncPullItem dco_decode_sync_pull_item(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return SyncPullItem(
+      itemId: dco_decode_String(arr[0]),
+      version: dco_decode_i_64(arr[1]),
+      keyVersion: dco_decode_i_64(arr[2]),
+      blob: dco_decode_String(arr[3]),
+    );
+  }
+
+  @protected
+  SyncPullRecord dco_decode_sync_pull_record(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return SyncPullRecord(
+      recordId: dco_decode_String(arr[0]),
+      attachments: dco_decode_list_sync_pull_attachment(arr[1]),
     );
   }
 
@@ -5737,6 +6368,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<Uint8List> sse_decode_list_list_prim_u_8_strict(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <Uint8List>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_list_prim_u_8_strict(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<PasskeyDescriptor> sse_decode_list_passkey_descriptor(
     SseDeserializer deserializer,
   ) {
@@ -5875,6 +6520,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<SyncMutationInput> sse_decode_list_sync_mutation_input(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <SyncMutationInput>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_sync_mutation_input(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<SyncMutationItem> sse_decode_list_sync_mutation_item(
     SseDeserializer deserializer,
   ) {
@@ -5884,6 +6543,48 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <SyncMutationItem>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_sync_mutation_item(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<SyncPullAttachment> sse_decode_list_sync_pull_attachment(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <SyncPullAttachment>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_sync_pull_attachment(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<SyncPullItem> sse_decode_list_sync_pull_item(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <SyncPullItem>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_sync_pull_item(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<SyncPullRecord> sse_decode_list_sync_pull_record(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <SyncPullRecord>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_sync_pull_record(deserializer));
     }
     return ans_;
   }
@@ -6628,6 +7329,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SyncMutationInput sse_decode_sync_mutation_input(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_op = sse_decode_String(deserializer);
+    var var_itemId = sse_decode_String(deserializer);
+    var var_baseVersion = sse_decode_i_64(deserializer);
+    var var_keyVersion = sse_decode_i_64(deserializer);
+    var var_blob = sse_decode_opt_String(deserializer);
+    return SyncMutationInput(
+      op: var_op,
+      itemId: var_itemId,
+      baseVersion: var_baseVersion,
+      keyVersion: var_keyVersion,
+      blob: var_blob,
+    );
+  }
+
+  @protected
   SyncMutationItem sse_decode_sync_mutation_item(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_operationId = sse_decode_String(deserializer);
@@ -6646,6 +7366,48 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       blob: var_blob,
       createdAt: var_createdAt,
     );
+  }
+
+  @protected
+  SyncPullAttachment sse_decode_sync_pull_attachment(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_attachmentId = sse_decode_String(deserializer);
+    var var_filename = sse_decode_String(deserializer);
+    var var_mime = sse_decode_String(deserializer);
+    var var_size = sse_decode_i_64(deserializer);
+    var var_createdAt = sse_decode_i_64(deserializer);
+    return SyncPullAttachment(
+      attachmentId: var_attachmentId,
+      filename: var_filename,
+      mime: var_mime,
+      size: var_size,
+      createdAt: var_createdAt,
+    );
+  }
+
+  @protected
+  SyncPullItem sse_decode_sync_pull_item(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_itemId = sse_decode_String(deserializer);
+    var var_version = sse_decode_i_64(deserializer);
+    var var_keyVersion = sse_decode_i_64(deserializer);
+    var var_blob = sse_decode_String(deserializer);
+    return SyncPullItem(
+      itemId: var_itemId,
+      version: var_version,
+      keyVersion: var_keyVersion,
+      blob: var_blob,
+    );
+  }
+
+  @protected
+  SyncPullRecord sse_decode_sync_pull_record(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_recordId = sse_decode_String(deserializer);
+    var var_attachments = sse_decode_list_sync_pull_attachment(deserializer);
+    return SyncPullRecord(recordId: var_recordId, attachments: var_attachments);
   }
 
   @protected
@@ -7365,6 +8127,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_list_prim_u_8_strict(
+    List<Uint8List> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_list_prim_u_8_strict(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_passkey_descriptor(
     List<PasskeyDescriptor> self,
     SseSerializer serializer,
@@ -7503,6 +8277,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_sync_mutation_input(
+    List<SyncMutationInput> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_sync_mutation_input(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_sync_mutation_item(
     List<SyncMutationItem> self,
     SseSerializer serializer,
@@ -7511,6 +8297,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_sync_mutation_item(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_sync_pull_attachment(
+    List<SyncPullAttachment> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_sync_pull_attachment(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_sync_pull_item(
+    List<SyncPullItem> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_sync_pull_item(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_sync_pull_record(
+    List<SyncPullRecord> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_sync_pull_record(item, serializer);
     }
   }
 
@@ -8083,6 +8905,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_sync_mutation_input(
+    SyncMutationInput self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.op, serializer);
+    sse_encode_String(self.itemId, serializer);
+    sse_encode_i_64(self.baseVersion, serializer);
+    sse_encode_i_64(self.keyVersion, serializer);
+    sse_encode_opt_String(self.blob, serializer);
+  }
+
+  @protected
   void sse_encode_sync_mutation_item(
     SyncMutationItem self,
     SseSerializer serializer,
@@ -8095,6 +8930,38 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_64(self.keyVersion, serializer);
     sse_encode_opt_String(self.blob, serializer);
     sse_encode_i_64(self.createdAt, serializer);
+  }
+
+  @protected
+  void sse_encode_sync_pull_attachment(
+    SyncPullAttachment self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.attachmentId, serializer);
+    sse_encode_String(self.filename, serializer);
+    sse_encode_String(self.mime, serializer);
+    sse_encode_i_64(self.size, serializer);
+    sse_encode_i_64(self.createdAt, serializer);
+  }
+
+  @protected
+  void sse_encode_sync_pull_item(SyncPullItem self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.itemId, serializer);
+    sse_encode_i_64(self.version, serializer);
+    sse_encode_i_64(self.keyVersion, serializer);
+    sse_encode_String(self.blob, serializer);
+  }
+
+  @protected
+  void sse_encode_sync_pull_record(
+    SyncPullRecord self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.recordId, serializer);
+    sse_encode_list_sync_pull_attachment(self.attachments, serializer);
   }
 
   @protected

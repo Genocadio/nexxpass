@@ -365,6 +365,28 @@ version, or key version changes the AAD and fails authentication. Replaying a
 client's old ciphertext at a higher `base_version` fails because the AAD
 binds the *new* version, not the base version.
 
+### 10.1 Encrypted attachment envelopes
+
+Sync attachment envelopes use XChaCha20-Poly1305 under `K_key_version`.
+New uploads pad the raw file bytes with zeroes to a 16 KiB bucket (minimum
+16 KiB) before encryption. The logical file size is bound into the AAD, so
+receivers authenticate the exact size and verify that the remaining padding is
+zero. Receivers also accept legacy exact-size plaintext envelopes; new clients
+therefore remain compatible with attachments uploaded before padding was
+enabled.
+
+```
+envelope = nonce(24) || XChaCha20-Poly1305_ciphertext_and_tag
+aad = "NexxPass/SyncAttachment/v1" || account_id_32 || record_uuid_16
+      || attachment_uuid_16 || u32be(key_version)
+      || u32be(filename_len) || filename_utf8
+      || u32be(mime_len) || mime_utf8 || u64be(logical_size)
+      || i64be(created_at)
+```
+
+Only the encrypted envelope is stored by the sync service. The envelope length
+reveals the file size rounded to a 16 KiB bucket.
+
 ## 11. Request authentication
 
 ### 11.1 Headers

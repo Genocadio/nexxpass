@@ -12,6 +12,7 @@ pub mod import_fixture_tests;
 pub mod import_update_tests;
 pub mod migration_tests;
 pub mod organization_tests;
+pub mod sync_pull_tests;
 pub mod tamper_tests;
 pub mod throttle_tests;
 pub mod totp_tests;

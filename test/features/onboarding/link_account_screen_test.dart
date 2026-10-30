@@ -29,12 +29,17 @@ void main() {
   );
 
   setUp(() {
+    SettingsStore.syncSecretsReadOverride = () async => null;
+    SettingsStore.syncSecretsWriteOverride = (_) async {};
     fakeQr = FakeQrScanner();
     fakeVault = FakeVaultService();
     QrScanner.instance = fakeQr;
     VaultService.instance = fakeVault;
 
     AccountRecoveryService.pbkdf2Iterations = 100;
+    AccountRecoveryService.argon2MemoryKiB = 8192;
+    AccountRecoveryService.argon2Iterations = 1;
+    AccountRecoveryService.argon2Parallelism = 1;
     SettingsStore.syncAccountId = '';
     SettingsStore.syncIdentityPrivateKey = '';
     SettingsStore.syncEnabled = false;
@@ -42,9 +47,14 @@ void main() {
   });
 
   tearDown(() {
+    SettingsStore.syncSecretsReadOverride = null;
+    SettingsStore.syncSecretsWriteOverride = null;
     QrScanner.instance = const CameraQrScanner();
     VaultService.instance = RustVaultService();
     AccountRecoveryService.pbkdf2Iterations = 100000;
+    AccountRecoveryService.argon2MemoryKiB = 65_536;
+    AccountRecoveryService.argon2Iterations = 3;
+    AccountRecoveryService.argon2Parallelism = 1;
   });
 
   group('LinkAccountScreen - Existing Account Onboarding', () {
@@ -54,9 +64,7 @@ void main() {
 
       await tester.pumpWidget(
         const ProviderScope(
-          child: MaterialApp(
-            home: LinkAccountScreen(enablePolling: false),
-          ),
+          child: MaterialApp(home: LinkAccountScreen(enablePolling: false)),
         ),
       );
       await tester.pumpAndSettle();
@@ -69,122 +77,132 @@ void main() {
     });
 
     testWidgets(
-        'Scanned QR code prompts for Master Password and initializes local vault',
-        (tester) async {
-      tester.view.physicalSize = const Size(1200, 2400);
-      addTearDown(() => tester.view.resetPhysicalSize());
+      'Scanned QR code prompts for Master Password and initializes local vault',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 2400);
+        addTearDown(() => tester.view.resetPhysicalSize());
 
-      fakeQr.result =
-          'nexxpass://pair?server=${Uri.encodeComponent("https://pass.nexxserve.dev")}&account=${Uri.encodeComponent(sampleData.accountId)}';
+        fakeQr.result =
+            'nexxpass://pair?server=${Uri.encodeComponent("https://pass.nexxserve.dev")}&account=${Uri.encodeComponent(sampleData.accountId)}';
 
-      await tester.pumpWidget(
-        const ProviderScope(
-          child: MaterialApp(
-            home: LinkAccountScreen(enablePolling: false),
+        await tester.pumpWidget(
+          const ProviderScope(
+            child: MaterialApp(home: LinkAccountScreen(enablePolling: false)),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      // Tap Scan QR Code
-      await tester.ensureVisible(find.text('Scan QR Code'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Scan QR Code'));
-      await tester.pumpAndSettle();
+        // Tap Scan QR Code
+        await tester.ensureVisible(find.text('Scan QR Code'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Scan QR Code'));
+        await tester.pumpAndSettle();
 
-      // Master Password Dialog opens
-      expect(find.text('Enter Master Password'), findsOneWidget);
-      expect(find.byType(TextField), findsOneWidget);
+        // Master Password Dialog opens
+        expect(find.text('Enter Master Password'), findsOneWidget);
+        expect(find.byType(TextField), findsOneWidget);
 
-      // Enter master password
-      await tester.enterText(find.byType(TextField), testPassword);
-      await tester.pumpAndSettle();
+        // Enter master password
+        await tester.enterText(find.byType(TextField), testPassword);
+        await tester.pumpAndSettle();
 
-      // Submit
-      await tester.tap(find.text('Restore & Sync Vault'));
-      await tester.pumpAndSettle();
+        // Submit
+        await tester.tap(find.text('Restore & Sync Vault'));
+        await tester.pumpAndSettle();
 
-      // Verify local vault initialized and sync account configured
-      expect(fakeVault.isUnlocked(), isTrue);
-      expect(SettingsStore.syncAccountId, sampleData.accountId);
-      expect(SettingsStore.syncEnabled, isTrue);
-    });
+        // Verify local vault initialized and sync account configured
+        expect(fakeVault.isUnlocked(), isTrue);
+        expect(SettingsStore.syncAccountId, sampleData.accountId);
+        expect(SettingsStore.syncEnabled, isTrue);
+      },
+    );
 
     testWidgets(
-        'Importing encrypted recovery file validates password and restores vault',
-        (tester) async {
-      // Generate encrypted recovery backup
-      late Uint8List recoveryBytes;
-      await tester.runAsync(() async {
-        recoveryBytes =
-            await AccountRecoveryService.instance.exportEncryptedRecovery(
-          masterPassword: testPassword,
-          customData: sampleData,
-        );
-      });
+      'Importing encrypted recovery file validates password and restores vault',
+      (tester) async {
+        // Generate encrypted recovery backup
+        late Uint8List recoveryBytes;
+        await tester.runAsync(() async {
+          recoveryBytes = await AccountRecoveryService.instance
+              .exportEncryptedRecovery(
+                masterPassword: testPassword,
+                customData: sampleData,
+              );
+        });
 
-      await tester.pumpWidget(
-        ProviderScope(
-          child: MaterialApp(
-            home: LinkAccountScreen(
-              initialRecoveryBytes: recoveryBytes,
-              enablePolling: false,
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              home: LinkAccountScreen(
+                initialRecoveryBytes: recoveryBytes,
+                enablePolling: false,
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      // Decrypt dialog opened
-      expect(find.text('Decrypt Recovery File'), findsOneWidget);
+        // Decrypt dialog opened
+        expect(find.text('Decrypt Recovery File'), findsOneWidget);
 
-      // 1. Try wrong password
-      await tester.enterText(find.byType(TextField), wrongPassword);
-      await tester.pumpAndSettle();
+        // 1. Try wrong password
+        await tester.enterText(find.byType(TextField), wrongPassword);
+        await tester.pumpAndSettle();
 
-      await tester.runAsync(() async {
-        await tester.tap(find.text('Decrypt & Restore'));
-        await Future.delayed(const Duration(milliseconds: 150));
-      });
-      await tester.pumpAndSettle();
+        await tester.runAsync(() async {
+          await tester.tap(find.text('Decrypt & Restore'));
+          await Future.delayed(const Duration(milliseconds: 750));
+        });
+        await tester.pumpAndSettle();
 
-      expect(
-        find.text('Incorrect master password. Please verify and try again.'),
-        findsOneWidget,
-      );
-      expect(fakeVault.isUnlocked(), isFalse);
+        expect(
+          find.text('Incorrect master password. Please verify and try again.'),
+          findsOneWidget,
+        );
+        expect(fakeVault.isUnlocked(), isFalse);
 
-      // 2. Enter correct password
-      await tester.enterText(find.byType(TextField), testPassword);
-      await tester.pumpAndSettle();
+        // 2. Enter correct password
+        await tester.enterText(find.byType(TextField), testPassword);
+        await tester.pumpAndSettle();
 
-      await tester.runAsync(() async {
-        await tester.tap(find.text('Decrypt & Restore'));
-        await Future.delayed(const Duration(milliseconds: 150));
-      });
-      await tester.pumpAndSettle();
+        await tester.runAsync(() async {
+          await tester.tap(find.text('Decrypt & Restore'));
+          await Future.delayed(const Duration(milliseconds: 750));
+        });
+        await tester.pumpAndSettle();
 
-      // Successfully decrypted & applied
-      expect(fakeVault.isUnlocked(), isTrue);
-      expect(SettingsStore.syncAccountId, sampleData.accountId);
-      expect(SettingsStore.syncIdentityPrivateKey, sampleData.identityPrivateKey);
-      expect(SettingsStore.syncEnabled, isTrue);
-    });
+        // Successfully decrypted & applied
+        expect(fakeVault.isUnlocked(), isTrue);
+        expect(SettingsStore.syncAccountId, sampleData.accountId);
+        expect(
+          SettingsStore.syncIdentityPrivateKey,
+          sampleData.identityPrivateKey,
+        );
+        expect(SettingsStore.syncEnabled, isTrue);
+      },
+    );
 
     test('SyncCrypto SAS verification code matches protocol-v1 spec', () async {
       final code = SyncCrypto.computePairingVerificationCode(
         pairingId: '9a8b7c6d-5e4f-4321-9012-3456789abcde',
-        accountId: SyncCrypto.decodeBase64Url('qRQ3wxrmIQQXUtgz2a2Srf2EjJjRnXlohSIdQBRMSro'),
+        accountId: SyncCrypto.decodeBase64Url(
+          'qRQ3wxrmIQQXUtgz2a2Srf2EjJjRnXlohSIdQBRMSro',
+        ),
         deviceId: '1f2e3d4c-5b6a-4978-8394-a5b6c7d8e9f0',
-        deviceEd25519Pub: SyncCrypto.decodeBase64Url('JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0'),
-        deviceX25519Pub: SyncCrypto.decodeBase64Url('Z13VdO13iTELPS52gfN5C0ZsdzsVIf7PNld5WDcepS8'),
+        deviceEd25519Pub: SyncCrypto.decodeBase64Url(
+          'JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0',
+        ),
+        deviceX25519Pub: SyncCrypto.decodeBase64Url(
+          'Z13VdO13iTELPS52gfN5C0ZsdzsVIf7PNld5WDcepS8',
+        ),
       );
       expect(code, '799256');
     });
 
     test('SyncCrypto direct X25519 pairing payload encrypt and decrypt roundtrip with AAD', () async {
       await SyncCrypto.instance.init();
-      final targetXPub = await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;
+      final targetXPub =
+          await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;
       const pairingId = '9a8b7c6d-5e4f-4321-9012-3456789abcde';
       final deviceId = SyncCrypto.instance.deviceId;
 
@@ -204,10 +222,11 @@ void main() {
       expect(encrypted, startsWith('x25519.$pairingId.'));
       expect(encrypted.split('.').length, 6);
 
-      final decrypted = await SyncCrypto.instance.decryptPairingPayloadWithPrivateKey(
-        encryptedString: encrypted,
-        deviceId: deviceId,
-      );
+      final decrypted = await SyncCrypto.instance
+          .decryptPairingPayloadWithPrivateKey(
+            encryptedString: encrypted,
+            deviceId: deviceId,
+          );
       expect(decrypted['account_id'], sampleData.accountId);
       expect(decrypted['key_version'], 1);
       expect(decrypted['wrap'], 'test-wrap');

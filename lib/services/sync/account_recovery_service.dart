@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart' hide Hmac;
@@ -27,8 +28,9 @@ class RecoveryInvalidFormatException implements Exception {
 /// or authentication tag failure.
 class RecoveryInvalidPasswordException implements Exception {
   final String message;
-  const RecoveryInvalidPasswordException(
-      [this.message = 'Incorrect master password or corrupted recovery backup']);
+  const RecoveryInvalidPasswordException([
+    this.message = 'Incorrect master password or corrupted recovery backup',
+  ]);
 
   @override
   String toString() => 'RecoveryInvalidPasswordException: $message';
@@ -38,8 +40,10 @@ class RecoveryInvalidPasswordException implements Exception {
 /// payload was modified, damaged, or tampered with.
 class RecoveryTamperedException implements Exception {
   final String message;
-  const RecoveryTamperedException(
-      [this.message = 'Account recovery payload has been tampered with or corrupted']);
+  const RecoveryTamperedException([
+    this.message =
+        'Account recovery payload has been tampered with or corrupted',
+  ]);
 
   @override
   String toString() => 'RecoveryTamperedException: $message';
@@ -64,13 +68,13 @@ class AccountRecoveryData {
   });
 
   Map<String, dynamic> toJson() => {
-        'version': version,
-        'account_id': accountId,
-        'identity_private_key': identityPrivateKey,
-        'server_url': serverUrl,
-        'vault_key': vaultKey,
-        'created_at': createdAt,
-      };
+    'version': version,
+    'account_id': accountId,
+    'identity_private_key': identityPrivateKey,
+    'server_url': serverUrl,
+    'vault_key': vaultKey,
+    'created_at': createdAt,
+  };
 
   factory AccountRecoveryData.fromJson(Map<String, dynamic> json) {
     return AccountRecoveryData(
@@ -89,10 +93,11 @@ class AccountRecoveryData {
 /// Ensures zero-knowledge recovery can be backed up to an encrypted file protected
 /// strictly by the user's Master Password (biometrics strictly disallowed for recovery export/import).
 ///
-/// Features a tamper-evident envelope:
+/// Features a tamper-evident, versioned envelope:
 /// 1. Takes hash of the account recovery data.
 /// 2. Packages [length || data_hash || data_bytes].
-/// 3. Encrypts using AES-256-GCM with PBKDF2(master_password, salt).
+/// 3. New exports use AES-256-GCM with Argon2id(master_password, salt).
+///    Older PBKDF2 formats remain importable.
 /// 4. On import: reverses the process, authenticates the ciphertext, and validates
 ///    the inner payload hash to guarantee data integrity and authenticity.
 /// Result of applying recovered account credentials.
@@ -108,25 +113,94 @@ class AccountRecoveryService {
   static final AccountRecoveryService instance = AccountRecoveryService._();
   AccountRecoveryService._();
 
-  static const List<int> magicBytes = [0x4E, 0x58, 0x50, 0x52, 0x45, 0x43, 0x30, 0x31]; // 'NXPREC01'
-  static const int currentFormatVersion = 2;
+  static const List<int> magicBytes = [
+    0x4E,
+    0x58,
+    0x50,
+    0x52,
+    0x45,
+    0x43,
+    0x30,
+    0x31,
+  ]; // 'NXPREC01'
+  static const int currentFormatVersion = 3;
   static const int legacyFormatVersion = 1;
+  static const int pbkdf2FormatVersion = 2;
   static const int saltLength = 16;
   static const int nonceLength = 12; // 96-bit standard AES-GCM nonce
   static const int macLength = 16; // 128-bit authentication tag
   static const int maxRecoveryFileSizeBytes = 10 * 1024 * 1024; // 10 MiB limit
+  @visibleForTesting
   static int pbkdf2Iterations = 600000; // OWASP current recommended standard
   static const int legacyPbkdf2Iterations = 100000;
+  @visibleForTesting
+  static int argon2MemoryKiB = 65_536;
+  @visibleForTesting
+  static int argon2Iterations = 3;
+  @visibleForTesting
+  static int argon2Parallelism = 1;
 
-  static final AesGcm _aesGcm = AesGcm.with256bits();
   static Uint8List _aadForVersion(int version) =>
       Uint8List.fromList(utf8.encode('NexxPass/AccountRecovery/v$version'));
 
-  static Pbkdf2 _getPbkdf2([int? iterations]) => Pbkdf2(
-        macAlgorithm: Hmac.sha256(),
-        iterations: iterations ?? pbkdf2Iterations,
-        bits: 256,
-      );
+  static AccountRecoveryData _decodeInnerPayload(Uint8List innerBytes) {
+    Uint8List? storedHash;
+    Uint8List? dataBytes;
+    try {
+      if (innerBytes.length < 36) {
+        throw const RecoveryTamperedException(
+          'Decrypted payload structure is truncated',
+        );
+      }
+
+      final byteData = ByteData.sublistView(innerBytes);
+      final declaredLen = byteData.getUint32(0, Endian.big);
+      storedHash = Uint8List.fromList(innerBytes.sublist(4, 36));
+      dataBytes = Uint8List.fromList(innerBytes.sublist(36));
+
+      if (dataBytes.length != declaredLen) {
+        throw const RecoveryTamperedException(
+          'Decrypted data length mismatch: payload may be tampered',
+        );
+      }
+
+      final computedHash = sha256.convert(dataBytes).bytes;
+      var hashMatch = true;
+      for (var i = 0; i < 32; i++) {
+        if (storedHash[i] != computedHash[i]) {
+          hashMatch = false;
+          break;
+        }
+      }
+      if (!hashMatch) {
+        throw const RecoveryTamperedException(
+          'Account recovery payload hash does not match: file has been tampered with',
+        );
+      }
+
+      try {
+        final jsonStr = utf8.decode(dataBytes);
+        final json = jsonDecode(jsonStr) as Map<String, dynamic>;
+        final recoveryData = AccountRecoveryData.fromJson(json);
+        if (recoveryData.accountId.isEmpty ||
+            recoveryData.identityPrivateKey.isEmpty) {
+          throw const RecoveryTamperedException(
+            'Recovery data is missing required account credentials',
+          );
+        }
+        return recoveryData;
+      } catch (e) {
+        if (e is RecoveryTamperedException) rethrow;
+        throw RecoveryTamperedException(
+          'Failed to parse recovery credentials: $e',
+        );
+      }
+    } finally {
+      storedHash?.fillRange(0, storedHash.length, 0);
+      dataBytes?.fillRange(0, dataBytes.length, 0);
+      innerBytes.fillRange(0, innerBytes.length, 0);
+    }
+  }
 
   static List<int> _generateRandomBytes(int length) {
     final rnd = Random.secure();
@@ -141,7 +215,9 @@ class AccountRecoveryService {
     AccountRecoveryData? customData,
   }) async {
     if (masterPassword.isEmpty) {
-      throw const RecoveryInvalidPasswordException('Master password cannot be empty');
+      throw const RecoveryInvalidPasswordException(
+        'Master password cannot be empty',
+      );
     }
 
     // 1. Gather account recovery credentials
@@ -155,9 +231,12 @@ class AccountRecoveryService {
 
     final vaultKey = SettingsStore.syncVaultKey.isNotEmpty
         ? SettingsStore.syncVaultKey
-        : SyncCrypto.base64UrlNoPad(await SyncCrypto.instance.getSyncKeyAsync());
+        : SyncCrypto.base64UrlNoPad(
+            await SyncCrypto.instance.getSyncKeyAsync(),
+          );
 
-    final data = customData ??
+    final data =
+        customData ??
         AccountRecoveryData(
           accountId: accId,
           identityPrivateKey: idKey,
@@ -167,13 +246,17 @@ class AccountRecoveryService {
         );
 
     if (data.accountId.isEmpty || data.identityPrivateKey.isEmpty) {
-      throw StateError('Cannot export account recovery: no active sync account found.');
+      throw StateError(
+        'Cannot export account recovery: no active sync account found.',
+      );
     }
 
     // 2. Serialize data and take hash for tampering detection
-    final dataJson = jsonEncode(data.toJson());
+    var dataJson = jsonEncode(data.toJson());
     final dataBytes = Uint8List.fromList(utf8.encode(dataJson));
-    final dataHash = Uint8List.fromList(sha256.convert(dataBytes).bytes); // 32 bytes
+    final dataHash = Uint8List.fromList(
+      sha256.convert(dataBytes).bytes,
+    ); // 32 bytes
 
     // 3. Package inner envelope: [4 bytes data_len (big-endian) || 32 bytes hash || data_bytes]
     final innerBuffer = ByteData(4 + dataHash.length + dataBytes.length);
@@ -181,28 +264,77 @@ class AccountRecoveryService {
     final innerBytes = innerBuffer.buffer.asUint8List();
     innerBytes.setRange(4, 4 + 32, dataHash);
     innerBytes.setRange(4 + 32, 4 + 32 + dataBytes.length, dataBytes);
+    dataJson = '';
+    dataBytes.fillRange(0, dataBytes.length, 0);
+    dataHash.fillRange(0, dataHash.length, 0);
 
-    // 4. Derive key from master password + random salt
+    // 4. Derive an Argon2id key and encrypt with AES-256-GCM + version-bound AAD
+    // on a background isolate so 64 MiB Argon2id never blocks the UI thread.
     final salt = _generateRandomBytes(saltLength);
-    final passwordBytes = encodeMasterPassword(masterPassword);
-    final secretKey = SecretKey(passwordBytes);
-    final derivedSecretKey = await _getPbkdf2().deriveKey(
-      secretKey: secretKey,
-      nonce: salt,
-    );
-
-    // 5. Encrypt with AES-256-GCM + version-bound AAD
     final nonce = _generateRandomBytes(nonceLength);
-    final secretBox = await _aesGcm.encrypt(
-      innerBytes,
-      secretKey: derivedSecretKey,
-      nonce: nonce,
-      aad: _aadForVersion(currentFormatVersion),
-    );
+    final passwordBytes = encodeMasterPassword(masterPassword);
+    final innerCopy = Uint8List.fromList(innerBytes);
+    innerBytes.fillRange(0, innerBytes.length, 0);
+    final memKiB = argon2MemoryKiB;
+    final iters = argon2Iterations;
+    final lanes = argon2Parallelism;
+    final version = currentFormatVersion;
 
-    // 6. Assemble complete file:
+    late final Uint8List encryptedWithMac;
+    try {
+      encryptedWithMac = await Isolate.run(() async {
+        final secretKey = SecretKey(passwordBytes);
+        late final SecretKey derivedSecretKey;
+        try {
+          derivedSecretKey = await Argon2id(
+            parallelism: lanes,
+            memory: memKiB,
+            iterations: iters,
+            hashLength: 32,
+          ).deriveKey(
+            secretKey: secretKey,
+            nonce: salt,
+          );
+        } finally {
+          passwordBytes.fillRange(0, passwordBytes.length, 0);
+          secretKey.destroy();
+        }
+
+        try {
+          final secretBox = await AesGcm.with256bits().encrypt(
+            innerCopy,
+            secretKey: derivedSecretKey,
+            nonce: nonce,
+            aad: _aadForVersion(version),
+          );
+          final out = Uint8List(
+            secretBox.cipherText.length + secretBox.mac.bytes.length,
+          );
+          out.setRange(0, secretBox.cipherText.length, secretBox.cipherText);
+          out.setRange(
+            secretBox.cipherText.length,
+            out.length,
+            secretBox.mac.bytes,
+          );
+          return out;
+        } finally {
+          derivedSecretKey.destroy();
+          innerCopy.fillRange(0, innerCopy.length, 0);
+        }
+      });
+    } finally {
+      passwordBytes.fillRange(0, passwordBytes.length, 0);
+      innerCopy.fillRange(0, innerCopy.length, 0);
+    }
+
+    // 5. Assemble complete file:
     // [8B MAGIC] || [1B VERSION] || [16B SALT] || [12B NONCE] || [CIPHERTEXT + 16B MAC]
-    final totalLen = magicBytes.length + 1 + saltLength + nonceLength + secretBox.cipherText.length + secretBox.mac.bytes.length;
+    final totalLen =
+        magicBytes.length +
+        1 +
+        saltLength +
+        nonceLength +
+        encryptedWithMac.length;
     final fileBytes = Uint8List(totalLen);
     var offset = 0;
 
@@ -218,10 +350,11 @@ class AccountRecoveryService {
     fileBytes.setRange(offset, offset + nonceLength, nonce);
     offset += nonceLength;
 
-    fileBytes.setRange(offset, offset + secretBox.cipherText.length, secretBox.cipherText);
-    offset += secretBox.cipherText.length;
-
-    fileBytes.setRange(offset, offset + secretBox.mac.bytes.length, secretBox.mac.bytes);
+    fileBytes.setRange(
+      offset,
+      offset + encryptedWithMac.length,
+      encryptedWithMac,
+    );
 
     return fileBytes;
   }
@@ -240,17 +373,22 @@ class AccountRecoveryService {
   }) async {
     if (fileBytes.length > maxRecoveryFileSizeBytes) {
       throw const RecoveryInvalidFormatException(
-          'Recovery file exceeds maximum allowed size (10 MiB)');
+        'Recovery file exceeds maximum allowed size (10 MiB)',
+      );
     }
     final minLen = magicBytes.length + 1 + saltLength + nonceLength + macLength;
     if (fileBytes.length < minLen) {
-      throw const RecoveryInvalidFormatException('File is too short to be a valid recovery backup');
+      throw const RecoveryInvalidFormatException(
+        'File is too short to be a valid recovery backup',
+      );
     }
 
     // 1. Verify magic header
     for (var i = 0; i < magicBytes.length; i++) {
       if (fileBytes[i] != magicBytes[i]) {
-        throw const RecoveryInvalidFormatException('Invalid magic header: not a NexxPass recovery backup');
+        throw const RecoveryInvalidFormatException(
+          'Invalid magic header: not a NexxPass recovery backup',
+        );
       }
     }
 
@@ -258,8 +396,12 @@ class AccountRecoveryService {
     final formatVersion = fileBytes[offset];
     offset += 1;
 
-    if (formatVersion != currentFormatVersion && formatVersion != legacyFormatVersion) {
-      throw RecoveryInvalidFormatException('Unsupported recovery format version: $formatVersion');
+    if (formatVersion != currentFormatVersion &&
+        formatVersion != pbkdf2FormatVersion &&
+        formatVersion != legacyFormatVersion) {
+      throw RecoveryInvalidFormatException(
+        'Unsupported recovery format version: $formatVersion',
+      );
     }
 
     // 2. Extract salt, nonce, and ciphertext + mac
@@ -271,110 +413,126 @@ class AccountRecoveryService {
 
     final encryptedPayload = fileBytes.sublist(offset);
     if (encryptedPayload.length < macLength) {
-      throw const RecoveryInvalidFormatException('Encrypted payload is missing authentication tag');
+      throw const RecoveryInvalidFormatException(
+        'Encrypted payload is missing authentication tag',
+      );
     }
 
     final cipherTextLen = encryptedPayload.length - macLength;
     final cipherText = encryptedPayload.sublist(0, cipherTextLen);
     final macBytes = encryptedPayload.sublist(cipherTextLen);
 
-    // 3. Derive key using master password (using version-specific iterations)
-    final iterations = formatVersion == legacyFormatVersion
+    // 3. Derive the versioned key and decrypt on a background isolate so
+    // memory-hard Argon2id / 600k-round PBKDF2 never blocks the UI isolate.
+    final passwordBytes = encodeMasterPassword(masterPassword);
+    final memKiB = argon2MemoryKiB;
+    final iters = argon2Iterations;
+    final lanes = argon2Parallelism;
+    final v3 = currentFormatVersion;
+    final v1 = legacyFormatVersion;
+    final pbkdf2Iters = formatVersion == v1
         ? legacyPbkdf2Iterations
         : pbkdf2Iterations;
-    final passwordBytes = encodeMasterPassword(masterPassword);
-    final secretKey = SecretKey(passwordBytes);
-    final derivedSecretKey = await _getPbkdf2(iterations).deriveKey(
-      secretKey: secretKey,
-      nonce: salt,
-    );
-
-    // 4. Authenticate and decrypt with version-bound AAD
-    final secretBox = SecretBox(
-      cipherText,
-      nonce: nonce,
-      mac: Mac(macBytes),
-    );
 
     final Uint8List innerBytes;
     try {
-      final decrypted = await _aesGcm.decrypt(
-        secretBox,
-        secretKey: derivedSecretKey,
-        aad: _aadForVersion(formatVersion),
-      );
-      innerBytes = Uint8List.fromList(decrypted);
+      innerBytes = await Isolate.run(() async {
+        final secretKey = SecretKey(passwordBytes);
+        late final SecretKey derivedSecretKey;
+        try {
+          if (formatVersion == v3) {
+            derivedSecretKey = await Argon2id(
+              parallelism: lanes,
+              memory: memKiB,
+              iterations: iters,
+              hashLength: 32,
+            ).deriveKey(
+              secretKey: secretKey,
+              nonce: salt,
+            );
+          } else {
+            derivedSecretKey = await Pbkdf2(
+              macAlgorithm: Hmac.sha256(),
+              iterations: pbkdf2Iters,
+              bits: 256,
+            ).deriveKey(secretKey: secretKey, nonce: salt);
+          }
+        } finally {
+          passwordBytes.fillRange(0, passwordBytes.length, 0);
+          secretKey.destroy();
+        }
+
+        final secretBox = SecretBox(
+          cipherText,
+          nonce: nonce,
+          mac: Mac(macBytes),
+        );
+        try {
+          final decrypted = await AesGcm.with256bits().decrypt(
+            secretBox,
+            secretKey: derivedSecretKey,
+            aad: _aadForVersion(formatVersion),
+          );
+          try {
+            return Uint8List.fromList(decrypted);
+          } finally {
+            if (decrypted is Uint8List) {
+              decrypted.fillRange(0, decrypted.length, 0);
+            }
+          }
+        } finally {
+          derivedSecretKey.destroy();
+        }
+      });
     } catch (_) {
+      passwordBytes.fillRange(0, passwordBytes.length, 0);
       throw const RecoveryInvalidPasswordException(
-          'Incorrect master password or corrupted recovery backup');
+        'Incorrect master password or corrupted recovery backup',
+      );
+    } finally {
+      passwordBytes.fillRange(0, passwordBytes.length, 0);
     }
 
-    // 5. Unpack inner envelope: [4B len || 32B data_hash || data_bytes]
-    if (innerBytes.length < 36) {
-      throw const RecoveryTamperedException('Decrypted payload structure is truncated');
-    }
-
-    final byteData = ByteData.sublistView(innerBytes);
-    final declaredLen = byteData.getUint32(0, Endian.big);
-    final storedHash = innerBytes.sublist(4, 36);
-    final dataBytes = innerBytes.sublist(36);
-
-    if (dataBytes.length != declaredLen) {
-      throw const RecoveryTamperedException('Decrypted data length mismatch: payload may be tampered');
-    }
-
-    // 6. Verify data hash (detect tampering)
-    final computedHash = sha256.convert(dataBytes).bytes;
-    var hashMatch = true;
-    for (var i = 0; i < 32; i++) {
-      if (storedHash[i] != computedHash[i]) {
-        hashMatch = false;
-        break;
-      }
-    }
-
-    if (!hashMatch) {
-      throw const RecoveryTamperedException(
-          'Account recovery payload hash does not match: file has been tampered with');
-    }
-
-    // 7. Deserialize JSON
-    try {
-      final jsonStr = utf8.decode(dataBytes);
-      final json = jsonDecode(jsonStr) as Map<String, dynamic>;
-      final recoveryData = AccountRecoveryData.fromJson(json);
-
-      if (recoveryData.accountId.isEmpty || recoveryData.identityPrivateKey.isEmpty) {
-        throw const RecoveryTamperedException('Recovery data is missing required account credentials');
-      }
-
-      return recoveryData;
-    } catch (e) {
-      if (e is RecoveryTamperedException) rethrow;
-      throw RecoveryTamperedException('Failed to parse recovery credentials: $e');
-    }
+    return _decodeInnerPayload(innerBytes);
   }
 
   /// Applies verified recovery credentials to the local device and re-initializes sync.
-  Future<AccountRecoveryResult> applyRecoveryData(AccountRecoveryData data, {SyncClient? syncClient}) async {
+  Future<AccountRecoveryResult> applyRecoveryData(
+    AccountRecoveryData data, {
+    SyncClient? syncClient,
+  }) async {
     if (data.accountId.isEmpty || data.identityPrivateKey.isEmpty) {
       throw ArgumentError('Account ID and Identity Key are required.');
     }
 
     SettingsStore.syncAccountId = data.accountId;
-    final idKeyOk = await SettingsStore.setSyncIdentityPrivateKeySecure(data.identityPrivateKey);
+    final idKeyOk = await SettingsStore.setSyncIdentityPrivateKeySecure(
+      data.identityPrivateKey,
+    );
     if (!idKeyOk) {
       SettingsStore.syncAccountId = '';
-      throw StateError('Failed to persist recovered identity private key to secure storage');
+      throw StateError(
+        'Failed to persist recovered identity private key in the unlocked vault',
+      );
     }
     if (data.vaultKey.isNotEmpty) {
-      final vaultKeyOk = await SettingsStore.setSyncVaultKeySecure(data.vaultKey);
+      final vaultKeyOk = await SettingsStore.setSyncVaultKeySecure(
+        data.vaultKey,
+      );
       if (!vaultKeyOk) {
-        // Roll back identity private key to prevent inconsistent partial state
-        await SecureStorageService.instance.delete('sync_identity_private_key');
+        final rolledBack = await SettingsStore.setSyncIdentityPrivateKeySecure(
+          '',
+        );
+        if (!rolledBack) {
+          debugPrint(
+            '[Recovery] Could not roll back the recovered identity key after vault-key persistence failed.',
+          );
+        }
         SettingsStore.clearSensitiveCaches();
         SettingsStore.syncAccountId = '';
-        throw StateError('Failed to persist recovered sync vault key to secure storage');
+        throw StateError(
+          'Failed to persist recovered sync vault key in the unlocked vault',
+        );
       }
     }
     if (data.serverUrl.isNotEmpty) {
@@ -405,26 +563,31 @@ class AccountRecoveryService {
               );
               await SyncCrypto.instance.setSyncKey(unwrappedKv);
               unwrapSucceeded = true;
-              debugPrint('[Recovery] Successfully unwrapped Kv from recovery wrap for key_version $keyVer');
+              debugPrint(
+                '[Recovery] Successfully unwrapped Kv from recovery wrap for key_version $keyVer',
+              );
               break;
             }
           }
         } catch (e) {
-          debugPrint('[Recovery] Error fetching or unwrapping recovery wrap: $e');
+          debugPrint(
+            '[Recovery] Error fetching or unwrapping recovery wrap: $e',
+          );
         }
         if (!unwrapSucceeded || SettingsStore.syncVaultKey.isEmpty) {
-          throw StateError('Recovery failed: Unable to unwrap or retrieve vault key from server.');
+          throw StateError(
+            'Recovery failed: Unable to unwrap or retrieve vault key from server.',
+          );
         }
       }
 
       final devEdPub = await SyncCrypto.instance.devicePublicKeyBase64Url;
-      final devXPub =
-          await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;
+      final devXPub = await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;
       final label = Platform.isAndroid
           ? 'Android Phone'
           : Platform.isIOS
-              ? 'iPhone'
-              : 'NexxPass Device';
+          ? 'iPhone'
+          : 'NexxPass Device';
       await client.registerDevice(
         deviceId: SyncCrypto.instance.deviceId,
         deviceEd25519Pub: devEdPub,
@@ -436,9 +599,14 @@ class AccountRecoveryService {
       debugPrint('[Recovery] Device enrolled successfully on sync server.');
     } catch (e) {
       if (SettingsStore.syncVaultKey.isEmpty) {
-        // Roll back identity private key if vault key could not be recovered
+        // Roll back DEK-sealed identity & device private keys if vault key could not be recovered
+        await SettingsStore.setSyncIdentityPrivateKeySecure('');
+        await SettingsStore.setSyncDevicePrivateKeySecure('');
         await SecureStorageService.instance.delete('sync_identity_private_key');
+        await SecureStorageService.instance.delete('sync_device_private_key');
         SettingsStore.clearSensitiveCaches();
+        SyncCrypto.instance.clearMemoryCaches();
+        SettingsStore.syncDeviceId = '';
         SettingsStore.syncAccountId = '';
         rethrow;
       }

@@ -95,8 +95,13 @@ class AutofillSearchActivity : Activity() {
     private val accessibilityPick: Boolean
         get() = intent.getBooleanExtra(EXTRA_ACCESSIBILITY_PICK, false)
 
+    private var sessionAcquired = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        AutofillSession.acquire()
+        sessionAcquired = true
 
         // The a11y path is launched by our own notification, not by the
         // framework, so there is no launch token to check — but the activity is
@@ -122,6 +127,7 @@ class AutofillSearchActivity : Activity() {
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE
         )
+        window.decorView.filterTouchesWhenObscured = true
         setContentView(R.layout.autofill_search_activity)
 
         subtitleView = findViewById(R.id.autofill_search_subtitle)
@@ -218,6 +224,10 @@ class AutofillSearchActivity : Activity() {
     override fun onDestroy() {
         lockedDialog?.dismiss()
         lockedDialog = null
+        if (sessionAcquired) {
+            AutofillSession.release()
+            sessionAcquired = false
+        }
         executor.shutdownNow()
         super.onDestroy()
     }

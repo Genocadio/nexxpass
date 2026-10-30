@@ -127,6 +127,7 @@ class SaveConfirmActivity : Activity() {
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE
         )
+        window.decorView.filterTouchesWhenObscured = true
 
         val array = SaveConfirmationStore.getConfirmations(token)
             ?: try {
@@ -207,6 +208,7 @@ class SaveConfirmActivity : Activity() {
             .setPositiveButton("Update") { _, _ -> decide(item, "update") }
             .create()
         dialog?.show()
+        dialog?.window?.decorView?.filterTouchesWhenObscured = true
     }
 
     private fun decide(item: JSONObject, action: String) {

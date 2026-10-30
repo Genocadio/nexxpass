@@ -2,8 +2,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// Hardware Keystore-backed secure storage for sensitive cryptographic seeds
-/// (sync identity private key, sync device private key, and sync vault key K_v).
+/// Hardware Keystore-backed storage used only to migrate legacy sync keys.
+/// New sync secrets are encrypted under the vault DEK by the Rust core.
 ///
 /// On Android, this delegates through the `com.nexxserve.nexxpass/secure_storage`
 /// platform channel to `EncryptedSharedPreferences`, which stores entries
@@ -29,7 +29,7 @@ class SecureStorageService {
 
   bool get _isAndroid => !kIsWeb && Platform.isAndroid;
 
-  /// Write a secret key-value pair into hardware-backed encrypted storage.
+  /// Write a legacy secret key-value pair into hardware-backed encrypted storage.
   /// Fail-closed: returns false if the hardware-backed write cannot be verified.
   Future<bool> write(String key, String value) async {
     if (simulateWriteFailure || simulateWriteFailureKeys.contains(key)) {

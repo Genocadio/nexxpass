@@ -78,9 +78,10 @@ object EncryptedPrefsHelper {
             return emptyList()
         }
         if (raw.isNullOrEmpty()) return emptyList()
-        // Clear immediately — new saves queued after this point will be
-        // picked up on the next drain cycle.
-        p.edit().remove(KEY_PENDING_SAVES).apply()
+        // Clear synchronously with commit() (callers run on a background
+        // executor) so a process crash between drain and vault write cannot
+        // leave stale plaintext-equivalent captures queued on disk.
+        p.edit().remove(KEY_PENDING_SAVES).commit()
         return raw.toList()
     }
 

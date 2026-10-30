@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -27,6 +30,8 @@ import '../../password_generator/screens/password_generator_screen.dart';
 import '../../settings/providers/settings_provider.dart';
 import '../../settings/screens/settings_screen.dart';
 import '../providers/vault_provider.dart';
+import 'record_detail_screen.dart';
+import '../../../widgets/desktop_title_bar.dart';
 
 /// Navigation tabs on the home screen single dock.
 enum _HomeTab { vault, monitor, generator, settings }
@@ -70,6 +75,19 @@ const _dashboardScopes = <String>[
       _ => ('Records', Icons.folder_outlined, scheme.primary),
     };
 
+String _recordTypeLabel(String type) => switch (type) {
+      'card' => 'Card',
+      'identity' => 'Identity',
+      'secure_note' => 'Secure note',
+      'ssh_key' => 'SSH key',
+      'wifi' => 'Wi-Fi',
+      'database' => 'Database',
+      'api_credential' => 'API credential',
+      'authenticator' => 'Authenticator',
+      'passkey' => 'Passkey',
+      _ => 'Login',
+    };
+
 class VaultHomeScreen extends ConsumerStatefulWidget {
   const VaultHomeScreen({super.key});
 
@@ -82,6 +100,46 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   final _searchFocusNode = FocusNode();
   bool _listSearchExpanded = false;
   _HomeTab _currentTab = _HomeTab.vault;
+
+  /// macOS desktop layout state
+  bool _desktopSidebarOpen = true;
+  String? _selectedRecordUuid;
+  String _desktopScope = 'all';
+
+  void _openScopeDesktop(String scope) {
+    setState(() {
+      _desktopScope = scope;
+      _currentTab = _HomeTab.vault;
+      if (scope.startsWith('folder:')) {
+        _currentFolder = scope.substring(7);
+        ref.read(recordTypeFilterProvider.notifier).state = null;
+      } else if (scope == 'all') {
+        _currentFolder = null;
+        ref.read(recordTypeFilterProvider.notifier).state = null;
+      } else {
+        _currentFolder = null;
+        ref.read(recordTypeFilterProvider.notifier).state = scope;
+      }
+    });
+  }
+
+  String get _currentViewTitle {
+    return switch (_currentTab) {
+      _HomeTab.settings => 'Settings',
+      _HomeTab.monitor => 'Security Health',
+      _HomeTab.generator => 'Generator',
+      _HomeTab.vault => () {
+          if (_currentFolder != null) {
+            final folder =
+                _folders.where((f) => f.uuid == _currentFolder).firstOrNull;
+            return folder?.name ?? 'Folder';
+          }
+          final (label, _, _) =
+              _scopeMeta(_desktopScope, Theme.of(context).colorScheme);
+          return label;
+        }(),
+    };
+  }
 
   /// Loading state for the vault list.
   bool _loading = true;
@@ -947,6 +1005,14 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       }
     });
 
+    final isDesktop = (!kIsWeb &&
+            (Platform.isMacOS || Platform.isLinux || Platform.isWindows)) ||
+        MediaQuery.sizeOf(context).width >= 768;
+
+    if (isDesktop) {
+      return _buildDesktopLayout(context, Theme.of(context).colorScheme);
+    }
+
     return PopScope(
       // The list opened from a dashboard card is a page of the dashboard,
       // not a route of its own — so a system back walks out of the list
@@ -1050,6 +1116,993 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  // ── 0. DESKTOP FINDER-STYLE LAYOUT ──────────────────────────────────────────
+
+  Widget _buildDesktopLayout(BuildContext context, ColorScheme scheme) {
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.comma, meta: true): () {
+          setState(() {
+            _currentTab = _HomeTab.settings;
+          });
+        },
+        const SingleActivator(LogicalKeyboardKey.comma, control: true): () {
+          setState(() {
+            _currentTab = _HomeTab.settings;
+          });
+        },
+        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () {
+          _searchFocusNode.requestFocus();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true): () {
+          _searchFocusNode.requestFocus();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyN, meta: true): () {
+          _showAddSheet();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyN, control: true): () {
+          _showAddSheet();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyL, meta: true): () {
+          VaultService.instance.lockVault();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyL, control: true): () {
+          VaultService.instance.lockVault();
+        },
+        const SingleActivator(LogicalKeyboardKey.digit1, meta: true): () {
+          _openScopeDesktop('all');
+        },
+        const SingleActivator(LogicalKeyboardKey.digit2, meta: true): () {
+          setState(() {
+            _currentTab = _HomeTab.monitor;
+          });
+          _loadMonitorData(ref.read(recordsProvider));
+        },
+        const SingleActivator(LogicalKeyboardKey.digit3, meta: true): () {
+          setState(() {
+            _currentTab = _HomeTab.generator;
+          });
+        },
+        const SingleActivator(LogicalKeyboardKey.backslash, meta: true): () {
+          setState(() {
+            _desktopSidebarOpen = !_desktopSidebarOpen;
+          });
+        },
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (_searchController.text.isNotEmpty || _searchFocusNode.hasFocus) {
+            _searchController.clear();
+            ref.read(searchQueryProvider.notifier).state = '';
+            _searchFocusNode.unfocus();
+            setState(() {});
+          } else if (_selectedRecordUuid != null) {
+            setState(() {
+              _selectedRecordUuid = null;
+            });
+          }
+        },
+      },
+      child: Scaffold(
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+        body: Column(
+          children: [
+            _buildDesktopTopBar(context, scheme),
+            Expanded(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_desktopSidebarOpen)
+                    _buildDesktopSidebar(context, scheme),
+                  Expanded(
+                    child: _buildDesktopMainContent(context, scheme),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopDockCircleButton({
+    required BuildContext context,
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+    Color? iconColor,
+    bool isActive = false,
+  }) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final scheme = theme.colorScheme;
+
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: isActive
+                  ? scheme.primary.withValues(alpha: isDark ? 0.25 : 0.18)
+                  : (isDark
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : Colors.black.withValues(alpha: 0.05)),
+              border: Border.all(
+                color: isActive
+                    ? scheme.primary.withValues(alpha: 0.45)
+                    : (isDark
+                        ? Colors.white.withValues(alpha: 0.12)
+                        : Colors.black.withValues(alpha: 0.08)),
+                width: 1.0,
+              ),
+            ),
+            child: Center(
+              child: Icon(
+                icon,
+                size: 18,
+                color: isActive
+                    ? scheme.primary
+                    : (iconColor ?? scheme.onSurfaceVariant),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDesktopTopBar(BuildContext context, ColorScheme scheme) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final isMac = !kIsWeb && Platform.isMacOS;
+
+    return Listener(
+      onPointerDown: (_) => dragMacWindow(),
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onDoubleTap: () => zoomMacWindow(),
+        onPanStart: (_) => dragMacWindow(),
+        child: Container(
+          height: 58,
+          decoration: BoxDecoration(
+            color: theme.scaffoldBackgroundColor,
+            border: Border(
+              bottom: BorderSide(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.08)
+                    : Colors.black.withValues(alpha: 0.06),
+                width: 1.0,
+              ),
+            ),
+          ),
+          padding: EdgeInsets.only(
+            left: isMac ? 78.0 : 14.0,
+            right: 14.0,
+          ),
+          child: Row(
+            children: [
+              // Fully rounded circular sidebar toggle button
+              _buildTopDockCircleButton(
+                context: context,
+                icon: _desktopSidebarOpen
+                    ? Icons.view_sidebar_rounded
+                    : Icons.view_sidebar_outlined,
+                tooltip: _desktopSidebarOpen
+                    ? 'Hide Sidebar (⌘\\)'
+                    : 'Show Sidebar (⌘\\)',
+                onTap: () =>
+                    setState(() => _desktopSidebarOpen = !_desktopSidebarOpen),
+              ),
+              const SizedBox(width: 12),
+
+              // Breadcrumb / Current View Title
+              Text(
+                _currentViewTitle,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 14,
+                  color: scheme.onSurface,
+                  letterSpacing: 0.2,
+                ),
+              ),
+              const SizedBox(width: 16),
+
+              const Spacer(),
+
+              // Increased & Fully Rounded Search Bar (macOS Golden Gate 27 style)
+              ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: 440,
+                  minWidth: 320,
+                ),
+                child: Container(
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? const Color(0xFF20202A)
+                        : const Color(0xFFE8E8EE),
+                    borderRadius: BorderRadius.circular(19),
+                    border: Border.all(
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.12)
+                          : Colors.black.withValues(alpha: 0.10),
+                      width: 1.0,
+                    ),
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.search_rounded,
+                        size: 18,
+                        color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _searchController,
+                          focusNode: _searchFocusNode,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontSize: 13.5,
+                          ),
+                          decoration: InputDecoration(
+                            hintText: 'Search (⌘F)',
+                            hintStyle: theme.textTheme.bodyMedium?.copyWith(
+                              fontSize: 13.5,
+                              color: scheme.onSurfaceVariant
+                                  .withValues(alpha: 0.5),
+                            ),
+                            isDense: true,
+                            contentPadding:
+                                const EdgeInsets.symmetric(vertical: 8),
+                            border: InputBorder.none,
+                          ),
+                          onChanged: (val) {
+                            ref.read(searchQueryProvider.notifier).state = val;
+                            if (_currentTab != _HomeTab.vault) {
+                              setState(() {
+                                _currentTab = _HomeTab.vault;
+                              });
+                            }
+                          },
+                        ),
+                      ),
+                      if (_searchController.text.isNotEmpty)
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {
+                            _searchController.clear();
+                            ref.read(searchQueryProvider.notifier).state = '';
+                            _searchFocusNode.unfocus();
+                            setState(() {});
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.all(4),
+                            child: Icon(
+                              Icons.cancel_rounded,
+                              size: 16,
+                              color: scheme.onSurfaceVariant
+                                  .withValues(alpha: 0.65),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+
+              const Spacer(),
+
+              // Quick Actions: All fully rounded
+              // New Item (+): Pill shaped stadium button
+              FilledButton.icon(
+                icon: const Icon(Icons.add_rounded, size: 17),
+                label: const Text(
+                  'Item',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                style: FilledButton.styleFrom(
+                  shape: const StadiumBorder(),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  minimumSize: const Size(0, 38),
+                ),
+                onPressed: _showAddSheet,
+              ),
+              const SizedBox(width: 8),
+
+              // Sync Button (fully circular)
+              _buildTopDockCircleButton(
+                context: context,
+                icon: Icons.sync_rounded,
+                tooltip: 'Sync Vault',
+                onTap: () {
+                  if (SettingsStore.syncEnabled) {
+                    SyncEngine.instance.triggerSync();
+                  }
+                },
+              ),
+              const SizedBox(width: 8),
+
+              // Lock Vault Button (fully circular, ⌘L)
+              _buildTopDockCircleButton(
+                context: context,
+                icon: Icons.lock_outline_rounded,
+                tooltip: 'Lock Vault (⌘L)',
+                onTap: () => VaultService.instance.lockVault(),
+              ),
+              const SizedBox(width: 8),
+
+              // Settings Button (fully circular, ⌘,)
+              _buildTopDockCircleButton(
+                context: context,
+                icon: Icons.settings_outlined,
+                tooltip: 'Settings (⌘,)',
+                isActive: _currentTab == _HomeTab.settings,
+                onTap: () => setState(() => _currentTab = _HomeTab.settings),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDesktopSidebar(BuildContext context, ColorScheme scheme) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final allRecords = ref.watch(recordsProvider);
+
+    return Container(
+      width: 240,
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF14141B) : const Color(0xFFF3F3F7),
+        border: Border(
+          right: BorderSide(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.07)
+                : Colors.black.withValues(alpha: 0.07),
+            width: 1.0,
+          ),
+        ),
+      ),
+      child: ListView(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+        children: [
+          _buildSidebarSectionHeader('VAULT'),
+          for (final scope in [
+            'all',
+            'favorite',
+            'login',
+            'passkey',
+            'card',
+            'identity',
+            'authenticator',
+            'secure_note',
+            'ssh_key',
+            'wifi',
+          ])
+            _buildSidebarScopeItem(
+              scope: scope,
+              records: allRecords,
+              scheme: scheme,
+            ),
+          const SizedBox(height: 14),
+          _buildSidebarSectionHeader(
+            'FOLDERS',
+            onAction: _createFolderFromHome,
+            actionTooltip: 'New Folder',
+          ),
+          for (final folder in _folders)
+            _buildSidebarFolderItem(
+              folder: folder,
+              records: allRecords,
+              scheme: scheme,
+            ),
+          const SizedBox(height: 14),
+          _buildSidebarSectionHeader('TOOLS'),
+          _buildSidebarToolItem(
+            icon: Icons.shield_outlined,
+            title: 'Security Health',
+            isSelected: _currentTab == _HomeTab.monitor,
+            onTap: () {
+              setState(() {
+                _currentTab = _HomeTab.monitor;
+              });
+              _loadMonitorData(ref.read(recordsProvider));
+            },
+          ),
+          _buildSidebarToolItem(
+            icon: Icons.auto_fix_high_outlined,
+            title: 'Generator',
+            isSelected: _currentTab == _HomeTab.generator,
+            onTap: () {
+              setState(() {
+                _currentTab = _HomeTab.generator;
+              });
+            },
+          ),
+          if (_trashCount > 0)
+            _buildSidebarToolItem(
+              icon: Icons.delete_outline,
+              title: 'Recently Deleted',
+              count: _trashCount,
+              isSelected: false,
+              onTap: () => context.push('/trash'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSidebarSectionHeader(
+    String title, {
+    VoidCallback? onAction,
+    String? actionTooltip,
+  }) {
+    final theme = Theme.of(context);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 14, 6, 6),
+      child: Row(
+        children: [
+          Text(
+            title,
+            style: theme.textTheme.labelSmall?.copyWith(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.8,
+              color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
+            ),
+          ),
+          const Spacer(),
+          if (onAction != null)
+            Tooltip(
+              message: actionTooltip ?? 'Add',
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: onAction,
+                  child: Padding(
+                    padding: const EdgeInsets.all(3),
+                    child: Icon(
+                      Icons.add_rounded,
+                      size: 16,
+                      color: theme.colorScheme.onSurfaceVariant
+                          .withValues(alpha: 0.7),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSidebarItem({
+    required IconData icon,
+    required String title,
+    required bool isSelected,
+    required VoidCallback onTap,
+    Color? iconColor,
+    int? count,
+  }) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 2),
+      decoration: BoxDecoration(
+        color: isSelected
+            ? theme.colorScheme.primary
+                .withValues(alpha: isDark ? 0.24 : 0.16)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
+        border: isSelected
+            ? Border.all(
+                color: theme.colorScheme.primary.withValues(alpha: 0.35),
+                width: 1.0,
+              )
+            : null,
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7.5),
+            child: Row(
+              children: [
+                Icon(
+                  icon,
+                  size: 18,
+                  color: isSelected
+                      ? theme.colorScheme.primary
+                      : (iconColor ??
+                          theme.colorScheme.onSurfaceVariant
+                              .withValues(alpha: 0.85)),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontSize: 13,
+                      fontWeight:
+                          isSelected ? FontWeight.w600 : FontWeight.w500,
+                      color: isSelected
+                          ? theme.colorScheme.primary
+                          : theme.colorScheme.onSurface
+                              .withValues(alpha: 0.88),
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (count != null && count > 0)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isSelected
+                          ? theme.colorScheme.primary
+                              .withValues(alpha: 0.20)
+                          : (isDark
+                              ? Colors.white.withValues(alpha: 0.08)
+                              : Colors.black.withValues(alpha: 0.05)),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      '$count',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight:
+                            isSelected ? FontWeight.w700 : FontWeight.w600,
+                        color: isSelected
+                            ? theme.colorScheme.primary
+                            : theme.colorScheme.onSurfaceVariant
+                                .withValues(alpha: 0.75),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSidebarScopeItem({
+    required String scope,
+    required List<rust.RecordListItem> records,
+    required ColorScheme scheme,
+  }) {
+    final (label, icon, color) = _scopeMeta(scope, scheme);
+    final count = _countForScope(scope, records);
+    final isSelected = _currentTab == _HomeTab.vault &&
+        _currentFolder == null &&
+        _desktopScope == scope;
+
+    return _buildSidebarItem(
+      icon: icon,
+      title: label,
+      iconColor: color,
+      count: count,
+      isSelected: isSelected,
+      onTap: () {
+        _openScopeDesktop(scope);
+      },
+    );
+  }
+
+  Widget _buildSidebarFolderItem({
+    required rust.Folder folder,
+    required List<rust.RecordListItem> records,
+    required ColorScheme scheme,
+  }) {
+    final count = records.where((r) => r.folderUuid == folder.uuid).length;
+    final isSelected =
+        _currentTab == _HomeTab.vault && _currentFolder == folder.uuid;
+
+    return _buildSidebarItem(
+      icon: Icons.folder_outlined,
+      title: folder.name,
+      count: count,
+      isSelected: isSelected,
+      onTap: () {
+        _openScopeDesktop('folder:${folder.uuid}');
+      },
+    );
+  }
+
+  Widget _buildSidebarToolItem({
+    required IconData icon,
+    required String title,
+    required bool isSelected,
+    required VoidCallback onTap,
+    int? count,
+  }) {
+    return _buildSidebarItem(
+      icon: icon,
+      title: title,
+      count: count,
+      isSelected: isSelected,
+      onTap: onTap,
+    );
+  }
+
+  Widget _buildDesktopMainContent(BuildContext context, ColorScheme scheme) {
+    return switch (_currentTab) {
+      _HomeTab.settings => Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: _buildSettingsTab(),
+          ),
+        ),
+      _HomeTab.monitor => Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 760),
+            child: _buildMonitorTab(),
+          ),
+        ),
+      _HomeTab.generator => Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: _buildGeneratorTab(),
+          ),
+        ),
+      _HomeTab.vault => _buildDesktopVaultPanes(context, scheme),
+    };
+  }
+
+  Widget _buildDesktopVaultPanes(BuildContext context, ColorScheme scheme) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final records = ref
+        .watch(filteredRecordsProvider)
+        .where((r) => _currentFolder == null || r.folderUuid == _currentFolder)
+        .toList();
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          width: 340,
+          child: Container(
+            decoration: BoxDecoration(
+              border: Border(
+                right: BorderSide(
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : Colors.black.withValues(alpha: 0.08),
+                  width: 1.0,
+                ),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  child: Row(
+                    children: [
+                      Text(
+                        _currentViewTitle,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.08)
+                              : Colors.black.withValues(alpha: 0.06),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          '${records.length}',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1, thickness: 1),
+                Expanded(
+                  child: records.isEmpty
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24.0),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.inventory_2_outlined,
+                                  size: 40,
+                                  color: scheme.onSurfaceVariant
+                                      .withValues(alpha: 0.4),
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  _searchController.text.isNotEmpty
+                                      ? 'No matching records'
+                                      : 'No items in this category',
+                                  style: theme.textTheme.titleSmall?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  _searchController.text.isNotEmpty
+                                      ? 'Try a different search term.'
+                                      : 'Click + Item to create one.',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: scheme.onSurfaceVariant
+                                        .withValues(alpha: 0.7),
+                                  ),
+                                  textAlign: TextAlign.center,
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 8,
+                          ),
+                          itemCount: records.length,
+                          itemBuilder: (context, i) {
+                            final rec = records[i];
+                            return _buildDesktopRecordTile(
+                              record: rec,
+                              scheme: scheme,
+                              isSelected: _selectedRecordUuid == rec.uuid,
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        Expanded(
+          child: _selectedRecordUuid != null
+              ? RecordDetailScreen(
+                  key: ValueKey(_selectedRecordUuid),
+                  uuid: _selectedRecordUuid!,
+                  embedded: true,
+                  onClose: () => setState(() => _selectedRecordUuid = null),
+                )
+              : _buildDesktopEmptyDetail(context, scheme),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDesktopRecordTile({
+    required rust.RecordListItem record,
+    required ColorScheme scheme,
+    required bool isSelected,
+  }) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
+    final isCard = record.recordType == 'card';
+    final subtitle = isCard
+        ? (record.cardBrand ?? 'Payment card')
+        : record.username.trim().isNotEmpty
+            ? record.username
+            : _recordTypeLabel(record.recordType);
+
+    final icon = switch (record.recordType) {
+      'card' => Icons.credit_card_outlined,
+      'identity' => Icons.badge_outlined,
+      'authenticator' => Icons.pin_outlined,
+      'secure_note' => Icons.sticky_note_2_outlined,
+      'ssh_key' => Icons.terminal_outlined,
+      'wifi' => Icons.wifi_outlined,
+      'database' => Icons.storage_outlined,
+      'api_credential' => Icons.api_outlined,
+      'passkey' => Icons.vpn_key_outlined,
+      _ => Icons.key_outlined,
+    };
+
+    final tone = switch (record.recordType) {
+      'card' => scheme.secondary,
+      'identity' => scheme.tertiary,
+      'authenticator' => AppColors.authenticator,
+      'secure_note' => AppColors.secureNote,
+      'ssh_key' => AppColors.sshKey,
+      'wifi' => AppColors.wifi,
+      'database' => AppColors.database,
+      'api_credential' => AppColors.api,
+      'passkey' => AppColors.passkey,
+      _ => scheme.primary,
+    };
+
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 2),
+      decoration: BoxDecoration(
+        color: isSelected
+            ? scheme.primary.withValues(alpha: isDark ? 0.22 : 0.14)
+            : (isDark
+                ? const Color(0xFF161622).withValues(alpha: 0.6)
+                : Colors.white.withValues(alpha: 0.7)),
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(
+          color: isSelected
+              ? scheme.primary.withValues(alpha: 0.5)
+              : (isDark
+                  ? Colors.white.withValues(alpha: 0.07)
+                  : Colors.black.withValues(alpha: 0.06)),
+          width: 1.1,
+        ),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(9),
+          onTap: () {
+            setState(() {
+              _selectedRecordUuid = record.uuid;
+            });
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            child: Row(
+              children: [
+                if (record.recordType != 'login')
+                  CircleAvatar(
+                    radius: 17,
+                    backgroundColor: tone.withValues(alpha: 0.14),
+                    child: Icon(icon, color: tone, size: 17),
+                  )
+                else
+                  VaultFavicon(
+                    url: record.url,
+                    title: record.title,
+                    size: 34,
+                  ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        record.title.trim().isEmpty
+                            ? _recordTypeLabel(record.recordType)
+                            : record.title,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight:
+                              isSelected ? FontWeight.w600 : FontWeight.w500,
+                          fontSize: 13,
+                          color: isSelected
+                              ? scheme.primary
+                              : theme.colorScheme.onSurface,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontSize: 11.5,
+                          color: scheme.onSurfaceVariant.withValues(alpha: 0.75),
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+                if (record.hasTotp) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 1.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.authenticator.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      '2FA',
+                      style: TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.authenticator,
+                      ),
+                    ),
+                  ),
+                ],
+                if (record.favorite) ...[
+                  const SizedBox(width: 4),
+                  Icon(
+                    Icons.star_rounded,
+                    size: 15,
+                    color: AppColors.favorite,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDesktopEmptyDetail(BuildContext context, ColorScheme scheme) {
+    final theme = Theme.of(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32.0),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const AppLogo(size: 64, withContainer: false),
+            const SizedBox(height: 20),
+            Text(
+              'No Item Selected',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.bold,
+                fontSize: 17,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Select an item from the list to view its details,\nor create a new item to save credentials.',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontSize: 13,
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.75),
+              ),
+            ),
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              icon: const Icon(Icons.add_rounded, size: 16),
+              label: const Text('New Item'),
+              style: FilledButton.styleFrom(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              onPressed: _showAddSheet,
+            ),
+          ],
         ),
       ),
     );

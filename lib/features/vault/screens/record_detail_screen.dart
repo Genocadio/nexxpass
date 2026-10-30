@@ -132,7 +132,15 @@ class _AttachmentsCard extends StatelessWidget {
 
 class RecordDetailScreen extends ConsumerStatefulWidget {
   final String uuid;
-  const RecordDetailScreen({super.key, required this.uuid});
+  final bool embedded;
+  final VoidCallback? onClose;
+
+  const RecordDetailScreen({
+    super.key,
+    required this.uuid,
+    this.embedded = false,
+    this.onClose,
+  });
 
   @override
   ConsumerState<RecordDetailScreen> createState() => _RecordDetailScreenState();
@@ -164,6 +172,14 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
   void initState() {
     super.initState();
     _loadRecord();
+  }
+
+  @override
+  void didUpdateWidget(RecordDetailScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.uuid != widget.uuid) {
+      _loadRecord();
+    }
   }
 
   Future<void> _loadRecord() async {
@@ -948,7 +964,11 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
         final records = await VaultService.instance.listRecords();
         if (mounted) {
           ref.read(recordsProvider.notifier).state = records;
-          context.pop();
+          if (widget.embedded) {
+            widget.onClose?.call();
+          } else {
+            context.pop();
+          }
         }
       } catch (e) {
         // A locked vault or a storage failure must surface, not vanish into
@@ -1589,11 +1609,20 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
                 ),
                 child: Row(
                   children: [
-                    _buildFloatingGlassIconButton(
-                      icon: Icons.arrow_back,
-                      tooltip: 'Back',
-                      onTap: () => Navigator.maybePop(context),
-                    ),
+                    if (widget.embedded)
+                      (widget.onClose != null
+                          ? _buildFloatingGlassIconButton(
+                              icon: Icons.close_rounded,
+                              tooltip: 'Close',
+                              onTap: widget.onClose!,
+                            )
+                          : const SizedBox.shrink())
+                    else
+                      _buildFloatingGlassIconButton(
+                        icon: Icons.arrow_back,
+                        tooltip: 'Back',
+                        onTap: () => Navigator.maybePop(context),
+                      ),
                     const Spacer(),
                     _buildFloatingGlassActions(
                       children: [

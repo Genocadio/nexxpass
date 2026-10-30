@@ -21,10 +21,12 @@ import '../widgets/settings_frosted_widgets.dart';
 /// clean view, free of redundant testing controls.
 class SyncSettingsScreen extends ConsumerStatefulWidget {
   final SyncClient? syncClient;
+  final bool showAppBar;
 
   const SyncSettingsScreen({
     super.key,
     this.syncClient,
+    this.showAppBar = true,
   });
 
   @override
@@ -536,12 +538,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
     final primaryBlack = isDark ? Colors.white : const Color(0xFF111114);
     final lastSynced = SettingsStore.syncLastSyncedAt;
 
-    return Scaffold(
-      appBar: buildFrostedAppBar(
-        context: context,
-        title: 'Sync Settings',
-      ),
-      body: ListView(
+    final body = ListView(
         padding: const EdgeInsets.symmetric(vertical: 8),
         children: [
           // Actions & Pairing
@@ -715,7 +712,21 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
 
           const SizedBox(height: 24),
         ],
+      );
+
+    if (!widget.showAppBar) {
+      return Scaffold(
+        backgroundColor: Colors.transparent,
+        body: body,
+      );
+    }
+
+    return Scaffold(
+      appBar: buildFrostedAppBar(
+        context: context,
+        title: 'Sync Settings',
       ),
+      body: body,
     );
   }
 

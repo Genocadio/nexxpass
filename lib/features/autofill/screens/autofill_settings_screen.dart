@@ -11,7 +11,8 @@ import '../providers/autofill_providers.dart';
 ///  - **In-app**: whether NexxPass responds to fill requests at all. This
 ///    toggle is persisted natively and read by the AutofillService.
 class AutofillSettingsScreen extends ConsumerStatefulWidget {
-  const AutofillSettingsScreen({super.key});
+  final bool showAppBar;
+  const AutofillSettingsScreen({super.key, this.showAppBar = true});
 
   @override
   ConsumerState<AutofillSettingsScreen> createState() =>
@@ -74,9 +75,7 @@ class _AutofillSettingsScreenState
       _ => false,
     };
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Autofill')),
-      body: ListView(
+    final body = ListView(
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
@@ -173,7 +172,18 @@ class _AutofillSettingsScreenState
             isThreeLine: true,
           ),
         ],
-      ),
+      );
+
+    if (!widget.showAppBar) {
+      return Scaffold(
+        backgroundColor: Colors.transparent,
+        body: body,
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Autofill')),
+      body: body,
     );
   }
 }

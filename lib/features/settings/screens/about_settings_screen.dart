@@ -5,7 +5,8 @@ import '../../../widgets/app_logo.dart';
 import '../widgets/settings_frosted_widgets.dart';
 
 class AboutSettingsScreen extends StatefulWidget {
-  const AboutSettingsScreen({super.key});
+  final bool showAppBar;
+  const AboutSettingsScreen({super.key, this.showAppBar = true});
 
   @override
   State<AboutSettingsScreen> createState() => _AboutSettingsScreenState();
@@ -34,12 +35,7 @@ class _AboutSettingsScreenState extends State<AboutSettingsScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final primaryColor = isDark ? Colors.white : const Color(0xFF111114);
 
-    return Scaffold(
-      appBar: buildFrostedAppBar(
-        context: context,
-        title: 'About',
-      ),
-      body: ListView(
+    final body = ListView(
         padding: const EdgeInsets.fromLTRB(0, 8, 0, 48),
         children: [
           // Frosted App Monogram & Info Banner
@@ -174,7 +170,21 @@ class _AboutSettingsScreenState extends State<AboutSettingsScreen> {
             ),
           ),
         ],
+      );
+
+    if (!widget.showAppBar) {
+      return Scaffold(
+        backgroundColor: Colors.transparent,
+        body: body,
+      );
+    }
+
+    return Scaffold(
+      appBar: buildFrostedAppBar(
+        context: context,
+        title: 'About',
       ),
+      body: body,
     );
   }
 }

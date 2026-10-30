@@ -6,7 +6,8 @@ import '../widgets/import_data_dialog.dart';
 import '../widgets/settings_frosted_widgets.dart';
 
 class ImportExportSettingsScreen extends ConsumerWidget {
-  const ImportExportSettingsScreen({super.key});
+  final bool showAppBar;
+  const ImportExportSettingsScreen({super.key, this.showAppBar = true});
 
   void _showImportDialog(BuildContext context) {
     showDialog(
@@ -23,12 +24,7 @@ class ImportExportSettingsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    return Scaffold(
-      appBar: buildFrostedAppBar(
-        context: context,
-        title: 'Import & Export',
-      ),
-      body: ListView(
+    final body = ListView(
         padding: const EdgeInsets.fromLTRB(0, 8, 0, 48),
         children: [
           // Frosted Overview Banner
@@ -177,7 +173,21 @@ class ImportExportSettingsScreen extends ConsumerWidget {
             ),
           ),
         ],
+      );
+
+    if (!showAppBar) {
+      return Scaffold(
+        backgroundColor: Colors.transparent,
+        body: body,
+      );
+    }
+
+    return Scaffold(
+      appBar: buildFrostedAppBar(
+        context: context,
+        title: 'Import & Export',
       ),
+      body: body,
     );
   }
 }

@@ -6,7 +6,8 @@ import '../providers/settings_provider.dart';
 import '../widgets/settings_frosted_widgets.dart';
 
 class PreferencesSettingsScreen extends ConsumerWidget {
-  const PreferencesSettingsScreen({super.key});
+  final bool showAppBar;
+  const PreferencesSettingsScreen({super.key, this.showAppBar = true});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -14,12 +15,7 @@ class PreferencesSettingsScreen extends ConsumerWidget {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
-    return Scaffold(
-      appBar: buildFrostedAppBar(
-        context: context,
-        title: 'Preferences',
-      ),
-      body: ListView(
+    final body = ListView(
         padding: const EdgeInsets.fromLTRB(0, 8, 0, 48),
         children: [
           const SettingsSectionHeader(title: 'THEME & APPEARANCE'),
@@ -208,7 +204,21 @@ class PreferencesSettingsScreen extends ConsumerWidget {
           ),
         ),
         ],
+      );
+
+    if (!showAppBar) {
+      return Scaffold(
+        backgroundColor: Colors.transparent,
+        body: body,
+      );
+    }
+
+    return Scaffold(
+      appBar: buildFrostedAppBar(
+        context: context,
+        title: 'Preferences',
       ),
+      body: body,
     );
   }
 }

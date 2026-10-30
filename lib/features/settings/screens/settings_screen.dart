@@ -21,6 +21,15 @@ export 'security_settings_screen.dart';
 export 'sync_settings_screen.dart';
 export 'sync_setup_wizard_screen.dart';
 
+enum SettingsCategory {
+  security,
+  sync,
+  preferences,
+  importExport,
+  autofill,
+  about,
+}
+
 class SettingsScreen extends ConsumerStatefulWidget {
   final bool showAppBar;
   final EdgeInsets? padding;

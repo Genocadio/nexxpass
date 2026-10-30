@@ -29,9 +29,11 @@ import '../../../app/tokens.dart';
 import '../../../widgets/vault_favicon.dart';
 import '../../autofill/autofill_bridge.dart';
 import '../../autofill/autofill_platform_service.dart';
+import '../../autofill/screens/autofill_settings_screen.dart';
 import '../../password_generator/screens/password_generator_screen.dart';
 import '../../settings/providers/settings_provider.dart';
 import '../../settings/screens/settings_screen.dart';
+import '../../settings/widgets/settings_frosted_widgets.dart';
 import '../providers/vault_provider.dart';
 import 'record_detail_screen.dart';
 import '../../../widgets/desktop_title_bar.dart';
@@ -108,6 +110,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   bool _desktopSidebarOpen = true;
   String? _selectedRecordUuid;
   String _desktopScope = 'all';
+  SettingsCategory _desktopSettingsCategory = SettingsCategory.security;
 
   void _openScopeDesktop(String scope) {
     setState(() {
@@ -1131,12 +1134,16 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       bindings: {
         const SingleActivator(LogicalKeyboardKey.comma, meta: true): () {
           setState(() {
-            _currentTab = _HomeTab.settings;
+            _currentTab = _currentTab == _HomeTab.settings
+                ? _HomeTab.vault
+                : _HomeTab.settings;
           });
         },
         const SingleActivator(LogicalKeyboardKey.comma, control: true): () {
           setState(() {
-            _currentTab = _HomeTab.settings;
+            _currentTab = _currentTab == _HomeTab.settings
+                ? _HomeTab.vault
+                : _HomeTab.settings;
           });
         },
         const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () {
@@ -1175,7 +1182,11 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           });
         },
         const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (_searchController.text.isNotEmpty || _searchFocusNode.hasFocus) {
+          if (_currentTab == _HomeTab.settings) {
+            setState(() {
+              _currentTab = _HomeTab.vault;
+            });
+          } else if (_searchController.text.isNotEmpty || _searchFocusNode.hasFocus) {
             _searchController.clear();
             ref.read(searchQueryProvider.notifier).state = '';
             _searchFocusNode.unfocus();
@@ -1345,33 +1356,44 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     final isDark = theme.brightness == Brightness.dark;
     final isMac = !kIsWeb && Platform.isMacOS;
 
-    return Listener(
-      onPointerDown: (_) => dragMacWindow(),
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onDoubleTap: () => zoomMacWindow(),
-        onPanStart: (_) => dragMacWindow(),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOutCubic,
-          height: 58,
-          decoration: BoxDecoration(
-            color: theme.scaffoldBackgroundColor,
-            border: Border(
-              bottom: BorderSide(
-                color: isDark
-                    ? Colors.white.withValues(alpha: 0.08)
-                    : Colors.black.withValues(alpha: 0.06),
-                width: 1.0,
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      height: 58,
+      decoration: BoxDecoration(
+        color: theme.scaffoldBackgroundColor,
+        border: Border(
+          bottom: BorderSide(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.08)
+                : Colors.black.withValues(alpha: 0.06),
+            width: 1.0,
+          ),
+        ),
+      ),
+      child: Stack(
+        children: [
+          // Background Window Drag Area
+          Positioned.fill(
+            child: Listener(
+              onPointerDown: (_) => dragMacWindow(),
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onDoubleTap: () => zoomMacWindow(),
+                onPanStart: (_) => dragMacWindow(),
+                child: const SizedBox.expand(),
               ),
             ),
           ),
-          padding: EdgeInsets.only(
-            left: (!_desktopSidebarOpen && isMac) ? 78.0 : 14.0,
-            right: 14.0,
-          ),
-          child: Row(
-            children: [
+
+          // Interactive Toolbar Controls
+          Padding(
+            padding: EdgeInsets.only(
+              left: (!_desktopSidebarOpen && isMac) ? 78.0 : 14.0,
+              right: 14.0,
+            ),
+            child: Row(
+              children: [
               // Sidebar toggle button: always on front of sidebar in the top dock
               _buildTopDockCircleButton(
                 context: context,
@@ -1518,16 +1540,26 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                 icon: Icons.settings_outlined,
                 tooltip: 'Settings (⌘,)',
                 isActive: _currentTab == _HomeTab.settings,
-                onTap: () => setState(() => _currentTab = _HomeTab.settings),
+                onTap: () {
+                  setState(() {
+                    _currentTab = _currentTab == _HomeTab.settings
+                        ? _HomeTab.vault
+                        : _HomeTab.settings;
+                  });
+                },
               ),
             ],
           ),
         ),
-      ),
-    );
-  }
+      ],
+    ),
+  );
+}
 
   Widget _buildDesktopSidebar(BuildContext context, ColorScheme scheme) {
+    if (_currentTab == _HomeTab.settings) {
+      return _buildDesktopSettingsSidebar(context, scheme);
+    }
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final allRecords = ref.watch(recordsProvider);
@@ -1830,12 +1862,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
 
   Widget _buildDesktopMainContent(BuildContext context, ColorScheme scheme) {
     return switch (_currentTab) {
-      _HomeTab.settings => Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 720),
-            child: _buildSettingsTab(),
-          ),
-        ),
+      _HomeTab.settings => _buildDesktopSettingsContent(context, scheme),
       _HomeTab.monitor => Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 760),
@@ -4299,6 +4326,464 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           child: SettingsScreen(
             showAppBar: false,
             padding: EdgeInsets.fromLTRB(0, 8, 0, 96),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ── DESKTOP SYSTEM SETTINGS (MACOS DUAL-PANE SPLIT VIEW) ──────────────────
+
+  Widget _buildDesktopSettingsSidebar(BuildContext context, ColorScheme scheme) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final syncEnabled = ref.watch(syncEnabledProvider);
+
+    return Container(
+      width: 240,
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF14141B) : const Color(0xFFF3F3F7),
+        border: Border(
+          right: BorderSide(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.07)
+                : Colors.black.withValues(alpha: 0.07),
+            width: 1.0,
+          ),
+        ),
+      ),
+      child: Column(
+        children: [
+          // Sidebar Top Drag Header (32px matching traffic light spacing)
+          Listener(
+            onPointerDown: (_) => dragMacWindow(),
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onDoubleTap: () => zoomMacWindow(),
+              onPanStart: (_) => dragMacWindow(),
+              child: const SizedBox(
+                height: 32,
+                width: double.infinity,
+              ),
+            ),
+          ),
+
+          // Return to Vault Action Button
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+            child: Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(8),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => setState(() => _currentTab = _HomeTab.vault),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  child: Row(
+                    children: [
+                      Icon(
+                        CupertinoIcons.chevron_left,
+                        size: 14,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Return to Vault',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.primary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+
+          // Scrollable Settings Sidebar Content
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(10, 2, 10, 12),
+              children: [
+                _buildSidebarSectionHeader('SETTINGS', isFirst: true),
+                _buildSettingsSidebarItem(
+                  category: SettingsCategory.security,
+                  icon: Icons.shield_outlined,
+                  badgeColor: const Color(0xFF007AFF),
+                  title: 'Security',
+                  scheme: scheme,
+                ),
+                _buildSettingsSidebarItem(
+                  category: SettingsCategory.sync,
+                  icon: syncEnabled ? Icons.cloud_sync_rounded : Icons.cloud_outlined,
+                  badgeColor: const Color(0xFF34C759),
+                  title: 'Backup & Cloud Sync',
+                  scheme: scheme,
+                ),
+                _buildSettingsSidebarItem(
+                  category: SettingsCategory.preferences,
+                  icon: Icons.palette_outlined,
+                  badgeColor: const Color(0xFFAF52DE),
+                  title: 'Preferences & Display',
+                  scheme: scheme,
+                ),
+                _buildSettingsSidebarItem(
+                  category: SettingsCategory.importExport,
+                  icon: Icons.swap_vert_rounded,
+                  badgeColor: const Color(0xFFFF9500),
+                  title: 'Import & Export',
+                  scheme: scheme,
+                ),
+                _buildSettingsSidebarItem(
+                  category: SettingsCategory.autofill,
+                  icon: Icons.auto_mode_rounded,
+                  badgeColor: const Color(0xFF30B0C7),
+                  title: 'Autofill',
+                  scheme: scheme,
+                ),
+                _buildSettingsSidebarItem(
+                  category: SettingsCategory.about,
+                  icon: Icons.info_outline,
+                  badgeColor: const Color(0xFF8E8E93),
+                  title: 'About NexxPass',
+                  scheme: scheme,
+                ),
+
+                const SizedBox(height: 18),
+                _buildSidebarSectionHeader('VAULT SESSION'),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 1.5),
+                  child: Material(
+                    color: Colors.transparent,
+                    borderRadius: BorderRadius.circular(8),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => VaultService.instance.lockVault(),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 26,
+                              height: 26,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFF3B30),
+                                borderRadius: BorderRadius.circular(6),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: const Color(0xFFFF3B30).withValues(alpha: 0.35),
+                                    blurRadius: 4,
+                                    offset: const Offset(0, 1),
+                                  ),
+                                ],
+                              ),
+                              child: const Center(
+                                child: Icon(
+                                  Icons.lock_outline_rounded,
+                                  size: 15,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            const Expanded(
+                              child: Text(
+                                'Lock Vault Now',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFFFF3B30),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSettingsSidebarItem({
+    required SettingsCategory category,
+    required IconData icon,
+    required Color badgeColor,
+    required String title,
+    required ColorScheme scheme,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isSelected = _desktopSettingsCategory == category;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1.5),
+      child: Material(
+        color: isSelected
+            ? scheme.primary.withValues(alpha: isDark ? 0.22 : 0.12)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () {
+            setState(() {
+              _desktopSettingsCategory = category;
+            });
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Row(
+              children: [
+                // macOS System Settings Apple-style rounded square badge
+                Container(
+                  width: 26,
+                  height: 26,
+                  decoration: BoxDecoration(
+                    color: badgeColor,
+                    borderRadius: BorderRadius.circular(6),
+                    boxShadow: [
+                      BoxShadow(
+                        color: badgeColor.withValues(alpha: 0.35),
+                        blurRadius: 4,
+                        offset: const Offset(0, 1),
+                      ),
+                    ],
+                  ),
+                  child: Center(
+                    child: Icon(
+                      icon,
+                      size: 15,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+                      color: isSelected
+                          ? (isDark ? Colors.white : scheme.primary)
+                          : (isDark
+                              ? Colors.white.withValues(alpha: 0.90)
+                              : const Color(0xFF1C1C1E)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDesktopSettingsContent(BuildContext context, ColorScheme scheme) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
+    final (title, subtitle) = switch (_desktopSettingsCategory) {
+      SettingsCategory.security => (
+          'Security',
+          'Manage master password, biometrics, auto-lock timeouts, and clipboard protections',
+        ),
+      SettingsCategory.sync => (
+          'Backup & Cloud Sync',
+          'End-to-end encrypted backup and synchronization across devices',
+        ),
+      SettingsCategory.preferences => (
+          'Preferences & Display',
+          'Configure theme mode, appearance, and user interface preferences',
+        ),
+      SettingsCategory.importExport => (
+          'Import & Export',
+          'Import vaults from Bitwarden, 1Password, or CSV, and export encrypted backups',
+        ),
+      SettingsCategory.autofill => (
+          'Autofill',
+          'Credentials autofill integration for apps and web browsers',
+        ),
+      SettingsCategory.about => (
+          'About NexxPass',
+          'Application version, security architecture, and cryptography specifications',
+        ),
+    };
+
+    final syncEnabled = ref.watch(syncEnabledProvider);
+
+    final Widget activeScreen = switch (_desktopSettingsCategory) {
+      SettingsCategory.security => const SecuritySettingsScreen(showAppBar: false),
+      SettingsCategory.sync => syncEnabled
+          ? const SyncSettingsScreen(showAppBar: false)
+          : _buildDesktopSyncPromo(context, scheme),
+      SettingsCategory.preferences =>
+        const PreferencesSettingsScreen(showAppBar: false),
+      SettingsCategory.importExport =>
+        const ImportExportSettingsScreen(showAppBar: false),
+      SettingsCategory.autofill => const AutofillSettingsScreen(showAppBar: false),
+      SettingsCategory.about => const AboutSettingsScreen(showAppBar: false),
+    };
+
+    return Container(
+      color: isDark ? const Color(0xFF0F0F13) : const Color(0xFFFBFBFD),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Header Bar for Active Settings Category
+          Container(
+            padding: const EdgeInsets.fromLTRB(32, 20, 32, 16),
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.07)
+                      : Colors.black.withValues(alpha: 0.07),
+                ),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  subtitle,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.6)
+                        : Colors.black.withValues(alpha: 0.6),
+                    fontSize: 13,
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // Scrollable Settings Content constrained nicely
+          Expanded(
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 820),
+                child: KeyedSubtree(
+                  key: ValueKey(_desktopSettingsCategory),
+                  child: activeScreen,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDesktopSyncPromo(BuildContext context, ColorScheme scheme) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return ListView(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      children: [
+        FrostedSettingsCard(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF34C759).withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(
+                      Icons.cloud_sync_outlined,
+                      color: Color(0xFF34C759),
+                      size: 26,
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Local Vault (Cloud Sync Disabled)',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Your encrypted vault is stored solely on this device.',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: isDark
+                                ? Colors.white.withValues(alpha: 0.6)
+                                : Colors.black.withValues(alpha: 0.6),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              Text(
+                'With NexxPass Cloud Sync, your vault is protected by zero-knowledge end-to-end encryption. Your master password and private encryption keys never leave your device unencrypted.',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  height: 1.45,
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.75)
+                      : Colors.black.withValues(alpha: 0.75),
+                ),
+              ),
+              const SizedBox(height: 20),
+              FilledButton.icon(
+                icon: const Icon(Icons.sync_rounded, size: 18),
+                label: const Text('Set Up Cloud Sync'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: scheme.primary,
+                  foregroundColor: scheme.onPrimary,
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+                onPressed: () async {
+                  final completed = await Navigator.of(context).push<bool>(
+                    MaterialPageRoute(
+                      builder: (ctx) => const SyncSetupWizardScreen(),
+                    ),
+                  );
+                  if (completed == true) {
+                    ref.read(syncEnabledProvider.notifier).state = true;
+                  }
+                },
+              ),
+            ],
           ),
         ),
       ],

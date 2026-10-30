@@ -18,7 +18,8 @@ import '../providers/settings_provider.dart';
 import '../widgets/settings_frosted_widgets.dart';
 
 class SecuritySettingsScreen extends ConsumerStatefulWidget {
-  const SecuritySettingsScreen({super.key});
+  final bool showAppBar;
+  const SecuritySettingsScreen({super.key, this.showAppBar = true});
 
   @override
   ConsumerState<SecuritySettingsScreen> createState() =>
@@ -197,14 +198,9 @@ class _SecuritySettingsScreenState
     final clipTimeout = ref.watch(clipboardTimeoutProvider);
     final websiteIcons = ref.watch(websiteIconsEnabledProvider);
 
-    return Scaffold(
-      appBar: buildFrostedAppBar(
-        context: context,
-        title: 'Security',
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(0, 8, 0, 48),
-        children: [
+    final body = ListView(
+      padding: const EdgeInsets.fromLTRB(0, 8, 0, 48),
+      children: [
           const SettingsSectionHeader(title: 'MASTER PASSWORD'),
           FrostedSettingsCard(
             child: ListTile(
@@ -519,7 +515,21 @@ class _SecuritySettingsScreenState
             ),
           ),
         ],
+      );
+
+    if (!widget.showAppBar) {
+      return Scaffold(
+        backgroundColor: Colors.transparent,
+        body: body,
+      );
+    }
+
+    return Scaffold(
+      appBar: buildFrostedAppBar(
+        context: context,
+        title: 'Security',
       ),
+      body: body,
     );
   }
 

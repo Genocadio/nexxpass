@@ -50,7 +50,7 @@ class DesktopTitleBar extends StatelessWidget implements PreferredSizeWidget {
   /// Whether to render a subtle bottom divider line.
   final bool showDivider;
 
-  /// Height of the title bar on macOS. Defaults to 42.0.
+  /// Height of the title bar on macOS. Defaults to 52.0 (standard macOS unified toolbar height).
   final double height;
 
   const DesktopTitleBar({
@@ -60,7 +60,7 @@ class DesktopTitleBar extends StatelessWidget implements PreferredSizeWidget {
     this.leading,
     this.actions,
     this.showDivider = false,
-    this.height = 42.0,
+    this.height = 52.0,
   });
 
   @override
@@ -108,9 +108,9 @@ class DesktopTitleBar extends StatelessWidget implements PreferredSizeWidget {
           ),
           child: Stack(
             children: [
-              // Safe area offset for native macOS traffic lights (78 px)
+              // Safe area offset for native macOS traffic lights (80 px)
               Padding(
-                padding: const EdgeInsets.only(left: 78, right: 16),
+                padding: const EdgeInsets.only(left: 80, right: 16),
                 child: Row(
                   children: [
                     ?effectiveLeading,

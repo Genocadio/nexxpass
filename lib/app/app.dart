@@ -9,11 +9,15 @@ import '../features/biometric/providers/biometric_providers.dart';
 import '../features/passkey/passkey_ceremony.dart';
 import '../features/passkey/passkey_ceremony_overlay.dart';
 import '../features/settings/providers/settings_provider.dart';
+import '../features/vault/providers/vault_provider.dart';
+import '../services/browser_extension_bridge.dart';
 import '../services/platform_service.dart';
+import '../services/system_theme_service.dart';
 import '../services/vault_service.dart';
 import 'lifecycle_observer.dart';
 import 'router.dart';
 import 'theme.dart';
+import 'vault_lock.dart';
 
 /// Root application widget for NexxPass.
 class NexxPassApp extends ConsumerStatefulWidget {
@@ -30,6 +34,17 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
   void initState() {
     super.initState();
     _lifecycleObserver = AppLifecycleObserver(ref);
+    // Initialize macOS system appearance & accent color listener
+    SystemThemeService.init();
+    SystemThemeService.onLockVaultCommand = _handleGlobalLockVault;
+    // Bridge incoming browser extension & menu bar unlock requests to VaultService
+    BrowserExtensionBridge.init(
+      onUnlocked: () {
+        ref.read(isUnlockedProvider.notifier).state = true;
+        _lifecycleObserver.noteExternalUnlock();
+        unawaited(_syncUnlockedVaultAndRoute());
+      },
+    );
     // The passkey ceremony unlocks the vault from outside the unlock screen;
     // flip the same provider the router and unlock screen use so the rest of
     // the app agrees the vault is open.
@@ -58,14 +73,47 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
 
   @override
   void dispose() {
+    if (SystemThemeService.onLockVaultCommand == _handleGlobalLockVault) {
+      SystemThemeService.onLockVaultCommand = null;
+    }
     _lifecycleObserver.dispose();
     super.dispose();
   }
 
+  void _handleGlobalLockVault() {
+    unawaited(() async {
+      await closeVaultSession();
+      if (mounted) {
+        finishVaultLock(ref.read);
+      }
+    }());
+  }
+
+  Future<void> _syncUnlockedVaultAndRoute() async {
+    try {
+      final records = await VaultService.instance.listRecords();
+      if (!mounted) return;
+      ref.read(recordsProvider.notifier).state = records;
+    } catch (_) {}
+    if (!mounted) return;
+    final router = ref.read(appRouterProvider);
+    final path = router.routerDelegate.currentConfiguration.uri.path;
+    if (path == '/unlock') {
+      router.go('/vault');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    ref.listen<bool>(isUnlockedProvider, (_, unlocked) {
+      unawaited(PlatformService.setVaultUnlocked(unlocked));
+      if (unlocked) {
+        unawaited(BrowserExtensionBridge.syncMenuBarItems());
+      }
+    });
     final router = ref.watch(appRouterProvider);
     final themeMode = ref.watch(themeModeProvider);
+    final accentColor = ref.watch(accentColorProvider);
 
     // Every pointer event is user activity: it restarts the auto-lock
     // inactivity window, and down/up also track whether a touch is currently
@@ -86,8 +134,14 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
         child: MaterialApp.router(
           title: AppConstants.appName,
           debugShowCheckedModeBanner: false,
-          theme: AppTheme.lightTheme,
-          darkTheme: AppTheme.darkTheme,
+          theme: AppTheme.build(
+            brightness: Brightness.light,
+            accentColor: accentColor,
+          ),
+          darkTheme: AppTheme.build(
+            brightness: Brightness.dark,
+            accentColor: accentColor,
+          ),
           themeMode: themeMode,
           routerConfig: router,
           // The passkey ceremony overlay sits above the router so it is

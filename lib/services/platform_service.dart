@@ -1,4 +1,7 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 /// Thin wrapper around the native (Android) platform channels.
 ///
@@ -10,6 +13,99 @@ class PlatformService {
   static const MethodChannel _channel = MethodChannel(
     'com.nexxserve.nexxpass/platform',
   );
+
+  static Future<Map<String, dynamic>> Function(Map<String, dynamic> request)?
+      _browserExtensionHandler;
+  static Future<Map<String, dynamic>> Function(Map<String, dynamic> args)?
+      _menuBarUnlockHandler;
+  static VoidCallback? _revokeBrowserExtensionSessionHandler;
+
+  static void _ensureMethodCallHandler() {
+    if (_browserExtensionHandler == null &&
+        _menuBarUnlockHandler == null &&
+        _revokeBrowserExtensionSessionHandler == null) {
+      _channel.setMethodCallHandler(null);
+      return;
+    }
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onBrowserExtensionRequest' &&
+          _browserExtensionHandler != null) {
+        final args = (call.arguments as Map?)?.cast<String, dynamic>() ??
+            const <String, dynamic>{};
+        return _browserExtensionHandler!(args);
+      }
+      if (call.method == 'onMenuBarUnlockRequest' &&
+          _menuBarUnlockHandler != null) {
+        final args = (call.arguments as Map?)?.cast<String, dynamic>() ??
+            const <String, dynamic>{};
+        return _menuBarUnlockHandler!(args);
+      }
+      if (call.method == 'revokeBrowserExtensionSession' &&
+          _revokeBrowserExtensionSessionHandler != null) {
+        _revokeBrowserExtensionSessionHandler!();
+        return true;
+      }
+      return null;
+    });
+  }
+
+  /// Registers a Dart handler for incoming `onBrowserExtensionRequest` calls
+  /// forwarded from `BrowserExtensionManager` on macOS.
+  static void setBrowserExtensionRequestHandler(
+    Future<Map<String, dynamic>> Function(Map<String, dynamic> request)? handler,
+  ) {
+    _browserExtensionHandler = handler;
+    _ensureMethodCallHandler();
+  }
+
+  /// Registers a Dart handler for incoming `onMenuBarUnlockRequest` calls
+  /// from the macOS Menu Bar popover.
+  static void setMenuBarUnlockHandler(
+    Future<Map<String, dynamic>> Function(Map<String, dynamic> args)? handler,
+  ) {
+    _menuBarUnlockHandler = handler;
+    _ensureMethodCallHandler();
+  }
+
+  /// Registers a Dart handler for `revokeBrowserExtensionSession` calls
+  /// from `BrowserExtensionManager` on macOS.
+  static void setRevokeBrowserExtensionSessionHandler(VoidCallback? handler) {
+    _revokeBrowserExtensionSessionHandler = handler;
+    _ensureMethodCallHandler();
+  }
+
+  /// Notifies the macOS Menu Bar agent whether the vault is currently unlocked.
+  static Future<void> setVaultUnlocked(bool unlocked) async {
+    if (kIsWeb || !Platform.isMacOS) return;
+
+    try {
+      await _channel.invokeMethod<void>(
+        'setVaultUnlocked',
+        {'unlocked': unlocked},
+      );
+    } on PlatformException {
+      // Unsupported — ignore.
+    } on MissingPluginException {
+      // Channel not registered — ignore.
+    }
+  }
+
+  /// Drops down the macOS Menu Bar popover focused on password entry,
+  /// or activates the main window if no Menu Bar status item is enabled.
+  static Future<String?> showUnlockPrompt() async {
+    if (kIsWeb || !Platform.isMacOS) return null;
+
+    try {
+      final result = await _channel.invokeMapMethod<String, dynamic>(
+        'showUnlockPrompt',
+      );
+      return result?['mode'] as String?;
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
 
   /// Enables or disables FLAG_SECURE on the window (blocks screenshots and
   /// app-switcher previews on Android).
@@ -113,6 +209,201 @@ class PlatformService {
       // Unsupported OS tier or system refusal — ignore.
     } on MissingPluginException {
       // Channel not registered (tests/other platforms) — ignore.
+    }
+  }
+
+  // Browser Extension Methods (macOS)
+
+  /// Check if the native messaging host is installed and accessible (macOS only)
+  static Future<bool> checkNativeMessagingHostStatus() async {
+    if (!Platform.isMacOS) return false;
+
+    try {
+      final result = await _channel.invokeMethod<bool>(
+        'checkNativeMessagingHost',
+      );
+      return result ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// Register native messaging host manifests for supported browsers (macOS only)
+  static Future<bool> registerNativeHost() async {
+    if (!Platform.isMacOS) return false;
+
+    try {
+      final result = await _channel.invokeMethod<bool>('registerNativeHost');
+      return result ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// Returns a shell command to install the native host manifests outside App Sandbox (macOS only)
+  static Future<String?> getManifestInstallCommand() async {
+    if (!Platform.isMacOS) return null;
+
+    try {
+      return await _channel.invokeMethod<String>('getManifestInstallCommand');
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// Get configured browser extension IDs and native host paths (macOS only)
+  static Future<Map<String, dynamic>> getExtensionConfig() async {
+    if (!Platform.isMacOS) return {};
+
+    try {
+      final result = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'getExtensionConfig',
+      );
+      return result?.cast<String, dynamic>() ?? {};
+    } on PlatformException {
+      return {};
+    } on MissingPluginException {
+      return {};
+    }
+  }
+
+  /// Save extension ID for a browser ('chrome', 'edge', or 'firefox') and re-register manifests
+  static Future<Map<String, dynamic>> setExtensionId(
+    String browser,
+    String extensionId,
+  ) async {
+    if (!Platform.isMacOS) return {};
+
+    try {
+      final result = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'setExtensionId',
+        {'browser': browser, 'extensionId': extensionId},
+      );
+      return result?.cast<String, dynamic>() ?? {};
+    } on PlatformException {
+      return {};
+    } on MissingPluginException {
+      return {};
+    }
+  }
+
+  /// Get list of connected browsers (macOS only)
+  static Future<List<Map<String, dynamic>>> getConnectedBrowsers() async {
+    if (!Platform.isMacOS) return [];
+
+    try {
+      final result = await _channel.invokeMethod<List<dynamic>>(
+        'getConnectedBrowsers',
+      );
+      return (result ?? [])
+          .cast<Map<String, dynamic>>()
+          .toList();
+    } on PlatformException {
+      return [];
+    } on MissingPluginException {
+      return [];
+    }
+  }
+
+  /// Enable or disable browser extension support (macOS only)
+  static Future<void> setBrowserExtensionEnabled(bool enabled) async {
+    if (!Platform.isMacOS) return;
+
+    try {
+      await _channel.invokeMethod<void>(
+        'setBrowserExtensionEnabled',
+        {'enabled': enabled},
+      );
+    } on PlatformException {
+      // Unsupported — ignore
+    } on MissingPluginException {
+      // Channel not registered — ignore
+    }
+  }
+
+  /// Check if all browsers are allowed or only registered/allowed browsers
+  static Future<bool> getAllowAllBrowsers() async {
+    if (!Platform.isMacOS) return false;
+
+    try {
+      final result = await _channel.invokeMethod<bool>('getAllowAllBrowsers');
+      return result ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// Set whether all browsers are allowed or only explicitly allowed ones
+  static Future<void> setAllowAllBrowsers(bool allowAll) async {
+    if (!Platform.isMacOS) return;
+
+    try {
+      await _channel.invokeMethod<void>(
+        'setAllowAllBrowsers',
+        {'allowAll': allowAll},
+      );
+    } on PlatformException {
+      // Unsupported — ignore
+    } on MissingPluginException {
+      // Channel not registered — ignore
+    }
+  }
+
+  /// Allow or block a specific browser ('chrome', 'firefox', 'edge', 'safari')
+  static Future<void> setBrowserAllowed(String browser, bool allowed) async {
+    if (!Platform.isMacOS) return;
+
+    try {
+      await _channel.invokeMethod<void>(
+        'setBrowserAllowed',
+        {'browser': browser, 'allowed': allowed},
+      );
+    } on PlatformException {
+      // Unsupported — ignore
+    } on MissingPluginException {
+      // Channel not registered — ignore
+    }
+  }
+
+  /// Revoke access for a specific browser extension
+  static Future<void> revokeBrowserAccess(
+    String extensionId, {
+    String? browser,
+  }) async {
+    if (!Platform.isMacOS) return;
+
+    try {
+      await _channel.invokeMethod<void>(
+        'revokeBrowserAccess',
+        {
+          'extensionId': extensionId,
+          if (browser != null) 'browser': browser,
+        },
+      );
+    } on PlatformException {
+      rethrow;
+    } on MissingPluginException {
+      // Channel not registered — ignore
+    }
+  }
+
+  /// Open a URL in the default browser
+  static Future<void> openURL(String url) async {
+    try {
+      final uri = Uri.parse(url);
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri);
+      }
+    } catch (e) {
+      // Ignore URL launch errors
     }
   }
 }

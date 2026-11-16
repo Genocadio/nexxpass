@@ -1,3 +1,7 @@
+import 'dart:io';
+
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -17,24 +21,69 @@ class AppTheme {
   // Seed color: deep obsidian black (#111114)
   static const Color _seedColor = Color(0xFF111114);
 
-  static final ThemeData lightTheme = _build(Brightness.light);
-  static final ThemeData darkTheme = _build(Brightness.dark);
+  static ThemeData get lightTheme => build(brightness: Brightness.light);
+  static ThemeData get darkTheme => build(brightness: Brightness.dark);
 
-  static ThemeData _build(Brightness brightness) {
+  static ThemeData build({
+    required Brightness brightness,
+    Color? accentColor,
+  }) {
     final isDark = brightness == Brightness.dark;
+    final isMacOS = !kIsWeb && Platform.isMacOS;
+
+    // Resolve effective accent color:
+    // If on macOS, default to macOS System Blue (0xFF007AFF) if none passed.
+    final effectiveAccent = accentColor ??
+        (isMacOS ? const Color(0xFF007AFF) : _seedColor);
+    final isMonochrome =
+        effectiveAccent.toARGB32() == const Color(0xFF111114).toARGB32();
+
     final baseScheme = ColorScheme.fromSeed(
-      seedColor: _seedColor,
+      seedColor: effectiveAccent,
       brightness: brightness,
     );
-    final scheme = baseScheme.copyWith(
-      primary: isDark ? Colors.white : const Color(0xFF111114),
-      onPrimary: isDark ? const Color(0xFF111114) : Colors.white,
-    );
+    final scheme = isMonochrome
+        ? baseScheme.copyWith(
+            primary: isDark ? Colors.white : const Color(0xFF111114),
+            onPrimary: isDark ? const Color(0xFF111114) : Colors.white,
+          )
+        : baseScheme.copyWith(
+            primary: effectiveAccent,
+            onPrimary: effectiveAccent.computeLuminance() > 0.55
+                ? const Color(0xFF111114)
+                : Colors.white,
+            primaryContainer:
+                effectiveAccent.withValues(alpha: isDark ? 0.25 : 0.15),
+            onPrimaryContainer: isDark ? Colors.white : effectiveAccent,
+          );
 
     return ThemeData(
       useMaterial3: true,
+      platform: isMacOS ? TargetPlatform.macOS : null,
+      cupertinoOverrideTheme: CupertinoThemeData(
+        brightness: isDark ? Brightness.dark : Brightness.light,
+        primaryColor: scheme.primary,
+        applyThemeToAll: true,
+      ),
+      fontFamily: isMacOS ? AppFonts.macOsSystemFont : null,
+      fontFamilyFallback: isMacOS ? AppFonts.macOsSystemFontFallback : null,
+      typography: isMacOS
+          ? Typography.material2021(platform: TargetPlatform.macOS)
+          : null,
+      textTheme: isMacOS
+          ? (isDark
+                  ? Typography.material2021(platform: TargetPlatform.macOS)
+                      .white
+                  : Typography.material2021(platform: TargetPlatform.macOS)
+                      .black)
+              .apply(
+                fontFamily: AppFonts.macOsSystemFont,
+                fontFamilyFallback: AppFonts.macOsSystemFontFallback,
+              )
+          : null,
       colorScheme: scheme,
-      scaffoldBackgroundColor: isDark ? const Color(0xFF0D0D10) : const Color(0xFFF7F7F8),
+      scaffoldBackgroundColor:
+          isDark ? const Color(0xFF0D0D10) : const Color(0xFFF7F7F8),
 
       appBarTheme: AppBarTheme(
         centerTitle: true,
@@ -47,14 +96,15 @@ class AppTheme {
           statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
           statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
           systemNavigationBarColor: Colors.transparent,
-          systemNavigationBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+          systemNavigationBarIconBrightness:
+              isDark ? Brightness.light : Brightness.dark,
         ),
         iconTheme: IconThemeData(
-          color: isDark ? Colors.white : const Color(0xFF111114),
+          color: scheme.onSurface,
           size: 24,
         ),
         actionsIconTheme: IconThemeData(
-          color: isDark ? Colors.white : const Color(0xFF111114),
+          color: scheme.onSurface,
           size: 24,
         ),
       ),
@@ -80,7 +130,7 @@ class AppTheme {
         titleTextStyle: TextStyle(
           fontWeight: FontWeight.bold,
           fontSize: 18,
-          color: isDark ? Colors.white : const Color(0xFF111114),
+          color: scheme.onSurface,
         ),
       ),
 
@@ -89,21 +139,34 @@ class AppTheme {
         elevation: isDark ? 0 : 1,
         color: scheme.surfaceContainerLow,
         surfaceTintColor: Colors.transparent,
-        shape: AppShapes.card,
+        shape: isMacOS
+            ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))
+            : AppShapes.card,
         clipBehavior: Clip.antiAlias,
       ),
 
       // Inputs: every field in the app uses `md` (12), including dialogs —
-      // no screen overrides this.
+      // on macOS native, uses 8px rounding with subtle native border.
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        border: AppShapes.input,
-        enabledBorder: AppShapes.input,
+        border: isMacOS
+            ? OutlineInputBorder(borderRadius: BorderRadius.circular(8))
+            : AppShapes.input,
+        enabledBorder: isMacOS
+            ? OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: BorderSide(
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.12)
+                      : Colors.black.withValues(alpha: 0.12),
+                ),
+              )
+            : AppShapes.input,
         focusedBorder: OutlineInputBorder(
-          borderRadius: AppRadius.radiusMd,
+          borderRadius: isMacOS ? BorderRadius.circular(8) : AppRadius.radiusMd,
           borderSide: BorderSide(
-            color: isDark ? Colors.white : const Color(0xFF111114),
-            width: 1.8,
+            color: scheme.primary,
+            width: isMacOS ? 2.0 : 1.8,
           ),
         ),
         errorBorder: AppShapes.inputError(scheme),
@@ -111,42 +174,96 @@ class AppTheme {
         disabledBorder: AppShapes.inputDisabled(scheme),
       ),
 
-      // Buttons: actions are always pills, main color #111114 (light) / white (dark).
+      // Buttons: on macOS, refined 8px rounded rectangle push buttons.
+      // On mobile, stadium pill buttons.
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          shape: AppShapes.button,
-          backgroundColor: isDark ? Colors.white : const Color(0xFF111114),
-          foregroundColor: isDark ? const Color(0xFF111114) : Colors.white,
+          shape: isMacOS
+              ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))
+              : AppShapes.button,
+          backgroundColor: scheme.primary,
+          foregroundColor: scheme.onPrimary,
+          elevation: isMacOS ? 0 : null,
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          shape: AppShapes.button,
-          backgroundColor: isDark ? Colors.white : const Color(0xFF111114),
-          foregroundColor: isDark ? const Color(0xFF111114) : Colors.white,
+          shape: isMacOS
+              ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))
+              : AppShapes.button,
+          backgroundColor: scheme.primary,
+          foregroundColor: scheme.onPrimary,
+          elevation: isMacOS ? 0 : null,
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          shape: AppShapes.button,
-          foregroundColor: isDark ? Colors.white : const Color(0xFF111114),
+          shape: isMacOS
+              ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))
+              : AppShapes.button,
+          foregroundColor: scheme.primary,
           side: BorderSide(
-            color: isDark
-                ? Colors.white.withValues(alpha: 0.35)
-                : const Color(0xFF111114).withValues(alpha: 0.25),
+            color: isMonochrome
+                ? (isDark
+                    ? Colors.white.withValues(alpha: 0.35)
+                    : const Color(0xFF111114).withValues(alpha: 0.25))
+                : scheme.primary.withValues(alpha: isDark ? 0.40 : 0.28),
           ),
         ),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          shape: AppShapes.button,
-          foregroundColor: isDark ? Colors.white : const Color(0xFF111114),
+          shape: isMacOS
+              ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))
+              : AppShapes.button,
+          foregroundColor: scheme.primary,
         ),
       ),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         shape: const CircleBorder(),
-        backgroundColor: isDark ? Colors.white : const Color(0xFF111114),
-        foregroundColor: isDark ? const Color(0xFF111114) : Colors.white,
+        backgroundColor: scheme.primary,
+        foregroundColor: scheme.onPrimary,
+      ),
+
+      // Text selection, controls & indicators
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: scheme.primary,
+        selectionColor: scheme.primary.withValues(alpha: 0.28),
+        selectionHandleColor: scheme.primary,
+      ),
+      checkboxTheme: CheckboxThemeData(
+        fillColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return scheme.primary;
+          }
+          return null;
+        }),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+      ),
+      radioTheme: RadioThemeData(
+        fillColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return scheme.primary;
+          }
+          return null;
+        }),
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return scheme.onPrimary;
+          }
+          return null;
+        }),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return scheme.primary;
+          }
+          return null;
+        }),
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: scheme.primary,
       ),
 
       // Overlays: dialogs, menus and sheets are `lg`/`xl`.
@@ -177,7 +294,14 @@ class AppTheme {
 
       // List tiles and chips inherit the surface they sit on; give selected
       // states the same `md` rounding as the card behind them.
-      listTileTheme: ListTileThemeData(shape: AppShapes.card),
+      listTileTheme: ListTileThemeData(
+        shape: isMacOS
+            ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))
+            : AppShapes.card,
+        selectedColor: scheme.primary,
+        selectedTileColor:
+            scheme.primary.withValues(alpha: isDark ? 0.22 : 0.12),
+      ),
       dividerTheme: DividerThemeData(
         color: scheme.outlineVariant,
         thickness: 1,

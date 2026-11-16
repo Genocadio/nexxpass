@@ -30,5 +30,7 @@
 	<string>MainMenu</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>NexxPass uses Touch ID to quickly and securely unlock your vault.</string>
 </dict>
 </plist>

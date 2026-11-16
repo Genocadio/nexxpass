@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../app/tokens.dart';
 import '../../../core/constants/settings_store.dart';
 import '../../../core/errors/vault_errors.dart';
 import '../../../core/rust/api/core.dart' as rust;
@@ -301,7 +301,7 @@ class _SecuritySettingsScreenState
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const SettingsIconBadge(
-                    icon: Icons.lock_clock_outlined,
+                    icon: CupertinoIcons.lock,
                   ),
                   title: const Text(
                     'Auto-lock inactivity',
@@ -339,10 +339,10 @@ class _SecuritySettingsScreenState
                   ),
                 ),
                 const Divider(height: 1, indent: 52),
-                SwitchListTile(
+                SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
                   secondary: const SettingsIconBadge(
-                    icon: Icons.security_outlined,
+                    icon: CupertinoIcons.shield,
                   ),
                   title: const Text(
                     'Screen capture protection',
@@ -368,10 +368,10 @@ class _SecuritySettingsScreenState
           FrostedSettingsCard(
             child: Column(
               children: [
-                SwitchListTile(
+                SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
                   secondary: const SettingsIconBadge(
-                    icon: Icons.fingerprint,
+                    icon: CupertinoIcons.viewfinder_circle,
                   ),
                   title: const Text(
                     'Use biometrics to unlock',
@@ -393,7 +393,7 @@ class _SecuritySettingsScreenState
                             ListTile(
                               contentPadding: EdgeInsets.zero,
                               leading: const SettingsIconBadge(
-                                icon: Icons.timer_outlined,
+                                icon: CupertinoIcons.timer,
                               ),
                               title: const Text(
                                 'Require master password',
@@ -426,10 +426,10 @@ class _SecuritySettingsScreenState
                               ),
                             ),
                             const Divider(height: 1, indent: 52),
-                            SwitchListTile(
+                            SwitchListTile.adaptive(
                               contentPadding: EdgeInsets.zero,
                               secondary: const SettingsIconBadge(
-                                icon: Icons.pin_outlined,
+                                icon: CupertinoIcons.number,
                               ),
                               title: const Text(
                                 'Allow device PIN/password fallback',
@@ -465,7 +465,7 @@ class _SecuritySettingsScreenState
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const SettingsIconBadge(
-                    icon: Icons.timer_outlined,
+                    icon: CupertinoIcons.timer,
                   ),
                   title: const Text(
                     'Clipboard auto-clear',
@@ -494,10 +494,10 @@ class _SecuritySettingsScreenState
                   ),
                 ),
                 const Divider(height: 1, indent: 52),
-                SwitchListTile(
+                SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
                   secondary: const SettingsIconBadge(
-                    icon: Icons.image_outlined,
+                    icon: CupertinoIcons.photo,
                   ),
                   title: const Text(
                     'Show website icons',
@@ -568,8 +568,9 @@ class _MasterPasswordReentryDialogState
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final primaryBlack = isDark ? Colors.white : AppColors.mainBlack;
+    final theme = Theme.of(context);
+    final primaryAccent = theme.colorScheme.primary;
+    final titleColor = theme.colorScheme.onSurface;
 
     return AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
@@ -580,15 +581,15 @@ class _MasterPasswordReentryDialogState
             width: 44,
             height: 44,
             decoration: BoxDecoration(
-              color: primaryBlack.withValues(alpha: 0.08),
+              color: primaryAccent.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(14),
               border: Border.all(
-                color: primaryBlack.withValues(alpha: 0.12),
+                color: primaryAccent.withValues(alpha: 0.20),
               ),
             ),
             child: Icon(
               Icons.lock_outline,
-              color: primaryBlack,
+              color: primaryAccent,
               size: 22,
             ),
           ),
@@ -600,7 +601,7 @@ class _MasterPasswordReentryDialogState
               fontWeight: FontWeight.bold,
               fontSize: 18,
               letterSpacing: -0.3,
-              color: primaryBlack,
+              color: titleColor,
             ),
           ),
         ],
@@ -615,7 +616,7 @@ class _MasterPasswordReentryDialogState
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 13,
-                color: primaryBlack.withValues(alpha: 0.7),
+                color: titleColor.withValues(alpha: 0.7),
               ),
             ),
             const SizedBox(height: 16),
@@ -636,13 +637,8 @@ class _MasterPasswordReentryDialogState
         ),
         FilledButton(
           style: FilledButton.styleFrom(
-            backgroundColor: isDark ? Colors.white : AppColors.mainBlack,
-            foregroundColor: isDark ? AppColors.mainBlack : Colors.white,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(12),
-              side: BorderSide(
-                color: isDark ? Colors.white24 : Colors.transparent,
-              ),
             ),
           ),
           onPressed: _submit,
@@ -733,8 +729,8 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final primaryBlack = isDark ? Colors.white : AppColors.mainBlack;
+    final primaryAccent = theme.colorScheme.primary;
+    final titleColor = theme.colorScheme.onSurface;
 
     return AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
@@ -745,15 +741,15 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
             width: 44,
             height: 44,
             decoration: BoxDecoration(
-              color: primaryBlack.withValues(alpha: 0.08),
+              color: primaryAccent.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(14),
               border: Border.all(
-                color: primaryBlack.withValues(alpha: 0.12),
+                color: primaryAccent.withValues(alpha: 0.20),
               ),
             ),
             child: Icon(
               Icons.password_outlined,
-              color: primaryBlack,
+              color: primaryAccent,
               size: 22,
             ),
           ),
@@ -765,7 +761,7 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
               fontWeight: FontWeight.bold,
               fontSize: 18,
               letterSpacing: -0.3,
-              color: primaryBlack,
+              color: titleColor,
             ),
           ),
         ],
@@ -819,13 +815,8 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
         ),
         FilledButton(
           style: FilledButton.styleFrom(
-            backgroundColor: isDark ? Colors.white : AppColors.mainBlack,
-            foregroundColor: isDark ? AppColors.mainBlack : Colors.white,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(12),
-              side: BorderSide(
-                color: isDark ? Colors.white24 : Colors.transparent,
-              ),
             ),
           ),
           onPressed: _loading ? null : _submit,

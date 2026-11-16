@@ -74,7 +74,8 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField), 'anything');
-      await tester.tap(find.text('Unlock'));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('unlock_submit_button')));
       await tester.pumpAndSettle();
     }
 

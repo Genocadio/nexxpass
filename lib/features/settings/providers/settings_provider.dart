@@ -1,7 +1,11 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/settings_store.dart';
+import '../../../services/system_theme_service.dart';
 
 /// A [StateNotifier] that persists every state change to [SettingsStore].
 ///
@@ -15,6 +19,14 @@ class PersistedNotifier<T> extends StateNotifier<T> {
   set state(T value) {
     super.state = value;
     _writer(value);
+  }
+
+  /// Updates the state when notified by a native OS channel without re-invoking [_writer].
+  void syncFromNative(T value, void Function(T) storeWriter) {
+    if (super.state != value) {
+      storeWriter(value);
+      super.state = value;
+    }
   }
 }
 
@@ -100,6 +112,74 @@ String _themeModeToString(ThemeMode mode) {
   }
 }
 
+/// Accent color setting (system, blue, purple, etc.). Persisted to SharedPreferences.
+final accentColorSettingProvider =
+    StateNotifierProvider<PersistedNotifier<String>, String>(
+      (ref) => PersistedNotifier<String>(
+        SettingsStore.accentColorSetting,
+        (v) => SettingsStore.accentColorSetting = v,
+      ),
+    );
+
+/// Live native macOS system accent color listener.
+final macOsLiveAccentColorProvider = StateProvider<Color?>((ref) {
+  final notifier = SystemThemeService.macOsSystemAccentColor;
+  void listener() {
+    ref.controller.state = notifier.value;
+  }
+
+  notifier.addListener(listener);
+  ref.onDispose(() => notifier.removeListener(listener));
+  return notifier.value;
+});
+
+/// Resolves a named color token string to a concrete [Color].
+Color resolveAccentColor(String setting, {bool isMac = false}) {
+  switch (setting.toLowerCase()) {
+    case 'blue':
+      return const Color(0xFF007AFF);
+    case 'purple':
+      return const Color(0xFFAF52DE);
+    case 'pink':
+      return const Color(0xFFFF2D55);
+    case 'red':
+      return const Color(0xFFFF3B30);
+    case 'orange':
+      return const Color(0xFFFF9500);
+    case 'yellow':
+      return const Color(0xFFFFCC00);
+    case 'green':
+      return const Color(0xFF34C759);
+    case 'graphite':
+      return const Color(0xFF8E8E93);
+    case 'obsidian':
+    case 'monochrome':
+      return const Color(0xFF111114);
+    case 'system':
+    default:
+      return isMac
+          ? const Color(0xFF007AFF)
+          : const Color(0xFF111114);
+  }
+}
+
+/// Current resolved accent color used by the app theme.
+final accentColorProvider = Provider<Color>((ref) {
+  final setting = ref.watch(accentColorSettingProvider);
+  final isMac = !kIsWeb && Platform.isMacOS;
+
+  if (setting == 'system') {
+    if (isMac) {
+      final liveColor = ref.watch(macOsLiveAccentColorProvider);
+      return liveColor ?? SystemThemeService.defaultMacOsAccentColor;
+    } else {
+      return SystemThemeService.defaultMonochromeAccentColor;
+    }
+  }
+
+  return resolveAccentColor(setting, isMac: isMac);
+});
+
 /// Whether Cloud Backup & Sync is enabled. Default: OFF (100% local-only vault).
 /// Persisted to SharedPreferences.
 final syncEnabledProvider =
@@ -123,4 +203,154 @@ final syncServerUrlProvider =
 /// Timestamp (milliseconds since epoch) of last successful sync.
 final syncLastSyncedAtProvider =
     StateProvider<int?>((ref) => SettingsStore.syncLastSyncedAt);
+
+/// Whether NexxPass opens automatically at login on macOS (SMAppService / LaunchAgent).
+/// Default: ON. Synced bidirectionally with the native macOS Menu Bar & Login Items.
+final launchAtLoginProvider =
+    StateNotifierProvider<PersistedNotifier<bool>, bool>((ref) {
+  final notifier = PersistedNotifier<bool>(
+    SettingsStore.launchAtLogin,
+    (v) {
+      SettingsStore.launchAtLogin = v;
+      SystemThemeService.setLaunchAtLogin(v);
+    },
+  );
+  void nativeListener() {
+    notifier.syncFromNative(
+      SystemThemeService.launchAtLoginNotifier.value,
+      (v) => SettingsStore.launchAtLogin = v,
+    );
+  }
+
+  SystemThemeService.launchAtLoginNotifier.addListener(nativeListener);
+  ref.onDispose(
+    () => SystemThemeService.launchAtLoginNotifier.removeListener(nativeListener),
+  );
+  return notifier;
+});
+
+/// Whether NexxPass stays running stably in the background on macOS when the main
+/// window is closed (prevents macOS App Nap so Menu Bar Quick Access, AutoFill IPC,
+/// and Cloud Sync stay responsive). Default: ON.
+final keepInBackgroundProvider =
+    StateNotifierProvider<PersistedNotifier<bool>, bool>((ref) {
+  final notifier = PersistedNotifier<bool>(
+    SettingsStore.keepInBackground,
+    (v) {
+      SettingsStore.keepInBackground = v;
+      SystemThemeService.setKeepInBackground(v);
+    },
+  );
+  void nativeListener() {
+    notifier.syncFromNative(
+      SystemThemeService.keepInBackgroundNotifier.value,
+      (v) => SettingsStore.keepInBackground = v,
+    );
+  }
+
+  SystemThemeService.keepInBackgroundNotifier.addListener(nativeListener);
+  ref.onDispose(
+    () =>
+        SystemThemeService.keepInBackgroundNotifier.removeListener(nativeListener),
+  );
+  return notifier;
+});
+
+/// Whether NexxPass shows its Quick Access icon in the macOS Menu Bar.
+/// Default: ON. Synced bidirectionally with the native `NSStatusItem`.
+final menuBarEnabledProvider =
+    StateNotifierProvider<PersistedNotifier<bool>, bool>((ref) {
+  final notifier = PersistedNotifier<bool>(
+    SettingsStore.menuBarEnabled,
+    (v) {
+      SettingsStore.menuBarEnabled = v;
+      SystemThemeService.setMenuBarEnabled(v);
+    },
+  );
+  void nativeListener() {
+    notifier.syncFromNative(
+      SystemThemeService.menuBarEnabledNotifier.value,
+      (v) => SettingsStore.menuBarEnabled = v,
+    );
+  }
+
+  SystemThemeService.menuBarEnabledNotifier.addListener(nativeListener);
+  ref.onDispose(
+    () => SystemThemeService.menuBarEnabledNotifier.removeListener(nativeListener),
+  );
+  return notifier;
+});
+
+/// Browser extension support enabled (macOS only). Default: ON.
+/// Persisted to SharedPreferences.
+final browserExtensionEnabledProvider =
+    StateNotifierProvider<PersistedNotifier<bool>, bool>(
+      (ref) => PersistedNotifier<bool>(
+        SettingsStore.browserExtensionEnabled,
+        (v) => SettingsStore.browserExtensionEnabled = v,
+      ),
+    );
+
+/// Settings notifier combining all settings into one object for easy access
+class SettingsNotifier extends StateNotifier<SettingsState> {
+  SettingsNotifier(this._ref) : super(SettingsState.initial());
+
+  final StateNotifierProviderRef _ref;
+
+  Future<void> setBrowserExtensionEnabled(bool enabled) async {
+    state = state.copyWith(isBrowserExtensionEnabled: enabled);
+    _ref.read(browserExtensionEnabledProvider.notifier).state = enabled;
+  }
+}
+
+/// Settings state combining all settings
+class SettingsState {
+  final bool? isBrowserExtensionEnabled;
+  final int clipboardTimeout;
+  final int autoLockTimeout;
+  final bool flagSecureEnabled;
+  final String themeMode;
+
+  SettingsState({
+    this.isBrowserExtensionEnabled,
+    required this.clipboardTimeout,
+    required this.autoLockTimeout,
+    required this.flagSecureEnabled,
+    required this.themeMode,
+  });
+
+  factory SettingsState.initial() {
+    return SettingsState(
+      isBrowserExtensionEnabled: SettingsStore.browserExtensionEnabled,
+      clipboardTimeout: SettingsStore.clipboardTimeout,
+      autoLockTimeout: SettingsStore.autoLockTimeout,
+      flagSecureEnabled: SettingsStore.flagSecure,
+      themeMode: SettingsStore.themeMode,
+    );
+  }
+
+  SettingsState copyWith({
+    bool? isBrowserExtensionEnabled,
+    int? clipboardTimeout,
+    int? autoLockTimeout,
+    bool? flagSecureEnabled,
+    String? themeMode,
+  }) {
+    return SettingsState(
+      isBrowserExtensionEnabled:
+          isBrowserExtensionEnabled ?? this.isBrowserExtensionEnabled,
+      clipboardTimeout: clipboardTimeout ?? this.clipboardTimeout,
+      autoLockTimeout: autoLockTimeout ?? this.autoLockTimeout,
+      flagSecureEnabled: flagSecureEnabled ?? this.flagSecureEnabled,
+      themeMode: themeMode ?? this.themeMode,
+    );
+  }
+}
+
+/// Combined settings provider
+final settingsProvider =
+    StateNotifierProvider<SettingsNotifier, SettingsState>(
+      (ref) => SettingsNotifier(ref),
+    );
+
 

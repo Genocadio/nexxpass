@@ -30,6 +30,25 @@ class SettingsStore {
   // the moment a record list renders.
   static bool get websiteIcons => _prefs?.getBool('website_icons') ?? false;
   static String get themeMode => _prefs?.getString('theme_mode') ?? 'system';
+  static String get accentColorSetting =>
+      _prefs?.getString('accent_color_setting') ?? 'system';
+  static bool get launchAtLogin =>
+      _prefs?.getBool('launch_at_login') ?? true;
+  static bool get keepInBackground =>
+      _prefs?.getBool('keep_in_background') ?? true;
+  static bool get menuBarEnabled =>
+      _prefs?.getBool('menu_bar_enabled') ?? true;
+  static bool? _inMemoryDesktopSidebarCollapsed;
+  static bool get desktopSidebarCollapsed =>
+      _prefs?.getBool('desktop_sidebar_collapsed') ??
+      _inMemoryDesktopSidebarCollapsed ??
+      false;
+
+  // Browser Extension: Default true (enabled on macOS).
+  static bool get browserExtensionEnabled =>
+      _prefs?.getBool('browser_extension_enabled') ?? true;
+  static set browserExtensionEnabled(bool v) =>
+      _prefs?.setBool('browser_extension_enabled', v);
 
   // Cloud Backup & Sync: Default false (100% local by default).
   static bool? _inMemorySyncEnabled;
@@ -106,6 +125,17 @@ class SettingsStore {
   static set flagSecure(bool v) => _prefs?.setBool('flag_secure', v);
   static set websiteIcons(bool v) => _prefs?.setBool('website_icons', v);
   static set themeMode(String v) => _prefs?.setString('theme_mode', v);
+  static set accentColorSetting(String v) =>
+      _prefs?.setString('accent_color_setting', v);
+  static set launchAtLogin(bool v) => _prefs?.setBool('launch_at_login', v);
+  static set keepInBackground(bool v) =>
+      _prefs?.setBool('keep_in_background', v);
+  static set menuBarEnabled(bool v) =>
+      _prefs?.setBool('menu_bar_enabled', v);
+  static set desktopSidebarCollapsed(bool v) {
+    _inMemoryDesktopSidebarCollapsed = v;
+    _prefs?.setBool('desktop_sidebar_collapsed', v);
+  }
 
   static set syncEnabled(bool v) {
     _inMemorySyncEnabled = v;

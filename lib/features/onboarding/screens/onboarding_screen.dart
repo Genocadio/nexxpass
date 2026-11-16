@@ -129,20 +129,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             child: LayoutBuilder(
               builder: (context, constraints) {
                 return SingleChildScrollView(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minHeight: constraints.maxHeight,
-                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const SizedBox.shrink(),
                         buildContent(),
-                        const SizedBox.shrink(),
                       ],
                     ),
-                  ),
                 );
               },
             ),

@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/auto_lock_guard.dart';
@@ -471,9 +471,12 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           _kind = _RecordKind.identity;
         case 'authenticator':
           _kind = _RecordKind.authenticator;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _scanQrCode();
-          });
+          // macOS shows a setup QR code instead of opening the camera.
+          if (qrScanSupported) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _scanQrCode();
+            });
+          }
         case 'secureNote':
           _kind = _RecordKind.secureNote;
         case 'sshKey':
@@ -1857,17 +1860,40 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   Widget build(BuildContext context) {
     // The unsaved-changes guard sits above the whole editor: a system back,
     // the AppBar back button and a route replacement all pass through it.
-    return PopScope(
-      canPop: !_isDirty,
-      onPopInvokedWithResult: _onPopInvoked,
-      child: _buildEditor(context),
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () {
+          if (!_saving && !_loadFailed) _save();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true): () {
+          if (!_saving && !_loadFailed) _save();
+        },
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          Navigator.of(context).maybePop();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyW, meta: true): () {
+          Navigator.of(context).maybePop();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyW, control: true): () {
+          Navigator.of(context).maybePop();
+        },
+      },
+      child: Focus(
+        autofocus: true,
+        child: PopScope(
+          canPop: !_isDirty,
+          onPopInvokedWithResult: _onPopInvoked,
+          child: _buildEditor(context),
+        ),
+      ),
     );
   }
 
   Widget _buildEditor(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final primaryBlack = isDark ? Colors.white : const Color(0xFF111114);
-    final onPrimaryBlack = isDark ? const Color(0xFF111114) : Colors.white;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final primaryBlack = theme.colorScheme.primary;
+    final onPrimaryBlack = theme.colorScheme.onPrimary;
 
     final isNew = widget.uuid == null;
     final String kindLabel = switch (_kind) {
@@ -2485,7 +2511,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
             ],
           ),
           padding: const EdgeInsets.all(4),
-          child: _isAuthenticator && !hasTotpData
+          child: _isAuthenticator && !hasTotpData && qrScanSupported
               ? FilledButton.tonalIcon(
                   style: FilledButton.styleFrom(
                     backgroundColor: primaryBlack,
@@ -3296,18 +3322,20 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       Row(
         children: [
           Expanded(child: _recordField('Network name (SSID) *', _wifiSsidCtrl)),
-          IconButton(
-            tooltip: 'Scan Wi-Fi QR code',
-            icon: const Icon(Icons.qr_code_scanner),
-            onPressed: _scanWifiQrCode,
-          ),
+          // macOS keeps the field manual — no camera scanning.
+          if (qrScanSupported)
+            IconButton(
+              tooltip: 'Scan Wi-Fi QR code',
+              icon: const Icon(Icons.qr_code_scanner),
+              onPressed: _scanWifiQrCode,
+            ),
         ],
       ),
       _recordField('Security (WPA, WEP, nopass)', _wifiSecurityCtrl),
       _recordField('Password', _wifiPasswordCtrl, obscure: true),
       _recordField('EAP identity', _wifiIdentityCtrl),
       _recordField('EAP method', _wifiEapCtrl),
-      SwitchListTile(
+      SwitchListTile.adaptive(
         contentPadding: EdgeInsets.zero,
         title: const Text('Hidden network'),
         value: _wifiHidden,
@@ -3420,9 +3448,14 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 : 'Authenticator (2FA)',
             prefixIcon: const Icon(Icons.keyboard_outlined),
             helperText: _isAuthenticator
-                ? 'Scan a QR code, paste an otpauth://… link, or type the '
-                      'base32 key'
-                : 'Paste an otpauth://… link or a base32 key, or scan a QR code',
+                ? (qrScanSupported
+                      ? 'Scan a QR code, paste an otpauth://… link, or type the '
+                            'base32 key'
+                      : 'Paste an otpauth://… link, or type the base32 key')
+                : (qrScanSupported
+                      ? 'Paste an otpauth://… link or a base32 key, or scan a '
+                            'QR code'
+                      : 'Paste an otpauth://… link or a base32 key'),
             suffixIcon: _isAuthenticator
                 ? (_totpCtrl.text.isNotEmpty
                       ? IconButton(
@@ -3434,11 +3467,13 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 : Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      IconButton(
-                        icon: const Icon(Icons.qr_code_scanner),
-                        tooltip: 'Scan QR code',
-                        onPressed: _scanQrCode,
-                      ),
+                      // macOS keeps the field manual — no camera scanning.
+                      if (qrScanSupported)
+                        IconButton(
+                          icon: const Icon(Icons.qr_code_scanner),
+                          tooltip: 'Scan QR code',
+                          onPressed: _scanQrCode,
+                        ),
                       if (_totpCtrl.text.isNotEmpty)
                         IconButton(
                           icon: const Icon(Icons.clear),
@@ -4150,9 +4185,10 @@ class _InlinePasswordGeneratorState extends State<_InlinePasswordGenerator> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final primaryBlack = isDark ? Colors.white : const Color(0xFF111114);
-    final onPrimaryBlack = isDark ? const Color(0xFF111114) : Colors.white;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final primaryBlack = theme.colorScheme.primary;
+    final onPrimaryBlack = theme.colorScheme.onPrimary;
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(16),
@@ -4187,8 +4223,9 @@ class _InlinePasswordGeneratorState extends State<_InlinePasswordGenerator> {
                           )
                         : Text(
                             _loading ? '…generating…' : _generated,
-                            style: const TextStyle(
-                              fontFamily: 'monospace',
+                            style: TextStyle(
+                              fontFamily: AppFonts.macOsMono,
+                              fontFamilyFallback: AppFonts.monoFallback,
                               fontSize: 15,
                               fontWeight: FontWeight.w600,
                               letterSpacing: 1.1,

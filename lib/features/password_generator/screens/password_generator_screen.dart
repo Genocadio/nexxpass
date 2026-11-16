@@ -247,7 +247,8 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
                                   _generated,
                                   textAlign: TextAlign.center,
                                   style: TextStyle(
-                                    fontFamily: 'monospace',
+                                    fontFamily: AppFonts.macOsMono,
+                                    fontFamilyFallback: AppFonts.monoFallback,
                                     fontSize: _length > 32
                                         ? 15
                                         : (_length > 20 ? 17 : 20),

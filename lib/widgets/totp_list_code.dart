@@ -265,7 +265,8 @@ class _TotpListCodeState extends ConsumerState<TotpListCode> {
                   Text(
                     code == null ? '' : formatTotpCode(code),
                     style: TextStyle(
-                      fontFamily: 'monospace',
+                      fontFamily: AppFonts.macOsMono,
+                      fontFamilyFallback: AppFonts.monoFallback,
                       fontSize: 15,
                       fontWeight: FontWeight.w600,
                       letterSpacing: 0.5,

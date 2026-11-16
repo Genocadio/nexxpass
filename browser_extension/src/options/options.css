@@ -1,0 +1,188 @@
+:root {
+  --bg: #0D0D10;
+  --surface: #16161B;
+  --border: rgba(255, 255, 255, 0.12);
+  --text: #FFFFFF;
+  --muted: rgba(255, 255, 255, 0.68);
+  --accent: #FFFFFF;
+  --success: #4CAF50;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  min-block-size: 100dvh;
+  padding: 32px 20px;
+}
+
+.page {
+  max-inline-size: 640px;
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.page-header .brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.page-header img {
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  background: #000000;
+  flex: none;
+}
+
+.page-header h1 {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.page-header p {
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.cards {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.card-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.card-copy h2 {
+  font-size: 15px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.card-copy p {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.status-note {
+  margin-top: 8px !important;
+  font-size: 12px !important;
+  color: var(--success) !important;
+}
+
+.card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.btn {
+  padding: 9px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  border: none;
+}
+
+.btn-primary {
+  background: #FFFFFF;
+  color: #111114;
+}
+
+.btn-secondary {
+  background: rgba(255, 255, 255, 0.06);
+  color: #FFFFFF;
+  border: 1px solid var(--border);
+}
+
+.switch {
+  position: relative;
+  inline-size: 42px;
+  block-size: 24px;
+  flex: none;
+}
+
+.switch input {
+  opacity: 0;
+  inline-size: 0;
+  block-size: 0;
+}
+
+.slider {
+  position: absolute;
+  inset: 0;
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 160ms ease;
+}
+
+.slider::before {
+  content: '';
+  position: absolute;
+  inline-size: 18px;
+  block-size: 18px;
+  inset-block-start: 3px;
+  inset-inline-start: 3px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  transition: transform 160ms ease;
+}
+
+.switch input:checked + .slider {
+  background: var(--success);
+}
+
+.switch input:checked + .slider::before {
+  transform: translateX(18px);
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #F7F7F8;
+    --surface: #FFFFFF;
+    --border: rgba(0, 0, 0, 0.12);
+    --text: #111114;
+    --muted: rgba(0, 0, 0, 0.64);
+  }
+
+  .btn-primary {
+    background: #111114;
+    color: #FFFFFF;
+  }
+
+  .btn-secondary {
+    background: rgba(0, 0, 0, 0.05);
+    color: #111114;
+  }
+
+  .slider {
+    background: rgba(0, 0, 0, 0.22);
+  }
+}

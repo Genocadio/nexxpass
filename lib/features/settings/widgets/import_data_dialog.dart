@@ -370,8 +370,10 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
     bool obscure = true;
     String? localError;
 
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final primaryBlack = isDark ? Colors.white : AppColors.mainBlack;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final primaryAccent = scheme.primary;
+    final titleColor = scheme.onSurface;
 
     return showDialog<String>(
       context: context,
@@ -390,15 +392,15 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                   width: 44,
                   height: 44,
                   decoration: BoxDecoration(
-                    color: primaryBlack.withValues(alpha: 0.08),
+                    color: primaryAccent.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
-                      color: primaryBlack.withValues(alpha: 0.12),
+                      color: primaryAccent.withValues(alpha: 0.20),
                     ),
                   ),
                   child: Icon(
                     Icons.lock_outline,
-                    color: primaryBlack,
+                    color: primaryAccent,
                     size: 22,
                   ),
                 ),
@@ -410,7 +412,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                     fontWeight: FontWeight.bold,
                     fontSize: 18,
                     letterSpacing: -0.3,
-                    color: primaryBlack,
+                    color: titleColor,
                   ),
                 ),
               ],
@@ -426,7 +428,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 13,
-                        color: primaryBlack.withValues(alpha: 0.7),
+                        color: titleColor.withValues(alpha: 0.7),
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -470,13 +472,8 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
               FilledButton(
                 key: const Key('nxp_decrypt_submit_button'),
                 style: FilledButton.styleFrom(
-                  backgroundColor: isDark ? Colors.white : AppColors.mainBlack,
-                  foregroundColor: isDark ? AppColors.mainBlack : Colors.white,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
-                    side: BorderSide(
-                      color: isDark ? Colors.white24 : Colors.transparent,
-                    ),
                   ),
                 ),
                 onPressed: () {
@@ -741,7 +738,8 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
-    final primaryBlack = isDark ? Colors.white : AppColors.mainBlack;
+    final primaryAccent = colorScheme.primary;
+    final titleColor = colorScheme.onSurface;
 
     return Dialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
@@ -789,15 +787,15 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                         width: 38,
                         height: 38,
                         decoration: BoxDecoration(
-                          color: primaryBlack.withValues(alpha: 0.08),
+                          color: primaryAccent.withValues(alpha: 0.12),
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
-                            color: primaryBlack.withValues(alpha: 0.12),
+                            color: primaryAccent.withValues(alpha: 0.20),
                           ),
                         ),
                         child: Icon(
                           Icons.file_download_outlined,
-                          color: primaryBlack,
+                          color: primaryAccent,
                           size: 20,
                         ),
                       ),
@@ -811,7 +809,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                           fontWeight: FontWeight.bold,
                           fontSize: 17,
                           letterSpacing: -0.3,
-                          color: primaryBlack,
+                          color: titleColor,
                         ),
                       ),
                       const SizedBox(height: 2),

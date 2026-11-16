@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../../../app/tokens.dart';
 import '../../../core/constants/settings_store.dart';
 import '../../../services/qr_scanner.dart';
 import '../../../services/sync/sync_client.dart';
@@ -461,7 +462,8 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                 style: TextStyle(
                   fontSize: 11,
                   color: primaryBlack.withValues(alpha: 0.6),
-                  fontFamily: 'monospace',
+                  fontFamily: AppFonts.macOsMono,
+                  fontFamilyFallback: AppFonts.monoFallback,
                 ),
                 textAlign: TextAlign.center,
               ),
@@ -611,23 +613,27 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                   },
                 ),
                 const Divider(height: 1, indent: 52),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const SettingsIconBadge(
-                    icon: Icons.qr_code_scanner,
+                // macOS shows pairing codes instead of scanning them.
+                if (qrScanSupported) ...[
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const SettingsIconBadge(
+                      icon: Icons.qr_code_scanner,
+                    ),
+                    title: const Text(
+                      'Scan QR to Pair Device',
+                      style:
+                          TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
+                    ),
+                    subtitle: const Text(
+                      'Pair with another device using camera scanner',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    trailing: const Icon(Icons.chevron_right, size: 20),
+                    onTap: _launchQrPairing,
                   ),
-                  title: const Text(
-                    'Scan QR to Pair Device',
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
-                  ),
-                  subtitle: const Text(
-                    'Pair with another device using camera scanner',
-                    style: TextStyle(fontSize: 12),
-                  ),
-                  trailing: const Icon(Icons.chevron_right, size: 20),
-                  onTap: _launchQrPairing,
-                ),
-                const Divider(height: 1, indent: 52),
+                  const Divider(height: 1, indent: 52),
+                ],
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const SettingsIconBadge(
@@ -691,7 +697,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
           // Section 3: Turn Off Sync
           const SettingsSectionHeader(title: 'DISABLE SYNC'),
           FrostedSettingsCard(
-            child: SwitchListTile(
+            child: SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
               secondary: SettingsIconBadge(
                 icon: Icons.cloud_off_outlined,

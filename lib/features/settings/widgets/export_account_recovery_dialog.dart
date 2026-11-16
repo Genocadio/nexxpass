@@ -127,8 +127,6 @@ class _ExportAccountRecoveryDialogState extends State<ExportAccountRecoveryDialo
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
-    final primaryBlack = isDark ? Colors.white : const Color(0xFF111114);
 
     return AlertDialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
@@ -148,7 +146,7 @@ class _ExportAccountRecoveryDialogState extends State<ExportAccountRecoveryDialo
               'Creates an encrypted, tamper-evident backup of your sync credentials (.nxprec). You can use this file to restore your account without typing recovery phrases.',
               style: TextStyle(
                 fontSize: 13,
-                color: primaryBlack.withValues(alpha: 0.7),
+                color: scheme.onSurface.withValues(alpha: 0.7),
                 height: 1.35,
               ),
             ),

@@ -36,7 +36,7 @@ void main() {
       await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();
 
-      expect(find.text('NexxPass'), findsOneWidget);
+      expect(find.text('NexxPass'), findsWidgets);
       expect(find.text('Your passwords, protected.'), findsOneWidget);
       expect(find.text('New Account'), findsOneWidget);
       expect(find.text('Existing Account'), findsOneWidget);
@@ -66,7 +66,7 @@ void main() {
       expect(find.text('Create Vault'), findsNWidgets(2)); // AppBar + Button
     });
 
-    testWidgets('UnlockScreen displays master password input and unlock button',
+    testWidgets('UnlockScreen displays master password input and dynamic unlock icon',
         (WidgetTester tester) async {
       await tester.pumpWidget(
         const ProviderScope(
@@ -77,12 +77,19 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('NexxPass'), findsOneWidget);
+      expect(find.text('NexxPass'), findsWidgets);
       expect(
           find.text('Enter your master password to unlock your vault.'),
           findsOneWidget);
       expect(find.byType(TextField), findsOneWidget);
-      expect(find.text('Unlock'), findsOneWidget);
+      // When empty and no biometrics, locked icon is displayed
+      expect(find.byIcon(Icons.lock_outline_rounded), findsOneWidget);
+
+      // When text is entered, unlock icon appears and can be submitted
+      await tester.enterText(find.byType(TextField), 'password123');
+      await tester.pump();
+      expect(find.byIcon(Icons.lock_open_rounded), findsOneWidget);
+      expect(find.byKey(const Key('unlock_submit_button')), findsOneWidget);
     });
 
     testWidgets('PasswordGeneratorScreen displays options and controls',
@@ -173,7 +180,7 @@ void main() {
       await tester.tap(find.text('About'));
       await tester.pumpAndSettle();
 
-      expect(find.text('NexxPass'), findsOneWidget);
+      expect(find.text('NexxPass'), findsWidgets);
       expect(find.text('Version 0.1.0'), findsOneWidget);
       expect(find.text('Rust Core'), findsOneWidget);
     });
@@ -338,7 +345,7 @@ void main() {
       // The Recent strip carries the records on the dashboard; the "All"
       // card opens the full list page.
       expect(find.text('GitHub'), findsAtLeastNWidgets(1));
-      await tester.tap(find.text('All'));
+      await tester.tap(find.text('All').first);
       await tester.pumpAndSettle();
 
       expect(find.text('GitHub'), findsOneWidget);

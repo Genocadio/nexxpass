@@ -12,6 +12,7 @@ import 'package:go_router/go_router.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../app/tokens.dart';
 import '../../../core/constants/settings_store.dart';
 import '../../../services/qr_scanner.dart';
 import '../../../services/sync/account_recovery_service.dart';
@@ -1016,7 +1017,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                       'Device: $_deviceLabel',
                       style: TextStyle(
                         fontSize: 12,
-                        fontFamily: 'monospace',
+                        fontFamily: AppFonts.macOsMono,
+                        fontFamilyFallback: AppFonts.monoFallback,
                         color: primaryBlack.withValues(alpha: 0.6),
                       ),
                     ),
@@ -1039,27 +1041,30 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                 margin: EdgeInsets.zero,
                 child: Column(
                   children: [
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: SettingsIconBadge(
-                        icon: Icons.qr_code_scanner,
-                        color: theme.colorScheme.primary,
-                      ),
-                      title: const Text(
-                        'Scan QR Code',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 14.5,
+                    // macOS shows pairing codes instead of scanning them.
+                    if (qrScanSupported) ...[
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: SettingsIconBadge(
+                          icon: Icons.qr_code_scanner,
+                          color: theme.colorScheme.primary,
                         ),
+                        title: const Text(
+                          'Scan QR Code',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 14.5,
+                          ),
+                        ),
+                        subtitle: const Text(
+                          'Scan pairing code displayed on your existing device',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                        trailing: const Icon(Icons.chevron_right, size: 20),
+                        onTap: _isProcessing ? null : _scanExistingDeviceQr,
                       ),
-                      subtitle: const Text(
-                        'Scan pairing code displayed on your existing device',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                      trailing: const Icon(Icons.chevron_right, size: 20),
-                      onTap: _isProcessing ? null : _scanExistingDeviceQr,
-                    ),
-                    const Divider(height: 1, indent: 52),
+                      const Divider(height: 1, indent: 52),
+                    ],
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       leading: SettingsIconBadge(

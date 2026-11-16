@@ -17,6 +17,7 @@ import '../../../services/clipboard_service.dart';
 import '../../../services/favicon_cache.dart';
 import '../../../services/sync/sync_conflict_service.dart';
 import '../../../services/sync/sync_engine.dart';
+import '../../../services/system_theme_service.dart';
 import '../../../services/vault_service.dart';
 import '../widgets/sync_conflict_dialog.dart';
 import '../../../core/constants/settings_store.dart';
@@ -26,6 +27,7 @@ import '../../../widgets/new_folder_dialog.dart';
 import '../../../widgets/totp_list_code.dart';
 import '../../../app/auto_lock_guard.dart';
 import '../../../app/tokens.dart';
+import '../../../app/vault_lock.dart';
 import '../../../widgets/vault_favicon.dart';
 import '../../autofill/autofill_bridge.dart';
 import '../../autofill/autofill_platform_service.dart';
@@ -61,23 +63,31 @@ const _dashboardScopes = <String>[
 /// Icon, label and tone for a dashboard card.
 (String, IconData, Color) _scopeMeta(String scope, ColorScheme scheme) =>
     switch (scope) {
-      'all' => ('All', Icons.apps_outlined, scheme.onSurfaceVariant),
-      'favorite' => ('Favorites', Icons.star_outline, AppColors.favorite),
-      'login' => ('Logins', Icons.key_outlined, scheme.primary),
-      'passkey' => ('Passkeys', Icons.vpn_key_outlined, AppColors.passkey),
-      'card' => ('Cards', Icons.credit_card_outlined, scheme.secondary),
-      'identity' => ('Identities', Icons.badge_outlined, scheme.tertiary),
-      'authenticator' => ('2FA', Icons.pin_outlined, AppColors.authenticator),
+      'all' => ('All', CupertinoIcons.square_grid_2x2, scheme.onSurfaceVariant),
+      'favorite' => ('Favorites', CupertinoIcons.star_fill, AppColors.favorite),
+      'login' => ('Logins', CupertinoIcons.person_crop_circle, scheme.primary),
+      'passkey' => ('Passkeys', CupertinoIcons.person_badge_plus, AppColors.passkey),
+      'card' => ('Cards', CupertinoIcons.creditcard, scheme.secondary),
+      'identity' => ('Identities', CupertinoIcons.person_crop_rectangle, scheme.tertiary),
+      'authenticator' => ('2FA', CupertinoIcons.timer, AppColors.authenticator),
       'secure_note' => (
         'Secure notes',
-        Icons.sticky_note_2_outlined,
+        CupertinoIcons.doc_text,
         AppColors.secureNote,
       ),
-      'ssh_key' => ('SSH keys', Icons.terminal_outlined, AppColors.sshKey),
-      'wifi' => ('Wi-Fi', Icons.wifi_outlined, AppColors.wifi),
-      'database' => ('Databases', Icons.storage_outlined, AppColors.database),
-      'api_credential' => ('API', Icons.api_outlined, AppColors.api),
-      _ => ('Records', Icons.folder_outlined, scheme.primary),
+      'ssh_key' => (
+        'SSH keys',
+        CupertinoIcons.chevron_left_slash_chevron_right,
+        AppColors.sshKey,
+      ),
+      'wifi' => ('Wi-Fi', CupertinoIcons.wifi, AppColors.wifi),
+      'database' => ('Databases', CupertinoIcons.cube_box, AppColors.database),
+      'api_credential' => (
+        'API',
+        CupertinoIcons.slider_horizontal_3,
+        AppColors.api,
+      ),
+      _ => ('Records', CupertinoIcons.folder, scheme.primary),
     };
 
 String _recordTypeLabel(String type) => switch (type) {
@@ -107,10 +117,17 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   _HomeTab _currentTab = _HomeTab.vault;
 
   /// macOS desktop layout state
-  bool _desktopSidebarOpen = true;
+  bool _desktopSidebarOpen = !SettingsStore.desktopSidebarCollapsed;
   String? _selectedRecordUuid;
   String _desktopScope = 'all';
   SettingsCategory _desktopSettingsCategory = SettingsCategory.security;
+
+  void _toggleDesktopSidebar() {
+    setState(() {
+      _desktopSidebarOpen = !_desktopSidebarOpen;
+      SettingsStore.desktopSidebarCollapsed = !_desktopSidebarOpen;
+    });
+  }
 
   void _openScopeDesktop(String scope) {
     setState(() {
@@ -120,13 +137,18 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         _currentFolder = scope.substring(7);
         ref.read(recordTypeFilterProvider.notifier).state = null;
       } else if (scope == 'all') {
-        _currentFolder = null;
         ref.read(recordTypeFilterProvider.notifier).state = null;
       } else {
-        _currentFolder = null;
         ref.read(recordTypeFilterProvider.notifier).state = scope;
       }
     });
+  }
+
+  Future<void> _lockVaultAction() async {
+    await closeVaultSession();
+    if (mounted) {
+      finishVaultLock(ref.read);
+    }
   }
 
   String get _currentViewTitle {
@@ -135,15 +157,22 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       _HomeTab.monitor => 'Security Health',
       _HomeTab.generator => 'Generator',
       _HomeTab.vault => () {
-          if (_currentFolder != null) {
-            final folder =
-                _folders.where((f) => f.uuid == _currentFolder).firstOrNull;
-            return folder?.name ?? 'Folder';
-          }
           final (label, _, _) =
               _scopeMeta(_desktopScope, Theme.of(context).colorScheme);
           return label;
         }(),
+    };
+  }
+
+  String get _desktopSettingsCategoryTitle {
+    return switch (_desktopSettingsCategory) {
+      SettingsCategory.security => 'Security',
+      SettingsCategory.sync => 'Backup & Sync',
+      SettingsCategory.preferences => 'Preferences',
+      SettingsCategory.importExport => 'Import & Export',
+      SettingsCategory.autofill => 'AutoFill & Passkeys',
+      SettingsCategory.browserExtension => 'Browser Extension',
+      SettingsCategory.about => 'About NexxPass',
     };
   }
 
@@ -200,8 +229,59 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     unawaited(_loadFolders());
     _loadRecords();
     SyncEngine.instance.syncRevisionNotifier.addListener(_onSyncRevisionChanged);
+    SystemThemeService.onMenuCommand = _handleMacMenuCommand;
     if (SettingsStore.syncEnabled) {
       unawaited(SyncEngine.instance.triggerSync(silent: true));
+    }
+  }
+
+  void _handleMacMenuCommand(String command) {
+    if (!mounted) return;
+    switch (command) {
+      case 'new_item':
+        _showAddSheet();
+      case 'generator':
+        _showFloatingGeneratorDialog();
+      case 'search':
+        if (_currentTab != _HomeTab.vault) {
+          setState(() => _currentTab = _HomeTab.vault);
+        }
+        _searchFocusNode.requestFocus();
+      case 'toggle_sidebar':
+        _toggleDesktopSidebar();
+      case 'view_all':
+        _openScopeDesktop('all');
+      case 'view_favorites':
+        _openScopeDesktop('favorite');
+      case 'view_monitor':
+        setState(() => _currentTab = _HomeTab.monitor);
+        _loadMonitorData(ref.read(recordsProvider));
+      case 'refresh':
+        _refreshList();
+      case 'lock_vault':
+        _lockVaultAction();
+      case 'settings':
+        setState(() {
+          _currentTab = _currentTab == _HomeTab.settings
+              ? _HomeTab.vault
+              : _HomeTab.settings;
+        });
+      case 'about':
+        setState(() {
+          _currentTab = _HomeTab.settings;
+          _desktopSettingsCategory = SettingsCategory.about;
+        });
+      case 'import_data':
+      case 'export_data':
+        setState(() {
+          _currentTab = _HomeTab.settings;
+          _desktopSettingsCategory = SettingsCategory.importExport;
+        });
+      case 'autofill_settings':
+        setState(() {
+          _currentTab = _HomeTab.settings;
+          _desktopSettingsCategory = SettingsCategory.autofill;
+        });
     }
   }
 
@@ -213,6 +293,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
 
   @override
   void dispose() {
+    if (SystemThemeService.onMenuCommand == _handleMacMenuCommand) {
+      SystemThemeService.onMenuCommand = null;
+    }
     SyncEngine.instance.syncRevisionNotifier.removeListener(_onSyncRevisionChanged);
     _searchController.dispose();
     _searchFocusNode.dispose();
@@ -954,17 +1037,8 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                           width: double.infinity,
                           child: FilledButton.icon(
                             style: FilledButton.styleFrom(
-                              backgroundColor:
-                                  dark ? Colors.white : const Color(0xFF111114),
-                              foregroundColor:
-                                  dark ? const Color(0xFF111114) : Colors.white,
-                              side: dark
-                                  ? BorderSide(
-                                      color:
-                                          Colors.white.withValues(alpha: 0.22),
-                                      width: 1.2,
-                                    )
-                                  : null,
+                              backgroundColor: theme.colorScheme.primary,
+                              foregroundColor: theme.colorScheme.onPrimary,
                               padding: const EdgeInsets.symmetric(vertical: 14),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(16),
@@ -1130,8 +1204,10 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   // ── 0. DESKTOP FINDER-STYLE LAYOUT ──────────────────────────────────────────
 
   Widget _buildDesktopLayout(BuildContext context, ColorScheme scheme) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return CallbackShortcuts(
       bindings: {
+        // Toggle Settings (⌘, / Ctrl+,)
         const SingleActivator(LogicalKeyboardKey.comma, meta: true): () {
           setState(() {
             _currentTab = _currentTab == _HomeTab.settings
@@ -1146,41 +1222,96 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                 : _HomeTab.settings;
           });
         },
+
+        // Search (⌘F / Ctrl+F)
         const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () {
+          if (_currentTab != _HomeTab.vault) {
+            setState(() => _currentTab = _HomeTab.vault);
+          }
           _searchFocusNode.requestFocus();
         },
         const SingleActivator(LogicalKeyboardKey.keyF, control: true): () {
+          if (_currentTab != _HomeTab.vault) {
+            setState(() => _currentTab = _HomeTab.vault);
+          }
           _searchFocusNode.requestFocus();
         },
+
+        // New Item (⌘N / Ctrl+N)
         const SingleActivator(LogicalKeyboardKey.keyN, meta: true): () {
           _showAddSheet();
         },
         const SingleActivator(LogicalKeyboardKey.keyN, control: true): () {
           _showAddSheet();
         },
+
+        // Lock Vault (⌘L / Ctrl+L)
         const SingleActivator(LogicalKeyboardKey.keyL, meta: true): () {
-          VaultService.instance.lockVault();
+          _lockVaultAction();
         },
         const SingleActivator(LogicalKeyboardKey.keyL, control: true): () {
-          VaultService.instance.lockVault();
+          _lockVaultAction();
         },
+
+        // Refresh Vault Records (⌘R / Ctrl+R)
+        const SingleActivator(LogicalKeyboardKey.keyR, meta: true): () {
+          _refreshList();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyR, control: true): () {
+          _refreshList();
+        },
+
+        // Tab 1: All Vault Items (⌘1 / Ctrl+1)
         const SingleActivator(LogicalKeyboardKey.digit1, meta: true): () {
           _openScopeDesktop('all');
         },
+        const SingleActivator(LogicalKeyboardKey.digit1, control: true): () {
+          _openScopeDesktop('all');
+        },
+
+        // Tab 2: Security Health / Monitor (⌘2 / Ctrl+2)
         const SingleActivator(LogicalKeyboardKey.digit2, meta: true): () {
           setState(() {
             _currentTab = _HomeTab.monitor;
           });
           _loadMonitorData(ref.read(recordsProvider));
         },
+        const SingleActivator(LogicalKeyboardKey.digit2, control: true): () {
+          setState(() {
+            _currentTab = _HomeTab.monitor;
+          });
+          _loadMonitorData(ref.read(recordsProvider));
+        },
+
+        // Tab 3: Password Generator Dialog (⌘3 / Ctrl+3)
         const SingleActivator(LogicalKeyboardKey.digit3, meta: true): () {
           _showFloatingGeneratorDialog();
         },
-        const SingleActivator(LogicalKeyboardKey.backslash, meta: true): () {
-          setState(() {
-            _desktopSidebarOpen = !_desktopSidebarOpen;
-          });
+        const SingleActivator(LogicalKeyboardKey.digit3, control: true): () {
+          _showFloatingGeneratorDialog();
         },
+
+        // Toggle Sidebar (⌘\ / Ctrl+\)
+        const SingleActivator(LogicalKeyboardKey.backslash, meta: true): () {
+          _toggleDesktopSidebar();
+        },
+        const SingleActivator(LogicalKeyboardKey.backslash, control: true): () {
+          _toggleDesktopSidebar();
+        },
+
+        // Close selected record detail (⌘W / Ctrl+W)
+        const SingleActivator(LogicalKeyboardKey.keyW, meta: true): () {
+          if (_selectedRecordUuid != null) {
+            setState(() => _selectedRecordUuid = null);
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.keyW, control: true): () {
+          if (_selectedRecordUuid != null) {
+            setState(() => _selectedRecordUuid = null);
+          }
+        },
+
+        // Escape: Back / Unfocus / Dismiss
         const SingleActivator(LogicalKeyboardKey.escape): () {
           if (_currentTab == _HomeTab.settings) {
             setState(() {
@@ -1198,35 +1329,40 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           }
         },
       },
-      child: Scaffold(
-        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-        body: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-              width: _desktopSidebarOpen ? 240.0 : 0.0,
-              child: ClipRect(
-                child: OverflowBox(
-                  minWidth: 240.0,
-                  maxWidth: 240.0,
-                  alignment: Alignment.topLeft,
-                  child: _buildDesktopSidebar(context, scheme),
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          backgroundColor: isDark
+              ? const Color(0xFF0E0E14).withValues(alpha: 0.82)
+              : const Color(0xFFF7F7FA).withValues(alpha: 0.82),
+          body: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                width: _desktopSidebarOpen ? 240.0 : 0.0,
+                child: ClipRect(
+                  child: OverflowBox(
+                    minWidth: 240.0,
+                    maxWidth: 240.0,
+                    alignment: Alignment.topLeft,
+                    child: _buildDesktopSidebar(context, scheme),
+                  ),
                 ),
               ),
-            ),
-            Expanded(
-              child: Column(
-                children: [
-                  _buildDesktopTopBar(context, scheme),
-                  Expanded(
-                    child: _buildDesktopMainContent(context, scheme),
-                  ),
-                ],
+              Expanded(
+                child: Column(
+                  children: [
+                    _buildDesktopTopBar(context, scheme),
+                    Expanded(
+                      child: _buildDesktopMainContent(context, scheme),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1301,7 +1437,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     final bgColor = isPrimary
         ? scheme.primary
         : (isActive
-            ? scheme.primary.withValues(alpha: isDark ? 0.25 : 0.18)
+            ? scheme.primary.withValues(alpha: isDark ? 0.28 : 0.20)
             : (isDark
                 ? Colors.white.withValues(alpha: 0.08)
                 : Colors.black.withValues(alpha: 0.05)));
@@ -1315,34 +1451,51 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     final borderColor = isPrimary
         ? scheme.primary
         : (isActive
-            ? scheme.primary.withValues(alpha: 0.45)
+            ? scheme.primary.withValues(alpha: 0.50)
             : (isDark
-                ? Colors.white.withValues(alpha: 0.12)
-                : Colors.black.withValues(alpha: 0.08)));
+                ? Colors.white.withValues(alpha: 0.14)
+                : Colors.black.withValues(alpha: 0.09)));
 
     return Tooltip(
       message: tooltip,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: onTap,
-          child: Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: bgColor,
-              border: Border.all(
-                color: borderColor,
-                width: 1.0,
-              ),
-            ),
-            child: Center(
-              child: Icon(
-                icon,
-                size: 19,
-                color: fgColor,
+      child: SizedBox.square(
+        dimension: 38,
+        child: ClipOval(
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: onTap,
+                child: Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: bgColor,
+                    border: Border.all(
+                      color: borderColor,
+                      width: 1.0,
+                    ),
+                    boxShadow: isPrimary
+                        ? [
+                            BoxShadow(
+                              color: scheme.primary.withValues(alpha: 0.35),
+                              blurRadius: 6,
+                              offset: const Offset(0, 2),
+                            ),
+                          ]
+                        : null,
+                  ),
+                  child: Center(
+                    child: Icon(
+                      icon,
+                      size: 18,
+                      color: fgColor,
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -1351,210 +1504,537 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     );
   }
 
-  Widget _buildDesktopTopBar(BuildContext context, ColorScheme scheme) {
+  Widget _buildFolderDropdownButton(
+    BuildContext context,
+    ColorScheme scheme,
+    bool isDark,
+  ) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final isMac = !kIsWeb && Platform.isMacOS;
+    final String folderLabel;
+    if (_currentFolder != null) {
+      final f = _folders.where((x) => x.uuid == _currentFolder).firstOrNull;
+      folderLabel = f?.name ?? 'Folder';
+    } else {
+      folderLabel = 'All Folders';
+    }
 
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOutCubic,
-      height: 58,
-      decoration: BoxDecoration(
-        color: theme.scaffoldBackgroundColor,
-        border: Border(
-          bottom: BorderSide(
-            color: isDark
-                ? Colors.white.withValues(alpha: 0.08)
-                : Colors.black.withValues(alpha: 0.06),
-            width: 1.0,
+    return Tooltip(
+      message: 'Filter by Folder',
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(19),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(19),
+              onTapDown: (details) =>
+                  _showDesktopFolderDropdown(context, details.globalPosition),
+              child: Container(
+                height: 38,
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.07)
+                      : Colors.black.withValues(alpha: 0.05),
+                  borderRadius: BorderRadius.circular(19),
+                  border: Border.all(
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.12)
+                        : Colors.black.withValues(alpha: 0.09),
+                    width: 1.0,
+                  ),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      _currentFolder != null
+                          ? CupertinoIcons.folder_fill
+                          : CupertinoIcons.folder,
+                      size: 16,
+                      color: scheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 140),
+                      child: Text(
+                        folderLabel,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: scheme.onSurface,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(
+                      CupertinoIcons.chevron_down,
+                      size: 13,
+                      color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
       ),
-      child: Stack(
-        children: [
-          // Background Window Drag Area
-          Positioned.fill(
-            child: Listener(
-              onPointerDown: (_) => dragMacWindow(),
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onDoubleTap: () => zoomMacWindow(),
-                onPanStart: (_) => dragMacWindow(),
-                child: const SizedBox.expand(),
-              ),
-            ),
-          ),
+    );
+  }
 
-          // Interactive Toolbar Controls
-          Padding(
-            padding: EdgeInsets.only(
-              left: (!_desktopSidebarOpen && isMac) ? 78.0 : 14.0,
-              right: 14.0,
-            ),
+  void _showDesktopFolderDropdown(BuildContext context, Offset position) async {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final allRecords = ref.read(recordsProvider);
+
+    final selected = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        position.dx,
+        position.dy + 8,
+        position.dx + 220,
+        position.dy + 300,
+      ),
+      elevation: 8,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.12)
+              : Colors.black.withValues(alpha: 0.10),
+          width: 1.0,
+        ),
+      ),
+      color: isDark ? const Color(0xFF1E1E28) : Colors.white,
+      items: [
+        PopupMenuItem<String>(
+          value: '__ALL__',
+          height: 38,
+          child: Row(
+            children: [
+              Icon(
+                Icons.folder_copy_outlined,
+                size: 17,
+                color: _currentFolder == null
+                    ? scheme.primary
+                    : scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'All Folders',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: _currentFolder == null
+                        ? FontWeight.w600
+                        : FontWeight.w500,
+                    color: _currentFolder == null
+                        ? scheme.primary
+                        : scheme.onSurface,
+                  ),
+                ),
+              ),
+              Text(
+                '${allRecords.length}',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
+                ),
+              ),
+              if (_currentFolder == null) ...[
+                const SizedBox(width: 8),
+                Icon(Icons.check_rounded, size: 16, color: scheme.primary),
+              ],
+            ],
+          ),
+        ),
+        if (_folders.isNotEmpty) const PopupMenuDivider(height: 1),
+        for (final folder in _folders) ...[
+          PopupMenuItem<String>(
+            value: folder.uuid,
+            height: 38,
             child: Row(
               children: [
-              // Sidebar toggle button: always on front of sidebar in the top dock
-              _buildTopDockCircleButton(
-                context: context,
-                icon: CupertinoIcons.sidebar_left,
-                tooltip: _desktopSidebarOpen
-                    ? 'Hide Sidebar (⌘\\)'
-                    : 'Show Sidebar (⌘\\)',
-                isActive: _desktopSidebarOpen,
-                onTap: () =>
-                    setState(() => _desktopSidebarOpen = !_desktopSidebarOpen),
-              ),
-              const SizedBox(width: 12),
-
-              // Breadcrumb / Current View Title
-              Text(
-                _currentViewTitle,
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 14,
-                  color: scheme.onSurface,
-                  letterSpacing: 0.2,
+                Icon(
+                  Icons.folder_rounded,
+                  size: 17,
+                  color: _currentFolder == folder.uuid
+                      ? scheme.primary
+                      : scheme.onSurfaceVariant,
                 ),
-              ),
-              const SizedBox(width: 16),
-
-              const Spacer(),
-
-              // Increased & Fully Rounded Search Bar (macOS Golden Gate 27 style)
-              ConstrainedBox(
-                constraints: const BoxConstraints(
-                  maxWidth: 440,
-                  minWidth: 320,
-                ),
-                child: Container(
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: isDark
-                        ? const Color(0xFF20202A)
-                        : const Color(0xFFE8E8EE),
-                    borderRadius: BorderRadius.circular(19),
-                    border: Border.all(
-                      color: isDark
-                          ? Colors.white.withValues(alpha: 0.12)
-                          : Colors.black.withValues(alpha: 0.10),
-                      width: 1.0,
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    folder.name,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: _currentFolder == folder.uuid
+                          ? FontWeight.w600
+                          : FontWeight.w500,
+                      color: _currentFolder == folder.uuid
+                          ? scheme.primary
+                          : scheme.onSurface,
                     ),
-                  ),
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.search_rounded,
-                        size: 18,
-                        color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          controller: _searchController,
-                          focusNode: _searchFocusNode,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontSize: 13.5,
-                          ),
-                          decoration: InputDecoration(
-                            hintText: 'Search (⌘F)',
-                            hintStyle: theme.textTheme.bodyMedium?.copyWith(
-                              fontSize: 13.5,
-                              color: scheme.onSurfaceVariant
-                                  .withValues(alpha: 0.5),
-                            ),
-                            isDense: true,
-                            contentPadding:
-                                const EdgeInsets.symmetric(vertical: 8),
-                            border: InputBorder.none,
-                          ),
-                          onChanged: (val) {
-                            ref.read(searchQueryProvider.notifier).state = val;
-                            if (_currentTab != _HomeTab.vault) {
-                              setState(() {
-                                _currentTab = _HomeTab.vault;
-                              });
-                            }
-                          },
-                        ),
-                      ),
-                      if (_searchController.text.isNotEmpty)
-                        GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () {
-                            _searchController.clear();
-                            ref.read(searchQueryProvider.notifier).state = '';
-                            _searchFocusNode.unfocus();
-                            setState(() {});
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.all(4),
-                            child: Icon(
-                              Icons.cancel_rounded,
-                              size: 16,
-                              color: scheme.onSurfaceVariant
-                                  .withValues(alpha: 0.65),
-                            ),
-                          ),
-                        ),
-                    ],
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
+                Text(
+                  '${allRecords.where((r) => r.folderUuid == folder.uuid).length}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
+                  ),
+                ),
+                if (_currentFolder == folder.uuid) ...[
+                  const SizedBox(width: 8),
+                  Icon(Icons.check_rounded, size: 16, color: scheme.primary),
+                ],
+              ],
+            ),
+          ),
+        ],
+        const PopupMenuDivider(height: 1),
+        PopupMenuItem<String>(
+          value: '__NEW_FOLDER__',
+          height: 38,
+          child: Row(
+            children: [
+              Icon(
+                Icons.create_new_folder_outlined,
+                size: 17,
+                color: scheme.primary,
               ),
-
-              const Spacer(),
-
-              // Quick Actions: All fully circular
-              // Add Item (+): Circular primary button, only '+', no text
-              _buildTopDockCircleButton(
-                context: context,
-                icon: Icons.add_rounded,
-                tooltip: 'New Item (⌘N)',
-                isPrimary: true,
-                onTap: _showAddSheet,
-              ),
-              const SizedBox(width: 8),
-
-              // Generator Button: Circular icon only, opens floating drop down
-              _buildTopDockCircleButton(
-                context: context,
-                icon: Icons.auto_fix_high_rounded,
-                tooltip: 'Password Generator (⌘3)',
-                onTap: _showFloatingGeneratorDialog,
-              ),
-              const SizedBox(width: 8),
-
-              // Lock Vault Button (fully circular, ⌘L)
-              _buildTopDockCircleButton(
-                context: context,
-                icon: Icons.lock_outline_rounded,
-                tooltip: 'Lock Vault (⌘L)',
-                onTap: () => VaultService.instance.lockVault(),
-              ),
-              const SizedBox(width: 8),
-
-              // Settings Button (fully circular, ⌘,)
-              _buildTopDockCircleButton(
-                context: context,
-                icon: Icons.settings_outlined,
-                tooltip: 'Settings (⌘,)',
-                isActive: _currentTab == _HomeTab.settings,
-                onTap: () {
-                  setState(() {
-                    _currentTab = _currentTab == _HomeTab.settings
-                        ? _HomeTab.vault
-                        : _HomeTab.settings;
-                  });
-                },
+              const SizedBox(width: 10),
+              Text(
+                'New Folder...',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: scheme.primary,
+                ),
               ),
             ],
           ),
         ),
       ],
+    );
+
+    if (selected == null || !mounted) return;
+
+    if (selected == '__NEW_FOLDER__') {
+      await _createFolderFromHome();
+    } else if (selected == '__ALL__') {
+      setState(() => _currentFolder = null);
+    } else {
+      setState(() => _currentFolder = selected);
+    }
+  }
+
+  Widget _buildDesktopTopBar(BuildContext context, ColorScheme scheme) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final isMac = !kIsWeb && Platform.isMacOS;
+
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          height: 58,
+          decoration: BoxDecoration(
+            color: isDark
+                ? const Color(0xFF14141E).withValues(alpha: 0.72)
+                : const Color(0xFFFFFFFF).withValues(alpha: 0.78),
+            border: Border(
+              bottom: BorderSide(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.09)
+                    : Colors.black.withValues(alpha: 0.07),
+                width: 0.8,
+              ),
+            ),
+          ),
+          child: Stack(
+            children: [
+              // Background Window Drag Area
+              Positioned.fill(
+                child: Listener(
+                  onPointerDown: (_) => dragMacWindow(),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onDoubleTap: () => zoomMacWindow(),
+                    onPanStart: (_) => dragMacWindow(),
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+              ),
+
+              // Interactive Toolbar Controls
+              Padding(
+                padding: EdgeInsets.only(
+                  left: (!_desktopSidebarOpen && isMac) ? 84.0 : 14.0,
+                  right: 14.0,
+                ),
+                child: Row(
+                  children: [
+                    // Leading controls (Sidebar toggle & Folder dropdown)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _buildTopDockCircleButton(
+                          context: context,
+                          icon: CupertinoIcons.sidebar_left,
+                          tooltip: _desktopSidebarOpen
+                              ? 'Hide Sidebar (⌘\\)'
+                              : 'Show Sidebar (⌘\\)',
+                          isActive: _desktopSidebarOpen,
+                          onTap: _toggleDesktopSidebar,
+                        ),
+                        const SizedBox(width: 10),
+                        if (_currentTab == _HomeTab.vault) ...[
+                          const SizedBox(width: 10),
+                          _buildFolderDropdownButton(context, scheme, isDark),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(width: 12),
+
+                    // Center Section: Settings Breadcrumbs when in settings, Search bar when in vault
+                    Expanded(
+                      child: Center(
+                        child: _currentTab == _HomeTab.settings
+                            ? Row(
+                                mainAxisSize: MainAxisSize.min,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Text(
+                                    'Settings',
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w500,
+                                      color: scheme.onSurfaceVariant
+                                          .withValues(alpha: 0.70),
+                                    ),
+                                  ),
+                                  Padding(
+                                    padding:
+                                        const EdgeInsets.symmetric(horizontal: 7),
+                                    child: Icon(
+                                      CupertinoIcons.chevron_right,
+                                      size: 13,
+                                      color: scheme.onSurfaceVariant
+                                          .withValues(alpha: 0.40),
+                                    ),
+                                  ),
+                                  Text(
+                                    _desktopSettingsCategoryTitle,
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: scheme.onSurface,
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : _buildDesktopSearchBar(context, scheme, isDark),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+
+                    // Quick Actions: All strictly fixed size 38x38
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_currentTab != _HomeTab.settings) ...[
+                          // Add Item (+): Circular primary button, only '+', no text
+                          _buildTopDockCircleButton(
+                            context: context,
+                            icon: CupertinoIcons.plus,
+                            tooltip: 'New Item (⌘N)',
+                            isPrimary: true,
+                            onTap: _showAddSheet,
+                          ),
+                          const SizedBox(width: 8),
+
+                          // Generator Button: Circular icon only, opens floating drop down
+                          _buildTopDockCircleButton(
+                            context: context,
+                            icon: CupertinoIcons.sparkles,
+                            tooltip: 'Password Generator (⌘3)',
+                            onTap: _showFloatingGeneratorDialog,
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+
+                        // Lock Vault Button (fully circular, ⌘L)
+                        _buildTopDockCircleButton(
+                          context: context,
+                          icon: CupertinoIcons.lock_fill,
+                          tooltip: 'Lock Vault (⌘L)',
+                          onTap: _lockVaultAction,
+                        ),
+                        const SizedBox(width: 8),
+
+                        // Settings / Home Button (fully circular, ⌘,)
+                        _buildTopDockCircleButton(
+                          context: context,
+                          icon: _currentTab == _HomeTab.settings
+                              ? CupertinoIcons.square_grid_2x2
+                              : CupertinoIcons.gear_alt,
+                          tooltip: _currentTab == _HomeTab.settings
+                              ? 'Vault (Home)'
+                              : 'Settings (⌘,)',
+                          isActive: _currentTab == _HomeTab.settings,
+                          onTap: () {
+                            setState(() {
+                              _currentTab = _currentTab == _HomeTab.settings
+                                  ? _HomeTab.vault
+                                  : _HomeTab.settings;
+                            });
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+            ),
+          ],
+        ),
+      ),
     ),
   );
 }
+
+  Widget _buildDesktopSearchBar(
+    BuildContext context,
+    ColorScheme scheme,
+    bool isDark,
+  ) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([_searchFocusNode, _searchController]),
+      builder: (context, _) {
+        final hasFocus = _searchFocusNode.hasFocus;
+        final hasText = _searchController.text.isNotEmpty;
+
+        return ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: 300,
+          ),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            curve: Curves.easeOutCubic,
+            height: 30,
+            decoration: BoxDecoration(
+              color: hasFocus
+                  ? (isDark ? const Color(0xFF1E1E28) : Colors.white)
+                  : (isDark
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : Colors.black.withValues(alpha: 0.05)),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: hasFocus
+                    ? scheme.primary
+                    : (isDark
+                        ? Colors.white.withValues(alpha: 0.14)
+                        : Colors.black.withValues(alpha: 0.12)),
+                width: hasFocus ? 2.2 : 1.0,
+              ),
+              boxShadow: hasFocus
+                  ? [
+                      BoxShadow(
+                        color: scheme.primary.withValues(alpha: 0.22),
+                        blurRadius: 3,
+                        spreadRadius: 0.5,
+                      ),
+                    ]
+                  : null,
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 9),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Icon(
+                  CupertinoIcons.search,
+                  size: 14,
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.60)
+                      : const Color(0xFF8E8E93),
+                ),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: TextField(
+                    controller: _searchController,
+                    focusNode: _searchFocusNode,
+                    cursorColor: scheme.primary,
+                    cursorWidth: 1.8,
+                    cursorRadius: const Radius.circular(1.0),
+                    cursorHeight: 14.0,
+                    textAlignVertical: TextAlignVertical.center,
+                    strutStyle: const StrutStyle(
+                      fontSize: 13.0,
+                      height: 1.2,
+                      forceStrutHeight: true,
+                    ),
+                    style: TextStyle(
+                      fontFamily: AppFonts.macOsSystemFont,
+                      fontFamilyFallback: AppFonts.macOsSystemFontFallback,
+                      fontSize: 13.0,
+                      height: 1.2,
+                      fontWeight: FontWeight.w400,
+                      color: isDark ? Colors.white : AppColors.mainBlack,
+                    ),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      isCollapsed: true,
+                      filled: false,
+                      fillColor: Colors.transparent,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      errorBorder: InputBorder.none,
+                      disabledBorder: InputBorder.none,
+                      contentPadding: EdgeInsets.only(bottom: 2.0),
+                    ),
+                    onChanged: (val) {
+                      ref.read(searchQueryProvider.notifier).state = val;
+                      if (_currentTab != _HomeTab.vault) {
+                        setState(() {
+                          _currentTab = _HomeTab.vault;
+                        });
+                      }
+                    },
+                  ),
+                ),
+                if (hasText)
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      _searchController.clear();
+                      ref.read(searchQueryProvider.notifier).state = '';
+                      _searchFocusNode.unfocus();
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 4),
+                      child: Icon(
+                        CupertinoIcons.clear_circled_solid,
+                        size: 14,
+                        color: scheme.onSurfaceVariant.withValues(alpha: 0.60),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
 
   Widget _buildDesktopSidebar(BuildContext context, ColorScheme scheme) {
     if (_currentTab == _HomeTab.settings) {
@@ -1563,96 +2043,96 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final allRecords = ref.watch(recordsProvider);
+    final visibleRecords = _currentFolder == null
+        ? allRecords
+        : allRecords.where((r) => r.folderUuid == _currentFolder).toList();
 
-    return Container(
-      width: 240,
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF14141B) : const Color(0xFFF3F3F7),
-        border: Border(
-          right: BorderSide(
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
+        child: Container(
+          width: 240,
+          decoration: BoxDecoration(
             color: isDark
-                ? Colors.white.withValues(alpha: 0.07)
-                : Colors.black.withValues(alpha: 0.07),
-            width: 1.0,
-          ),
-        ),
-      ),
-      child: Column(
-        children: [
-          // Sidebar Top Drag Header (Seamless Full-Height Sidebar without horizontal line)
-          Listener(
-            onPointerDown: (_) => dragMacWindow(),
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onDoubleTap: () => zoomMacWindow(),
-              onPanStart: (_) => dragMacWindow(),
-              child: const SizedBox(
-                height: 32,
-                width: double.infinity,
+                ? const Color(0xFF14141E).withValues(alpha: 0.70)
+                : const Color(0xFFF6F6F8).withValues(alpha: 0.75),
+            border: Border(
+              right: BorderSide(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.08)
+                    : Colors.black.withValues(alpha: 0.06),
+                width: 0.8,
               ),
             ),
           ),
+          child: Column(
+            children: [
+              // Sidebar Top Drag Header (Seamless Full-Height Sidebar matching top bar 58px)
+              Listener(
+                onPointerDown: (_) => dragMacWindow(),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onDoubleTap: () => zoomMacWindow(),
+                  onPanStart: (_) => dragMacWindow(),
+                  child: const SizedBox(
+                    height: 58,
+                    width: double.infinity,
+                  ),
+                ),
+              ),
 
-          // Scrollable Sidebar Content
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(10, 2, 10, 12),
-              children: [
-                _buildSidebarSectionHeader('VAULT', isFirst: true),
-                for (final scope in [
-                  'all',
-                  'favorite',
-                  'login',
-                  'passkey',
-                  'card',
-                  'identity',
-                  'authenticator',
-                  'secure_note',
-                  'ssh_key',
-                  'wifi',
-                ])
-                  _buildSidebarScopeItem(
-                    scope: scope,
-                    records: allRecords,
-                    scheme: scheme,
-                  ),
-                const SizedBox(height: 14),
-                _buildSidebarSectionHeader(
-                  'FOLDERS',
-                  onAction: _createFolderFromHome,
-                  actionTooltip: 'New Folder',
+              // Scrollable Sidebar Content
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(10, 2, 10, 12),
+                  children: [
+                    _buildSidebarSectionHeader('VAULT', isFirst: true),
+                    for (final scope in [
+                      'all',
+                      'favorite',
+                      'login',
+                      'passkey',
+                      'card',
+                      'identity',
+                      'authenticator',
+                      'secure_note',
+                      'ssh_key',
+                      'wifi',
+                      'database',
+                      'api_credential',
+                    ])
+                      _buildSidebarScopeItem(
+                        scope: scope,
+                        records: visibleRecords,
+                        scheme: scheme,
+                      ),
+                    const SizedBox(height: 14),
+                    _buildSidebarSectionHeader('TOOLS'),
+                    _buildSidebarToolItem(
+                      icon: CupertinoIcons.shield_fill,
+                      title: 'Security Health',
+                      isSelected: _currentTab == _HomeTab.monitor,
+                      onTap: () {
+                        setState(() {
+                          _currentTab = _HomeTab.monitor;
+                        });
+                        _loadMonitorData(ref.read(recordsProvider));
+                      },
+                    ),
+                    if (_trashCount > 0)
+                      _buildSidebarToolItem(
+                        icon: CupertinoIcons.trash,
+                        title: 'Recently Deleted',
+                        count: _trashCount,
+                        isSelected: false,
+                        onTap: () => context.push('/trash'),
+                      ),
+                  ],
                 ),
-                for (final folder in _folders)
-                  _buildSidebarFolderItem(
-                    folder: folder,
-                    records: allRecords,
-                    scheme: scheme,
-                  ),
-                const SizedBox(height: 14),
-                _buildSidebarSectionHeader('TOOLS'),
-                _buildSidebarToolItem(
-                  icon: Icons.shield_outlined,
-                  title: 'Security Health',
-                  isSelected: _currentTab == _HomeTab.monitor,
-                  onTap: () {
-                    setState(() {
-                      _currentTab = _HomeTab.monitor;
-                    });
-                    _loadMonitorData(ref.read(recordsProvider));
-                  },
-                ),
-                if (_trashCount > 0)
-                  _buildSidebarToolItem(
-                    icon: Icons.delete_outline,
-                    title: 'Recently Deleted',
-                    count: _trashCount,
-                    isSelected: false,
-                    onTap: () => context.push('/trash'),
-                  ),
-              ],
-            ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -1690,8 +2170,8 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                   child: Padding(
                     padding: const EdgeInsets.all(3),
                     child: Icon(
-                      Icons.add_rounded,
-                      size: 16,
+                      CupertinoIcons.plus,
+                      size: 15,
                       color: theme.colorScheme.onSurfaceVariant
                           .withValues(alpha: 0.7),
                     ),
@@ -1809,7 +2289,6 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     final (label, icon, color) = _scopeMeta(scope, scheme);
     final count = _countForScope(scope, records);
     final isSelected = _currentTab == _HomeTab.vault &&
-        _currentFolder == null &&
         _desktopScope == scope;
 
     return _buildSidebarItem(
@@ -1824,25 +2303,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     );
   }
 
-  Widget _buildSidebarFolderItem({
-    required rust.Folder folder,
-    required List<rust.RecordListItem> records,
-    required ColorScheme scheme,
-  }) {
-    final count = records.where((r) => r.folderUuid == folder.uuid).length;
-    final isSelected =
-        _currentTab == _HomeTab.vault && _currentFolder == folder.uuid;
 
-    return _buildSidebarItem(
-      icon: Icons.folder_outlined,
-      title: folder.name,
-      count: count,
-      isSelected: isSelected,
-      onTap: () {
-        _openScopeDesktop('folder:${folder.uuid}');
-      },
-    );
-  }
 
   Widget _buildSidebarToolItem({
     required IconData icon,
@@ -1892,111 +2353,119 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       children: [
         SizedBox(
           width: 340,
-          child: Container(
-            decoration: BoxDecoration(
-              border: Border(
-                right: BorderSide(
+          child: ClipRect(
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+              child: Container(
+                decoration: BoxDecoration(
                   color: isDark
-                      ? Colors.white.withValues(alpha: 0.08)
-                      : Colors.black.withValues(alpha: 0.08),
-                  width: 1.0,
-                ),
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                  child: Row(
-                    children: [
-                      Text(
-                        _currentViewTitle,
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 15,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: isDark
-                              ? Colors.white.withValues(alpha: 0.08)
-                              : Colors.black.withValues(alpha: 0.06),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          '${records.length}',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ],
+                      ? const Color(0xFF101018).withValues(alpha: 0.65)
+                      : const Color(0xFFFAFAFC).withValues(alpha: 0.72),
+                  border: Border(
+                    right: BorderSide(
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.08)
+                          : Colors.black.withValues(alpha: 0.06),
+                      width: 0.8,
+                    ),
                   ),
                 ),
-                const Divider(height: 1, thickness: 1),
-                Expanded(
-                  child: records.isEmpty
-                      ? Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(24.0),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.inventory_2_outlined,
-                                  size: 40,
-                                  color: scheme.onSurfaceVariant
-                                      .withValues(alpha: 0.4),
-                                ),
-                                const SizedBox(height: 12),
-                                Text(
-                                  _searchController.text.isNotEmpty
-                                      ? 'No matching records'
-                                      : 'No items in this category',
-                                  style: theme.textTheme.titleSmall?.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  _searchController.text.isNotEmpty
-                                      ? 'Try a different search term.'
-                                      : 'Click + Item to create one.',
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: scheme.onSurfaceVariant
-                                        .withValues(alpha: 0.7),
-                                  ),
-                                  textAlign: TextAlign.center,
-                                ),
-                              ],
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                      child: Row(
+                        children: [
+                          Text(
+                            _currentViewTitle,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 15,
                             ),
                           ),
-                        )
-                      : ListView.builder(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 8,
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.08)
+                                  : Colors.black.withValues(alpha: 0.06),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              '${records.length}',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
                           ),
-                          itemCount: records.length,
-                          itemBuilder: (context, i) {
-                            final rec = records[i];
-                            return _buildDesktopRecordTile(
-                              record: rec,
-                              scheme: scheme,
-                              isSelected: _selectedRecordUuid == rec.uuid,
-                            );
-                          },
-                        ),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 1, thickness: 1),
+                    Expanded(
+                      child: records.isEmpty
+                          ? Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(24.0),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      CupertinoIcons.tray,
+                                      size: 38,
+                                      color: scheme.onSurfaceVariant
+                                          .withValues(alpha: 0.4),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Text(
+                                      _searchController.text.isNotEmpty
+                                          ? 'No matching records'
+                                          : 'No items in this category',
+                                      style: theme.textTheme.titleSmall?.copyWith(
+                                        fontWeight: FontWeight.w600,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      _searchController.text.isNotEmpty
+                                          ? 'Try a different search term.'
+                                          : 'Click + Item to create one.',
+                                      style: theme.textTheme.bodySmall?.copyWith(
+                                        color: scheme.onSurfaceVariant
+                                            .withValues(alpha: 0.7),
+                                      ),
+                                      textAlign: TextAlign.center,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            )
+                          : ListView.builder(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 8,
+                              ),
+                              itemCount: records.length,
+                              itemBuilder: (context, i) {
+                                final rec = records[i];
+                                return _buildDesktopRecordTile(
+                                  record: rec,
+                                  scheme: scheme,
+                                  isSelected: _selectedRecordUuid == rec.uuid,
+                                );
+                              },
+                            ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),
@@ -2030,16 +2499,16 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
             : _recordTypeLabel(record.recordType);
 
     final icon = switch (record.recordType) {
-      'card' => Icons.credit_card_outlined,
-      'identity' => Icons.badge_outlined,
-      'authenticator' => Icons.pin_outlined,
-      'secure_note' => Icons.sticky_note_2_outlined,
-      'ssh_key' => Icons.terminal_outlined,
-      'wifi' => Icons.wifi_outlined,
-      'database' => Icons.storage_outlined,
-      'api_credential' => Icons.api_outlined,
-      'passkey' => Icons.vpn_key_outlined,
-      _ => Icons.key_outlined,
+      'card' => CupertinoIcons.creditcard,
+      'identity' => CupertinoIcons.person_crop_rectangle,
+      'authenticator' => CupertinoIcons.timer,
+      'secure_note' => CupertinoIcons.doc_text,
+      'ssh_key' => CupertinoIcons.chevron_left_slash_chevron_right,
+      'wifi' => CupertinoIcons.wifi,
+      'database' => CupertinoIcons.cube_box,
+      'api_credential' => CupertinoIcons.slider_horizontal_3,
+      'passkey' => CupertinoIcons.person_badge_plus,
+      _ => CupertinoIcons.person_crop_circle,
     };
 
     final tone = switch (record.recordType) {
@@ -2061,17 +2530,26 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         color: isSelected
             ? scheme.primary.withValues(alpha: isDark ? 0.22 : 0.14)
             : (isDark
-                ? const Color(0xFF161622).withValues(alpha: 0.6)
-                : Colors.white.withValues(alpha: 0.7)),
+                ? const Color(0xFF161622).withValues(alpha: 0.55)
+                : Colors.white.withValues(alpha: 0.75)),
         borderRadius: BorderRadius.circular(9),
         border: Border.all(
           color: isSelected
-              ? scheme.primary.withValues(alpha: 0.5)
+              ? scheme.primary.withValues(alpha: 0.45)
               : (isDark
                   ? Colors.white.withValues(alpha: 0.07)
                   : Colors.black.withValues(alpha: 0.06)),
-          width: 1.1,
+          width: isSelected ? 1.2 : 0.8,
         ),
+        boxShadow: isSelected
+            ? [
+                BoxShadow(
+                  color: scheme.primary.withValues(alpha: 0.16),
+                  blurRadius: 8,
+                  offset: const Offset(0, 2),
+                ),
+              ]
+            : null,
       ),
       child: Material(
         color: Colors.transparent,
@@ -2155,8 +2633,8 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                 if (record.favorite) ...[
                   const SizedBox(width: 4),
                   Icon(
-                    Icons.star_rounded,
-                    size: 15,
+                    CupertinoIcons.star_fill,
+                    size: 14,
                     color: AppColors.favorite,
                   ),
                 ],
@@ -3008,6 +3486,8 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
             },
             decoration: InputDecoration(
               isDense: true,
+              filled: false,
+              fillColor: Colors.transparent,
               hintText: 'Search vault…',
               hintStyle: TextStyle(
                 fontSize: 14,
@@ -4338,179 +4818,103 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final syncEnabled = ref.watch(syncEnabledProvider);
 
-    return Container(
-      width: 240,
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF14141B) : const Color(0xFFF3F3F7),
-        border: Border(
-          right: BorderSide(
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
+        child: Container(
+          width: 240,
+          decoration: BoxDecoration(
             color: isDark
-                ? Colors.white.withValues(alpha: 0.07)
-                : Colors.black.withValues(alpha: 0.07),
-            width: 1.0,
+                ? const Color(0xFF14141E).withValues(alpha: 0.70)
+                : const Color(0xFFF6F6F8).withValues(alpha: 0.75),
+            border: Border(
+              right: BorderSide(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.08)
+                    : Colors.black.withValues(alpha: 0.06),
+                width: 0.8,
+              ),
+            ),
+          ),
+          child: Column(
+            children: [
+              // Sidebar Top Drag Header (matching 58px top dock height)
+              Listener(
+                onPointerDown: (_) => dragMacWindow(),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onDoubleTap: () => zoomMacWindow(),
+                  onPanStart: (_) => dragMacWindow(),
+                  child: const SizedBox(
+                    height: 58,
+                    width: double.infinity,
+                  ),
+                ),
+              ),
+
+              // Scrollable Settings Sidebar Content
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(10, 2, 10, 12),
+                  children: [
+                    _buildSidebarSectionHeader('SETTINGS', isFirst: true),
+                    _buildSettingsSidebarItem(
+                      category: SettingsCategory.security,
+                      icon: CupertinoIcons.shield_fill,
+                      badgeColor: const Color(0xFF007AFF),
+                      title: 'Security',
+                      scheme: scheme,
+                    ),
+                    _buildSettingsSidebarItem(
+                      category: SettingsCategory.sync,
+                      icon: syncEnabled
+                          ? CupertinoIcons.arrow_2_circlepath_circle_fill
+                          : CupertinoIcons.cloud,
+                      badgeColor: const Color(0xFF34C759),
+                      title: 'Backup & Cloud Sync',
+                      scheme: scheme,
+                    ),
+                    _buildSettingsSidebarItem(
+                      category: SettingsCategory.preferences,
+                      icon: CupertinoIcons.paintbrush_fill,
+                      badgeColor: const Color(0xFFAF52DE),
+                      title: 'Preferences & Display',
+                      scheme: scheme,
+                    ),
+                    _buildSettingsSidebarItem(
+                      category: SettingsCategory.importExport,
+                      icon: CupertinoIcons.arrow_up_arrow_down,
+                      badgeColor: const Color(0xFFFF9500),
+                      title: 'Import & Export',
+                      scheme: scheme,
+                    ),
+                    _buildSettingsSidebarItem(
+                      category: SettingsCategory.autofill,
+                      icon: CupertinoIcons.lock_shield,
+                      badgeColor: const Color(0xFF30B0C7),
+                      title: 'AutoFill & Passkeys',
+                      scheme: scheme,
+                    ),
+                    _buildSettingsSidebarItem(
+                      category: SettingsCategory.browserExtension,
+                      icon: CupertinoIcons.globe,
+                      badgeColor: const Color(0xFF5856D6),
+                      title: 'Browser Extension',
+                      scheme: scheme,
+                    ),
+                    _buildSettingsSidebarItem(
+                      category: SettingsCategory.about,
+                      icon: CupertinoIcons.info,
+                      badgeColor: const Color(0xFF8E8E93),
+                      title: 'About NexxPass',
+                      scheme: scheme,
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
-      ),
-      child: Column(
-        children: [
-          // Sidebar Top Drag Header (32px matching traffic light spacing)
-          Listener(
-            onPointerDown: (_) => dragMacWindow(),
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onDoubleTap: () => zoomMacWindow(),
-              onPanStart: (_) => dragMacWindow(),
-              child: const SizedBox(
-                height: 32,
-                width: double.infinity,
-              ),
-            ),
-          ),
-
-          // Return to Vault Action Button
-          Padding(
-            padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
-            child: Material(
-              color: Colors.transparent,
-              borderRadius: BorderRadius.circular(8),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: () => setState(() => _currentTab = _HomeTab.vault),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                  child: Row(
-                    children: [
-                      Icon(
-                        CupertinoIcons.chevron_left,
-                        size: 14,
-                        color: scheme.primary,
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          'Return to Vault',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: scheme.primary,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-
-          // Scrollable Settings Sidebar Content
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(10, 2, 10, 12),
-              children: [
-                _buildSidebarSectionHeader('SETTINGS', isFirst: true),
-                _buildSettingsSidebarItem(
-                  category: SettingsCategory.security,
-                  icon: Icons.shield_outlined,
-                  badgeColor: const Color(0xFF007AFF),
-                  title: 'Security',
-                  scheme: scheme,
-                ),
-                _buildSettingsSidebarItem(
-                  category: SettingsCategory.sync,
-                  icon: syncEnabled ? Icons.cloud_sync_rounded : Icons.cloud_outlined,
-                  badgeColor: const Color(0xFF34C759),
-                  title: 'Backup & Cloud Sync',
-                  scheme: scheme,
-                ),
-                _buildSettingsSidebarItem(
-                  category: SettingsCategory.preferences,
-                  icon: Icons.palette_outlined,
-                  badgeColor: const Color(0xFFAF52DE),
-                  title: 'Preferences & Display',
-                  scheme: scheme,
-                ),
-                _buildSettingsSidebarItem(
-                  category: SettingsCategory.importExport,
-                  icon: Icons.swap_vert_rounded,
-                  badgeColor: const Color(0xFFFF9500),
-                  title: 'Import & Export',
-                  scheme: scheme,
-                ),
-                _buildSettingsSidebarItem(
-                  category: SettingsCategory.autofill,
-                  icon: Icons.auto_mode_rounded,
-                  badgeColor: const Color(0xFF30B0C7),
-                  title: 'Autofill',
-                  scheme: scheme,
-                ),
-                _buildSettingsSidebarItem(
-                  category: SettingsCategory.about,
-                  icon: Icons.info_outline,
-                  badgeColor: const Color(0xFF8E8E93),
-                  title: 'About NexxPass',
-                  scheme: scheme,
-                ),
-
-                const SizedBox(height: 18),
-                _buildSidebarSectionHeader('VAULT SESSION'),
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 1.5),
-                  child: Material(
-                    color: Colors.transparent,
-                    borderRadius: BorderRadius.circular(8),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: () => VaultService.instance.lockVault(),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 26,
-                              height: 26,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFFF3B30),
-                                borderRadius: BorderRadius.circular(6),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: const Color(0xFFFF3B30).withValues(alpha: 0.35),
-                                    blurRadius: 4,
-                                    offset: const Offset(0, 1),
-                                  ),
-                                ],
-                              ),
-                              child: const Center(
-                                child: Icon(
-                                  Icons.lock_outline_rounded,
-                                  size: 15,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            const Expanded(
-                              child: Text(
-                                'Lock Vault Now',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: Color(0xFFFF3B30),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -4592,40 +4996,12 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   }
 
   Widget _buildDesktopSettingsContent(BuildContext context, ColorScheme scheme) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-
-    final (title, subtitle) = switch (_desktopSettingsCategory) {
-      SettingsCategory.security => (
-          'Security',
-          'Manage master password, biometrics, auto-lock timeouts, and clipboard protections',
-        ),
-      SettingsCategory.sync => (
-          'Backup & Cloud Sync',
-          'End-to-end encrypted backup and synchronization across devices',
-        ),
-      SettingsCategory.preferences => (
-          'Preferences & Display',
-          'Configure theme mode, appearance, and user interface preferences',
-        ),
-      SettingsCategory.importExport => (
-          'Import & Export',
-          'Import vaults from Bitwarden, 1Password, or CSV, and export encrypted backups',
-        ),
-      SettingsCategory.autofill => (
-          'Autofill',
-          'Credentials autofill integration for apps and web browsers',
-        ),
-      SettingsCategory.about => (
-          'About NexxPass',
-          'Application version, security architecture, and cryptography specifications',
-        ),
-    };
-
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final syncEnabled = ref.watch(syncEnabledProvider);
 
     final Widget activeScreen = switch (_desktopSettingsCategory) {
-      SettingsCategory.security => const SecuritySettingsScreen(showAppBar: false),
+      SettingsCategory.security =>
+        const SecuritySettingsScreen(showAppBar: false),
       SettingsCategory.sync => syncEnabled
           ? const SyncSettingsScreen(showAppBar: false)
           : _buildDesktopSyncPromo(context, scheme),
@@ -4633,65 +5009,32 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         const PreferencesSettingsScreen(showAppBar: false),
       SettingsCategory.importExport =>
         const ImportExportSettingsScreen(showAppBar: false),
-      SettingsCategory.autofill => const AutofillSettingsScreen(showAppBar: false),
+      SettingsCategory.autofill => AutofillSettingsScreen(
+          showAppBar: false,
+          onOpenBrowserExtension: () => setState(() {
+            _desktopSettingsCategory = SettingsCategory.browserExtension;
+          }),
+        ),
+      SettingsCategory.browserExtension =>
+        const BrowserExtensionSettingsScreen(showAppBar: false),
       SettingsCategory.about => const AboutSettingsScreen(showAppBar: false),
     };
 
     return Container(
-      color: isDark ? const Color(0xFF0F0F13) : const Color(0xFFFBFBFD),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Header Bar for Active Settings Category
-          Container(
-            padding: const EdgeInsets.fromLTRB(32, 20, 32, 16),
-            decoration: BoxDecoration(
-              border: Border(
-                bottom: BorderSide(
-                  color: isDark
-                      ? Colors.white.withValues(alpha: 0.07)
-                      : Colors.black.withValues(alpha: 0.07),
-                ),
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: theme.textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: -0.3,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  subtitle,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: isDark
-                        ? Colors.white.withValues(alpha: 0.6)
-                        : Colors.black.withValues(alpha: 0.6),
-                    fontSize: 13,
-                  ),
-                ),
-              ],
+      color: isDark
+          ? const Color(0xFF0F0F16).withValues(alpha: 0.65)
+          : const Color(0xFFFBFBFD).withValues(alpha: 0.70),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+            child: KeyedSubtree(
+              key: ValueKey(_desktopSettingsCategory),
+              child: activeScreen,
             ),
           ),
-
-          // Scrollable Settings Content constrained nicely
-          Expanded(
-            child: Align(
-              alignment: Alignment.topCenter,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 820),
-                child: KeyedSubtree(
-                  key: ValueKey(_desktopSettingsCategory),
-                  child: activeScreen,
-                ),
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -5535,8 +5878,9 @@ class _DesktopCompactGeneratorState extends State<_DesktopCompactGenerator> {
                       )
                     : SelectableText(
                         _generated,
-                        style: const TextStyle(
-                          fontFamily: 'monospace',
+                        style: TextStyle(
+                          fontFamily: AppFonts.macOsMono,
+                          fontFamilyFallback: AppFonts.monoFallback,
                           fontSize: 15,
                           fontWeight: FontWeight.w600,
                           letterSpacing: 0.8,

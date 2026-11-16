@@ -194,12 +194,69 @@ abstract final class AppColors {
   /// Main app color: deep obsidian black (#111114) used across buttons and UI.
   static const Color mainBlack = Color(0xFF111114);
 
+  /// macOS system accent color standards.
+  static const Color macOsBlue = Color(0xFF007AFF);
+  static const Color macOsPurple = Color(0xFFAF52DE);
+  static const Color macOsPink = Color(0xFFFF2D55);
+  static const Color macOsRed = Color(0xFFFF3B30);
+  static const Color macOsOrange = Color(0xFFFF9500);
+  static const Color macOsYellow = Color(0xFFFFCC00);
+  static const Color macOsGreen = Color(0xFF34C759);
+  static const Color macOsGraphite = Color(0xFF8E8E93);
+
   /// Signature accent purple (#B46EFA) solely reserved for the dock '+' icon.
   static const Color accentPurple = Color(0xFFB46EFA);
 
   /// Primary modern monochrome accents.
   static const Color accentBlack = Color(0xFF111114);
   static const Color accentWhite = Color(0xFFFFFFFF);
+}
+
+/// Typography and font definitions for macOS and cross-platform native feel.
+abstract final class AppFonts {
+  /// macOS native San Francisco system font.
+  static const String macOsSystemFont = '.AppleSystemUIFont';
+
+  /// macOS native system font fallback cascade.
+  static const List<String> macOsSystemFontFallback = [
+    '.AppleSystemUIFont',
+    'SF Pro Text',
+    'SF Pro Display',
+    'SF Pro',
+    'Helvetica Neue',
+    'Helvetica',
+    'Arial',
+  ];
+
+  /// macOS native monospace font family (SF Mono).
+  static const String macOsMono = 'SF Mono';
+
+  /// Monospace fallback cascade prioritizing Apple's SF Mono and Menlo.
+  static const List<String> monoFallback = [
+    'SF Mono',
+    'Menlo',
+    'Monaco',
+    'Courier New',
+    'monospace',
+  ];
+
+  /// Canonical monospace style for TOTP codes, hashes, passwords, and IDs.
+  static TextStyle mono({
+    double? fontSize,
+    FontWeight? fontWeight,
+    Color? color,
+    double? letterSpacing,
+    double? height,
+  }) =>
+      TextStyle(
+        fontFamily: macOsMono,
+        fontFamilyFallback: monoFallback,
+        fontSize: fontSize,
+        fontWeight: fontWeight,
+        color: color,
+        letterSpacing: letterSpacing,
+        height: height,
+      );
 }
 
 /// Shared text styles that are not part of [TextTheme] but appear on every
@@ -211,5 +268,6 @@ abstract final class AppText {
       TextStyle(
         fontSize: size,
         color: Theme.of(context).colorScheme.onSurfaceVariant,
+        letterSpacing: -0.1,
       );
 }

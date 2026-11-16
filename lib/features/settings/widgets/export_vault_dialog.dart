@@ -186,7 +186,8 @@ class _ExportVaultDialogState extends State<ExportVaultDialog> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
-    final primaryBlack = isDark ? Colors.white : const Color(0xFF111114);
+    final primaryAccent = scheme.primary;
+    final titleColor = scheme.onSurface;
 
     return AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
@@ -209,15 +210,15 @@ class _ExportVaultDialogState extends State<ExportVaultDialog> {
             width: 44,
             height: 44,
             decoration: BoxDecoration(
-              color: primaryBlack.withValues(alpha: 0.08),
+              color: primaryAccent.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(14),
               border: Border.all(
-                color: primaryBlack.withValues(alpha: 0.12),
+                color: primaryAccent.withValues(alpha: 0.20),
               ),
             ),
             child: Icon(
               Icons.file_upload_outlined,
-              color: primaryBlack,
+              color: primaryAccent,
               size: 22,
             ),
           ),
@@ -229,7 +230,7 @@ class _ExportVaultDialogState extends State<ExportVaultDialog> {
               fontWeight: FontWeight.bold,
               fontSize: 18,
               letterSpacing: -0.3,
-              color: primaryBlack,
+              color: titleColor,
             ),
           ),
         ],

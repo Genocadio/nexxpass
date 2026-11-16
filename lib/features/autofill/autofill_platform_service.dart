@@ -72,6 +72,33 @@ abstract class AutofillPlatformService {
 
   /// Completes the autofill unlock session and dismisses the activity back to the target app.
   Future<void> finishAutofillUnlock();
+
+  /// Synchronizes non-sensitive credential identities (`uuid`, `title`,
+  /// `username`, `domain`, `favorite` — never passwords) to the system store
+  /// (macOS / iOS) and shared App Group identity index.
+  Future<void> syncCredentialIdentities(List<Map<String, dynamic>> records);
+
+  /// Registers callbacks invoked by the native macOS AutoFill host and Menu Bar
+  /// agent when a single credential's password, TOTP code, or Passkey ceremony
+  /// (WebAuthn registration / assertion) is requested on demand.
+  void registerOnDemandPasswordHandler(
+    Future<String?> Function(String uuid)? handler, {
+    Future<String?> Function(String uuid)? totpHandler,
+    Future<String?> Function({
+      required String rpId,
+      required String userName,
+      required String userHandleB64u,
+      required String clientDataHashB64u,
+      String? recordUuid,
+    })?
+    passkeyRegisterHandler,
+    Future<String?> Function({
+      required String rpId,
+      required String credentialIdB64u,
+      required String clientDataHashB64u,
+    })?
+    passkeyAssertionHandler,
+  });
 }
 
 /// Production implementation backed by the `com.nexxserve.nexxpass/autofill_host`
@@ -86,11 +113,13 @@ class ChannelAutofillPlatformService extends AutofillPlatformService {
   @override
   Future<bool> isActive() async {
     try {
-      return await _channel.invokeMethod<bool>('isActive') ?? false;
+      final res = await _channel.invokeMethod<bool>('isActive');
+      if (res != null) return res;
+      return !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
     } on PlatformException {
-      return false;
+      return !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
     } on MissingPluginException {
-      return false;
+      return !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
     }
   }
 
@@ -206,5 +235,96 @@ class ChannelAutofillPlatformService extends AutofillPlatformService {
     } on MissingPluginException {
       // Best-effort.
     }
+  }
+
+  @override
+  Future<void> syncCredentialIdentities(
+    List<Map<String, dynamic>> records,
+  ) async {
+    try {
+      await _channel.invokeMethod<void>('syncCredentialIdentities', {
+        'records': records,
+      });
+    } on PlatformException {
+      // Best-effort.
+    } on MissingPluginException {
+      // Best-effort.
+    }
+  }
+
+  @override
+  void registerOnDemandPasswordHandler(
+    Future<String?> Function(String uuid)? handler, {
+    Future<String?> Function(String uuid)? totpHandler,
+    Future<String?> Function({
+      required String rpId,
+      required String userName,
+      required String userHandleB64u,
+      required String clientDataHashB64u,
+      String? recordUuid,
+    })?
+    passkeyRegisterHandler,
+    Future<String?> Function({
+      required String rpId,
+      required String credentialIdB64u,
+      required String clientDataHashB64u,
+    })?
+    passkeyAssertionHandler,
+  }) {
+    if (handler == null &&
+        totpHandler == null &&
+        passkeyRegisterHandler == null &&
+        passkeyAssertionHandler == null) {
+      _channel.setMethodCallHandler(null);
+      return;
+    }
+    _channel.setMethodCallHandler((call) async {
+      final args = call.arguments;
+      if (call.method == 'registerPasskeyFromExtension' &&
+          passkeyRegisterHandler != null &&
+          args is Map) {
+        final rpId = (args['rpId'] as String?) ?? '';
+        final userName = (args['userName'] as String?) ?? '';
+        final userHandleB64u = (args['userHandleB64u'] as String?) ?? '';
+        final clientDataHashB64u =
+            (args['clientDataHashB64u'] as String?) ?? '';
+        final recordUuid = args['recordUuid'] as String?;
+        if (rpId.isEmpty || clientDataHashB64u.isEmpty) return null;
+        return await passkeyRegisterHandler(
+          rpId: rpId,
+          userName: userName,
+          userHandleB64u: userHandleB64u,
+          clientDataHashB64u: clientDataHashB64u,
+          recordUuid: recordUuid,
+        );
+      }
+      if (call.method == 'authenticatePasskeyFromExtension' &&
+          passkeyAssertionHandler != null &&
+          args is Map) {
+        final rpId = (args['rpId'] as String?) ?? '';
+        final credentialIdB64u = (args['credentialIdB64u'] as String?) ?? '';
+        final clientDataHashB64u =
+            (args['clientDataHashB64u'] as String?) ?? '';
+        if (rpId.isEmpty ||
+            credentialIdB64u.isEmpty ||
+            clientDataHashB64u.isEmpty) {
+          return null;
+        }
+        return await passkeyAssertionHandler(
+          rpId: rpId,
+          credentialIdB64u: credentialIdB64u,
+          clientDataHashB64u: clientDataHashB64u,
+        );
+      }
+      final uuid = args is Map ? args['uuid'] as String? : null;
+      if (uuid == null || uuid.isEmpty) return null;
+      if (call.method == 'resolveCredentialPassword' && handler != null) {
+        return await handler(uuid);
+      }
+      if (call.method == 'resolveCredentialTotp' && totpHandler != null) {
+        return await totpHandler(uuid);
+      }
+      return null;
+    });
   }
 }

@@ -1,4 +1,5 @@
 import 'dart:ui';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 /// A frosted glass card container for settings sections and items.
@@ -69,8 +70,8 @@ class SettingsIconBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final iconColor = color ?? (isDark ? Colors.white : const Color(0xFF111114));
+    final theme = Theme.of(context);
+    final iconColor = color ?? theme.colorScheme.primary;
     return Container(
       width: 40,
       height: 40,
@@ -96,7 +97,7 @@ class SettingsSectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
       child: Text(
@@ -105,8 +106,7 @@ class SettingsSectionHeader extends StatelessWidget {
           fontSize: 12,
           fontWeight: FontWeight.w700,
           letterSpacing: 0.6,
-          color: (isDark ? Colors.white : const Color(0xFF111114))
-              .withValues(alpha: 0.60),
+          color: theme.colorScheme.onSurface.withValues(alpha: 0.60),
         ),
       ),
     );
@@ -119,8 +119,9 @@ PreferredSizeWidget buildFrostedAppBar({
   required String title,
   List<Widget>? actions,
 }) {
-  final isDark = Theme.of(context).brightness == Brightness.dark;
-  final primaryBlack = isDark ? Colors.white : const Color(0xFF111114);
+  final theme = Theme.of(context);
+  final isDark = theme.brightness == Brightness.dark;
+  final titleColor = theme.colorScheme.onSurface;
 
   return AppBar(
     centerTitle: true,
@@ -133,7 +134,7 @@ PreferredSizeWidget buildFrostedAppBar({
       style: TextStyle(
         fontWeight: FontWeight.bold,
         fontSize: 18,
-        color: primaryBlack,
+        color: titleColor,
       ),
     ),
     leading: Navigator.of(context).canPop()
@@ -171,9 +172,12 @@ PreferredSizeWidget buildFrostedAppBar({
                       ),
                       child: IconButton(
                         icon: Icon(
-                          Icons.arrow_back_rounded,
+                          (theme.platform == TargetPlatform.macOS ||
+                                  theme.platform == TargetPlatform.iOS)
+                              ? CupertinoIcons.chevron_back
+                              : Icons.arrow_back_rounded,
                           size: 20,
-                          color: primaryBlack,
+                          color: titleColor,
                         ),
                         padding: EdgeInsets.zero,
                         onPressed: () => Navigator.of(context).maybePop(),

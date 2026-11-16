@@ -203,7 +203,8 @@ class _TotpCodeViewState extends State<TotpCodeView> {
                   Text(
                     formatTotpCode(code),
                     style: TextStyle(
-                      fontFamily: 'monospace',
+                      fontFamily: AppFonts.macOsMono,
+                      fontFamilyFallback: AppFonts.monoFallback,
                       fontSize: widget.large ? 34 : 24,
                       fontWeight: FontWeight.w600,
                       letterSpacing: 1.5,

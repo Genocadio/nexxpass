@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NexxPass Extension Settings</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <div class="page">
+    <header class="page-header">
+      <div class="brand">
+        <img src="../../assets/icons/icon-48.png" width="32" height="32" alt="">
+        <div>
+          <h1>NexxPass Extension Settings</h1>
+          <p>Configure browser integration and default password manager behavior</p>
+        </div>
+      </div>
+    </header>
+
+    <main class="cards">
+      <section class="card">
+        <div class="card-row">
+          <div class="card-copy">
+            <h2>Set as default password manager for the browser</h2>
+            <p>
+              Disables the browser's built-in password saving prompt so NexxPass handles
+              saving and autofilling credentials without duplicate popups.
+            </p>
+            <p class="status-note" id="defaultManagerStatus">Checking browser setting...</p>
+          </div>
+          <label class="switch" aria-label="Set as default password manager for the browser">
+            <input type="checkbox" id="defaultManagerToggle">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="card-actions">
+          <button class="btn btn-secondary" id="openBrowserPasswordSettings">Open Browser Password Settings</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-copy">
+          <h2>Connection Status</h2>
+          <p id="connectionStatusText">Checking connection to NexxPass desktop app...</p>
+        </div>
+        <div class="card-actions">
+          <button class="btn btn-secondary" id="testConnectionBtn">Check Connection</button>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="options.js"></script>
+</body>
+</html>

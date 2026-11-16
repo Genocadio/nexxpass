@@ -49,21 +49,20 @@ void main() {
       await tester.pumpAndSettle();
 
       // Tap Settings circle button in top dock
-      final settingsButton = find.widgetWithIcon(InkWell, Icons.settings_outlined);
+      final settingsButton = find.byTooltip('Settings (⌘,)');
       expect(settingsButton, findsOneWidget);
       await tester.tap(settingsButton);
       await tester.pumpAndSettle();
 
-      // Verify the macOS settings sidebar items exist
-      expect(find.text('Return to Vault'), findsOneWidget);
+      // Verify the top dock button switches to Home / Vault button
+      expect(find.byTooltip('Vault (Home)'), findsOneWidget);
       expect(find.text('SETTINGS'), findsOneWidget);
       expect(find.text('Security'), findsWidgets);
       expect(find.text('Backup & Cloud Sync'), findsWidgets);
       expect(find.text('Preferences & Display'), findsWidgets);
       expect(find.text('Import & Export'), findsWidgets);
-      expect(find.text('Autofill'), findsWidgets);
+      expect(find.text('AutoFill & Passkeys'), findsWidgets);
       expect(find.text('About NexxPass'), findsWidgets);
-      expect(find.text('Lock Vault Now'), findsWidgets);
 
       // Verify default selected is Security settings
       expect(find.text('Change master password'), findsOneWidget);
@@ -86,13 +85,14 @@ void main() {
       expect(find.text('Version 0.1.0'), findsOneWidget);
       expect(find.text('ARCHITECTURE & ENCRYPTION'), findsOneWidget);
 
-      // Tap Return to Vault
-      final returnButton = find.text('Return to Vault');
-      await tester.tap(returnButton);
+      // Tap Home / Vault button in top dock to return to vault
+      final homeButton = find.byTooltip('Vault (Home)');
+      await tester.tap(homeButton);
       await tester.pumpAndSettle();
 
       // Should be back to Vault
-      expect(find.text('Return to Vault'), findsNothing);
+      expect(find.byTooltip('Vault (Home)'), findsNothing);
+      expect(find.byTooltip('Settings (⌘,)'), findsOneWidget);
       expect(find.text('VAULT'), findsOneWidget);
     },
   );

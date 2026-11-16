@@ -7,6 +7,7 @@ import '../features/settings/providers/settings_provider.dart';
 import 'auto_lock_guard.dart';
 import 'vault_lock.dart';
 import '../services/clipboard_service.dart';
+import '../services/system_theme_service.dart';
 import '../services/vault_service.dart';
 import '../features/autofill/autofill_platform_service.dart';
 
@@ -81,8 +82,17 @@ class AppLifecycleObserver with WidgetsBindingObserver {
     // Text input has no pointer event in this process (the IME is its own
     // window), so screens report keystrokes through this hook instead.
     noteUserInteraction = noteInteraction;
+    // On macOS, lock the vault when the system screen locks or enters sleep.
+    SystemThemeService.onScreenLocked = _onSystemScreenLocked;
     // A fresh window from app start: opening never locks by itself.
     resetInactivityTimer();
+  }
+
+  void _onSystemScreenLocked() {
+    if (_disposed) return;
+    // Respect "Never (-1)" only if the user explicitly disabled auto-lock.
+    if (ref.read(autoLockTimeoutProvider) < 0) return;
+    unawaited(_lock());
   }
 
   void dispose() {
@@ -95,6 +105,9 @@ class AppLifecycleObserver with WidgetsBindingObserver {
     // exactly the "is this still mine to clear?" test.
     if (noteUserInteraction == noteInteraction) {
       noteUserInteraction = null;
+    }
+    if (SystemThemeService.onScreenLocked == _onSystemScreenLocked) {
+      SystemThemeService.onScreenLocked = null;
     }
     WidgetsBinding.instance.removeObserver(this);
     _inactivityTimer?.cancel();
@@ -126,6 +139,17 @@ class AppLifecycleObserver with WidgetsBindingObserver {
     if (_disposed) return;
     _dirtyEditorRearmCount = 0;
     _armInactivityTimerOnly();
+  }
+
+  /// Clears any pending background-lock state when the vault is unlocked from
+  /// outside the main window (e.g., macOS Menu Bar or browser extension).
+  void noteExternalUnlock() {
+    if (_disposed) return;
+    _pausedAt = null;
+    _bgTimer?.cancel();
+    _bgTimer = null;
+    _activePointers = 0;
+    resetInactivityTimer();
   }
 
   void _armInactivityTimerOnly() {

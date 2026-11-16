@@ -1,0 +1,82 @@
+{
+  "manifest_version": 3,
+  "name": "NexxPass",
+  "version": "1.0.0",
+  "description": "Secure password and passkey manager for Chrome and Firefox",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7iiVKWxt0vGE534QB3HUCfdqFVYRK1VfdTxQlK2Y+fXr089s3zqU8a3IrHkOqZV5T7txnWASq7qWShxNT/vI5LERPmtfIxS+QqzbEln6/xcr5jyytifhszRvZXz1Jn4/yPATmCMnjRuCTsskA5tghzJCnhx6lMmE0U48GUcFl6zhQgbE0Pw0ekMfpvXK1M2WcipxKwA/t/ucgwrHQ6CrrsexBMALT/yGyK148ykqZ5T+ieajvfVXy6RzxRtjUjh8xxGP2znAdkbG4pPFVf3ejgRNrBVhzgz9yBnnz5w8icd7bJ2c5HqzzlgZ7akJTVDvWuQEi0faqHgQqohyxcoR/wIDAQAB",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "nexxpass@nexxserve.com"
+    }
+  },
+  "permissions": [
+    "webRequest",
+    "tabs",
+    "scripting",
+    "nativeMessaging",
+    "storage",
+    "clipboardWrite",
+    "alarms",
+    "privacy"
+  ],
+  "options_ui": {
+    "page": "src/options/options.html",
+    "open_in_tab": true
+  },
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "action": {
+    "default_popup": "src/popup/popup.html",
+    "default_title": "NexxPass",
+    "default_icon": {
+      "16": "assets/icons/icon-16.png",
+      "32": "assets/icons/icon-32.png",
+      "48": "assets/icons/icon-48.png",
+      "128": "assets/icons/icon-128.png"
+    }
+  },
+  "icons": {
+    "16": "assets/icons/icon-16.png",
+    "32": "assets/icons/icon-32.png",
+    "48": "assets/icons/icon-48.png",
+    "128": "assets/icons/icon-128.png"
+  },
+  "background": {
+    "service_worker": "src/background/background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "src/content/webauthn-hook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "src/content/content.js"
+      ],
+      "run_at": "document_end",
+      "all_frames": true
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "assets/icons/icon-48.png",
+        "assets/icons/logo-white.png"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ]
+}

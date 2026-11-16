@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -14,7 +16,6 @@ import '../../biometric/biometric_unlock_service.dart';
 import '../../biometric/providers/biometric_providers.dart';
 import '../../autofill/autofill_bridge.dart';
 import '../../autofill/autofill_platform_service.dart';
-import '../../../widgets/filled_button_spinner.dart';
 import '../../../widgets/app_logo.dart';
 import '../../../widgets/desktop_auth_card.dart';
 import '../../../widgets/desktop_title_bar.dart';
@@ -50,13 +51,19 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
   @override
   void initState() {
     super.initState();
+    _passwordController.addListener(_onPasswordChanged);
     // Biometric quick-unlock is offered when enrolled, available, and the
     // re-verification policy does not demand the master password.
     unawaited(_maybeAutoPromptBiometric());
   }
 
+  void _onPasswordChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    _passwordController.removeListener(_onPasswordChanged);
     _passwordController.dispose();
     super.dispose();
   }
@@ -299,12 +306,24 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final isMac = !kIsWeb && Platform.isMacOS;
     final isLoading = ref.watch(authLoadingProvider);
+    final hasText = _passwordController.text.isNotEmpty;
     final canUseBiometrics =
         ref.watch(biometricAvailableProvider) &&
         ref.watch(biometricEnrolledProvider);
 
-    return Scaffold(
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyB, meta: true): () {
+          if (canUseBiometrics) _attemptBiometricUnlock();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyB, control: true): () {
+          if (canUseBiometrics) _attemptBiometricUnlock();
+        },
+      },
+      child: Scaffold(
       appBar: const DesktopTitleBar(title: 'NexxPass'),
       body: SafeArea(
         child: DesktopAuthCard(
@@ -331,31 +350,149 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                   controller: _passwordController,
                   obscureText: _obscurePassword,
                   autofocus: true,
+                  onChanged: (_) => setState(() {}),
                   onSubmitted: (_) => _unlock(),
                   decoration: InputDecoration(
                     labelText: 'Master password',
-                    suffixIcon: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (canUseBiometrics)
+                    hintText: isMac ? 'Enter master password' : null,
+                    filled: true,
+                    fillColor: isMac
+                        ? (isDark
+                            ? const Color(0xFF1E1E26).withValues(alpha: 0.75)
+                            : Colors.white.withValues(alpha: 0.90))
+                        : null,
+                    contentPadding: isMac
+                        ? const EdgeInsets.symmetric(horizontal: 14, vertical: 14)
+                        : null,
+                    border: isMac
+                        ? OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: BorderSide(
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.16)
+                                  : Colors.black.withValues(alpha: 0.14),
+                              width: 1.0,
+                            ),
+                          )
+                        : null,
+                    enabledBorder: isMac
+                        ? OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: BorderSide(
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.16)
+                                  : Colors.black.withValues(alpha: 0.14),
+                              width: 1.0,
+                            ),
+                          )
+                        : null,
+                    focusedBorder: isMac
+                        ? OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: BorderSide(
+                              color: theme.colorScheme.primary,
+                              width: 2.0,
+                            ),
+                          )
+                        : null,
+                    suffixIcon: Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
                           IconButton(
-                            tooltip: 'Unlock with biometrics',
-                            onPressed: isLoading
-                                ? null
-                                : _attemptBiometricUnlock,
-                            icon: const Icon(Icons.fingerprint),
+                            tooltip: _obscurePassword
+                                ? 'Show password'
+                                : 'Hide password',
+                            icon: Icon(
+                              _obscurePassword
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                              size: 20,
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                            onPressed: () => setState(
+                              () => _obscurePassword = !_obscurePassword,
+                            ),
                           ),
-                        IconButton(
-                          icon: Icon(
-                            _obscurePassword
-                                ? Icons.visibility_off
-                                : Icons.visibility,
-                          ),
-                          onPressed: () => setState(
-                            () => _obscurePassword = !_obscurePassword,
-                          ),
-                        ),
-                      ],
+                          const SizedBox(width: 2),
+                          if (isLoading)
+                            Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 8),
+                              child: SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: theme.colorScheme.primary,
+                                ),
+                              ),
+                            )
+                          else if (hasText)
+                            Material(
+                              color: theme.colorScheme.primary,
+                              shape: const CircleBorder(),
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                key: const Key('unlock_submit_button'),
+                                onTap: _unlock,
+                                child: Tooltip(
+                                  message: 'Unlock',
+                                  child: SizedBox(
+                                    width: 36,
+                                    height: 36,
+                                    child: Icon(
+                                      Icons.lock_open_rounded,
+                                      color: theme.colorScheme.onPrimary,
+                                      size: 19,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            )
+                          else if (canUseBiometrics)
+                            Material(
+                              color: theme.colorScheme.primary,
+                              shape: const CircleBorder(),
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                key: const Key('unlock_biometric_button'),
+                                onTap: _attemptBiometricUnlock,
+                                child: Tooltip(
+                                  message: 'Unlock with biometrics',
+                                  child: SizedBox(
+                                    width: 36,
+                                    height: 36,
+                                    child: Icon(
+                                      Icons.fingerprint_rounded,
+                                      color: theme.colorScheme.onPrimary,
+                                      size: 20,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            )
+                          else
+                            Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 6),
+                              child: SizedBox(
+                                width: 36,
+                                height: 36,
+                                child: Center(
+                                  child: Icon(
+                                    Icons.lock_outline_rounded,
+                                    color: isDark
+                                        ? Colors.white
+                                        : const Color(0xFF111114),
+                                    size: 20,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -375,21 +512,12 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                     style: TextStyle(color: theme.colorScheme.error),
                   ),
                 ],
-                const SizedBox(height: 24),
-                FilledButton(
-                  onPressed: isLoading ? null : _unlock,
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(double.infinity, 50),
-                  ),
-                  child: isLoading
-                      ? const FilledButtonSpinner()
-                      : const Text('Unlock'),
-                ),
               ],
             ),
           ),
         ),
       ),
-    );
-  }
+    ),
+  );
+}
 }

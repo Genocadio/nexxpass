@@ -3,7 +3,9 @@ import 'dart:typed_data';
 
 import 'package:nexxpass/core/errors/vault_errors.dart';
 import 'package:nexxpass/core/rust/api/core.dart' as rust;
+import 'package:nexxpass/features/autofill/autofill_platform_service.dart';
 import 'package:nexxpass/features/vault/providers/vault_provider.dart';
+import 'package:nexxpass/services/totp_service.dart';
 import 'package:nexxpass/services/vault_service.dart';
 
 /// A fake vault service for widget and unit tests.
@@ -1678,6 +1680,177 @@ class FakeVaultService extends VaultService {
     }
     // Fake decryption returns remainder as utf8
     return utf8.decode(payload.sublist(4));
+  }
+
+  @override
+  Future<void> syncMacAutofill() async {
+    AutofillPlatformService.instance.registerOnDemandPasswordHandler(
+      (String uuid) async {
+        if (!_isUnlocked) return null;
+        try {
+          final pwBytes = await fillRecordPassword(uuid);
+          return utf8.decode(pwBytes, allowMalformed: true);
+        } catch (_) {
+          return null;
+        }
+      },
+      totpHandler: (String uuid) async {
+        if (!_isUnlocked) return null;
+        try {
+          final record = await getRecord(uuid);
+          final secret = record.totpSecret;
+          if (secret == null || secret.trim().isEmpty) return null;
+          final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+          final code = await TotpService.instance.generate(secret, nowSec);
+          return code.code;
+        } catch (_) {
+          return null;
+        }
+      },
+      passkeyRegisterHandler: ({
+        required String rpId,
+        required String userName,
+        required String userHandleB64u,
+        required String clientDataHashB64u,
+        String? recordUuid,
+      }) async {
+        if (!_isUnlocked) return null;
+        try {
+          final cleanRpId = _normaliseDomain(rpId);
+          if (cleanRpId.isEmpty) return null;
+          final effectiveUserHandle = userHandleB64u.isNotEmpty
+              ? userHandleB64u
+              : base64Url.encode(utf8.encode(userName)).replaceAll('=', '');
+          final creationOptions = jsonEncode({
+            'rp': {'id': cleanRpId, 'name': cleanRpId},
+            'user': {
+              'id': effectiveUserHandle,
+              'name': userName,
+              'displayName': userName,
+            },
+            'challenge': clientDataHashB64u,
+            'pubKeyCredParams': [
+              {'type': 'public-key', 'alg': -7},
+            ],
+            'authenticatorSelection': {
+              'residentKey': 'required',
+              'userVerification': 'preferred',
+            },
+            'userVerified': true,
+          });
+          final result = await registerPasskey(
+            origin: 'https://$cleanRpId',
+            creationOptionsJson: creationOptions,
+            recordUuid: (recordUuid != null && recordUuid.isNotEmpty)
+                ? recordUuid
+                : null,
+          );
+          await syncMacAutofill();
+          return result.responseJson;
+        } catch (_) {
+          return null;
+        }
+      },
+      passkeyAssertionHandler: ({
+        required String rpId,
+        required String credentialIdB64u,
+        required String clientDataHashB64u,
+      }) async {
+        if (!_isUnlocked) return null;
+        try {
+          final cleanRpId = _normaliseDomain(rpId);
+          if (cleanRpId.isEmpty || credentialIdB64u.isEmpty) return null;
+          final paddedHash = clientDataHashB64u.padRight(
+            (clientDataHashB64u.length + 3) & ~3,
+            '=',
+          );
+          final clientDataHashBytes = Uint8List.fromList(
+            base64Url.decode(paddedHash),
+          );
+          final assertionOptions = jsonEncode({
+            'rpId': cleanRpId,
+            'challenge': clientDataHashB64u,
+            'allowCredentials': [
+              {'type': 'public-key', 'id': credentialIdB64u},
+            ],
+            'userVerification': 'preferred',
+            'userVerified': true,
+          });
+          final result = await authenticatePasskey(
+            origin: 'https://$cleanRpId',
+            assertionOptionsJson: assertionOptions,
+            credentialId: credentialIdB64u,
+            clientDataHash: clientDataHashBytes,
+          );
+          return result.responseJson;
+        } catch (_) {
+          return null;
+        }
+      },
+    );
+    final records = await listRecords();
+    final syncList = <Map<String, dynamic>>[];
+    final candidateDomains = <String>{};
+    final favByUuid = <String, bool>{};
+    for (final rec in records) {
+      favByUuid[rec.uuid] = rec.favorite;
+      final candidate = (rec.url != null && rec.url!.trim().isNotEmpty)
+          ? rec.url!.trim()
+          : rec.title.trim();
+      final cleanHost = _normaliseDomain(candidate);
+      if (cleanHost.isNotEmpty &&
+          !cleanHost.contains(' ') &&
+          cleanHost.contains('.')) {
+        candidateDomains.add(cleanHost);
+      }
+      if (rec.recordType != 'login') continue;
+      if (cleanHost.isEmpty || cleanHost.contains(' ') || !cleanHost.contains('.')) {
+        continue;
+      }
+      syncList.add({
+        'uuid': rec.uuid,
+        'title': rec.title,
+        'username': rec.username,
+        'domain': cleanHost,
+        'favorite': rec.favorite,
+        'hasTotp': rec.hasTotp,
+        'isPasskey': false,
+      });
+    }
+    final seenPasskeyIds = <String>{};
+    for (final domain in candidateDomains) {
+      try {
+        final passkeys = await discoverPasskeys(domain);
+        for (final pk in passkeys) {
+          if (!seenPasskeyIds.add(pk.credentialId)) continue;
+          final displayUser =
+              (pk.userName != null && pk.userName!.trim().isNotEmpty)
+              ? pk.userName!.trim()
+              : ((pk.userDisplayName != null &&
+                        pk.userDisplayName!.trim().isNotEmpty)
+                    ? pk.userDisplayName!.trim()
+                    : pk.title);
+          final userHandleB64u = base64Url
+              .encode(
+                utf8.encode(displayUser.isNotEmpty ? displayUser : pk.recordUuid),
+              )
+              .replaceAll('=', '');
+          syncList.add({
+            'uuid': pk.recordUuid,
+            'title': pk.title,
+            'username': displayUser,
+            'domain': pk.rpId.toLowerCase(),
+            'favorite': favByUuid[pk.recordUuid] ?? false,
+            'hasTotp': false,
+            'isPasskey': true,
+            'credentialId': pk.credentialId,
+            'rpId': pk.rpId.toLowerCase(),
+            'userHandleB64u': userHandleB64u,
+          });
+        }
+      } catch (_) {}
+    }
+    await AutofillPlatformService.instance.syncCredentialIdentities(syncList);
   }
 
   String _normaliseDomain(String input) {

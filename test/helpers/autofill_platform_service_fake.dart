@@ -74,4 +74,63 @@ class FakeAutofillPlatformService extends AutofillPlatformService {
 
   @override
   Future<void> finishAutofillUnlock() async {}
+
+  /// Last synced credential identity payloads (metadata-only).
+  List<Map<String, dynamic>> syncedIdentities = const [];
+
+  /// Registered on-demand password resolver callback.
+  Future<String?> Function(String uuid)? onDemandPasswordHandler;
+
+  /// Registered on-demand TOTP resolver callback.
+  Future<String?> Function(String uuid)? onDemandTotpHandler;
+
+  /// Registered on-demand Passkey registration ceremony callback.
+  Future<String?> Function({
+    required String rpId,
+    required String userName,
+    required String userHandleB64u,
+    required String clientDataHashB64u,
+    String? recordUuid,
+  })?
+  onDemandPasskeyRegisterHandler;
+
+  /// Registered on-demand Passkey assertion ceremony callback.
+  Future<String?> Function({
+    required String rpId,
+    required String credentialIdB64u,
+    required String clientDataHashB64u,
+  })?
+  onDemandPasskeyAssertionHandler;
+
+  @override
+  Future<void> syncCredentialIdentities(
+    List<Map<String, dynamic>> records,
+  ) async {
+    syncedIdentities = List<Map<String, dynamic>>.unmodifiable(records);
+  }
+
+  @override
+  void registerOnDemandPasswordHandler(
+    Future<String?> Function(String uuid)? handler, {
+    Future<String?> Function(String uuid)? totpHandler,
+    Future<String?> Function({
+      required String rpId,
+      required String userName,
+      required String userHandleB64u,
+      required String clientDataHashB64u,
+      String? recordUuid,
+    })?
+    passkeyRegisterHandler,
+    Future<String?> Function({
+      required String rpId,
+      required String credentialIdB64u,
+      required String clientDataHashB64u,
+    })?
+    passkeyAssertionHandler,
+  }) {
+    onDemandPasswordHandler = handler;
+    onDemandTotpHandler = totpHandler;
+    onDemandPasskeyRegisterHandler = passkeyRegisterHandler;
+    onDemandPasskeyAssertionHandler = passkeyAssertionHandler;
+  }
 }

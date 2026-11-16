@@ -1,18 +1,22 @@
+import 'dart:io';
+
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../settings/screens/browser_extension_settings_screen.dart';
 import '../providers/autofill_providers.dart';
 
-/// Settings screen for the Android Autofill integration (Task 4).
-///
-/// Two separate controls exist:
-///  - **OS-level**: whether NexxPass is the system autofill provider. Only the
-///    user can change this in Android Settings.
-///  - **In-app**: whether NexxPass responds to fill requests at all. This
-///    toggle is persisted natively and read by the AutofillService.
+/// Settings screen for AutoFill & Passkeys integration.
 class AutofillSettingsScreen extends ConsumerStatefulWidget {
   final bool showAppBar;
-  const AutofillSettingsScreen({super.key, this.showAppBar = true});
+  final VoidCallback? onOpenBrowserExtension;
+  const AutofillSettingsScreen({
+    super.key,
+    this.showAppBar = true,
+    this.onOpenBrowserExtension,
+  });
 
   @override
   ConsumerState<AutofillSettingsScreen> createState() =>
@@ -37,6 +41,10 @@ class _AutofillSettingsScreenState
     }
   }
 
+  Future<void> _handleToggleFill(bool enabled) async {
+    await _setFillEnabled(enabled);
+  }
+
   Future<void> _setInlineSuggestions(bool inline) async {
     ref.read(autofillInlineSuggestionsProvider.notifier).state = inline;
     try {
@@ -55,8 +63,12 @@ class _AutofillSettingsScreenState
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Could not open Android autofill settings.'),
+          SnackBar(
+            content: Text(
+              !kIsWeb && Platform.isMacOS
+                  ? 'Could not open macOS AutoFill settings.'
+                  : 'Could not open Android autofill settings.',
+            ),
           ),
         );
       }
@@ -66,6 +78,10 @@ class _AutofillSettingsScreenState
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final isMac = !kIsWeb && theme.platform == TargetPlatform.macOS;
+    final isAndroid = !kIsWeb && theme.platform == TargetPlatform.android;
     final activeSnapshot = ref.watch(autofillActiveProvider);
     final fillEnabled = ref.watch(autofillFillEnabledProvider);
     final inlineSuggestions = ref.watch(autofillInlineSuggestionsProvider);
@@ -75,7 +91,285 @@ class _AutofillSettingsScreenState
       _ => false,
     };
 
-    final body = ListView(
+    final Widget body;
+
+    if (isMac) {
+      body = ListView(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        children: [
+          // macOS Active Status Banner Card
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: isDark
+                  ? const Color(0xFF1B1B26)
+                  : const Color(0xFFF0F0F5),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.12)
+                    : Colors.black.withValues(alpha: 0.08),
+                width: 1.0,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF34C759).withValues(alpha: isDark ? 0.22 : 0.14),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.check_circle_rounded,
+                        size: 20,
+                        color: Color(0xFF34C759),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Text(
+                                'AutoFill & Passkeys Active',
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 14.5,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF34C759).withValues(alpha: 0.15),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: const Text(
+                                  'DEFAULT ON MAC',
+                                  style: TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF34C759),
+                                    letterSpacing: 0.5,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            'NexxPass is configured to manage and fill logins, passwords, and passkeys. AutoFill is enabled by default in the app.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                              fontSize: 12.5,
+                              height: 1.35,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.settings_outlined, size: 16),
+                    label: const Text(
+                      'Open macOS Passwords Settings (Optional)',
+                      style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                    ),
+                    onPressed: _openSettings,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+
+          // Toggles Section
+          Text(
+            'AUTOFILL & PASSKEY PREFERENCES',
+            style: theme.textTheme.labelSmall?.copyWith(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+              letterSpacing: 0.6,
+            ),
+          ),
+          const SizedBox(height: 8),
+
+          Container(
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF1B1B26) : const Color(0xFFF7F7FA),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.08)
+                    : Colors.black.withValues(alpha: 0.06),
+              ),
+            ),
+            child: Column(
+              children: [
+                SwitchListTile.adaptive(
+                  secondary: Icon(CupertinoIcons.lock_shield, color: scheme.primary),
+                  title: const Text('Auto-fill Passwords & Credentials'),
+                  subtitle: const Text(
+                    'Suggest and fill saved usernames and passwords when clicking into login forms.',
+                  ),
+                  value: fillEnabled,
+                  onChanged: _handleToggleFill,
+                ),
+                Divider(
+                  height: 1,
+                  color: isDark
+                    ? Colors.white.withValues(alpha: 0.07)
+                    : Colors.black.withValues(alpha: 0.07),
+                ),
+                SwitchListTile.adaptive(
+                  secondary: const Icon(
+                    CupertinoIcons.viewfinder_circle,
+                    color: Color(0xFF34C759),
+                  ),
+                  title: const Text('Passkeys & FIDO2 WebAuthn Requests'),
+                  subtitle: const Text(
+                    'Allow NexxPass to register new passkeys and authenticate passkey sign-in prompts across Safari and browsers.',
+                  ),
+                  value: fillEnabled,
+                  onChanged: _handleToggleFill,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              'Note: AutoFill is enabled by default in NexxPass. Once signed with an Apple Developer certificate, system-wide AutoFill across external macOS apps will also be enabled in macOS System Settings > Passwords.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.75),
+                fontSize: 11.5,
+                height: 1.35,
+              ),
+            ),
+          ),
+          const SizedBox(height: 18),
+
+          // Browser Extension & Integration
+          Text(
+            'BROWSER EXTENSION & INTEGRATION',
+            style: theme.textTheme.labelSmall?.copyWith(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+              letterSpacing: 0.6,
+            ),
+          ),
+          const SizedBox(height: 8),
+
+          Container(
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF1B1B26) : const Color(0xFFF7F7FA),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.08)
+                    : Colors.black.withValues(alpha: 0.06),
+              ),
+            ),
+            child: ListTile(
+              leading: const Icon(
+                CupertinoIcons.globe,
+                color: Color(0xFF5856D6),
+              ),
+              title: const Text('Browser Extension & Native Messaging'),
+              subtitle: const Text(
+                'Manage Chrome, Firefox, and Edge extensions, extension IDs, and allowed browsers.',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                if (widget.onOpenBrowserExtension != null) {
+                  widget.onOpenBrowserExtension!();
+                } else {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const BrowserExtensionSettingsScreen(),
+                    ),
+                  );
+                }
+              },
+            ),
+          ),
+          const SizedBox(height: 18),
+
+          // Security & Quick Access
+          Text(
+            'SECURITY & SHORTCUTS',
+            style: theme.textTheme.labelSmall?.copyWith(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+              letterSpacing: 0.6,
+            ),
+          ),
+          const SizedBox(height: 8),
+
+          Container(
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF1B1B26) : const Color(0xFFF7F7FA),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.08)
+                    : Colors.black.withValues(alpha: 0.06),
+              ),
+            ),
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(
+                    Icons.shield_outlined,
+                    color: Color(0xFF007AFF),
+                  ),
+                  title: const Text('Phishing Protection & Domain Matching'),
+                  subtitle: const Text(
+                    'Credentials only auto-fill on exact website domain matches. Untrusted or cross-domain phishing attempts are rejected automatically.',
+                  ),
+                ),
+                Divider(
+                  height: 1,
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.07)
+                      : Colors.black.withValues(alpha: 0.07),
+                ),
+                const ListTile(
+                  leading: Icon(
+                    Icons.keyboard_command_key_rounded,
+                    color: Color(0xFFAF52DE),
+                  ),
+                  title: Text('Quick Search & Copy (⌘F)'),
+                  subtitle: Text(
+                    'Press ⌘F in NexxPass at any time to instantly search, copy, or view any login, card, or passkey.',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    } else {
+      // Mobile / Android layout
+      body = ListView(
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
@@ -119,8 +413,8 @@ class _AutofillSettingsScreenState
             ),
           ),
           const Divider(),
-          SwitchListTile(
-            secondary: const Icon(Icons.autorenew),
+          SwitchListTile.adaptive(
+            secondary: const Icon(CupertinoIcons.arrow_2_circlepath),
             title: const Text('Suggest credentials in other apps'),
             subtitle: const Text(
               'When off, NexxPass shows no autofill suggestions. The OS '
@@ -129,42 +423,44 @@ class _AutofillSettingsScreenState
             value: fillEnabled,
             onChanged: _setFillEnabled,
           ),
-          const Divider(),
-          ListTile(
-            leading: const Icon(Icons.keyboard_outlined),
-            title: const Text('Suggestion style'),
-            subtitle: Text(
-              inlineSuggestions
-                  ? 'Keyboard toolbar — chips in the suggestion strip above '
+          if (isAndroid) ...[
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.keyboard_outlined),
+              title: const Text('Suggestion style'),
+              subtitle: Text(
+                inlineSuggestions
+                    ? 'Keyboard toolbar — chips in the suggestion strip above '
                         'the keyboard.'
-                  : 'Below the field — a dropdown list under the form field.',
+                    : 'Below the field — a dropdown list under the form field.',
+              ),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment<bool>(
-                  value: true,
-                  icon: Icon(Icons.keyboard_alt_outlined),
-                  label: Text('Keyboard'),
-                ),
-                ButtonSegment<bool>(
-                  value: false,
-                  icon: Icon(Icons.arrow_downward),
-                  label: Text('Below field'),
-                ),
-              ],
-              selected: <bool>{inlineSuggestions},
-              onSelectionChanged: (selection) =>
-                  _setInlineSuggestions(selection.first),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment<bool>(
+                    value: true,
+                    icon: Icon(Icons.keyboard_alt_outlined),
+                    label: Text('Keyboard'),
+                  ),
+                  ButtonSegment<bool>(
+                    value: false,
+                    icon: Icon(Icons.arrow_downward),
+                    label: Text('Below field'),
+                  ),
+                ],
+                selected: <bool>{inlineSuggestions},
+                onSelectionChanged: (selection) =>
+                    _setInlineSuggestions(selection.first),
+              ),
             ),
-          ),
+          ],
           const Divider(),
-          ListTile(
-            leading: const Icon(Icons.shield_outlined),
-            title: const Text('How matching works'),
-            subtitle: const Text(
+          const ListTile(
+            leading: Icon(Icons.shield_outlined),
+            title: Text('How matching works'),
+            subtitle: Text(
               'Records match the site domain of the page being filled. '
               'Native apps without a URL fall back to all vault records. '
               'Cross-domain (phishing) matches are rejected.',
@@ -173,6 +469,7 @@ class _AutofillSettingsScreenState
           ),
         ],
       );
+    }
 
     if (!widget.showAppBar) {
       return Scaffold(
@@ -182,7 +479,7 @@ class _AutofillSettingsScreenState
     }
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Autofill')),
+      appBar: AppBar(title: const Text('Autofill & Passkeys')),
       body: body,
     );
   }

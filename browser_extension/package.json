@@ -1,0 +1,33 @@
+{
+  "name": "nexxpass-extension",
+  "version": "1.0.0",
+  "description": "NexxPass Browser Extension - Secure password and passkey manager",
+  "private": true,
+  "author": "NexxServe",
+  "license": "MIT",
+  "scripts": {
+    "dev": "web-ext run --source-dir .",
+    "build": "web-ext build --source-dir . --target chromium --overwrite-dest",
+    "build-firefox": "web-ext build --source-dir . --target firefox-desktop --overwrite-dest",
+    "lint": "web-ext lint --source-dir .",
+    "pack:chrome": "zip -r nexxpass-chrome.zip src/ manifest.json -x '*.DS_Store'",
+    "pack:firefox": "zip -r nexxpass-firefox.zip src/ manifest.json -x '*.DS_Store'",
+    "test": "echo 'Add tests later'",
+    "validate": "npm run lint && npm run test"
+  },
+  "devDependencies": {
+    "web-ext": "^7.8.0"
+  },
+  "keywords": [
+    "password-manager",
+    "security",
+    "autofill",
+    "passkey",
+    "webauthn"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nexxserve/nexxpass.git",
+    "directory": "browser_extension"
+  }
+}

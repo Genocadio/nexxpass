@@ -1,3 +1,7 @@
+import 'dart:io';
+
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -8,6 +12,7 @@ import '../../autofill/screens/autofill_settings_screen.dart';
 import '../providers/settings_provider.dart';
 import '../widgets/settings_frosted_widgets.dart';
 import 'about_settings_screen.dart';
+import 'browser_extension_settings_screen.dart';
 import 'import_export_settings_screen.dart';
 import 'preferences_settings_screen.dart';
 import 'security_settings_screen.dart';
@@ -15,6 +20,7 @@ import 'sync_settings_screen.dart';
 import 'sync_setup_wizard_screen.dart';
 
 export 'about_settings_screen.dart';
+export 'browser_extension_settings_screen.dart';
 export 'import_export_settings_screen.dart';
 export 'preferences_settings_screen.dart';
 export 'security_settings_screen.dart';
@@ -27,6 +33,7 @@ enum SettingsCategory {
   preferences,
   importExport,
   autofill,
+  browserExtension,
   about,
 }
 
@@ -141,6 +148,37 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
         ),
 
+        if (!kIsWeb && Platform.isMacOS)
+          // 3b. Browser Extension (macOS)
+          FrostedSettingsCard(
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const SettingsIconBadge(
+                icon: Icons.extension_rounded,
+              ),
+              title: const Text(
+                'Browser Extension',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+              ),
+              subtitle: const Text(
+                'Chrome, Firefox, and Edge native messaging',
+                style: TextStyle(fontSize: 12.5),
+              ),
+              trailing: const Icon(Icons.chevron_right, size: 20),
+              onTap: () {
+                try {
+                  context.push('/browser-extension');
+                } catch (_) {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (ctx) => const BrowserExtensionSettingsScreen(),
+                    ),
+                  );
+                }
+              },
+            ),
+          ),
+
         // 4. Preferences
         FrostedSettingsCard(
           child: ListTile(
@@ -241,10 +279,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     );
                   },
                 )
-              : SwitchListTile(
+              : SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
                   secondary: const SettingsIconBadge(
-                    icon: Icons.cloud_sync_outlined,
+                    icon: CupertinoIcons.arrow_2_circlepath_circle,
                   ),
                   title: const Text(
                     'Backup & Sync',
@@ -303,49 +341,51 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
         ),
 
-        const SizedBox(height: 28),
+        if (kIsWeb || !Platform.isMacOS) ...[
+          const SizedBox(height: 28),
 
-        // Lock Vault Action
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: FrostedSettingsCard(
-            margin: EdgeInsets.zero,
-            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
-            child: ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-              leading: SettingsIconBadge(
-                icon: Icons.lock_outline,
-                color: theme.colorScheme.error,
-              ),
-              title: Text(
-                'Lock Vault Now',
-                style: TextStyle(
+          // Lock Vault Action
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: FrostedSettingsCard(
+              margin: EdgeInsets.zero,
+              padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
+              child: ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                leading: SettingsIconBadge(
+                  icon: Icons.lock_outline,
                   color: theme.colorScheme.error,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 15,
                 ),
-              ),
-              subtitle: Text(
-                'Immediately seals encryption keys in memory',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: (isDark ? Colors.white : const Color(0xFF111114))
-                      .withValues(alpha: 0.55),
+                title: Text(
+                  'Lock Vault Now',
+                  style: TextStyle(
+                    color: theme.colorScheme.error,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15,
+                  ),
                 ),
+                subtitle: Text(
+                  'Immediately seals encryption keys in memory',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: (isDark ? Colors.white : const Color(0xFF111114))
+                        .withValues(alpha: 0.55),
+                  ),
+                ),
+                trailing: Icon(
+                  Icons.exit_to_app_rounded,
+                  color: theme.colorScheme.error,
+                  size: 20,
+                ),
+                onTap: () async {
+                  await closeVaultSession();
+                  if (!context.mounted) return;
+                  finishVaultLock(ref.read);
+                },
               ),
-              trailing: Icon(
-                Icons.exit_to_app_rounded,
-                color: theme.colorScheme.error,
-                size: 20,
-              ),
-              onTap: () async {
-                await closeVaultSession();
-                if (!context.mounted) return;
-                finishVaultLock(ref.read);
-              },
             ),
           ),
-        ),
+        ],
       ],
     );
 

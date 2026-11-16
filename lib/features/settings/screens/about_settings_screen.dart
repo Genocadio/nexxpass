@@ -32,8 +32,9 @@ class _AboutSettingsScreenState extends State<AboutSettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final primaryColor = isDark ? Colors.white : const Color(0xFF111114);
+    final theme = Theme.of(context);
+    final primaryColor = theme.colorScheme.primary;
+    final titleColor = theme.colorScheme.onSurface;
 
     final body = ListView(
         padding: const EdgeInsets.fromLTRB(0, 8, 0, 48),
@@ -69,7 +70,7 @@ class _AboutSettingsScreenState extends State<AboutSettingsScreen> {
                       fontSize: 22,
                       fontWeight: FontWeight.bold,
                       letterSpacing: -0.5,
-                      color: primaryColor,
+                      color: titleColor,
                     ),
                   ),
                   const SizedBox(height: 6),

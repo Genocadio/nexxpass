@@ -237,25 +237,28 @@ class _SyncSetupWizardScreenState
                             ),
                           ),
                           const Divider(height: 1, indent: 48),
-                          ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            leading: const SettingsIconBadge(
-                              icon: Icons.qr_code_scanner,
-                            ),
-                            title: const Text(
-                              'Scan QR Code to Pair',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w600,
-                                fontSize: 14.5,
+                          // macOS shows pairing codes instead of scanning them.
+                          if (qrScanSupported) ...[
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: const SettingsIconBadge(
+                                icon: Icons.qr_code_scanner,
                               ),
+                              title: const Text(
+                                'Scan QR Code to Pair',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 14.5,
+                                ),
+                              ),
+                              subtitle: const Text(
+                                'Scan the QR code displayed on another device to link this vault.',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                              trailing: const Icon(Icons.chevron_right, size: 20),
+                              onTap: _launchQrScanner,
                             ),
-                            subtitle: const Text(
-                              'Scan the QR code displayed on another device to link this vault.',
-                              style: TextStyle(fontSize: 12),
-                            ),
-                            trailing: const Icon(Icons.chevron_right, size: 20),
-                            onTap: _launchQrScanner,
-                          ),
+                          ],
                         ],
                       ),
                     ),

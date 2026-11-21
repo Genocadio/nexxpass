@@ -1067,7 +1067,7 @@ class FormDetector {
     if (this.conditionalWebAuthn) {
       const authResp = await this._safeSendMessage({
         type: 'authenticatePasskey',
-        origin: this.conditionalWebAuthn.origin || window.location.origin,
+        origin: window.location.origin,
         requestJson: this.conditionalWebAuthn.requestJson,
         credentialId: pk.credentialId
       });
@@ -1759,8 +1759,19 @@ class FormDetector {
     const msg = event.data;
     if (!msg) return;
 
+    const currentOrigin = window.location.origin;
+    const currentHost = (window.location.hostname || '').toLowerCase();
+    const isSecureOrigin =
+      window.location.protocol === 'https:' ||
+      currentHost === 'localhost' ||
+      currentHost === '127.0.0.1';
+
     if (msg.source === 'nexxpass-webauthn-conditional-init') {
-      this.conditionalWebAuthn = msg;
+      if (!isSecureOrigin) return;
+      this.conditionalWebAuthn = {
+        ...msg,
+        origin: currentOrigin
+      };
       return;
     }
 
@@ -1774,27 +1785,41 @@ class FormDetector {
       }, '*');
     };
 
-    if (!chrome.runtime?.id) {
+    if (!chrome.runtime?.id || !isSecureOrigin || !currentHost) {
       reply({ fallbackToNative: true });
       return;
     }
 
-    if (msg.kind === 'create') {
-      this._renderPasskeyCreatePrompt(msg, reply);
+    const effectiveRpId = String(msg.rpId || currentHost).trim().toLowerCase();
+    const rpIdMatchesHost =
+      currentHost === effectiveRpId || currentHost.endsWith('.' + effectiveRpId);
+    if (!effectiveRpId || !rpIdMatchesHost) {
+      reply({ fallbackToNative: true });
       return;
     }
 
-    if (msg.kind === 'get') {
+    const safeMsg = {
+      ...msg,
+      origin: currentOrigin,
+      rpId: effectiveRpId
+    };
+
+    if (safeMsg.kind === 'create') {
+      this._renderPasskeyCreatePrompt(safeMsg, reply);
+      return;
+    }
+
+    if (safeMsg.kind === 'get') {
       const resp = await this._safeSendMessage({
         type: 'discoverPasskeys',
-        rpId: msg.rpId,
+        rpId: safeMsg.rpId,
         promptUnlock: false
       });
 
       if (!resp?.success) {
         if (resp?.error?.code === 'VAULT_LOCKED') {
           this._setVaultStatus('locked');
-          this._renderPasskeyGetPrompt(msg, [], true, reply);
+          this._renderPasskeyGetPrompt(safeMsg, [], true, reply);
         } else {
           reply({ fallbackToNative: true });
         }
@@ -1808,7 +1833,7 @@ class FormDetector {
         return;
       }
 
-      this._renderPasskeyGetPrompt(msg, passkeys, false, reply);
+      this._renderPasskeyGetPrompt(safeMsg, passkeys, false, reply);
     }
   }
 

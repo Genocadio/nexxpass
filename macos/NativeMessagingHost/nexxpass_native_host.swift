@@ -1,16 +1,15 @@
 import Darwin
 import Foundation
+import Security
 
 /// NexxPass Native Messaging Host
 ///
 /// Implements the Chrome/Firefox/Edge stdio Native Messaging protocol:
 /// - Reads 4-byte little-endian UInt32 length + UTF-8 JSON from stdin
-/// - Identifies the calling browser, extension ID, and per-process session ID
-/// - Relays requests to the running NexxPass macOS app via DistributedNotificationCenter
+/// - Identifies and code-signature-verifies the calling parent browser process
+/// - Relays requests to the running NexxPass macOS app via authenticated Unix domain socket
 /// - Writes 4-byte little-endian UInt32 length + UTF-8 JSON to stdout
 final class NativeMessagingHost {
-    private static let requestNotification = Notification.Name("com.nexxserve.nexxpass.nativehost.request")
-    private static let responseNotification = Notification.Name("com.nexxserve.nexxpass.nativehost.response")
     private static let maxMessageBytes = 1024 * 1024 // 1 MiB
 
     private let sessionId = UUID().uuidString
@@ -23,6 +22,58 @@ final class NativeMessagingHost {
         self.callerBrowser = info.browser
         self.callerExtensionId = info.extensionId
         self.callerOrigin = info.origin
+    }
+
+    /// Official Apple Developer Team IDs and bundle ID prefixes for supported macOS browsers.
+    private static let pinnedBrowserIdentities: [(bundleIdPrefix: String, teamId: String, browserKey: String)] = [
+        ("com.google.Chrome", "EQHXZ8M8AV", "chrome"),
+        ("com.brave.Browser", "KL8N8XSYF4", "brave"),
+        ("com.microsoft.edgemac", "UBF8T346G9", "edge"),
+        ("org.mozilla.firefox", "43AQ936H96", "firefox"),
+        ("org.mozilla.nightly", "43AQ936H96", "firefox"),
+        ("org.mozilla.firefoxdeveloperedition", "43AQ936H96", "firefox"),
+        ("com.vivaldi.Vivaldi", "457466739T", "chromium"),
+        ("company.thebrowser.Browser", "S6N382Y83G", "chromium"),
+        ("com.operasoftware.Opera", "A2P9LX4JPN", "chromium")
+    ]
+
+    private static func verifyAndIdentifyBrowserParent(ppid: pid_t, parentPath: String) -> String? {
+        guard ppid > 1, parentPath.contains(".app/contents/") else {
+            return nil
+        }
+        var anchorReq: SecRequirement?
+        guard SecRequirementCreateWithString("anchor apple generic" as CFString, [], &anchorReq) == errSecSuccess else {
+            return nil
+        }
+        let attrs: [CFString: Any] = [kSecGuestAttributePid: NSNumber(value: ppid)]
+        var parentCodeRef: SecCode?
+        guard SecCodeCopyGuestWithAttributes(nil, attrs as CFDictionary, [], &parentCodeRef) == errSecSuccess,
+              let parentCode = parentCodeRef,
+              SecCodeCheckValidity(parentCode, [], anchorReq) == errSecSuccess else {
+            return nil
+        }
+
+        var staticCodeRef: SecStaticCode?
+        guard SecCodeCopyStaticCode(parentCode, [], &staticCodeRef) == errSecSuccess,
+              let staticCode = staticCodeRef else {
+            return nil
+        }
+
+        var signingInfoRef: CFDictionary?
+        let flags = SecCSFlags(rawValue: kSecCSSigningInformation)
+        guard SecCodeCopySigningInformation(staticCode, flags, &signingInfoRef) == errSecSuccess,
+              let signingInfo = signingInfoRef as? [String: Any],
+              let bundleId = signingInfo[kSecCodeInfoIdentifier as String] as? String,
+              let teamId = signingInfo[kSecCodeInfoTeamIdentifier as String] as? String else {
+            return nil
+        }
+
+        for entry in pinnedBrowserIdentities {
+            if bundleId.hasPrefix(entry.bundleIdPrefix) && teamId == entry.teamId {
+                return entry.browserKey
+            }
+        }
+        return nil
     }
 
     private static func detectCaller() -> (browser: String, extensionId: String, origin: String) {
@@ -41,29 +92,16 @@ final class NativeMessagingHost {
             }
         }
 
-        // Identify parent browser process via proc_pidpath(getppid())
+        // Identify and verify parent browser process via proc_pidpath(getppid()) + pinned Team ID / Bundle ID
+        let ppid = getppid()
         var pathBuf = [CChar](repeating: 0, count: 4096)
-        let len = proc_pidpath(getppid(), &pathBuf, UInt32(pathBuf.count))
+        let len = proc_pidpath(ppid, &pathBuf, UInt32(pathBuf.count))
         let parentPath = len > 0 ? String(cString: pathBuf).lowercased() : ""
-
-        let browser: String
-        if parentPath.contains("microsoft edge") {
-            browser = "edge"
-        } else if parentPath.contains("brave") {
-            browser = "brave"
-        } else if parentPath.contains("google chrome") {
-            browser = "chrome"
-        } else if parentPath.contains("chromium") {
-            browser = "chromium"
-        } else if parentPath.contains("firefox") || origin.hasPrefix("moz-extension://") {
-            browser = "firefox"
-        } else if origin.hasPrefix("chrome-extension://") {
-            browser = "chrome"
-        } else {
-            browser = "unknown"
+        guard let verifiedBrowser = verifyAndIdentifyBrowserParent(ppid: ppid, parentPath: parentPath) else {
+            return ("unknown", extensionId, origin)
         }
 
-        return (browser, extensionId, origin)
+        return (verifiedBrowser, extensionId, origin)
     }
 
     func run() {

@@ -10,7 +10,6 @@
     }
   },
   "permissions": [
-    "webRequest",
     "tabs",
     "scripting",
     "nativeMessaging",

@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../app/vault_lock.dart';
 import '../../../services/platform_service.dart';
@@ -100,9 +100,10 @@ class _AboutSettingsScreenState extends State<AboutSettingsScreen> {
                   const SizedBox(height: 10),
                   Text(
                     'Zero-Knowledge, Offline-First Security',
+                    textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 13,
-                      color: primaryColor.withValues(alpha: 0.60),
+                      color: titleColor.withValues(alpha: 0.65),
                     ),
                   ),
                 ],
@@ -169,7 +170,7 @@ class _AboutSettingsScreenState extends State<AboutSettingsScreen> {
                   style: TextStyle(
                     fontSize: 13,
                     height: 1.45,
-                    color: primaryColor.withValues(alpha: 0.70),
+                    color: titleColor.withValues(alpha: 0.72),
                   ),
                 ),
               ],
@@ -235,6 +236,7 @@ class _AboutSettingsScreenState extends State<AboutSettingsScreen> {
     }
 
     return Scaffold(
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: buildFrostedAppBar(
         context: context,
         title: 'About',

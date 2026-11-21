@@ -268,30 +268,48 @@ class BackgroundManager {
           await this._handleShowAutofillMenu(request, sender, sendResponse);
           break;
 
-        case 'discoverPasskeys':
+        case 'discoverPasskeys': {
+          const ctx = this._resolveTrustedPasskeyContext(sender, request.rpId, null);
+          if (!ctx.ok) {
+            sendResponse({ success: false, error: ctx.error });
+            break;
+          }
           sendResponse(
             await this.nativeMessaging.send(
               'discoverPasskeys',
-              { rpId: request.rpId },
+              { rpId: ctx.rpId, origin: ctx.origin },
               { promptUnlock: request.promptUnlock !== false }
             )
           );
           break;
+        }
 
-        case 'registerPasskey':
+        case 'registerPasskey': {
+          const ctx = this._resolveTrustedPasskeyContext(sender, null, request.requestJson);
+          if (!ctx.ok) {
+            sendResponse({ success: false, error: ctx.error });
+            break;
+          }
           sendResponse(await this.nativeMessaging.send('registerPasskey', {
-            origin: request.origin,
+            origin: ctx.origin,
             requestJson: request.requestJson
           }));
           break;
+        }
 
-        case 'authenticatePasskey':
+        case 'authenticatePasskey': {
+          const ctx = this._resolveTrustedPasskeyContext(sender, null, request.requestJson);
+          if (!ctx.ok) {
+            sendResponse({ success: false, error: ctx.error });
+            break;
+          }
           sendResponse(await this.nativeMessaging.send('authenticatePasskey', {
-            origin: request.origin,
+            origin: ctx.origin,
             requestJson: request.requestJson,
             credentialId: request.credentialId
           }));
           break;
+        }
 
         default:
           sendResponse({ error: `Unknown message type: ${request.type}` });
@@ -306,6 +324,128 @@ class BackgroundManager {
         }
       });
     }
+  }
+
+  /**
+   * Resolves and validates the browser-trusted sender origin and WebAuthn RP ID.
+   * Ignores any origin claimed by the web page in postMessage / request payloads.
+   */
+  _resolveTrustedPasskeyContext(sender, requestedRpId, requestJson) {
+    const rawSenderUrl = sender?.origin || sender?.url || sender?.tab?.url;
+    if (!rawSenderUrl) {
+      return {
+        ok: false,
+        error: { code: 'INVALID_ORIGIN', message: 'Missing trusted browser sender origin.' }
+      };
+    }
+
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(rawSenderUrl);
+    } catch (_) {
+      return {
+        ok: false,
+        error: { code: 'INVALID_ORIGIN', message: 'Malformed sender origin.' }
+      };
+    }
+
+    const origin = parsedUrl.origin;
+    const host = (parsedUrl.hostname || '').toLowerCase().replace(/\.+$/, '');
+    const isLocalhost = host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+    if (!host || (parsedUrl.protocol !== 'https:' && !isLocalhost)) {
+      return {
+        ok: false,
+        error: { code: 'INSECURE_ORIGIN', message: 'WebAuthn passkeys require an HTTPS or localhost origin.' }
+      };
+    }
+
+    // Reject cross-origin subframes (if frameId > 0 and tab origin differs from frame origin)
+    if (typeof sender?.frameId === 'number' && sender.frameId > 0 && sender?.tab?.url) {
+      try {
+        const topOrigin = new URL(sender.tab.url).origin;
+        if (topOrigin !== origin) {
+          return {
+            ok: false,
+            error: { code: 'CROSS_ORIGIN_FRAME', message: 'Passkey ceremony rejected in cross-origin subframe.' }
+          };
+        }
+      } catch (_) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_ORIGIN', message: 'Unable to verify top-level tab origin.' }
+        };
+      }
+    }
+
+    let effectiveRpId = requestedRpId ? String(requestedRpId).trim().toLowerCase().replace(/\.+$/, '') : '';
+    if (requestJson) {
+      try {
+        const parsedReq = typeof requestJson === 'string' ? JSON.parse(requestJson) : requestJson;
+        const pk = parsedReq?.publicKey || parsedReq;
+        const jsonRpId = pk?.rp?.id || pk?.rpId;
+        if (jsonRpId) {
+          const cleanJsonRpId = String(jsonRpId).trim().toLowerCase().replace(/\.+$/, '');
+          if (effectiveRpId && effectiveRpId !== cleanJsonRpId) {
+            return {
+              ok: false,
+              error: { code: 'RPID_MISMATCH', message: 'Mismatched RP ID in passkey request.' }
+            };
+          }
+          effectiveRpId = cleanJsonRpId;
+        }
+      } catch (_) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_PARAMS', message: 'Malformed WebAuthn requestJson.' }
+        };
+      }
+    }
+
+    if (!effectiveRpId) {
+      effectiveRpId = host;
+    }
+
+    if (!this._isValidRpIdForHost(effectiveRpId, host)) {
+      return {
+        ok: false,
+        error: {
+          code: 'RPID_MISMATCH',
+          message: `RP ID '${effectiveRpId}' is not permitted for origin '${origin}'.`
+        }
+      };
+    }
+
+    return { ok: true, origin, rpId: effectiveRpId };
+  }
+
+  _isValidRpIdForHost(rpId, host) {
+    if (!rpId || !host) return false;
+    if (rpId === 'localhost' && host === 'localhost') return true;
+    if (rpId !== host && !host.endsWith('.' + rpId)) {
+      return false;
+    }
+    const labels = rpId.split('.');
+    if (labels.length < 2) return false;
+    const multiPartPublicSuffixes = new Set([
+      'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'net.uk',
+      'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
+      'co.jp', 'ne.jp', 'or.jp', 'ac.jp', 'go.jp',
+      'co.nz', 'org.nz', 'net.nz', 'govt.nz',
+      'co.za', 'org.za', 'gov.za',
+      'com.br', 'org.br', 'gov.br',
+      'com.sg', 'edu.sg', 'gov.sg',
+      'co.rw', 'gov.rw', 'ac.rw', 'org.rw',
+      'co.ke', 'or.ke', 'go.ke',
+      'co.in', 'net.in', 'org.in', 'gov.in',
+      'com.mx', 'org.mx', 'gob.mx',
+      'com.cn', 'net.cn', 'org.cn', 'gov.cn',
+      'com.hk', 'org.hk', 'edu.hk', 'gov.hk',
+      'com.tw', 'org.tw', 'edu.tw', 'gov.tw'
+    ]);
+    if (labels.length === 2 && multiPartPublicSuffixes.has(rpId)) {
+      return false;
+    }
+    return true;
   }
 
   /**

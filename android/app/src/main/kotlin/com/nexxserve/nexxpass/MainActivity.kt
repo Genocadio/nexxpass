@@ -278,6 +278,16 @@ class MainActivity : FlutterFragmentActivity() {
                         // the Rust parser never trusts it (it reads
                         // `exporterRpId` from the document itself).
                         val cxf = result.response.responseJson
+                        if (cxf.length > 50 * 1024 * 1024) {
+                            mainHandler.post {
+                                channelResult.error(
+                                    "payload_too_large",
+                                    "Transferred credential file exceeds 50 MB limit.",
+                                    null,
+                                )
+                            }
+                            return
+                        }
                         mainHandler.post { channelResult.success(cxf) }
                     }
 

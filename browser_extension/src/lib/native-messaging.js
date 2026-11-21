@@ -78,6 +78,53 @@ class NativeMessagingClient {
     return this.sessionKey;
   }
 
+  async _getOrCreatePairingKey() {
+    if (this.clientPairingKey) return this.clientPairingKey;
+    try {
+      if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+        const res = await chrome.storage.local.get('nxpClientPairingKey');
+        if (res?.nxpClientPairingKey) {
+          this.clientPairingKey = res.nxpClientPairingKey;
+          return this.clientPairingKey;
+        }
+      }
+    } catch (_) {}
+
+    const raw = new Uint8Array(32);
+    crypto.getRandomValues(raw);
+    let binary = '';
+    for (let i = 0; i < raw.length; i++) {
+      binary += String.fromCharCode(raw[i]);
+    }
+    this.clientPairingKey = btoa(binary);
+    try {
+      if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+        await chrome.storage.local.set({ nxpClientPairingKey: this.clientPairingKey });
+      }
+    } catch (_) {}
+    return this.clientPairingKey;
+  }
+
+  async _unwrapEncryptedSessionKey(encryptedB64, pairingKeyB64, pairingNonce) {
+    const encBytes = this._base64ToBytes(encryptedB64);
+    const keyBytes = this._base64ToBytes(pairingKeyB64);
+    const nonceBytes = new TextEncoder().encode(String(pairingNonce || ''));
+    const combined = new Uint8Array(keyBytes.length + nonceBytes.length);
+    combined.set(keyBytes, 0);
+    combined.set(nonceBytes, keyBytes.length);
+    const maskBuffer = await crypto.subtle.digest('SHA-256', combined);
+    const mask = new Uint8Array(maskBuffer);
+    const plain = new Uint8Array(encBytes.length);
+    for (let i = 0; i < encBytes.length; i++) {
+      plain[i] = encBytes[i] ^ mask[i % mask.length];
+    }
+    let binary = '';
+    for (let i = 0; i < plain.length; i++) {
+      binary += String.fromCharCode(plain[i]);
+    }
+    return btoa(binary);
+  }
+
   /**
    * Send a message to the native host with authentication
    * @param {string} action - Action name (e.g., 'searchCredentials')
@@ -184,16 +231,32 @@ class NativeMessagingClient {
   }
 
   /**
-   * unlockVault - Request vault unlock
+   * unlockVault - Request vault unlock and paired encrypted session key
    */
   async unlockVault(reason = 'autofill_request') {
     try {
-      const response = await this.send('unlockVault', { reason });
+      const clientPairingKey = await this._getOrCreatePairingKey();
+      const pairingNonce = this._generateNonce();
+      const response = await this.send('unlockVault', {
+        reason,
+        clientPairingKey,
+        pairingNonce
+      });
       if (response.success) {
         this.vaultStatus = 'unlocked';
         this.lastUnlockTime = Date.now();
-        if (response.data?.sessionKey) {
-          await this._persistSessionKey(response.data.sessionKey);
+        let resolvedKey = null;
+        if (response.data?.encryptedSessionKey) {
+          resolvedKey = await this._unwrapEncryptedSessionKey(
+            response.data.encryptedSessionKey,
+            clientPairingKey,
+            response.data.pairingNonce || pairingNonce
+          );
+        } else if (response.data?.sessionKey) {
+          resolvedKey = response.data.sessionKey;
+        }
+        if (resolvedKey) {
+          await this._persistSessionKey(resolvedKey);
           // Schedule auto-lock in 15 minutes
           this._scheduleAutoLock(15 * 60 * 1000);
         }

@@ -1,6 +1,8 @@
 import AppKit
+import CryptoKit
 import FlutterMacOS
 import Foundation
+import Security
 
 /// Manages browser extension support on macOS
 /// 
@@ -9,7 +11,7 @@ import Foundation
 /// - Checking native messaging host status
 /// - Managing extension permissions & IDs
 /// - Listing connected browsers
-/// - Bridging DistributedNotificationCenter IPC from nexxpass_native_host
+/// - Bridging authenticated Unix domain socket IPC from nexxpass_native_host
 class BrowserExtensionManager {
   static let shared = BrowserExtensionManager()
 
@@ -17,8 +19,6 @@ class BrowserExtensionManager {
   static let defaultFirefoxExtensionId = "nexxpass@nexxserve.com"
 
   private let fileManager = FileManager.default
-  private static let ipcRequestNotification = Notification.Name("com.nexxserve.nexxpass.nativehost.request")
-  private static let ipcResponseNotification = Notification.Name("com.nexxserve.nexxpass.nativehost.response")
   private var bridgeStarted = false
   private weak var platformChannel: FlutterMethodChannel?
   private var activeSessions: [String: (sessionId: String, lastConnected: String)] = [:]
@@ -52,14 +52,6 @@ class BrowserExtensionManager {
     }
 
     startUnixSocketListener()
-
-    DistributedNotificationCenter.default().addObserver(
-      forName: Self.ipcRequestNotification,
-      object: nil,
-      queue: .main
-    ) { [weak self] notification in
-      self?.handleNativeHostNotification(notification)
-    }
   }
 
   static var nativeHostSocketPath: String {
@@ -117,8 +109,57 @@ class BrowserExtensionManager {
     }
   }
 
+  private func verifySocketPeer(clientFd: Int32) -> Bool {
+    var peerUid: uid_t = 0
+    var peerGid: gid_t = 0
+    guard Darwin.getpeereid(clientFd, &peerUid, &peerGid) == 0,
+          peerUid == Darwin.getuid() else {
+      return false
+    }
+
+    var token = audit_token_t()
+    var tokenLen = socklen_t(MemoryLayout<audit_token_t>.size)
+    guard Darwin.getsockopt(clientFd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &tokenLen) == 0,
+          Int(tokenLen) == MemoryLayout<audit_token_t>.size else {
+      return false
+    }
+
+    let tokenData = withUnsafeBytes(of: &token) { Data($0) }
+    let attrs: [CFString: Any] = [kSecGuestAttributeAudit: tokenData]
+    var peerCodeRef: SecCode?
+    guard SecCodeCopyGuestWithAttributes(nil, attrs as CFDictionary, [], &peerCodeRef) == errSecSuccess,
+          let peerCode = peerCodeRef else {
+      return false
+    }
+
+    var staticCodeRef: SecStaticCode?
+    guard SecCodeCopyStaticCode(peerCode, [], &staticCodeRef) == errSecSuccess,
+          let staticCode = staticCodeRef else {
+      return false
+    }
+
+    var pathUrlRef: CFURL?
+    guard SecCodeCopyPath(staticCode, [], &pathUrlRef) == errSecSuccess,
+          let peerUrl = (pathUrlRef as URL?)?.resolvingSymlinksInPath() else {
+      return false
+    }
+
+    let expectedUrl = URL(fileURLWithPath: Self.nativeHostBinaryPath).resolvingSymlinksInPath()
+    guard peerUrl.path == expectedUrl.path else {
+      return false
+    }
+
+    // Verify code signature validity of the connecting native host binary
+    guard SecCodeCheckValidity(peerCode, [], nil) == errSecSuccess else {
+      return false
+    }
+
+    return true
+  }
+
   private func handleSocketClient(clientFd: Int32) {
-    guard let header = readExactBytes(fd: clientFd, count: 4) else {
+    guard verifySocketPeer(clientFd: clientFd),
+          let header = readExactBytes(fd: clientFd, count: 4) else {
       Darwin.close(clientFd)
       return
     }
@@ -255,12 +296,14 @@ class BrowserExtensionManager {
     if let browserKey = browser?.lowercased(), !browserKey.isEmpty {
       defaults.set(false, forKey: Self.browserAllowedKey(browserKey))
       defaults.removeObject(forKey: Self.browserIdKey(browserKey))
+      defaults.removeObject(forKey: Self.browserPairingHashKey(browserKey))
       activeSessions.removeValue(forKey: browserKey)
     } else {
       for key in ["chrome", "firefox", "edge", "safari", "brave", "chromium"] {
         if let id = defaults.string(forKey: Self.browserIdKey(key)), id == extensionId {
           defaults.set(false, forKey: Self.browserAllowedKey(key))
           defaults.removeObject(forKey: Self.browserIdKey(key))
+          defaults.removeObject(forKey: Self.browserPairingHashKey(key))
           activeSessions.removeValue(forKey: key)
         }
       }
@@ -281,6 +324,7 @@ class BrowserExtensionManager {
       let allKeys = Set(knownBrowsers).union(activeSessions.keys.map { $0.lowercased() })
       for key in allKeys {
         UserDefaults.standard.set(false, forKey: Self.browserAllowedKey(key))
+        UserDefaults.standard.removeObject(forKey: Self.browserPairingHashKey(key))
       }
       UserDefaults.standard.removeObject(forKey: "NexxPass_AllowedExtensions")
       platformChannel?.invokeMethod("revokeBrowserExtensionSession", arguments: nil)
@@ -299,6 +343,7 @@ class BrowserExtensionManager {
     if allowed {
       sessionDeniedBrowsers.remove(key)
     } else {
+      UserDefaults.standard.removeObject(forKey: Self.browserPairingHashKey(key))
       sessionDeniedBrowsers.insert(key)
       platformChannel?.invokeMethod("revokeBrowserExtensionSession", arguments: nil)
     }
@@ -352,6 +397,24 @@ class BrowserExtensionManager {
     "NexxPass_BrowserAllowed_\(key)"
   }
 
+  private static func browserPairingHashKey(_ key: String) -> String {
+    "NexxPass_BrowserPairingHash_\(key)"
+  }
+
+  private static func computePairingHashAndFingerprint(_ base64Key: String?) -> (hash: String, fingerprint: String)? {
+    guard let raw = base64Key?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !raw.isEmpty,
+          let data = Data(base64Encoded: raw),
+          data.count >= 16 else {
+      return nil
+    }
+    let digest = SHA256.hash(data: data)
+    let hex = digest.map { String(format: "%02x", $0) }.joined()
+    let upper = Array(hex.uppercased().prefix(6))
+    let fp = "\(upper[0])\(upper[1])-\(upper[2])\(upper[3])-\(upper[4])\(upper[5])"
+    return (hex, fp)
+  }
+
   private static func browserIdKey(_ key: String) -> String {
     switch key {
     case "chrome": return "NexxPass_ChromeExtensionId"
@@ -394,11 +457,6 @@ class BrowserExtensionManager {
     registerNativeHost()
   }
 
-  private func handleNativeHostNotification(_ notification: Notification) {
-    guard let userInfo = notification.userInfo else { return }
-    handleNativeHostEnvelope(userInfo)
-  }
-
   private func handleNativeHostEnvelope(_ userInfo: [AnyHashable: Any]) {
     guard let requestId = userInfo["requestId"] as? String,
           let payload = userInfo["payload"] as? String,
@@ -409,6 +467,9 @@ class BrowserExtensionManager {
 
     let messageId = (json["id"] as? String) ?? ""
     let action = (json["action"] as? String) ?? ""
+    let params = (json["params"] as? [String: Any]) ?? [:]
+    let incomingPairingKey = params["clientPairingKey"] as? String
+    let incomingPairing = Self.computePairingHashAndFingerprint(incomingPairingKey)
     let callerBrowser = ((userInfo["callerBrowser"] as? String) ?? "unknown").lowercased()
     let callerExtensionId = (userInfo["callerExtensionId"] as? String) ?? ""
     let callerSessionId = (userInfo["callerSessionId"] as? String) ?? ""
@@ -434,14 +495,16 @@ class BrowserExtensionManager {
       let allowed = UserDefaults.standard.bool(forKey: Self.browserAllowedKey(callerBrowser))
       let registeredId = UserDefaults.standard.string(forKey: Self.browserIdKey(callerBrowser)) ?? ""
       let idMatches = registeredId.isEmpty || callerExtensionId.isEmpty || registeredId == callerExtensionId
+      let savedPairingHash = UserDefaults.standard.string(forKey: Self.browserPairingHashKey(callerBrowser)) ?? ""
+      let pairingMatches = savedPairingHash.isEmpty || incomingPairing == nil || savedPairingHash == incomingPairing?.hash
 
-      if callerBrowser == "unknown" || sessionDeniedBrowsers.contains(callerBrowser) || (allowed && !idMatches) {
+      if callerBrowser == "unknown" || sessionDeniedBrowsers.contains(callerBrowser) || (allowed && (!idMatches || !pairingMatches)) {
         postNativeHostResponse(
           requestId: requestId,
           obj: makeErrorPayload(
             id: messageId,
             code: "BROWSER_NOT_ALLOWED",
-            message: "Browser '\(callerBrowser)' is not allowed to connect to NexxPass."
+            message: "Browser '\(callerBrowser)' is not allowed or its pairing token does not match."
           )
         )
         return
@@ -455,17 +518,29 @@ class BrowserExtensionManager {
         if !activeApprovalBrowsers.contains(callerBrowser) {
           activeApprovalBrowsers.insert(callerBrowser)
           DispatchQueue.main.async { [weak self] in
-            self?.promptBrowserApproval(for: callerBrowser, extensionId: callerExtensionId)
+            self?.promptBrowserApproval(
+              for: callerBrowser,
+              extensionId: callerExtensionId,
+              pairingHash: incomingPairing?.hash,
+              pairingFingerprint: incomingPairing?.fingerprint
+            )
           }
         }
         return
+      } else if savedPairingHash.isEmpty, let pairHash = incomingPairing?.hash {
+        UserDefaults.standard.set(pairHash, forKey: Self.browserPairingHashKey(callerBrowser))
       }
     }
 
     forwardToFlutterChannel(requestId: requestId, messageId: messageId, action: action, json: json)
   }
 
-  private func promptBrowserApproval(for browserKey: String, extensionId: String) {
+  private func promptBrowserApproval(
+    for browserKey: String,
+    extensionId: String,
+    pairingHash: String? = nil,
+    pairingFingerprint: String? = nil
+  ) {
     let displayName: String
     switch browserKey {
     case "chrome": displayName = "Google Chrome"
@@ -477,12 +552,16 @@ class BrowserExtensionManager {
     default: displayName = browserKey.capitalized
     }
 
+    let fpSuffix = (pairingFingerprint != nil && !pairingFingerprint!.isEmpty)
+      ? "\nPairing Fingerprint: \(pairingFingerprint!)"
+      : ""
+
     let alert = NSAlert()
     alert.messageText = "Allow \(displayName) to connect?"
     if extensionId.isEmpty {
-      alert.informativeText = "The NexxPass browser extension in \(displayName) is requesting access to your vault for autofill and password generation."
+      alert.informativeText = "The NexxPass browser extension in \(displayName) is requesting access to your vault for autofill and password generation.\(fpSuffix)"
     } else {
-      alert.informativeText = "The NexxPass browser extension in \(displayName) (\(extensionId)) is requesting access to your vault for autofill and password generation."
+      alert.informativeText = "The NexxPass browser extension in \(displayName) (\(extensionId)) is requesting access to your vault for autofill and password generation.\(fpSuffix)"
     }
     alert.alertStyle = .informational
     alert.addButton(withTitle: "Allow")
@@ -500,6 +579,9 @@ class BrowserExtensionManager {
         ? (browserKey == "firefox" ? Self.defaultFirefoxExtensionId : Self.defaultChromiumExtensionId)
         : extensionId
       UserDefaults.standard.set(extIdToSave, forKey: Self.browserIdKey(browserKey))
+      if let pairHash = pairingHash, !pairHash.isEmpty {
+        UserDefaults.standard.set(pairHash, forKey: Self.browserPairingHashKey(browserKey))
+      }
       sessionDeniedBrowsers.remove(browserKey)
       registerNativeHost()
       for item in queued {
@@ -513,6 +595,7 @@ class BrowserExtensionManager {
       }
     } else {
       UserDefaults.standard.set(false, forKey: Self.browserAllowedKey(browserKey))
+      UserDefaults.standard.removeObject(forKey: Self.browserPairingHashKey(browserKey))
       sessionDeniedBrowsers.insert(browserKey)
       for item in queued {
         postNativeHostResponse(
@@ -577,21 +660,7 @@ class BrowserExtensionManager {
   private func postNativeHostResponse(requestId: String, obj: [String: Any]) {
     if let socketReply = pendingSocketReplies.removeValue(forKey: requestId) {
       socketReply(obj)
-      return
     }
-    guard let data = try? JSONSerialization.data(withJSONObject: obj),
-          let jsonString = String(data: data, encoding: .utf8) else {
-      return
-    }
-    DistributedNotificationCenter.default().postNotificationName(
-      Self.ipcResponseNotification,
-      object: nil,
-      userInfo: [
-        "requestId": requestId,
-        "payload": jsonString
-      ],
-      deliverImmediately: true
-    )
   }
 
   // MARK: - Private Methods - Chrome

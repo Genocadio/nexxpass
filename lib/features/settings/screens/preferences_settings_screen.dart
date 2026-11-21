@@ -476,23 +476,35 @@ class PreferencesSettingsScreen extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(height: 14),
-                Row(
-                  children: [
-                    FilledButton(
-                      onPressed: () {},
-                      child: const Text('Primary Action'),
-                    ),
-                    const SizedBox(width: 12),
-                    OutlinedButton(
-                      onPressed: () {},
-                      child: const Text('Secondary'),
-                    ),
-                    const Spacer(),
-                    Switch.adaptive(
-                      value: true,
-                      onChanged: (_) {},
-                    ),
-                  ],
+                SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 12,
+                    runSpacing: 10,
+                    children: [
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          FilledButton(
+                            onPressed: () {},
+                            child: const Text('Primary Action'),
+                          ),
+                          OutlinedButton(
+                            onPressed: () {},
+                            child: const Text('Secondary'),
+                          ),
+                        ],
+                      ),
+                      Switch.adaptive(
+                        value: true,
+                        onChanged: (_) {},
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),

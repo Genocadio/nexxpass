@@ -21,6 +21,7 @@ class BrowserExtensionBridge {
   BrowserExtensionBridge._();
 
   static String? _sessionKey;
+  static String? _pairedClientKeyHash;
   static bool _initialized = false;
   static VoidCallback? _onUnlocked;
   static VoidCallback? _onLocked;
@@ -40,6 +41,7 @@ class BrowserExtensionBridge {
   /// Clears the active encrypted browser extension session key and replay cache.
   static void revokeSession() {
     _sessionKey = null;
+    _pairedClientKeyHash = null;
     _seenNonces.clear();
   }
 
@@ -223,9 +225,59 @@ class BrowserExtensionBridge {
             }
           }
           _sessionKey ??= _generateSessionKey();
+          final rawPairingKey = (params['clientPairingKey'] as String?)?.trim();
+          final pairingNonce =
+              (params['pairingNonce'] as String?)?.trim() ??
+              (request['nonce'] as String?)?.trim() ??
+              'default-nonce';
+
+          if (rawPairingKey == null || rawPairingKey.isEmpty) {
+            return _err(
+              id,
+              'PAIRING_REQUIRED',
+              'A paired browser extension key is required to obtain the session key.',
+            );
+          }
+
+          final Uint8List keyBytes;
+          try {
+            keyBytes = base64Decode(rawPairingKey);
+          } catch (_) {
+            return _err(
+              id,
+              'INVALID_PAIRING_KEY',
+              'Malformed clientPairingKey encoding.',
+            );
+          }
+          if (keyBytes.length < 16) {
+            return _err(
+              id,
+              'INVALID_PAIRING_KEY',
+              'clientPairingKey must be at least 128 bits.',
+            );
+          }
+          final keyHash = sha256.convert(keyBytes).toString();
+          if (_pairedClientKeyHash != null &&
+              _pairedClientKeyHash != keyHash) {
+            return _err(
+              id,
+              'PAIRING_MISMATCH',
+              'Client pairing key does not match the active paired session.',
+            );
+          }
+          _pairedClientKeyHash = keyHash;
+          final sessionBytes = base64Decode(_sessionKey!);
+          final mask = sha256
+              .convert(<int>[...keyBytes, ...utf8.encode(pairingNonce)])
+              .bytes;
+          final wrapped = Uint8List(sessionBytes.length);
+          for (var i = 0; i < sessionBytes.length; i++) {
+            wrapped[i] = sessionBytes[i] ^ mask[i % mask.length];
+          }
           return _ok(id, {
             'status': 'unlocked',
-            'sessionKey': _sessionKey,
+            'encryptedSessionKey': base64Encode(wrapped),
+            'pairingNonce': pairingNonce,
           });
 
         case 'lockVault':
@@ -851,6 +903,75 @@ class BrowserExtensionBridge {
     return _ok(id, {'credentials': filtered});
   }
 
+  static Map<String, dynamic>? _validatePasskeyOriginAndRpId(
+    String id, {
+    required String? origin,
+    String? rpId,
+    String? requestJson,
+  }) {
+    String? effectiveRpId = rpId?.trim().toLowerCase();
+    if (effectiveRpId != null && effectiveRpId.endsWith('.')) {
+      effectiveRpId = effectiveRpId.replaceAll(RegExp(r'\.+$'), '');
+    }
+
+    if (requestJson != null && requestJson.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(requestJson);
+        if (decoded is Map) {
+          final pk = decoded['publicKey'] is Map ? decoded['publicKey'] as Map : decoded;
+          final rp = pk['rp'];
+          final jsonRpId = (rp is Map ? rp['id'] : null) ?? pk['rpId'];
+          if (jsonRpId is String && jsonRpId.trim().isNotEmpty) {
+            final cleanJsonRp = jsonRpId.trim().toLowerCase().replaceAll(RegExp(r'\.+$'), '');
+            if (effectiveRpId != null &&
+                effectiveRpId.isNotEmpty &&
+                effectiveRpId != cleanJsonRp) {
+              return _err(id, 'RPID_MISMATCH', 'Mismatched RP ID in passkey request.');
+            }
+            effectiveRpId = cleanJsonRp;
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (effectiveRpId != null && effectiveRpId.isNotEmpty) {
+      if (_registrableDomain(effectiveRpId).isEmpty) {
+        return _err(
+          id,
+          'RPID_MISMATCH',
+          'RP ID "$effectiveRpId" is a public suffix or invalid domain.',
+        );
+      }
+    }
+
+    if (origin != null && origin.trim().isNotEmpty) {
+      final parsed = Uri.tryParse(origin.trim());
+      final host = (parsed?.host ?? '').toLowerCase().replaceAll(RegExp(r'\.+$'), '');
+      final isLocal = host == 'localhost' || host == '127.0.0.1' || host == '::1';
+      if (parsed == null ||
+          host.isEmpty ||
+          (parsed.scheme != 'https' && !(parsed.scheme == 'http' && isLocal))) {
+        return _err(
+          id,
+          'INSECURE_ORIGIN',
+          'Passkey ceremonies require an HTTPS or localhost origin.',
+        );
+      }
+      if (effectiveRpId != null && effectiveRpId.isNotEmpty) {
+        final matches = host == effectiveRpId || host.endsWith('.$effectiveRpId');
+        if (!matches) {
+          return _err(
+            id,
+            'RPID_MISMATCH',
+            'Origin "$origin" is not authorized for RP ID "$effectiveRpId".',
+          );
+        }
+      }
+    }
+
+    return null;
+  }
+
   static Future<Map<String, dynamic>> _handleDiscoverPasskeys(
     String id,
     Map<String, dynamic> params,
@@ -860,9 +981,16 @@ class BrowserExtensionBridge {
     }
 
     final rpId = (params['rpId'] as String?)?.trim() ?? '';
-    if (rpId.isEmpty) {
-      return _err(id, 'INVALID_PARAMS', 'Missing rpId.');
+    final origin = (params['origin'] as String?)?.trim() ?? '';
+    if (rpId.isEmpty || origin.isEmpty) {
+      return _err(id, 'INVALID_PARAMS', 'Missing rpId or origin.');
     }
+    final validationErr = _validatePasskeyOriginAndRpId(
+      id,
+      origin: origin,
+      rpId: rpId,
+    );
+    if (validationErr != null) return validationErr;
 
     final passkeys = await VaultService.instance.discoverPasskeys(rpId);
     final list = passkeys
@@ -891,6 +1019,12 @@ class BrowserExtensionBridge {
     if (origin.isEmpty || requestJson.isEmpty) {
       return _err(id, 'INVALID_PARAMS', 'Missing origin or requestJson.');
     }
+    final validationErr = _validatePasskeyOriginAndRpId(
+      id,
+      origin: origin,
+      requestJson: requestJson,
+    );
+    if (validationErr != null) return validationErr;
 
     final folders = await VaultService.instance.listFolders();
     var folderUuid = folders.isNotEmpty ? folders.first.uuid : null;
@@ -934,6 +1068,12 @@ class BrowserExtensionBridge {
     if (origin.isEmpty || requestJson.isEmpty || credentialId.isEmpty) {
       return _err(id, 'INVALID_PARAMS', 'Missing passkey assertion parameters.');
     }
+    final validationErr = _validatePasskeyOriginAndRpId(
+      id,
+      origin: origin,
+      requestJson: requestJson,
+    );
+    if (validationErr != null) return validationErr;
 
     var effectiveRequestJson = requestJson;
     try {

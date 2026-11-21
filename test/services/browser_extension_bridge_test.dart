@@ -66,15 +66,32 @@ void main() {
     await fakeVault.unlockVault(
       Uint8List.fromList(utf8.encode('testpassword123')),
     );
+    final pairingKeyBytes = Uint8List.fromList(
+      List<int>.generate(32, (i) => (i * 5 + 17) & 0xff),
+    );
+    final pairingKeyB64 = base64Encode(pairingKeyBytes);
+    const pairingNonce = 'default-test-pair-nonce';
     final resp = await BrowserExtensionBridge.handleRequest({
       'id': 'unlock-${++reqCounter}',
       'action': 'unlockVault',
-      'params': {'reason': 'test'},
+      'params': {
+        'reason': 'test',
+        'clientPairingKey': pairingKeyB64,
+        'pairingNonce': pairingNonce,
+      },
     });
     expect(resp['success'], isTrue);
     final data = resp['data'] as Map<String, dynamic>;
     expect(data['status'], 'unlocked');
-    final sessionKey = data['sessionKey'] as String;
+    final encBytes = base64Decode(data['encryptedSessionKey'] as String);
+    final mask = sha256
+        .convert(<int>[...pairingKeyBytes, ...utf8.encode(pairingNonce)])
+        .bytes;
+    final unwrapped = Uint8List(encBytes.length);
+    for (var i = 0; i < encBytes.length; i++) {
+      unwrapped[i] = encBytes[i] ^ mask[i % mask.length];
+    }
+    final sessionKey = base64Encode(unwrapped);
     expect(sessionKey, isNotEmpty);
     return sessionKey;
   }
@@ -602,6 +619,187 @@ void main() {
         expect(badFill['success'], isFalse);
         expect((badFill['error'] as Map)['code'], 'DOMAIN_MISMATCH');
       }
+    });
+
+    test(
+        'rejects passkey phishing (origin vs rpId mismatch, public-suffix rpId, and insecure HTTP origin)',
+        () async {
+      final sessionKey = await unlockAndGetSessionKey();
+
+      // 0. discoverPasskeys without origin -> INVALID_PARAMS
+      final missingOriginDiscover = await BrowserExtensionBridge.handleRequest(
+        _buildSignedRequest(
+          sessionKeyB64: sessionKey,
+          id: 'pk-discover-no-origin',
+          action: 'discoverPasskeys',
+          params: {
+            'rpId': 'github.com',
+          },
+        ),
+      );
+      expect(missingOriginDiscover['success'], isFalse);
+      expect((missingOriginDiscover['error'] as Map)['code'], 'INVALID_PARAMS');
+
+      // 1. evil.com claiming rpId=github.com in discoverPasskeys -> RPID_MISMATCH
+      final badDiscover = await BrowserExtensionBridge.handleRequest(
+        _buildSignedRequest(
+          sessionKeyB64: sessionKey,
+          id: 'pk-discover-phish',
+          action: 'discoverPasskeys',
+          params: {
+            'origin': 'https://evil.com',
+            'rpId': 'github.com',
+          },
+        ),
+      );
+      expect(badDiscover['success'], isFalse);
+      expect((badDiscover['error'] as Map)['code'], 'RPID_MISMATCH');
+
+      // 2. evil.com claiming rp.id=github.com in registerPasskey -> RPID_MISMATCH
+      final badRegister = await BrowserExtensionBridge.handleRequest(
+        _buildSignedRequest(
+          sessionKeyB64: sessionKey,
+          id: 'pk-register-phish',
+          action: 'registerPasskey',
+          params: {
+            'origin': 'https://evil.com',
+            'requestJson': jsonEncode({
+              'publicKey': {
+                'rp': {'id': 'github.com', 'name': 'GitHub'},
+                'challenge': 'AAAA',
+              },
+            }),
+          },
+        ),
+      );
+      expect(badRegister['success'], isFalse);
+      expect((badRegister['error'] as Map)['code'], 'RPID_MISMATCH');
+
+      // 3. Public suffix rpId=co.uk -> RPID_MISMATCH
+      final badSuffix = await BrowserExtensionBridge.handleRequest(
+        _buildSignedRequest(
+          sessionKeyB64: sessionKey,
+          id: 'pk-suffix-phish',
+          action: 'authenticatePasskey',
+          params: {
+            'origin': 'https://attacker.co.uk',
+            'credentialId': 'cred-123',
+            'requestJson': jsonEncode({
+              'publicKey': {
+                'rpId': 'co.uk',
+                'challenge': 'AAAA',
+              },
+            }),
+          },
+        ),
+      );
+      expect(badSuffix['success'], isFalse);
+      expect((badSuffix['error'] as Map)['code'], 'RPID_MISMATCH');
+
+      // 4. Insecure HTTP non-localhost origin -> INSECURE_ORIGIN
+      final insecureOrigin = await BrowserExtensionBridge.handleRequest(
+        _buildSignedRequest(
+          sessionKeyB64: sessionKey,
+          id: 'pk-insecure',
+          action: 'authenticatePasskey',
+          params: {
+            'origin': 'http://github.com',
+            'credentialId': 'cred-123',
+            'requestJson': jsonEncode({
+              'publicKey': {
+                'rpId': 'github.com',
+                'challenge': 'AAAA',
+              },
+            }),
+          },
+        ),
+      );
+      expect(insecureOrigin['success'], isFalse);
+      expect((insecureOrigin['error'] as Map)['code'], 'INSECURE_ORIGIN');
+    });
+
+    test(
+        'wraps sessionKey with clientPairingKey and blocks unpaired or mismatched callers unconditionally',
+        () async {
+      await fakeVault.unlockVault(
+        Uint8List.fromList(utf8.encode('testpassword123')),
+      );
+
+      // Even before any client has paired, calling unlockVault without clientPairingKey must fail
+      final initialUnpaired = await BrowserExtensionBridge.handleRequest({
+        'id': 'unlock-initial-unpaired',
+        'action': 'unlockVault',
+        'params': {'reason': 'no_pair_key'},
+      });
+      expect(initialUnpaired['success'], isFalse);
+      expect((initialUnpaired['error'] as Map)['code'], 'PAIRING_REQUIRED');
+
+      final pairingKeyBytes = Uint8List.fromList(
+        List<int>.generate(32, (i) => (i * 7 + 13) & 0xff),
+      );
+      final pairingKeyB64 = base64Encode(pairingKeyBytes);
+      const pairingNonce = 'pair-nonce-001';
+
+      final pairedResp = await BrowserExtensionBridge.handleRequest({
+        'id': 'unlock-paired-1',
+        'action': 'unlockVault',
+        'params': {
+          'reason': 'test_pair',
+          'clientPairingKey': pairingKeyB64,
+          'pairingNonce': pairingNonce,
+        },
+      });
+      expect(pairedResp['success'], isTrue);
+      final data = pairedResp['data'] as Map<String, dynamic>;
+      expect(data.containsKey('sessionKey'), isFalse);
+      final encryptedB64 = data['encryptedSessionKey'] as String;
+      expect(encryptedB64, isNotEmpty);
+
+      // Unwrap encryptedSessionKey and verify it works for signed requests
+      final encBytes = base64Decode(encryptedB64);
+      final mask = sha256
+          .convert(<int>[...pairingKeyBytes, ...utf8.encode(pairingNonce)])
+          .bytes;
+      final unwrapped = Uint8List(encBytes.length);
+      for (var i = 0; i < encBytes.length; i++) {
+        unwrapped[i] = encBytes[i] ^ mask[i % mask.length];
+      }
+      final sessionKeyB64 = base64Encode(unwrapped);
+
+      final searchResp = await BrowserExtensionBridge.handleRequest(
+        _buildSignedRequest(
+          sessionKeyB64: sessionKeyB64,
+          id: 'search-with-unwrapped',
+          action: 'searchCredentials',
+          params: {'domain': 'github.com'},
+        ),
+      );
+      expect(searchResp['success'], isTrue);
+
+      // Unpaired local caller without clientPairingKey must be rejected with PAIRING_REQUIRED
+      final unpairedAttempt = await BrowserExtensionBridge.handleRequest({
+        'id': 'unlock-unpaired',
+        'action': 'unlockVault',
+        'params': {'reason': 'hijack'},
+      });
+      expect(unpairedAttempt['success'], isFalse);
+      expect((unpairedAttempt['error'] as Map)['code'], 'PAIRING_REQUIRED');
+
+      // Different clientPairingKey must be rejected with PAIRING_MISMATCH
+      final wrongKeyBytes = Uint8List.fromList(
+        List<int>.generate(32, (i) => (i * 11 + 3) & 0xff),
+      );
+      final wrongKeyAttempt = await BrowserExtensionBridge.handleRequest({
+        'id': 'unlock-wrong-key',
+        'action': 'unlockVault',
+        'params': {
+          'reason': 'hijack',
+          'clientPairingKey': base64Encode(wrongKeyBytes),
+          'pairingNonce': 'pair-nonce-002',
+        },
+      });
+      expect(wrongKeyAttempt['success'], isFalse);
+      expect((wrongKeyAttempt['error'] as Map)['code'], 'PAIRING_MISMATCH');
     });
   });
 }

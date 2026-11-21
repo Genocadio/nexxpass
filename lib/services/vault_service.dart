@@ -8,6 +8,7 @@ import '../core/constants/settings_store.dart';
 import '../core/errors/vault_errors.dart';
 import '../core/rust/api/core.dart' as rust;
 import '../core/rust/errors.dart' as frb;
+import '../core/utils/perf_log.dart';
 import '../features/autofill/autofill_platform_service.dart';
 import '../features/vault/providers/vault_provider.dart' show formatRecordTitle;
 import 'secure_storage_service.dart';
@@ -443,6 +444,7 @@ class RustVaultService extends VaultService {
     Uint8List password, {
     Uint8List? fallbackPassword,
   }) async {
+    final started = Stopwatch()..start();
     final path = await _dbPath;
     try {
       try {
@@ -459,6 +461,7 @@ class RustVaultService extends VaultService {
         }
       }
       _isUnlocked = true;
+      perfLog('vault.unlockRust completed in ${started.elapsedMilliseconds}ms');
       try {
         await SettingsStore.loadSecureKeys();
         if (SettingsStore.syncEnabled) {
@@ -470,6 +473,7 @@ class RustVaultService extends VaultService {
         );
         SyncEngine.instance.stateNotifier.value = SyncState.error;
       }
+      perfLog('vault.unlockTotal completed in ${started.elapsedMilliseconds}ms');
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
         unawaited(syncMacAutofill());
       }
@@ -864,12 +868,9 @@ class RustVaultService extends VaultService {
     final started = Stopwatch()..start();
     try {
       final records = await rust.listRecords();
-      if (kDebugMode) {
-        debugPrint(
-          '[VaultService] listRecords ${records.length} rows '
-          '${started.elapsedMilliseconds}ms',
-        );
-      }
+      perfLog(
+        'vault.listRecords rows=${records.length} in ${started.elapsedMilliseconds}ms',
+      );
       return records;
     } catch (e) {
       throw _mapError(e);
@@ -881,12 +882,7 @@ class RustVaultService extends VaultService {
     final started = Stopwatch()..start();
     try {
       final record = await rust.getRecord(uuid: uuid);
-      if (kDebugMode) {
-        debugPrint(
-          '[VaultService] getRecord $uuid '
-          '${started.elapsedMilliseconds}ms',
-        );
-      }
+      perfLog('vault.getRecord in ${started.elapsedMilliseconds}ms');
       return record;
     } catch (e) {
       throw _mapError(e);
@@ -1043,10 +1039,14 @@ class RustVaultService extends VaultService {
 
   @override
   Future<void> unlockWithBiometricSecret(Uint8List secret) async {
+    final started = Stopwatch()..start();
     await registerDbPath();
     try {
       await rust.unlockWithBiometricSecret(secret: secret);
       _isUnlocked = true;
+      perfLog(
+        'vault.unlockBiometricRust completed in ${started.elapsedMilliseconds}ms',
+      );
       try {
         await SettingsStore.loadSecureKeys();
         if (SettingsStore.syncEnabled) {
@@ -1058,6 +1058,9 @@ class RustVaultService extends VaultService {
         );
         SyncEngine.instance.stateNotifier.value = SyncState.error;
       }
+      perfLog(
+        'vault.unlockBiometricTotal completed in ${started.elapsedMilliseconds}ms',
+      );
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
         unawaited(syncMacAutofill());
       }

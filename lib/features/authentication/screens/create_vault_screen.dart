@@ -11,6 +11,7 @@ import '../../../app/tokens.dart';
 import '../../../core/errors/vault_errors.dart';
 import '../../../widgets/filled_button_spinner.dart';
 import '../../../widgets/app_logo.dart';
+import '../../../widgets/floating_pill_header.dart';
 import '../../../widgets/desktop_auth_card.dart';
 import '../../../widgets/desktop_title_bar.dart';
 import '../../vault/providers/vault_provider.dart';
@@ -184,18 +185,27 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
     final theme = Theme.of(context);
     final isLoading = ref.watch(authLoadingProvider);
 
+    final isMacOS = !kIsWeb && Platform.isMacOS;
+
     return Scaffold(
-      appBar: (!kIsWeb && Platform.isMacOS)
+      extendBodyBehindAppBar: !isMacOS,
+      appBar: isMacOS
           ? const DesktopTitleBar(title: 'Create Vault')
-          : AppBar(title: const Text('Create Vault')),
+          : const FloatingPillAppBar(title: 'Create Vault'),
       body: SafeArea(
+        top: isMacOS,
         child: DesktopAuthCard(
           maxWidth: 480,
           padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
           child: SingleChildScrollView(
-            padding: (!kIsWeb && Platform.isMacOS)
+            padding: isMacOS
                 ? EdgeInsets.zero
-                : const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                : EdgeInsets.fromLTRB(
+                    16,
+                    floatingHeaderTopOffset(context),
+                    16,
+                    24,
+                  ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -221,7 +231,7 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: theme.colorScheme.errorContainer,
-                borderRadius: AppRadius.radiusMd,
+                borderRadius: AppRadius.radiusXl,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,

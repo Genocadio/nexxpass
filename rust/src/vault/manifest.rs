@@ -281,13 +281,29 @@ pub fn verify_manifest_v2(
     db_folders: &[crate::database::RawFolderRecord],
     db_attachments: &[crate::database::RawAttachmentRecord],
 ) -> Result<(), NexxError> {
+    let attachment_hashes: std::collections::HashMap<u64, String> = db_attachments
+        .iter()
+        .map(|a| (a.aid as u64, blake3::hash(&a.envelope).to_hex().to_string()))
+        .collect();
+    verify_manifest_v2_with_attachment_hashes(manifest, db_records, db_folders, &attachment_hashes)
+}
+
+/// Same verification as [`verify_manifest_v2`], accepting pre-computed
+/// `(aid -> blake3_hex)` hashes so callers can stream large attachment blobs
+/// from SQLite one row at a time instead of holding every blob in RAM.
+pub fn verify_manifest_v2_with_attachment_hashes(
+    manifest: &ManifestV2,
+    db_records: &[crate::database::RawEnvelopeRecord],
+    db_folders: &[crate::database::RawFolderRecord],
+    db_attachment_hashes: &std::collections::HashMap<u64, String>,
+) -> Result<(), NexxError> {
     use std::collections::{HashMap, HashSet};
 
     let db_map: HashMap<i64, &crate::database::RawEnvelopeRecord> =
         db_records.iter().map(|r| (r.rid, r)).collect();
 
     let mut manifest_rids: HashSet<u64> = HashSet::with_capacity(manifest.entries.len());
-    let mut manifest_aids: HashSet<u64> = HashSet::new();
+    let mut manifest_aids: HashSet<u64> = HashSet::with_capacity(db_attachment_hashes.len());
     for entry in &manifest.entries {
         if !manifest_rids.insert(entry.rid) {
             return Err(NexxError::VaultIntegrityError {
@@ -313,14 +329,13 @@ pub fn verify_manifest_v2(
                     kind: IntegrityFailureKind::UnexpectedRecord,
                 });
             }
-            let row = db_attachments
-                .iter()
-                .find(|a| a.aid as u64 == att.id)
-                .ok_or(NexxError::VaultIntegrityError {
-                    kind: IntegrityFailureKind::MissingRecord,
-                })?;
-            let actual = blake3::hash(&row.envelope).to_hex().to_string();
-            if actual != att.envelope_hash {
+            let actual =
+                db_attachment_hashes
+                    .get(&att.id)
+                    .ok_or(NexxError::VaultIntegrityError {
+                        kind: IntegrityFailureKind::MissingRecord,
+                    })?;
+            if actual != &att.envelope_hash {
                 return Err(NexxError::VaultIntegrityError {
                     kind: IntegrityFailureKind::CiphertextHashMismatch,
                 });
@@ -337,8 +352,8 @@ pub fn verify_manifest_v2(
     }
 
     // Attachment rows not referenced by any manifest entry are phantoms.
-    for row in db_attachments {
-        if !manifest_aids.contains(&(row.aid as u64)) {
+    for aid in db_attachment_hashes.keys() {
+        if !manifest_aids.contains(aid) {
             return Err(NexxError::VaultIntegrityError {
                 kind: IntegrityFailureKind::UnexpectedRecord,
             });

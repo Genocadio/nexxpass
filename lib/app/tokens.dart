@@ -54,59 +54,59 @@ abstract final class AppRadius {
 /// Use these instead of hand-rolling `RoundedRectangleBorder` so a radius
 /// change is a one-line edit.
 abstract final class AppShapes {
-  /// Card / banner / content container.
+  /// Card / banner / content container (matches dashboard & dock roundness).
   static const ShapeBorder card = RoundedRectangleBorder(
-    borderRadius: AppRadius.radiusMd,
+    borderRadius: BorderRadius.all(Radius.circular(22)),
   );
 
   /// Input field outline. Also the theme-wide `InputDecoration` border.
   static const InputBorder input = OutlineInputBorder(
-    borderRadius: AppRadius.radiusMd,
+    borderRadius: AppRadius.radiusXl,
   );
 
   /// Input field outline focused (2px primary).
   static InputBorder inputFocused(ColorScheme scheme) => OutlineInputBorder(
-    borderRadius: AppRadius.radiusMd,
+    borderRadius: AppRadius.radiusXl,
     borderSide: BorderSide(color: scheme.primary, width: 2),
   );
 
   /// Input field outline in error (1px error).
   static InputBorder inputError(ColorScheme scheme) => OutlineInputBorder(
-    borderRadius: AppRadius.radiusMd,
+    borderRadius: AppRadius.radiusXl,
     borderSide: BorderSide(color: scheme.error),
   );
 
   /// Input field outline in error, focused (2px error).
   static InputBorder inputErrorFocused(ColorScheme scheme) =>
       OutlineInputBorder(
-        borderRadius: AppRadius.radiusMd,
+        borderRadius: AppRadius.radiusXl,
         borderSide: BorderSide(color: scheme.error, width: 2),
       );
 
   /// Input field outline while disabled.
   static InputBorder inputDisabled(ColorScheme scheme) => OutlineInputBorder(
-    borderRadius: AppRadius.radiusMd,
+    borderRadius: AppRadius.radiusXl,
     borderSide: BorderSide(color: scheme.onSurface.withValues(alpha: 0.12)),
   );
 
   /// Large-radius content surface (hero cards, feature panels).
   static const ShapeBorder large = RoundedRectangleBorder(
-    borderRadius: AppRadius.radiusLg,
+    borderRadius: BorderRadius.all(Radius.circular(24)),
   );
 
   /// Dialog / menu / popup overlay.
   static const ShapeBorder overlay = RoundedRectangleBorder(
-    borderRadius: AppRadius.radiusLg,
+    borderRadius: BorderRadius.all(Radius.circular(24)),
   );
 
   /// Modal bottom sheet (top corners only).
   static const ShapeBorder sheet = RoundedRectangleBorder(
-    borderRadius: AppRadius.sheetTop,
+    borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
   );
 
-  /// SnackBar surface.
+  /// SnackBar surface (pill-rounded).
   static const ShapeBorder snackbar = RoundedRectangleBorder(
-    borderRadius: AppRadius.radiusLg,
+    borderRadius: BorderRadius.all(Radius.circular(22)),
   );
 
   /// Search bar outline — the search field is a pill, not a text input.

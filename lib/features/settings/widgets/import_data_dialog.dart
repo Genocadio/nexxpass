@@ -622,6 +622,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
         final records = await VaultService.instance.listRecords();
         if (mounted) {
           ref.read(recordsProvider.notifier).state = records;
+          ref.read(foldersRevisionProvider.notifier).state++;
         }
       } catch (_) {}
 

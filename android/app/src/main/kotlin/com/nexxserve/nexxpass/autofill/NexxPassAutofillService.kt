@@ -626,11 +626,25 @@ class NexxPassAutofillService : AutofillService() {
                 hasReservedExtra = reservedSpecs == 2
             )
 
+            val batchedPasswords = if (distinctPasswords.isNotEmpty() && records.size > 1) {
+                fetchPasswordsBatch(
+                    engine,
+                    records.mapNotNull { it["uuid"] as? String }
+                )
+            } else emptyMap()
+
             var specIndex = 0
             for (record in records) {
                 val spec = if (specIndex < recordSpecCount) specs!![specIndex++] else null
+                val uuid = record["uuid"] as? String
                 buildDataset(
-                    context, spec, engine, record, distinctUsernames, distinctPasswords
+                    context,
+                    spec,
+                    engine,
+                    record,
+                    distinctUsernames,
+                    distinctPasswords,
+                    prefetchedPassword = uuid?.let { batchedPasswords[it] },
                 )?.let { responseBuilder.addDataset(it) }
             }
 
@@ -679,7 +693,8 @@ class NexxPassAutofillService : AutofillService() {
             engine: FlutterEngine,
             record: Map<String, Any?>,
             usernameIds: List<AutofillId>,
-            passwordIds: List<AutofillId>
+            passwordIds: List<AutofillId>,
+            prefetchedPassword: String? = null
         ): Dataset? {
             val uuid = record["uuid"] as? String ?: return null
             val username = record["username"] as? String ?: ""
@@ -737,7 +752,7 @@ class NexxPassAutofillService : AutofillService() {
             }
 
             if (passwordIds.isNotEmpty()) {
-                val password = fetchPassword(engine, uuid)
+                val password = prefetchedPassword ?: fetchPassword(engine, uuid)
                 Log.i(TAG, "buildDataset: hasPw=${password.isNotEmpty()}, pwFieldsCount=${passwordIds.size}")
                 if (password.isNotEmpty()) {
                     for (id in passwordIds) {
@@ -814,10 +829,25 @@ class NexxPassAutofillService : AutofillService() {
             val searchSpec = if (!specs.isNullOrEmpty()) specs.last() else null
             val recordSpecCount = AutofillDatasetLimits.inlineSpecCount(specs?.size ?: 0)
 
+            val batchedCards = if (records.size > 1) {
+                fetchCardsBatch(
+                    engine,
+                    records.mapNotNull { it["uuid"] as? String }
+                )
+            } else emptyMap()
+
             var specIndex = 0
             for (record in records) {
                 val spec = if (specIndex < recordSpecCount) specs!![specIndex++] else null
-                buildCardDataset(context, spec, engine, record, card)?.let {
+                val uuid = record["uuid"] as? String
+                buildCardDataset(
+                    context,
+                    spec,
+                    engine,
+                    record,
+                    card,
+                    prefetchedSecrets = uuid?.let { batchedCards[it] },
+                )?.let {
                     responseBuilder.addDataset(it)
                 }
             }
@@ -897,6 +927,13 @@ class NexxPassAutofillService : AutofillService() {
             val searchSpec = if (!specs.isNullOrEmpty()) specs.last() else null
             val recordSpecCount = AutofillDatasetLimits.inlineSpecCount(specs?.size ?: 0)
 
+            val batchedIdentities = if (records.size > 1) {
+                fetchIdentitiesBatch(
+                    engine,
+                    records.mapNotNull { it["uuid"] as? String }
+                )
+            } else emptyMap()
+
             var specIndex = 0
             for (record in records) {
                 val spec = if (specIndex < recordSpecCount) {
@@ -904,7 +941,15 @@ class NexxPassAutofillService : AutofillService() {
                 } else {
                     null
                 }
-                buildIdentityDataset(context, spec, engine, record, identity)?.let {
+                val uuid = record["uuid"] as? String
+                buildIdentityDataset(
+                    context,
+                    spec,
+                    engine,
+                    record,
+                    identity,
+                    prefetchedSecrets = uuid?.let { batchedIdentities[it] },
+                )?.let {
                     responseBuilder.addDataset(it)
                 }
             }
@@ -937,7 +982,8 @@ class NexxPassAutofillService : AutofillService() {
             inlineSpec: InlinePresentationSpec?,
             engine: FlutterEngine,
             record: Map<String, Any?>,
-            identity: ParsedIdentity
+            identity: ParsedIdentity,
+            prefetchedSecrets: Map<String, String>? = null
         ): Dataset? {
             val uuid = record["uuid"] as? String ?: return null
             val title = record["title"] as? String ?: ""
@@ -966,7 +1012,7 @@ class NexxPassAutofillService : AutofillService() {
                 builder.setInlinePresentation(inlinePresentation)
             }
 
-            val secrets = fetchIdentity(engine, uuid) ?: return null
+            val secrets = prefetchedSecrets ?: fetchIdentity(engine, uuid) ?: return null
             if (secrets.isEmpty()) {
                 Log.w(TAG, "buildIdentityDataset: no identity values, dropping dataset")
                 return null
@@ -1015,7 +1061,32 @@ class NexxPassAutofillService : AutofillService() {
             val raw = queryBridge(
                 engine, "fillIdentity", mapOf<String, Any?>("uuid" to uuid), PASSWORD_TIMEOUT_MS
             )
-            @Suppress("UNCHECKED_CAST")
+            return decodeIdentityMap(raw)
+        }
+
+        /** Batch-decrypts up to 3 identity records in a single bridge call (`P1-7`). */
+        fun fetchIdentitiesBatch(
+            engine: FlutterEngine,
+            uuids: List<String>
+        ): Map<String, Map<String, String>> {
+            if (uuids.isEmpty()) return emptyMap()
+            val raw = queryBridge(
+                engine,
+                "fillIdentitiesBatch",
+                mapOf<String, Any?>("uuids" to uuids),
+                PASSWORD_TIMEOUT_MS
+            )
+            val outer = raw as? Map<*, *> ?: return emptyMap()
+            val out = mutableMapOf<String, Map<String, String>>()
+            for ((k, v) in outer.entries) {
+                val uuid = k as? String ?: continue
+                val decoded = decodeIdentityMap(v) ?: continue
+                out[uuid] = decoded
+            }
+            return out
+        }
+
+        private fun decodeIdentityMap(raw: Any?): Map<String, String>? {
             val map = raw as? Map<*, *> ?: return null
             return map.entries
                 .mapNotNull { (key, value) ->
@@ -1038,7 +1109,8 @@ class NexxPassAutofillService : AutofillService() {
             inlineSpec: InlinePresentationSpec?,
             engine: FlutterEngine,
             record: Map<String, Any?>,
-            card: ParsedCard
+            card: ParsedCard,
+            prefetchedSecrets: Map<String, Any?>? = null
         ): Dataset? {
             val uuid = record["uuid"] as? String ?: return null
             val title = record["title"] as? String ?: ""
@@ -1069,7 +1141,7 @@ class NexxPassAutofillService : AutofillService() {
                 builder.setInlinePresentation(inlinePresentation)
             }
 
-            val secrets = fetchCard(engine, uuid) ?: return null
+            val secrets = prefetchedSecrets ?: fetchCard(engine, uuid) ?: return null
             val number = secrets.digits("number")
             if (number.isEmpty()) {
                 Log.w(TAG, "buildCardDataset: no card number, dropping dataset")
@@ -1156,6 +1228,29 @@ class NexxPassAutofillService : AutofillService() {
             )
             val map = raw as? Map<*, *> ?: return null
             return map as Map<String, Any?>
+        }
+
+        /** Batch-decrypts up to 3 card records in a single bridge call (`P1-7`). */
+        @Suppress("UNCHECKED_CAST")
+        fun fetchCardsBatch(
+            engine: FlutterEngine,
+            uuids: List<String>
+        ): Map<String, Map<String, Any?>> {
+            if (uuids.isEmpty()) return emptyMap()
+            val raw = queryBridge(
+                engine,
+                "fillCardsBatch",
+                mapOf<String, Any?>("uuids" to uuids),
+                PASSWORD_TIMEOUT_MS
+            )
+            val outer = raw as? Map<*, *> ?: return emptyMap()
+            val out = mutableMapOf<String, Map<String, Any?>>()
+            for ((k, v) in outer.entries) {
+                val uuid = k as? String ?: continue
+                val map = v as? Map<*, *> ?: continue
+                out[uuid] = map as Map<String, Any?>
+            }
+            return out
         }
 
         private fun Map<String, Any?>.text(key: String): String = (this[key] as? String).orEmpty()
@@ -1340,17 +1435,40 @@ class NexxPassAutofillService : AutofillService() {
             val raw = queryBridge(
                 engine, "fillPassword", mapOf<String, Any?>("uuid" to uuid), PASSWORD_TIMEOUT_MS
             )
-            return when (raw) {
-                is ByteArray -> String(raw, Charsets.UTF_8)
-                is List<*> -> buildString {
-                    for (b in raw) {
-                        val code = (b as? Number)?.toInt()
-                        if (code != null) append(code.toChar())
-                    }
-                }.also { zeroList(raw) }
-                is String -> raw
-                else -> ""
+            return decodePasswordRaw(raw)
+        }
+
+        /** Batch-decrypts up to 3 login passwords in a single bridge call (`P1-7`). */
+        fun fetchPasswordsBatch(
+            engine: FlutterEngine,
+            uuids: List<String>
+        ): Map<String, String> {
+            if (uuids.isEmpty()) return emptyMap()
+            val raw = queryBridge(
+                engine,
+                "fillPasswordsBatch",
+                mapOf<String, Any?>("uuids" to uuids),
+                PASSWORD_TIMEOUT_MS
+            )
+            val outer = raw as? Map<*, *> ?: return emptyMap()
+            val out = mutableMapOf<String, String>()
+            for ((k, v) in outer.entries) {
+                val uuid = k as? String ?: continue
+                out[uuid] = decodePasswordRaw(v)
             }
+            return out
+        }
+
+        private fun decodePasswordRaw(raw: Any?): String = when (raw) {
+            is ByteArray -> String(raw, Charsets.UTF_8)
+            is List<*> -> buildString {
+                for (b in raw) {
+                    val code = (b as? Number)?.toInt()
+                    if (code != null) append(code.toChar())
+                }
+            }.also { zeroList(raw) }
+            is String -> raw
+            else -> ""
         }
 
         fun buildInlinePresentation(
@@ -2316,9 +2434,13 @@ class NexxPassAutofillService : AutofillService() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         Log.i(TAG, "onTrimMemory: level=$level")
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
-            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
-        ) {
+        // Do not tear down the background engine at TRIM_MEMORY_RUNNING_LOW or
+        // TRIM_MEMORY_RUNNING_CRITICAL while the user is actively interacting:
+        // releasing it forces the very next autofill request into a 1.3s+ cold
+        // isolate start. Release only once the process is backgrounded and
+        // eligible for LRU reclamation (MODERATE / COMPLETE), or after the
+        // 15-minute idle timer fires.
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE) {
             releaseBackgroundEngine()
         }
     }

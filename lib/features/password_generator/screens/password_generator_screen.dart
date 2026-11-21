@@ -8,6 +8,7 @@ import '../../../core/rust/api/core.dart' as rust;
 import '../../../services/vault_service.dart';
 import '../../../services/clipboard_service.dart';
 import '../../../app/tokens.dart';
+import '../../../widgets/floating_pill_header.dart';
 
 class PasswordGeneratorScreen extends StatefulWidget {
   final bool showAppBar;
@@ -168,41 +169,30 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
     final isDark = theme.brightness == Brightness.dark;
     final strength = _strengthMeta;
 
-    final content = Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 520),
-        child: SingleChildScrollView(
-          padding: widget.padding ?? const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              // ── 1. Hero Frosted Password Display ──────────────────────────
-              ClipRRect(
-                borderRadius: BorderRadius.circular(28),
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
-                  child: Container(
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                      color: isDark
-                          ? const Color(0xFF14141E).withValues(alpha: 0.58)
-                          : Colors.white.withValues(alpha: 0.55),
-                      borderRadius: BorderRadius.circular(28),
-                      border: Border.all(
-                        color: isDark
-                            ? Colors.white.withValues(alpha: 0.20)
-                            : Colors.white.withValues(alpha: 0.90),
-                        width: 1.4,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.12),
-                          blurRadius: 32,
-                          offset: const Offset(0, 10),
-                        ),
-                      ],
-                    ),
-                    child: Column(
+    final skipBlur = !kIsWeb && Platform.isAndroid;
+
+    final heroCard = Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: isDark
+            ? const Color(0xFF14141E).withValues(alpha: skipBlur ? 0.92 : 0.58)
+            : Colors.white.withValues(alpha: skipBlur ? 0.95 : 0.55),
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.20)
+              : Colors.white.withValues(alpha: 0.90),
+          width: 1.4,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.12),
+            blurRadius: skipBlur ? 8 : 32,
+            offset: Offset(0, skipBlur ? 2 : 10),
+          ),
+        ],
+      ),
+      child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
@@ -464,32 +454,23 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
                         ],
                       ],
                     ),
-                  ),
-                ),
-              ),
+    );
 
-              const SizedBox(height: 20),
-
-              // ── 2. Length Selector Card ───────────────────────────────────
-              ClipRRect(
-                borderRadius: BorderRadius.circular(24),
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-                  child: Container(
-                    padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-                    decoration: BoxDecoration(
-                      color: isDark
-                          ? const Color(0xFF14141E).withValues(alpha: 0.50)
-                          : Colors.white.withValues(alpha: 0.50),
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(
-                        color: isDark
-                            ? Colors.white.withValues(alpha: 0.16)
-                            : Colors.white.withValues(alpha: 0.85),
-                        width: 1.2,
-                      ),
-                    ),
-                    child: Column(
+    final lengthCard = Container(
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+      decoration: BoxDecoration(
+        color: isDark
+            ? const Color(0xFF14141E).withValues(alpha: skipBlur ? 0.90 : 0.50)
+            : Colors.white.withValues(alpha: skipBlur ? 0.94 : 0.50),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.16)
+              : Colors.white.withValues(alpha: 0.85),
+          width: 1.2,
+        ),
+      ),
+      child: Column(
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
                         // Centered Header & Length Badge
@@ -629,8 +610,46 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
                         ),
                       ],
                     ),
-                  ),
-                ),
+    );
+
+    final content = Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: SingleChildScrollView(
+          padding: widget.padding ??
+              (widget.showAppBar
+                  ? EdgeInsets.fromLTRB(
+                      20,
+                      floatingHeaderTopOffset(context),
+                      20,
+                      32,
+                    )
+                  : const EdgeInsets.all(20)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              // ── 1. Hero Frosted Password Display ──────────────────────────
+              ClipRRect(
+                borderRadius: BorderRadius.circular(28),
+                child: skipBlur
+                    ? heroCard
+                    : BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+                        child: heroCard,
+                      ),
+              ),
+
+              const SizedBox(height: 20),
+
+              // ── 2. Length Selector Card ───────────────────────────────────
+              ClipRRect(
+                borderRadius: BorderRadius.circular(24),
+                child: skipBlur
+                    ? lengthCard
+                    : BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                        child: lengthCard,
+                      ),
               ),
 
               const SizedBox(height: 20),
@@ -733,10 +752,8 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
     }
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Password Generator'),
-        centerTitle: true,
-      ),
+      extendBodyBehindAppBar: true,
+      appBar: const FloatingPillAppBar(title: 'Password Generator'),
       body: content,
     );
   }

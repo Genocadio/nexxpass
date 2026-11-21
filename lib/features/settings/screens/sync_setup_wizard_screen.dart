@@ -89,6 +89,7 @@ class _SyncSetupWizardScreenState
     final primaryBlack = isDark ? Colors.white : const Color(0xFF111114);
 
     return Scaffold(
+      extendBodyBehindAppBar: true,
       appBar: buildFrostedAppBar(
         context: context,
         title: widget.isReconfiguring
@@ -98,7 +99,12 @@ class _SyncSetupWizardScreenState
       body: LayoutBuilder(
         builder: (context, constraints) {
           return SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+            padding: EdgeInsets.fromLTRB(
+              20,
+              floatingHeaderTopOffset(context),
+              20,
+              32,
+            ),
             child: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 540),

@@ -1,8 +1,10 @@
 import 'dart:io';
 import 'dart:ui';
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../../../widgets/floating_pill_header.dart';
+export '../../../widgets/floating_pill_header.dart' show floatingHeaderTopOffset;
 
 /// A frosted glass card container for settings sections and items.
 class FrostedSettingsCard extends StatelessWidget {
@@ -27,7 +29,7 @@ class FrostedSettingsCard extends StatelessWidget {
         color: isDark
             ? const Color(0xFF16161B).withValues(alpha: skipBlur ? 0.94 : 0.75)
             : Colors.white.withValues(alpha: skipBlur ? 0.96 : 0.85),
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(22),
         border: Border.all(
           color: isDark
               ? Colors.white.withValues(alpha: 0.08)
@@ -36,7 +38,7 @@ class FrostedSettingsCard extends StatelessWidget {
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.03),
-            blurRadius: 10,
+            blurRadius: skipBlur ? 4 : 10,
             offset: const Offset(0, 3),
           ),
         ],
@@ -50,7 +52,7 @@ class FrostedSettingsCard extends StatelessWidget {
     return Container(
       margin: margin,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(22),
         child: skipBlur
             ? card
             : BackdropFilter(
@@ -84,7 +86,7 @@ class SettingsIconBadge extends StatelessWidget {
       height: 40,
       decoration: BoxDecoration(
         color: iconColor.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(12),
+        shape: BoxShape.circle,
         border: Border.all(
           color: iconColor.withValues(alpha: 0.12),
           width: 1,
@@ -120,82 +122,15 @@ class SettingsSectionHeader extends StatelessWidget {
   }
 }
 
-/// Frosted app bar with encircled back navigation button matching record_edit_screen.
+/// Floating pill app bar with a round frosted back button matching the
+/// main board's infinity-UI header.
 PreferredSizeWidget buildFrostedAppBar({
   required BuildContext context,
   required String title,
   List<Widget>? actions,
 }) {
-  final theme = Theme.of(context);
-  final isDark = theme.brightness == Brightness.dark;
-  final titleColor = theme.colorScheme.onSurface;
-
-  return AppBar(
-    centerTitle: true,
-    leadingWidth: 64,
-    backgroundColor: Colors.transparent,
-    surfaceTintColor: Colors.transparent,
-    elevation: 0,
-    title: Text(
-      title,
-      style: TextStyle(
-        fontWeight: FontWeight.bold,
-        fontSize: 18,
-        color: titleColor,
-      ),
-    ),
-    leading: Navigator.of(context).canPop()
-        ? Padding(
-            padding: const EdgeInsets.only(left: 14),
-            child: Center(
-              child: Tooltip(
-                message: 'Back',
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                    child: Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: isDark
-                            ? const Color(0xFF1E1E24).withValues(alpha: 0.85)
-                            : Colors.white.withValues(alpha: 0.85),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: isDark
-                              ? Colors.white.withValues(alpha: 0.12)
-                              : Colors.black.withValues(alpha: 0.08),
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(
-                              alpha: isDark ? 0.3 : 0.06,
-                            ),
-                            blurRadius: 10,
-                            offset: const Offset(0, 3),
-                          ),
-                        ],
-                      ),
-                      child: IconButton(
-                        icon: Icon(
-                          (theme.platform == TargetPlatform.macOS ||
-                                  theme.platform == TargetPlatform.iOS)
-                              ? CupertinoIcons.chevron_back
-                              : Icons.arrow_back_rounded,
-                          size: 20,
-                          color: titleColor,
-                        ),
-                        padding: EdgeInsets.zero,
-                        onPressed: () => Navigator.of(context).maybePop(),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          )
-        : null,
+  return FloatingPillAppBar(
+    title: title,
     actions: actions,
   );
 }

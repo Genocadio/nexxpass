@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../settings/screens/browser_extension_settings_screen.dart';
+import '../../../widgets/floating_pill_header.dart';
 import '../providers/autofill_providers.dart';
 
 /// Settings screen for AutoFill & Passkeys integration.
@@ -385,6 +386,10 @@ class _AutofillSettingsScreenState
     } else {
       // Mobile / Android layout
       body = ListView(
+        padding: EdgeInsets.only(
+          top: widget.showAppBar ? floatingHeaderTopOffset(context) : 0,
+          bottom: 32,
+        ),
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
@@ -494,7 +499,8 @@ class _AutofillSettingsScreenState
     }
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Autofill & Passkeys')),
+      extendBodyBehindAppBar: true,
+      appBar: const FloatingPillAppBar(title: 'Autofill & Passkeys'),
       body: body,
     );
   }

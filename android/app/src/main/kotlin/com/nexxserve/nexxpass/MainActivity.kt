@@ -202,52 +202,56 @@ class MainActivity : FlutterFragmentActivity() {
      * start refreshes the metadata and overrides prior entries.
      */
     private fun registerCredentialExport() {
-        try {
-            val appContext = applicationContext
-            if (!ExportRegistry.isAvailable(appContext)) {
-                Log.w(TAG, "credential export registration skipped: no secure nonce storage")
-                return
-            }
-            // Rotate the entry nonce on every registration; it is persisted
-            // only once the system accepted the entry, so the stored value
-            // and the value the selector holds always agree.
-            val entryId = ExportRegistry.newEntryId()
-            val icon = BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)
-            val entry = ExportEntry(
-                entryId,
-                getString(R.string.cxp_account_display_name),
-                getString(R.string.cxp_user_display_name),
-                icon,
-                transferCredentialTypes,
-            )
-            // `create()` bundles the default WASM matcher from library
-            // assets, which intersects the peer's requested types with ours.
-            val request = RegisterExportRequest.create(appContext, listOf(entry))
-            ProviderEventsManager.create(appContext).registerExportAsync(
-                request,
-                cryptoExecutor,
-                object : CredentialManagerCallback<RegisterExportResponse, RegisterExportException> {
-                    override fun onResult(result: RegisterExportResponse) {
-                        val persisted =
-                            ExportRegistry.persistEntryId(appContext, entryId)
-                        Log.i(
-                            TAG,
-                            "credential export registered" +
-                                if (persisted) "" else " (nonce persist failed)",
-                        )
-                    }
+        val appContext = applicationContext
+        val accountDisplayName = getString(R.string.cxp_account_display_name)
+        val userDisplayName = getString(R.string.cxp_user_display_name)
+        cryptoExecutor.execute {
+            try {
+                if (!ExportRegistry.isAvailable(appContext)) {
+                    Log.w(TAG, "credential export registration skipped: no secure nonce storage")
+                    return@execute
+                }
+                // Rotate the entry nonce on every registration; it is persisted
+                // only once the system accepted the entry, so the stored value
+                // and the value the selector holds always agree.
+                val entryId = ExportRegistry.newEntryId()
+                val icon = BitmapFactory.decodeResource(appContext.resources, R.mipmap.ic_launcher)
+                val entry = ExportEntry(
+                    entryId,
+                    accountDisplayName,
+                    userDisplayName,
+                    icon,
+                    transferCredentialTypes,
+                )
+                // `create()` bundles the default WASM matcher from library
+                // assets, which intersects the peer's requested types with ours.
+                val request = RegisterExportRequest.create(appContext, listOf(entry))
+                ProviderEventsManager.create(appContext).registerExportAsync(
+                    request,
+                    cryptoExecutor,
+                    object : CredentialManagerCallback<RegisterExportResponse, RegisterExportException> {
+                        override fun onResult(result: RegisterExportResponse) {
+                            val persisted =
+                                ExportRegistry.persistEntryId(appContext, entryId)
+                            Log.i(
+                                TAG,
+                                "credential export registered" +
+                                    if (persisted) "" else " (nonce persist failed)",
+                            )
+                        }
 
-                    override fun onError(e: RegisterExportException) {
-                        // Typically RegisterExportProviderConfigurationException
-                        // on OS tiers without the transfer framework. The old
-                        // nonce stays persisted, matching what the system
-                        // still holds from the previous registration.
-                        Log.w(TAG, "export registration refused: ${e.javaClass.simpleName}")
-                    }
-                },
-            )
-        } catch (e: Throwable) {
-            Log.w(TAG, "credential export registration unavailable", e)
+                        override fun onError(e: RegisterExportException) {
+                            // Typically RegisterExportProviderConfigurationException
+                            // on OS tiers without the transfer framework. The old
+                            // nonce stays persisted, matching what the system
+                            // still holds from the previous registration.
+                            Log.w(TAG, "export registration refused: ${e.javaClass.simpleName}")
+                        }
+                    },
+                )
+            } catch (e: Throwable) {
+                Log.w(TAG, "credential export registration unavailable", e)
+            }
         }
     }
 

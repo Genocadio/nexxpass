@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/errors/vault_errors.dart';
 import '../../../core/rust/api/core.dart' as rust;
 import '../../../services/vault_service.dart';
+import '../../../widgets/floating_pill_header.dart';
 
 /// Password analytics: weak, reused and 2FA-less logins.
 ///
@@ -61,9 +62,11 @@ class _PasswordHealthScreenState extends State<PasswordHealthScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final health = _health;
+    final headerOffset = floatingHeaderTopOffset(context);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Password health')),
+      extendBodyBehindAppBar: true,
+      appBar: const FloatingPillAppBar(title: 'Password health'),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
@@ -71,9 +74,10 @@ class _PasswordHealthScreenState extends State<PasswordHealthScreen> {
           : health == null || health.total + health.empty == 0
           ? const _EmptyState()
           : RefreshIndicator(
+              edgeOffset: headerOffset,
               onRefresh: _load,
               child: ListView(
-                padding: const EdgeInsets.all(16),
+                padding: EdgeInsets.fromLTRB(16, headerOffset, 16, 32),
                 children: [
                   _SummaryGrid(health: health),
                   const SizedBox(height: 8),

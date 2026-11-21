@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app/bootstrap.dart';
+import 'core/utils/perf_log.dart';
 import 'features/autofill/autofill_bridge.dart';
 
 /// Background-engine entrypoint used by the Android AutofillService.
@@ -33,7 +34,9 @@ void main() {
   // and this line is absent from `logcat`, the problem is above Dart — the
   // isolate never executed — not in any Flutter-side startup code.
   debugPrint('[Main] entrypoint entered');
+  perfLog('main entrypoint entered');
   WidgetsFlutterBinding.ensureInitialized();
+  initJankInstrumentation();
   // Startup initialization (settings + Rust bridge) is deferred into
   // [NexxPassBootstrap] so the launch can never hang on a blank screen: the
   // first frame renders a spinner, and a timeout turns into a retry instead of

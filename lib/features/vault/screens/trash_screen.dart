@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/errors/vault_errors.dart';
 import '../../../core/rust/api/core.dart' as rust;
 import '../../../services/vault_service.dart';
+import '../../../widgets/floating_pill_header.dart';
 import '../providers/vault_provider.dart';
 
 /// Recently Deleted: records that were moved to the trash and are purged
@@ -138,19 +139,23 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final headerOffset = floatingHeaderTopOffset(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('Recently deleted')),
+      extendBodyBehindAppBar: true,
+      appBar: const FloatingPillAppBar(title: 'Recently deleted'),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
           ? _ErrorState(message: _error!, onRetry: _load)
           : RefreshIndicator(
+              edgeOffset: headerOffset,
               onRefresh: _load,
               child: _items.isEmpty
                   ? ListView(
                       physics: const AlwaysScrollableScrollPhysics(),
+                      padding: EdgeInsets.only(top: headerOffset),
                       children: [
-                        const SizedBox(height: 120),
+                        const SizedBox(height: 80),
                         Icon(
                           Icons.delete_outline,
                           size: 56,
@@ -178,7 +183,7 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
                       ],
                     )
                   : ListView(
-                      padding: const EdgeInsets.fromLTRB(8, 8, 8, 32),
+                      padding: EdgeInsets.fromLTRB(8, headerOffset, 8, 32),
                       children: [
                         Padding(
                           padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),

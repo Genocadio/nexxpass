@@ -593,7 +593,12 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
     final lastSynced = SettingsStore.syncLastSyncedAt;
 
     final body = ListView(
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        padding: EdgeInsets.fromLTRB(
+          0,
+          widget.showAppBar ? floatingHeaderTopOffset(context) : 8,
+          0,
+          48,
+        ),
         children: [
           // Actions & Pairing
           const SettingsSectionHeader(title: 'ACTIONS & PAIRING'),
@@ -780,6 +785,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
     }
 
     return Scaffold(
+      extendBodyBehindAppBar: true,
       appBar: buildFrostedAppBar(
         context: context,
         title: 'Sync Settings',

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +17,7 @@ import '../../../services/qr_scanner.dart';
 import '../../../services/totp_service.dart';
 import '../../../services/vault_service.dart';
 import '../../../core/errors/vault_errors.dart';
+import '../../../widgets/floating_pill_header.dart';
 import '../../../widgets/new_folder_dialog.dart';
 import '../../../widgets/totp_code_view.dart';
 import '../providers/vault_provider.dart';
@@ -1932,54 +1934,22 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         _linkTarget != null;
 
     return Scaffold(
+      extendBodyBehindAppBar: true,
       appBar: AppBar(
         centerTitle: true,
-        leadingWidth: 64,
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        leadingWidth: 68,
         leading: Padding(
-          padding: const EdgeInsets.only(left: 14),
+          padding: const EdgeInsets.only(left: 16),
           child: Center(
-            child: Tooltip(
-              message: 'Home',
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                  child: Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: isDark
-                          ? const Color(0xFF1E1E24).withValues(alpha: 0.85)
-                          : Colors.white.withValues(alpha: 0.85),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: isDark
-                            ? Colors.white.withValues(alpha: 0.12)
-                            : Colors.black.withValues(alpha: 0.08),
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(
-                            alpha: isDark ? 0.3 : 0.06,
-                          ),
-                          blurRadius: 10,
-                          offset: const Offset(0, 3),
-                        ),
-                      ],
-                    ),
-                    child: IconButton(
-                      icon: Icon(
-                        Icons.home_rounded,
-                        size: 20,
-                        color: primaryBlack,
-                      ),
-                      padding: EdgeInsets.zero,
-                      tooltip: 'Home',
-                      onPressed: () => Navigator.of(context).maybePop(),
-                    ),
-                  ),
-                ),
-              ),
+            child: FloatingGlassIconButton(
+              icon: Icons.home_rounded,
+              tooltip: 'Home',
+              iconColor: primaryBlack,
+              onTap: () => Navigator.of(context).maybePop(),
             ),
           ),
         ),
@@ -1998,10 +1968,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                   _buildKindDropdown(context, isDark, primaryBlack),
                 ],
               )
-            : Text(
-                screenTitle,
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
-              ),
+            : FloatingHeaderPill(title: screenTitle),
         actions: [
           if (_saving)
             const Padding(
@@ -2023,7 +1990,12 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         hasTotpData,
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(14, 8, 14, 84),
+        padding: EdgeInsets.fromLTRB(
+          14,
+          floatingHeaderTopOffset(context),
+          14,
+          84,
+        ),
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 580),
@@ -2429,67 +2401,73 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       _RecordKind.passkey => Icons.fingerprint_rounded,
     };
 
+    final skipBlur = !kIsWeb && Platform.isAndroid;
+    final pill = Container(
+      height: 44,
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      decoration: BoxDecoration(
+        color: isDark
+            ? const Color(0xFF181824).withValues(alpha: skipBlur ? 0.94 : 0.82)
+            : Colors.white.withValues(alpha: skipBlur ? 0.96 : 0.90),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.16)
+              : Colors.black.withValues(alpha: 0.10),
+          width: 1.2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(
+              alpha: isDark ? 0.35 : 0.08,
+            ),
+            blurRadius: skipBlur ? 4 : 14,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            currentKindIcon,
+            size: 18,
+            color: primaryBlack,
+          ),
+          const SizedBox(width: 8),
+          Text(
+            currentKindName,
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              fontSize: 15,
+              color: primaryBlack,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Icon(
+            Icons.keyboard_arrow_down_rounded,
+            size: 18,
+            color: primaryBlack.withValues(alpha: 0.7),
+          ),
+        ],
+      ),
+    );
+
     return Tooltip(
       message: 'Switch item type',
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(22),
           onTap: () => _showKindGridSelector(context),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(14),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-              child: Container(
-                height: 40,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                decoration: BoxDecoration(
-                  color: isDark
-                      ? const Color(0xFF1E1E24).withValues(alpha: 0.85)
-                      : Colors.white.withValues(alpha: 0.85),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: isDark
-                        ? Colors.white.withValues(alpha: 0.12)
-                        : Colors.black.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(22),
+            child: skipBlur
+                ? pill
+                : BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                    child: pill,
                   ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(
-                        alpha: isDark ? 0.3 : 0.06,
-                      ),
-                      blurRadius: 10,
-                      offset: const Offset(0, 3),
-                    ),
-                  ],
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      currentKindIcon,
-                      size: 18,
-                      color: primaryBlack,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      currentKindName,
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 15,
-                        color: primaryBlack,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Icon(
-                      Icons.keyboard_arrow_down_rounded,
-                      size: 18,
-                      color: primaryBlack.withValues(alpha: 0.7),
-                    ),
-                  ],
-                ),
-              ),
-            ),
           ),
         ),
       ),
@@ -2503,73 +2481,79 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     Color onPrimaryBlack,
     bool hasTotpData,
   ) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(28),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(28),
-            color: isDark
-                ? const Color(0xFF1C1C22).withValues(alpha: 0.6)
-                : Colors.white.withValues(alpha: 0.65),
-            border: Border.all(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.22)
-                  : Colors.black.withValues(alpha: 0.14),
-              width: 1.5,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.12),
-                blurRadius: 16,
-                offset: const Offset(0, 5),
-              ),
-            ],
-          ),
-          padding: const EdgeInsets.all(4),
-          child: _isAuthenticator && !hasTotpData && qrScanSupported
-              ? FilledButton.tonalIcon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: primaryBlack,
-                    foregroundColor: onPrimaryBlack,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 24,
-                      vertical: 12,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(24),
-                    ),
-                    elevation: 0,
-                  ),
-                  onPressed: _scanQrCode,
-                  icon: const Icon(Icons.qr_code_scanner, size: 20),
-                  label: const Text(
-                    'Scan QR code',
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
-                  ),
-                )
-              : FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: primaryBlack,
-                    foregroundColor: onPrimaryBlack,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 28,
-                      vertical: 12,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(24),
-                    ),
-                    elevation: 0,
-                  ),
-                  onPressed: _loadFailed || _saving ? null : _save,
-                  icon: const Icon(Icons.check, size: 20),
-                  label: const Text(
-                    'Save',
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
-                  ),
-                ),
+    final skipBlur = !kIsWeb && Platform.isAndroid;
+    final button = Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(28),
+        color: isDark
+            ? const Color(0xFF1C1C22).withValues(alpha: skipBlur ? 0.94 : 0.6)
+            : Colors.white.withValues(alpha: skipBlur ? 0.96 : 0.65),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.22)
+              : Colors.black.withValues(alpha: 0.14),
+          width: 1.5,
         ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.12),
+            blurRadius: 16,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.all(4),
+      child: _isAuthenticator && !hasTotpData && qrScanSupported
+          ? FilledButton.tonalIcon(
+              style: FilledButton.styleFrom(
+                backgroundColor: primaryBlack,
+                foregroundColor: onPrimaryBlack,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 12,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                elevation: 0,
+              ),
+              onPressed: _scanQrCode,
+              icon: const Icon(Icons.qr_code_scanner, size: 20),
+              label: const Text(
+                'Scan QR code',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+              ),
+            )
+          : FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: primaryBlack,
+                foregroundColor: onPrimaryBlack,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 28,
+                  vertical: 12,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                elevation: 0,
+              ),
+              onPressed: _loadFailed || _saving ? null : _save,
+              icon: const Icon(Icons.check, size: 20),
+              label: const Text(
+                'Save',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+              ),
+            ),
+    );
+    return RepaintBoundary(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(28),
+        child: skipBlur
+            ? button
+            : BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                child: button,
+              ),
       ),
     );
   }
@@ -2583,37 +2567,41 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     ),
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(16),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-        child: Container(
-          width: double.infinity,
-          padding: padding,
-          decoration: BoxDecoration(
-            color: isDark
-                ? const Color(0xFF16161B).withValues(alpha: 0.75)
-                : Colors.white.withValues(alpha: 0.82),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.08)
-                  : Colors.black.withValues(alpha: 0.06),
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.04),
-                blurRadius: 10,
-                offset: const Offset(0, 3),
-              ),
-            ],
-          ),
-          child: Material(
-            color: Colors.transparent,
-            child: child,
-          ),
+    final skipBlur = !kIsWeb && Platform.isAndroid;
+    final card = Container(
+      width: double.infinity,
+      padding: padding,
+      decoration: BoxDecoration(
+        color: isDark
+            ? const Color(0xFF16161B).withValues(alpha: skipBlur ? 0.94 : 0.75)
+            : Colors.white.withValues(alpha: skipBlur ? 0.96 : 0.82),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.08)
+              : Colors.black.withValues(alpha: 0.06),
         ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.04),
+            blurRadius: skipBlur ? 4 : 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
       ),
+      child: Material(
+        color: Colors.transparent,
+        child: child,
+      ),
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(22),
+      child: skipBlur
+          ? card
+          : BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+              child: card,
+            ),
     );
   }
 
@@ -3585,6 +3573,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         parentUuid: _folderUuid,
       );
       if (!mounted) return;
+      ref.read(foldersRevisionProvider.notifier).state++;
       setState(() => _folderUuid = uuid);
       await _loadFolders();
     } on VaultError catch (e) {
@@ -4206,124 +4195,129 @@ class _InlinePasswordGeneratorState extends State<_InlinePasswordGenerator> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final skipBlur = !kIsWeb && Platform.isAndroid;
     final primaryBlack = theme.colorScheme.primary;
     final onPrimaryBlack = theme.colorScheme.onPrimary;
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(16),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-        child: Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: isDark
-                ? const Color(0xFF1F1F26).withValues(alpha: 0.8)
-                : const Color(0xFFF3F3F6).withValues(alpha: 0.9),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.1)
-                  : Colors.black.withValues(alpha: 0.08),
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    final panel = Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: isDark
+            ? const Color(0xFF1F1F26).withValues(alpha: skipBlur ? 0.95 : 0.8)
+            : const Color(0xFFF3F3F6).withValues(alpha: skipBlur ? 0.96 : 0.9),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.1)
+              : Colors.black.withValues(alpha: 0.08),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: _error != null
-                        ? Text(
-                            _error!,
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.error,
-                              fontSize: 13,
-                            ),
-                          )
-                        : Text(
-                            _loading ? '…generating…' : _generated,
-                            style: TextStyle(
-                              fontFamily: AppFonts.macOsMono,
-                              fontFamilyFallback: AppFonts.monoFallback,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: 1.1,
-                            ),
-                          ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.refresh_rounded),
-                    tooltip: 'Regenerate',
-                    onPressed: _generate,
-                  ),
-                ],
+              Expanded(
+                child: _error != null
+                    ? Text(
+                        _error!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                          fontSize: 13,
+                        ),
+                      )
+                    : Text(
+                        _loading ? '…generating…' : _generated,
+                        style: TextStyle(
+                          fontFamily: AppFonts.macOsMono,
+                          fontFamilyFallback: AppFonts.monoFallback,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 1.1,
+                        ),
+                      ),
               ),
-              Slider(
-                value: _length.toDouble(),
-                min: 8,
-                // Same range the standalone generator and the Rust core offer
-                // (8–128): this used to silently cap the inline one at 64.
-                max: 128,
-                divisions: 120,
-                activeColor: primaryBlack,
-                inactiveColor: isDark
-                    ? Colors.white.withValues(alpha: 0.2)
-                    : Colors.black.withValues(alpha: 0.15),
-                label: '$_length',
-                onChanged: (v) => setState(() => _length = v.round()),
-                onChangeEnd: (_) => _generate(),
-              ),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  FilterChip(
-                    label: const Text('A-Z'),
-                    selected: _upper,
-                    onSelected: (v) => _setClass(upper: v),
-                  ),
-                  FilterChip(
-                    label: const Text('a-z'),
-                    selected: _lower,
-                    onSelected: (v) => _setClass(lower: v),
-                  ),
-                  FilterChip(
-                    label: const Text('0-9'),
-                    selected: _digits,
-                    onSelected: (v) => _setClass(digits: v),
-                  ),
-                  FilterChip(
-                    label: const Text('#@!'),
-                    selected: _symbols,
-                    onSelected: (v) => _setClass(symbols: v),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: primaryBlack,
-                    foregroundColor: onPrimaryBlack,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                  ),
-                  onPressed: _generated.isNotEmpty && !_loading && _error == null
-                      ? () => widget.onUse(_generated)
-                      : null,
-                  child: const Text(
-                    'Use this password',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                ),
+              IconButton(
+                icon: const Icon(Icons.refresh_rounded),
+                tooltip: 'Regenerate',
+                onPressed: _generate,
               ),
             ],
           ),
-        ),
+          Slider(
+            value: _length.toDouble(),
+            min: 8,
+            // Same range the standalone generator and the Rust core offer
+            // (8–128): this used to silently cap the inline one at 64.
+            max: 128,
+            divisions: 120,
+            activeColor: primaryBlack,
+            inactiveColor: isDark
+                ? Colors.white.withValues(alpha: 0.2)
+                : Colors.black.withValues(alpha: 0.15),
+            label: '$_length',
+            onChanged: (v) => setState(() => _length = v.round()),
+            onChangeEnd: (_) => _generate(),
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              FilterChip(
+                label: const Text('A-Z'),
+                selected: _upper,
+                onSelected: (v) => _setClass(upper: v),
+              ),
+              FilterChip(
+                label: const Text('a-z'),
+                selected: _lower,
+                onSelected: (v) => _setClass(lower: v),
+              ),
+              FilterChip(
+                label: const Text('0-9'),
+                selected: _digits,
+                onSelected: (v) => _setClass(digits: v),
+              ),
+              FilterChip(
+                label: const Text('#@!'),
+                selected: _symbols,
+                onSelected: (v) => _setClass(symbols: v),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: primaryBlack,
+                foregroundColor: onPrimaryBlack,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                padding: const EdgeInsets.symmetric(vertical: 12),
+              ),
+              onPressed: _generated.isNotEmpty && !_loading && _error == null
+                  ? () => widget.onUse(_generated)
+                  : null,
+              child: const Text(
+                'Use this password',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
+        ],
       ),
+    );
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(16),
+      child: skipBlur
+          ? panel
+          : BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+              child: panel,
+            ),
     );
   }
 }

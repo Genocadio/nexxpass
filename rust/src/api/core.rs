@@ -39,7 +39,8 @@ use crate::vault::header::{
 use crate::vault::importers::ImportedRecord;
 use crate::vault::manifest::{
     decrypt_manifest, decrypt_manifest_v2, encrypt_manifest, encrypt_manifest_v2, verify_manifest,
-    verify_manifest_v2, Manifest, ManifestBlobEntry, ManifestEntry, ManifestEntryV2, ManifestV2,
+    verify_manifest_v2_with_attachment_hashes, Manifest, ManifestBlobEntry, ManifestEntry,
+    ManifestEntryV2, ManifestV2,
 };
 use crate::vault::records as stored;
 use crate::vault::records::{
@@ -1701,7 +1702,7 @@ pub fn unlock_vault(db_path: String, master_password: Vec<u8>) -> Result<(), Nex
     let dek = verify_master_password_throttled(&conn, &master_password, &header)?;
 
     // Decrypt and verify the manifest + records for this format.
-    verify_vault_integrity(&conn, &header, &header_bytes, &dek)?;
+    let v2_envelopes = verify_vault_integrity(&conn, &header, &header_bytes, &dek)?;
 
     // Record the master-password unlock time (re-verification policy). The
     // failure counter was already cleared by the verification above.
@@ -1726,7 +1727,7 @@ pub fn unlock_vault(db_path: String, master_password: Vec<u8>) -> Result<(), Nex
     // Housekeeping: a record trashed more than 30 days ago is purged the next
     // time the vault is opened. Best-effort — a purge failure must never turn
     // a successful unlock into an error.
-    let _ = purge_expired_trash();
+    let _ = purge_expired_trash_with_envelopes(v2_envelopes.as_deref());
     warm_caches_after_unlock();
 
     Ok(())
@@ -2004,6 +2005,13 @@ fn warm_session_caches(session: &state::VaultSession, stored: &[StoredRecord]) {
         .map(|s| project_record_list_item(&s.plaintext))
         .collect();
 
+    let mut trash_items: Vec<RecordListItem> = stored
+        .iter()
+        .filter(|s| s.plaintext.trashed_at.is_some())
+        .map(|s| project_record_list_item(&s.plaintext))
+        .collect();
+    trash_items.sort_by_key(|a| std::cmp::Reverse(a.trashed_at));
+
     let autofill_proj: Vec<state::AutofillProjection> = active_records
         .iter()
         .map(|s| project_autofill_item(&s.plaintext))
@@ -2039,6 +2047,9 @@ fn warm_session_caches(session: &state::VaultSession, stored: &[StoredRecord]) {
 
     if let Ok(mut guard) = session.list_cache.lock() {
         *guard = Some(items);
+    }
+    if let Ok(mut guard) = session.trash_cache.lock() {
+        *guard = Some(trash_items);
     }
     if let Ok(mut guard) = session.autofill_cache.lock() {
         *guard = Some(autofill_proj);
@@ -3167,51 +3178,28 @@ fn set_record_trashed(uuid: String, trashed_at: Option<i64>) -> Result<(), NexxE
 /// The Recently Deleted view: every trashed record, newest deletion first.
 pub fn list_trashed_records() -> Result<Vec<RecordListItem>, NexxError> {
     state::with_session(|session| {
+        if let Ok(guard) = session.trash_cache.lock() {
+            if let Some(cached) = &*guard {
+                return Ok(cached.clone());
+            }
+        }
+
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
         let header = VaultHeader::from_bytes(&header_bytes)?;
         let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        warm_session_caches(session, &stored);
+
+        if let Ok(guard) = session.trash_cache.lock() {
+            if let Some(cached) = &*guard {
+                return Ok(cached.clone());
+            }
+        }
 
         let mut items: Vec<RecordListItem> = stored
             .into_iter()
             .filter(|s| s.plaintext.trashed_at.is_some())
-            .map(|s| RecordListItem {
-                uuid: s.plaintext.uuid.clone(),
-                title: s.plaintext.title.clone(),
-                username: s
-                    .plaintext
-                    .login
-                    .as_ref()
-                    .map(|l| l.username.clone())
-                    .unwrap_or_default(),
-                updated_at: s.plaintext.updated_at,
-                record_type: record_type_name(s.plaintext.record_type).to_string(),
-                card_brand: s.plaintext.card.as_ref().and_then(|c| c.brand.clone()),
-                has_totp: s
-                    .plaintext
-                    .login
-                    .as_ref()
-                    .and_then(|l| l.totp.as_deref())
-                    .is_some_and(|k| !k.is_empty()),
-                favorite: s.plaintext.favorite,
-                archived: s.plaintext.archived,
-                primary_uri: s
-                    .plaintext
-                    .login
-                    .as_ref()
-                    .and_then(|l| primary_uri(&l.uris)),
-                tags: {
-                    let mut tags = s.plaintext.tags.clone();
-                    if s.plaintext.passkey.is_some() && !tags.iter().any(|t| t == "passkey") {
-                        tags.push("passkey".to_string());
-                    }
-                    tags
-                },
-                notes: s.plaintext.notes.clone(),
-                folder_uuid: s.plaintext.folder_uuid.clone(),
-                attachment_count: s.plaintext.attachments.len() as i32,
-                trashed_at: s.plaintext.trashed_at,
-            })
+            .map(|s| project_record_list_item(&s.plaintext))
             .collect();
         items.sort_by_key(|a| std::cmp::Reverse(a.trashed_at));
         Ok(items)
@@ -3227,6 +3215,12 @@ pub fn purge_record(uuid: String) -> Result<(), NexxError> {
 /// Purge trashed records older than the 30-day retention window. Returns how
 /// many were purged.
 pub fn purge_expired_trash() -> Result<u32, NexxError> {
+    purge_expired_trash_with_envelopes(None)
+}
+
+fn purge_expired_trash_with_envelopes(
+    preloaded_v2_envelopes: Option<&[database::RawEnvelopeRecord]>,
+) -> Result<u32, NexxError> {
     let cutoff = now_unix() - TRASH_RETENTION_SECONDS;
     let expired: Vec<String> = state::with_session(|session| {
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
@@ -3235,7 +3229,10 @@ pub fn purge_expired_trash() -> Result<u32, NexxError> {
         if !header_is_v2(&header) {
             return Ok(Vec::new());
         }
-        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        let stored = match preloaded_v2_envelopes {
+            Some(raws) => decrypt_v2_envelopes(raws, &header_bytes, &session.dek)?,
+            None => load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?,
+        };
         let expired: Vec<String> = stored
             .iter()
             .filter(|s| s.plaintext.trashed_at.is_some_and(|t| t <= cutoff))
@@ -3548,11 +3545,11 @@ pub fn unlock_with_biometric_secret(secret: Vec<u8>) -> Result<(), NexxError> {
     // s_bytes zeroized on drop.
 
     // Decrypt and verify the manifest + records for this format.
-    verify_vault_integrity(&conn, &header, &header_bytes, &dek)?;
+    let v2_envelopes = verify_vault_integrity(&conn, &header, &header_bytes, &dek)?;
 
     state::set_session(VaultSession::new(dek, path, SessionOrigin::BiometricSecret));
 
-    let _ = purge_expired_trash();
+    let _ = purge_expired_trash_with_envelopes(v2_envelopes.as_deref());
     warm_caches_after_unlock();
 
     Ok(())
@@ -6826,12 +6823,14 @@ fn verify_schema_consistency(
 }
 
 /// Decrypt and integrity-verify the manifest and every record for `header`.
+/// Returns the loaded v2 record envelopes so unlock can warm session caches
+/// without reading `records` from SQLite a second time.
 fn verify_vault_integrity(
     conn: &rusqlite::Connection,
     header: &VaultHeader,
     header_bytes: &[u8],
     dek: &[u8; 32],
-) -> Result<(), NexxError> {
+) -> Result<Option<Vec<database::RawEnvelopeRecord>>, NexxError> {
     if header_is_v2(header) {
         let (m_nonce_bytes, m_ct) = database::load_manifest_v2(conn)?;
         let m_nonce: [u8; 24] = m_nonce_bytes
@@ -6841,18 +6840,22 @@ fn verify_vault_integrity(
 
         let envelopes = database::load_all_envelopes(conn)?;
         let folders = database::load_all_folders(conn)?;
-        let attachments = database::load_all_attachments(conn)?;
+        let attachment_hashes = database::load_attachment_hashes(conn)?;
         // Verify the manifest hashes first (tamper/rollback → hash mismatch).
-        // Record AEAD and row-binding checks happen when records are listed
-        // or opened, avoiding a full decrypt pass here and immediately again
-        // for the first vault screen.
-        verify_manifest_v2(&manifest, &envelopes, &folders, &attachments)?;
+        // Record and attachment AEAD + row-binding checks happen when records
+        // are listed or attachments are opened: hashing attachments one row at
+        // a time keeps peak unlock memory flat even on vaults with many large
+        // files, while still catching any deleted, phantom, or modified row.
+        verify_manifest_v2_with_attachment_hashes(
+            &manifest,
+            &envelopes,
+            &folders,
+            &attachment_hashes,
+        )?;
         for folder in &folders {
             blobs::decrypt_folder(dek, header_bytes, folder.fid as u64, &folder.envelope)?;
         }
-        for att in &attachments {
-            blobs::decrypt_attachment(dek, header_bytes, att.aid as u64, &att.envelope)?;
-        }
+        Ok(Some(envelopes))
     } else {
         let (_, m_nonce_bytes, m_ct) = database::load_manifest(conn)?;
         let m_nonce: [u8; 24] = m_nonce_bytes
@@ -6861,8 +6864,24 @@ fn verify_vault_integrity(
         let manifest = decrypt_manifest(dek, header_bytes, &m_nonce, &m_ct)?;
         let db_records = database::load_all_records(conn)?;
         verify_manifest(&manifest, &db_records)?;
+        Ok(None)
     }
-    Ok(())
+}
+
+fn decrypt_v2_envelopes(
+    raws: &[database::RawEnvelopeRecord],
+    header_bytes: &[u8],
+    dek: &[u8; 32],
+) -> Result<Vec<StoredRecord>, NexxError> {
+    let mut out = Vec::with_capacity(raws.len());
+    for raw in raws {
+        let pt = decrypt_record_v2(dek, header_bytes, raw.rid as u64, &raw.envelope)?;
+        out.push(StoredRecord {
+            rid: Some(raw.rid),
+            plaintext: pt,
+        });
+    }
+    Ok(out)
 }
 
 /// Decrypt every record for `header`, returning plaintexts and (for v2) row ids.
@@ -6874,15 +6893,7 @@ fn load_all_decrypted(
 ) -> Result<Vec<StoredRecord>, NexxError> {
     if header_is_v2(header) {
         let raws = database::load_all_envelopes(conn)?;
-        let mut out = Vec::with_capacity(raws.len());
-        for raw in &raws {
-            let pt = decrypt_record_v2(dek, header_bytes, raw.rid as u64, &raw.envelope)?;
-            out.push(StoredRecord {
-                rid: Some(raw.rid),
-                plaintext: pt,
-            });
-        }
-        Ok(out)
+        decrypt_v2_envelopes(&raws, header_bytes, dek)
     } else {
         let raws = database::load_all_records(conn)?;
         let mut out = Vec::with_capacity(raws.len());

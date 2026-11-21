@@ -61,7 +61,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final content = ListView(
       padding: widget.padding ??
           (widget.showAppBar
-              ? const EdgeInsets.fromLTRB(0, 8, 0, 48)
+              ? EdgeInsets.fromLTRB(0, floatingHeaderTopOffset(context), 0, 48)
               : const EdgeInsets.fromLTRB(0, 8, 0, 96)),
       children: [
         const SettingsSectionHeader(title: 'CATEGORIES'),
@@ -394,6 +394,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
 
     return Scaffold(
+      extendBodyBehindAppBar: true,
       appBar: buildFrostedAppBar(
         context: context,
         title: 'Settings',

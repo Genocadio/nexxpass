@@ -37,31 +37,19 @@
 }
 
 # 3. AndroidX Security & Hardware Keystore
-# Protect EncryptedSharedPreferences, MasterKey, and KeyStore wrappers
--keep class androidx.security.crypto.** { *; }
--keepclassmembers class androidx.security.crypto.** { *; }
+# MasterKey, EncryptedSharedPreferences, and AndroidX libraries already bundle
+# their own consumer ProGuard rules; keep only reflection-loaded Tink primitives.
+-keep class com.google.crypto.tink.** { *; }
 
-# 4. AndroidX Biometric Prompt & Fragment Components
--keep class androidx.biometric.** { *; }
--keepclassmembers class androidx.biometric.** { *; }
-
-# 5. AndroidX Credentials & Passkey Providers
--keep class androidx.credentials.** { *; }
--keepclassmembers class androidx.credentials.** { *; }
--keep class androidx.credentials.providerevents.** { *; }
-
-# 6. Android Autofill Framework
--keep class androidx.autofill.** { *; }
--keepclassmembers class androidx.autofill.** { *; }
-
-# 7. Flutter Engine & Plugin Architecture
--keep class io.flutter.** { *; }
--keepclassmembers class io.flutter.** { *; }
+# 4. Flutter Engine & Plugin Architecture
+# Retain @Keep-annotated and JNI-facing Flutter engine classes while allowing R8
+# to shrink unused internal helpers in androidx.biometric / credentials / autofill.
 -keep class io.flutter.app.** { *; }
 -keep class io.flutter.plugin.** { *; }
 -keep class io.flutter.util.** { *; }
 -keep class io.flutter.view.** { *; }
 -keep class io.flutter.embedding.** { *; }
+-keep class io.flutter.JNI* { *; }
 
 # 8. Suppress harmless warnings from optional runtime dependencies
 -dontwarn io.flutter.**

@@ -145,10 +145,13 @@ class AppTheme {
         clipBehavior: Clip.antiAlias,
       ),
 
-      // Inputs: every field in the app uses `md` (12), including dialogs —
-      // on macOS native, uses 8px rounding with subtle native border.
+      // Inputs: soft pill-rounded `xl` (20) on mobile matching the dashboard
+      // and dock; on macOS native, 8px rounding with subtle native border.
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
+        contentPadding: isMacOS
+            ? null
+            : const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
         border: isMacOS
             ? OutlineInputBorder(borderRadius: BorderRadius.circular(8))
             : AppShapes.input,
@@ -161,9 +164,16 @@ class AppTheme {
                       : Colors.black.withValues(alpha: 0.12),
                 ),
               )
-            : AppShapes.input,
+            : OutlineInputBorder(
+                borderRadius: AppRadius.radiusXl,
+                borderSide: BorderSide(
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.16)
+                      : Colors.black.withValues(alpha: 0.14),
+                ),
+              ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: isMacOS ? BorderRadius.circular(8) : AppRadius.radiusMd,
+          borderRadius: isMacOS ? BorderRadius.circular(8) : AppRadius.radiusXl,
           borderSide: BorderSide(
             color: scheme.primary,
             width: isMacOS ? 2.0 : 1.8,

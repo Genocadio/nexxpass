@@ -71,10 +71,16 @@ Future<Object?> _handleAutofillCall(MethodCall call) async {
       final uuid = _argString(call.arguments, 'uuid');
       if (uuid.isEmpty) return const <int>[];
       return VaultService.instance.fillRecordPassword(uuid);
+    case 'fillPasswordsBatch':
+      return _fillPasswordsBatch(call.arguments);
     case 'fillCard':
       return _fillCard(call.arguments);
+    case 'fillCardsBatch':
+      return _fillCardsBatch(call.arguments);
     case 'fillIdentity':
       return _fillIdentity(call.arguments);
+    case 'fillIdentitiesBatch':
+      return _fillIdentitiesBatch(call.arguments);
     case 'generatePassword':
       return _generatePassword(call.arguments);
     case 'discoverPasskeysForRp':
@@ -274,6 +280,60 @@ Future<Map<String, Object?>> _fillIdentity(Object? arguments) async {
   } catch (_) {
     return const <String, Object?>{};
   }
+}
+
+/// Batch-fetches decrypted passwords for up to 3 top-ranked login records in a
+/// single bridge round-trip (`P1-7`), cutting 3 sequential main-looper hops down
+/// to 1.
+Future<Map<String, Object?>> _fillPasswordsBatch(Object? arguments) async {
+  final uuids = _argStringList(arguments, 'uuids');
+  if (uuids.isEmpty) return const <String, Object?>{};
+  final unlocked = await VaultService.instance.isUnlockedAsync();
+  if (!unlocked) return const <String, Object?>{};
+  final out = <String, Object?>{};
+  for (final uuid in uuids.take(3)) {
+    if (uuid.isEmpty) continue;
+    try {
+      out[uuid] = await VaultService.instance.fillRecordPassword(uuid);
+    } catch (_) {}
+  }
+  return out;
+}
+
+/// Batch-fetches decrypted card details for up to 3 top-ranked card records in
+/// a single bridge round-trip (`P1-7`).
+Future<Map<String, Object?>> _fillCardsBatch(Object? arguments) async {
+  final uuids = _argStringList(arguments, 'uuids');
+  if (uuids.isEmpty) return const <String, Object?>{};
+  final unlocked = await VaultService.instance.isUnlockedAsync();
+  if (!unlocked) return const <String, Object?>{};
+  final out = <String, Object?>{};
+  for (final uuid in uuids.take(3)) {
+    if (uuid.isEmpty) continue;
+    final card = await _fillCard({'uuid': uuid});
+    if (card.isNotEmpty) {
+      out[uuid] = card;
+    }
+  }
+  return out;
+}
+
+/// Batch-fetches decrypted identity details for up to 3 top-ranked identity
+/// records in a single bridge round-trip (`P1-7`).
+Future<Map<String, Object?>> _fillIdentitiesBatch(Object? arguments) async {
+  final uuids = _argStringList(arguments, 'uuids');
+  if (uuids.isEmpty) return const <String, Object?>{};
+  final unlocked = await VaultService.instance.isUnlockedAsync();
+  if (!unlocked) return const <String, Object?>{};
+  final out = <String, Object?>{};
+  for (final uuid in uuids.take(3)) {
+    if (uuid.isEmpty) continue;
+    final identity = await _fillIdentity({'uuid': uuid});
+    if (identity.isNotEmpty) {
+      out[uuid] = identity;
+    }
+  }
+  return out;
 }
 
 /// Lists every saved record (uuid + non-secret display fields) for the vault
@@ -596,6 +656,16 @@ Future<Map<String, Object?>> _passkeyCompleteAssertion(
 String _argString(Object? arguments, String key) {
   if (arguments is! Map) return '';
   return (arguments[key] as String?) ?? '';
+}
+
+List<String> _argStringList(Object? arguments, String key) {
+  if (arguments is! Map) return const [];
+  final raw = arguments[key];
+  if (raw is! List) return const [];
+  return [
+    for (final item in raw)
+      if (item is String && item.isNotEmpty) item,
+  ];
 }
 
 /// Decodes a Rust `Vec<u8>` that carries UTF-8 text.

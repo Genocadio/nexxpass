@@ -74,6 +74,8 @@ pub struct VaultSession {
     pub record_index: Mutex<HashMap<String, i64>>,
     /// Session-level projection cache for list_records.
     pub list_cache: Mutex<Option<Vec<crate::api::core::RecordListItem>>>,
+    /// Session-level projection cache for list_trashed_records.
+    pub trash_cache: Mutex<Option<Vec<crate::api::core::RecordListItem>>>,
     /// Session-level projection cache for autofill domain matching.
     pub autofill_cache: Mutex<Option<Vec<AutofillProjection>>>,
     /// Session-level projection cache for password health audit.
@@ -93,6 +95,7 @@ impl VaultSession {
             origin,
             record_index: Mutex::new(HashMap::new()),
             list_cache: Mutex::new(None),
+            trash_cache: Mutex::new(None),
             autofill_cache: Mutex::new(None),
             health_cache: Mutex::new(None),
             expiry_cache: Mutex::new(None),
@@ -112,6 +115,9 @@ impl VaultSession {
 
     pub fn invalidate_projection_cache(&self) {
         if let Ok(mut guard) = self.list_cache.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.trash_cache.lock() {
             *guard = None;
         }
         if let Ok(mut guard) = self.autofill_cache.lock() {

@@ -1061,41 +1061,45 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
     required List<Widget> children,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(22),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-        child: Container(
-          height: 44,
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          decoration: BoxDecoration(
-            color: isDark
-                ? const Color(0xFF181824).withValues(alpha: 0.82)
-                : Colors.white.withValues(alpha: 0.90),
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.16)
-                  : Colors.black.withValues(alpha: 0.10),
-              width: 1.2,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
-                blurRadius: 14,
-                offset: const Offset(0, 3),
-              ),
-            ],
+    final skipBlur = !kIsWeb && Platform.isAndroid;
+    final bar = Container(
+      height: 44,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      decoration: BoxDecoration(
+        color: isDark
+            ? const Color(0xFF181824).withValues(alpha: skipBlur ? 0.94 : 0.82)
+            : Colors.white.withValues(alpha: skipBlur ? 0.96 : 0.90),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.16)
+              : Colors.black.withValues(alpha: 0.10),
+          width: 1.2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
+            blurRadius: skipBlur ? 4 : 14,
+            offset: const Offset(0, 3),
           ),
-          child: Material(
-            color: Colors.transparent,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: children,
-            ),
-          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: children,
         ),
       ),
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(22),
+      child: skipBlur
+          ? bar
+          : BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+              child: bar,
+            ),
     );
   }
 

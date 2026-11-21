@@ -8,6 +8,11 @@ import '../../../services/vault_service.dart';
 /// All decrypted record summaries in memory. Cleared on lock.
 final recordsProvider = StateProvider<List<rust.RecordListItem>>((ref) => []);
 
+/// Incremented whenever a folder is created, renamed, moved, starred, or
+/// deleted outside `VaultHomeScreen` so the folder tree reloads only on real
+/// folder mutations rather than on every record list change.
+final foldersRevisionProvider = StateProvider<int>((ref) => 0);
+
 /// The active search query (empty means no filter).
 final searchQueryProvider = StateProvider<String>((ref) => '');
 

@@ -1,5 +1,7 @@
+import 'dart:io';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/tokens.dart';
@@ -62,107 +64,117 @@ class AppDock extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    // Live BackdropFilter over scrolling content forces full-screen GPU
+    // framebuffer readback every frame on Android. Use a high-opacity frosted
+    // tinted surface on Android while preserving live blur on desktop/iOS.
+    final skipBlur = !kIsWeb && Platform.isAndroid;
 
     final hasCenter = onCenterAction != null || centerWidget != null;
     final half = items.length ~/ 2;
     final leftItems = hasCenter ? items.sublist(0, half) : items;
     final rightItems = hasCenter ? items.sublist(half) : <AppDockItem>[];
 
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-      height: 60,
+    final dockSurface = Container(
       decoration: BoxDecoration(
         borderRadius: AppRadius.pillAll,
-        // Dual-layer unclipped shadows with enhanced light mode depth
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.50 : 0.12),
-            blurRadius: 28,
-            offset: const Offset(0, 10),
-            spreadRadius: 0,
-          ),
-          BoxShadow(
-            color: isDark
-                ? Colors.white.withValues(alpha: 0.05)
-                : Colors.black.withValues(alpha: 0.04),
-            blurRadius: 12,
-            offset: const Offset(0, 2),
-            spreadRadius: -2,
-          ),
-        ],
+        // Crisp frosted glass background with high contrast in light mode
+        color: isDark
+            ? const Color(0xFF14141E).withValues(alpha: skipBlur ? 0.94 : 0.65)
+            : Colors.white.withValues(alpha: skipBlur ? 0.96 : 0.92),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.22)
+              : Colors.black.withValues(alpha: 0.10),
+          width: 1.4,
+        ),
       ),
-      child: ClipRRect(
-        borderRadius: AppRadius.pillAll,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-          child: Container(
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          // Subtle glass specular gradient sheen
+          Container(
             decoration: BoxDecoration(
               borderRadius: AppRadius.pillAll,
-              // Crisp frosted glass background with high contrast in light mode
-              color: isDark
-                  ? const Color(0xFF14141E).withValues(alpha: 0.65)
-                  : Colors.white.withValues(alpha: 0.92),
-              border: Border.all(
-                color: isDark
-                    ? Colors.white.withValues(alpha: 0.22)
-                    : Colors.black.withValues(alpha: 0.10),
-                width: 1.4,
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: isDark
+                    ? [
+                        Colors.white.withValues(alpha: 0.10),
+                        Colors.transparent,
+                        Colors.black.withValues(alpha: 0.15),
+                      ]
+                    : [
+                        Colors.white.withValues(alpha: 0.60),
+                        Colors.white.withValues(alpha: 0.10),
+                      ],
               ),
             ),
-            child: Stack(
-              alignment: Alignment.center,
+          ),
+
+          // Navigation items row
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
               children: [
-                // Subtle glass specular gradient sheen
-                Container(
-                  decoration: BoxDecoration(
-                    borderRadius: AppRadius.pillAll,
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: isDark
-                          ? [
-                              Colors.white.withValues(alpha: 0.10),
-                              Colors.transparent,
-                              Colors.black.withValues(alpha: 0.15),
-                            ]
-                          : [
-                              Colors.white.withValues(alpha: 0.60),
-                              Colors.white.withValues(alpha: 0.10),
-                            ],
-                    ),
-                  ),
-                ),
+                // Left items
+                for (final item in leftItems)
+                  Expanded(child: _DockIconSlot(item: item, isDark: isDark)),
 
-                // Navigation items row
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Row(
-                    children: [
-                      // Left items
-                      for (final item in leftItems)
-                        Expanded(child: _DockIconSlot(item: item, isDark: isDark)),
-
-                      // Center Action Button
-                      if (hasCenter)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          child: centerWidget ??
-                              _DefaultCenterButton(
-                                tooltip: centerActionTooltip,
-                                onPressed: onCenterAction!,
-                                isDark: isDark,
-                              ),
+                // Center Action Button
+                if (hasCenter)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: centerWidget ??
+                        _DefaultCenterButton(
+                          tooltip: centerActionTooltip,
+                          onPressed: onCenterAction!,
+                          isDark: isDark,
                         ),
-
-                      // Right items
-                      for (final item in rightItems)
-                        Expanded(child: _DockIconSlot(item: item, isDark: isDark)),
-                    ],
                   ),
-                ),
+
+                // Right items
+                for (final item in rightItems)
+                  Expanded(child: _DockIconSlot(item: item, isDark: isDark)),
               ],
             ),
           ),
+        ],
+      ),
+    );
+
+    return RepaintBoundary(
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        height: 60,
+        decoration: BoxDecoration(
+          borderRadius: AppRadius.pillAll,
+          // Dual-layer unclipped shadows with enhanced light mode depth
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.50 : 0.12),
+              blurRadius: 28,
+              offset: const Offset(0, 10),
+              spreadRadius: 0,
+            ),
+            BoxShadow(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.05)
+                  : Colors.black.withValues(alpha: 0.04),
+              blurRadius: 12,
+              offset: const Offset(0, 2),
+              spreadRadius: -2,
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: AppRadius.pillAll,
+          child: skipBlur
+              ? dockSurface
+              : BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                  child: dockSurface,
+                ),
         ),
       ),
     );

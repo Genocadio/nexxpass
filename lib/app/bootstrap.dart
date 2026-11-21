@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/constants/settings_store.dart';
 import '../core/rust/frb_generated.dart';
+import '../core/utils/perf_log.dart';
 import '../features/autofill/autofill_bridge.dart';
 import '../features/passkey/passkey_ceremony.dart';
 import '../features/vault/providers/vault_provider.dart';
@@ -44,6 +45,7 @@ class _NexxPassBootstrapState extends State<NexxPassBootstrap> {
 
   Future<void> _boot() async {
     if (_booting) return;
+    final bootSw = Stopwatch()..start();
     // Breadcrumbs matter here: a white screen gives no clue whether Dart ran
     // at all, whether a step hung, or whether the timeout fired. Each step
     // announces itself so a `logcat` capture is conclusive.
@@ -53,12 +55,20 @@ class _NexxPassBootstrapState extends State<NexxPassBootstrap> {
       _failed = false;
     });
     try {
-      await SettingsStore.init().timeout(_settingsTimeout);
-      debugPrint('[Bootstrap] settings ready');
-      if (!RustLib.instance.initialized) {
-        await RustLib.init().timeout(_rustTimeout);
+      await Future.wait<void>([
+        SettingsStore.init().timeout(_settingsTimeout).then((_) {
+          debugPrint('[Bootstrap] settings ready');
+          perfLog('bootstrap.settingsReady in ${bootSw.elapsedMilliseconds}ms');
+        }),
+        if (!RustLib.instance.initialized)
+          RustLib.init().timeout(_rustTimeout).then((_) {
+            debugPrint('[Bootstrap] rust ready');
+            perfLog('bootstrap.rustReady in ${bootSw.elapsedMilliseconds}ms');
+          }),
+      ]);
+      if (RustLib.instance.initialized) {
+        debugPrint('[Bootstrap] rust ready');
       }
-      debugPrint('[Bootstrap] rust ready');
       // Serve autofill queries from the main engine's isolate so the
       // AutofillService can reach the Rust bridge without a background engine.
       registerAutofillBridgeHandler();
@@ -93,6 +103,7 @@ class _NexxPassBootstrapState extends State<NexxPassBootstrap> {
         _booting = false;
       });
       debugPrint('[Bootstrap] ready');
+      perfLog('bootstrap.ready in ${bootSw.elapsedMilliseconds}ms');
       SyncEngine.instance.initialize();
     } catch (error, stack) {
       debugPrint('[Bootstrap] startup failed: $error\n$stack');

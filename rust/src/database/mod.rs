@@ -166,9 +166,11 @@ pub struct BiometricMetaRow {
 }
 
 /// Open the SQLite database at `path`; initialize its schema once per path
-/// during this process. Foreign-key enforcement is configured per connection.
+/// during this process. Foreign-key enforcement and busy timeout are configured
+/// per connection.
 pub fn open_db(path: &str) -> Result<Connection, NexxError> {
     let conn = Connection::open(path)?;
+    conn.busy_timeout(std::time::Duration::from_millis(5000))?;
     conn.execute_batch("PRAGMA foreign_keys=ON;")?;
     let initialized = INITIALIZED_DATABASES.get_or_init(|| Mutex::new(HashSet::new()));
     let mut initialized = initialized
@@ -193,6 +195,7 @@ pub fn open_db(path: &str) -> Result<Connection, NexxError> {
 /// Used only when creating a brand-new vault.
 pub fn open_db_v2(path: &str) -> Result<Connection, NexxError> {
     let conn = Connection::open(path)?;
+    conn.busy_timeout(std::time::Duration::from_millis(5000))?;
     conn.execute_batch("PRAGMA journal_mode=WAL;")?;
     conn.execute_batch("PRAGMA foreign_keys=ON;")?;
     create_shared_schema(&conn)?;
@@ -626,6 +629,23 @@ pub fn load_all_attachments(conn: &Connection) -> Result<Vec<RawAttachmentRecord
         })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
+}
+
+/// Stream attachment rows one at a time and compute `(aid, blake3_hex)` without
+/// holding every attachment blob in memory simultaneously.
+pub fn load_attachment_hashes(
+    conn: &Connection,
+) -> Result<std::collections::HashMap<u64, String>, NexxError> {
+    let mut stmt = conn.prepare("SELECT aid, envelope FROM attachments")?;
+    let mut rows = stmt.query([])?;
+    let mut hashes = std::collections::HashMap::new();
+    while let Some(row) = rows.next()? {
+        let aid: i64 = row.get(0)?;
+        let envelope: Vec<u8> = row.get(1)?;
+        let hash = blake3::hash(&envelope).to_hex().to_string();
+        hashes.insert(aid as u64, hash);
+    }
+    Ok(hashes)
 }
 
 /// Load the envelope of one attachment, or `None` when the row is gone.

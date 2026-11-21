@@ -358,38 +358,32 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                         : null,
                     contentPadding: isMac
                         ? const EdgeInsets.symmetric(horizontal: 14, vertical: 14)
-                        : null,
-                    border: isMac
-                        ? OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            borderSide: BorderSide(
-                              color: isDark
-                                  ? Colors.white.withValues(alpha: 0.16)
-                                  : Colors.black.withValues(alpha: 0.14),
-                              width: 1.0,
-                            ),
-                          )
-                        : null,
-                    enabledBorder: isMac
-                        ? OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            borderSide: BorderSide(
-                              color: isDark
-                                  ? Colors.white.withValues(alpha: 0.16)
-                                  : Colors.black.withValues(alpha: 0.14),
-                              width: 1.0,
-                            ),
-                          )
-                        : null,
-                    focusedBorder: isMac
-                        ? OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            borderSide: BorderSide(
-                              color: theme.colorScheme.primary,
-                              width: 2.0,
-                            ),
-                          )
-                        : null,
+                        : const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(isMac ? 10 : 26),
+                      borderSide: BorderSide(
+                        color: isDark
+                            ? Colors.white.withValues(alpha: 0.16)
+                            : Colors.black.withValues(alpha: 0.14),
+                        width: 1.0,
+                      ),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(isMac ? 10 : 26),
+                      borderSide: BorderSide(
+                        color: isDark
+                            ? Colors.white.withValues(alpha: 0.16)
+                            : Colors.black.withValues(alpha: 0.14),
+                        width: 1.0,
+                      ),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(isMac ? 10 : 26),
+                      borderSide: BorderSide(
+                        color: theme.colorScheme.primary,
+                        width: 2.0,
+                      ),
+                    ),
                     suffixIcon: Padding(
                       padding: const EdgeInsets.only(right: 6),
                       child: Row(

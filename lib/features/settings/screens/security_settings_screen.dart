@@ -206,7 +206,12 @@ class _SecuritySettingsScreenState
     final isMacOS = !kIsWeb && Platform.isMacOS;
 
     final body = ListView(
-      padding: const EdgeInsets.fromLTRB(0, 8, 0, 48),
+      padding: EdgeInsets.fromLTRB(
+        0,
+        widget.showAppBar ? floatingHeaderTopOffset(context) : 8,
+        0,
+        48,
+      ),
       children: [
           const SettingsSectionHeader(title: 'MASTER PASSWORD'),
           FrostedSettingsCard(
@@ -659,6 +664,7 @@ class _SecuritySettingsScreenState
     }
 
     return Scaffold(
+      extendBodyBehindAppBar: true,
       appBar: buildFrostedAppBar(
         context: context,
         title: 'Security',

@@ -42,6 +42,19 @@ class FaviconCache {
   final List<String> _pending = [];
   int _active = 0;
 
+  /// Cached application support directory path so `_fileFor` does not invoke
+  /// the `path_provider` platform channel for every domain.
+  Future<String>? _cachedSupportDirPath;
+
+  /// Shared keep-alive HTTP client for favicon fetches, avoiding a fresh TLS
+  /// handshake per domain.
+  HttpClient? _httpClient;
+
+  /// Coalesces rapid revision notifications when many icons resolve together on
+  /// unlock so listening widgets do not rebuild N times in a row.
+  Timer? _notifyTimer;
+  bool _notifyPending = false;
+
   /// Upper bound on simultaneous sockets so a 500-record vault opening does
   /// not open 500 connections.
   static const int _maxConcurrent = 4;
@@ -58,11 +71,17 @@ class FaviconCache {
   /// Forget everything between tests.
   @visibleForTesting
   void reset() {
+    _notifyTimer?.cancel();
+    _notifyTimer = null;
+    _notifyPending = false;
     _paths.clear();
     _failed.clear();
     _known.clear();
     _pending.clear();
     _active = 0;
+    _cachedSupportDirPath = null;
+    _httpClient?.close(force: true);
+    _httpClient = null;
     baseDirOverride = null;
     fetcher = null;
   }
@@ -104,6 +123,7 @@ class FaviconCache {
     for (var i = 0; i < 500 && (_active > 0 || _pending.isNotEmpty); i++) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
+    _flushRevisionNow();
   }
 
   void _pump() {
@@ -145,11 +165,34 @@ class FaviconCache {
   void _remember(String domain, String path) {
     final isNew = _paths[domain] != path;
     _paths[domain] = path;
-    if (isNew) revision.value++;
+    if (isNew) {
+      _scheduleRevisionNotify();
+    }
+  }
+
+  void _scheduleRevisionNotify() {
+    _notifyPending = true;
+    // If nothing else is in flight, flush right away; otherwise coalesce bursts
+    // into a single UI repaint every 120 ms.
+    if (_active <= 1 && _pending.isEmpty) {
+      _flushRevisionNow();
+      return;
+    }
+    _notifyTimer ??= Timer(const Duration(milliseconds: 120), () {
+      _flushRevisionNow();
+    });
+  }
+
+  void _flushRevisionNow() {
+    _notifyTimer?.cancel();
+    _notifyTimer = null;
+    if (!_notifyPending) return;
+    _notifyPending = false;
+    revision.value++;
   }
 
   Future<String> _fileFor(String domain) async {
-    final base = baseDirOverride ?? (await _supportDir()).path;
+    final base = baseDirOverride ?? await _supportDirPath();
     return fileFor(base, domain);
   }
 
@@ -159,22 +202,34 @@ class FaviconCache {
   static String fileFor(String baseDir, String domain) =>
       '$baseDir/favicons/${_hashDomain(domain)}.png';
 
-  Future<Directory> _supportDir() => getApplicationSupportDirectory();
+  Future<String> _supportDirPath() {
+    return _cachedSupportDirPath ??= getApplicationSupportDirectory()
+        .then((dir) => dir.path)
+        .catchError((Object error, StackTrace stack) {
+          _cachedSupportDirPath = null;
+          Error.throwWithStackTrace(error, stack);
+        });
+  }
+
+  HttpClient _client() {
+    return _httpClient ??= HttpClient()
+      ..connectionTimeout = const Duration(seconds: 8)
+      ..idleTimeout = const Duration(seconds: 15)
+      ..maxConnectionsPerHost = _maxConcurrent;
+  }
 
   /// The real download: Google's s2 favicon endpoint at the same 128px the
   /// widget has always requested.
   Future<List<int>?> _fetchFromWeb(String domain) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
-    try {
-      final request = await client.getUrl(
-        Uri.parse('https://www.google.com/s2/favicons?domain=$domain&sz=128'),
-      );
-      final response = await request.close();
-      if (response.statusCode != 200) return null;
-      return await consolidateHttpClientResponseBytes(response);
-    } finally {
-      client.close(force: true);
+    final request = await _client().getUrl(
+      Uri.parse('https://www.google.com/s2/favicons?domain=$domain&sz=128'),
+    );
+    final response = await request.close();
+    if (response.statusCode != 200) {
+      await response.drain<void>();
+      return null;
     }
+    return await consolidateHttpClientResponseBytes(response);
   }
 
   /// Stable 64-bit FNV-1a of the domain, as a 16-char hex file name.

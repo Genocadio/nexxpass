@@ -42,7 +42,12 @@ class _AboutSettingsScreenState extends State<AboutSettingsScreen> {
     final titleColor = theme.colorScheme.onSurface;
 
     final body = ListView(
-        padding: const EdgeInsets.fromLTRB(0, 8, 0, 48),
+        padding: EdgeInsets.fromLTRB(
+          0,
+          widget.showAppBar ? floatingHeaderTopOffset(context) : 8,
+          0,
+          48,
+        ),
         children: [
           // Frosted App Monogram & Info Banner
           FrostedSettingsCard(
@@ -236,6 +241,7 @@ class _AboutSettingsScreenState extends State<AboutSettingsScreen> {
     }
 
     return Scaffold(
+      extendBodyBehindAppBar: true,
       backgroundColor: theme.scaffoldBackgroundColor,
       appBar: buildFrostedAppBar(
         context: context,

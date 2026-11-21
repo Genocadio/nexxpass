@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../services/platform_service.dart';
+import '../../../widgets/floating_pill_header.dart';
 import '../providers/settings_provider.dart';
 import '../widgets/settings_frosted_widgets.dart';
 
@@ -76,16 +77,17 @@ class _BrowserExtensionSettingsScreenState
   Widget build(BuildContext context) {
     final isMacOS = Theme.of(context).platform == TargetPlatform.macOS;
 
+    final headerOffset = widget.showAppBar
+        ? floatingHeaderTopOffset(context)
+        : 16.0;
+
     return Scaffold(
+      extendBodyBehindAppBar: widget.showAppBar,
       appBar: widget.showAppBar
-          ? AppBar(
-              title: const Text('Browser Extension'),
-              elevation: 0,
-              backgroundColor: Colors.transparent,
-            )
+          ? const FloatingPillAppBar(title: 'Browser Extension')
           : null,
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.fromLTRB(16, headerOffset, 16, 32),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

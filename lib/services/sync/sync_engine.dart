@@ -473,6 +473,7 @@ class SyncEngine {
         final incomingItems = <rust.SyncPullItem>[];
         final versionUpdates = <String, int>{};
         final pendingLocalMutations = await _outbox.getPending();
+        Set<String>? cachedFolderUuids;
         for (final item in page.items) {
           final storedVer = SyncVersionStore.instance.getVersion(item.itemId);
           if (item.version < storedVer) {
@@ -500,8 +501,10 @@ class SyncEngine {
               break;
             }
             try {
-              final folders = await VaultService.instance.listFolders();
-              if (folders.any((f) => f.uuid == item.itemId)) {
+              cachedFolderUuids ??= (await VaultService.instance.listFolders())
+                  .map((f) => f.uuid)
+                  .toSet();
+              if (cachedFolderUuids.remove(item.itemId)) {
                 await VaultService.instance.deleteFolder(item.itemId);
               } else {
                 await VaultService.instance.deleteRecord(item.itemId);

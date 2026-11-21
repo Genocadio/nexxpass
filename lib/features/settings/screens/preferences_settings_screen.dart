@@ -25,7 +25,12 @@ class PreferencesSettingsScreen extends ConsumerWidget {
     final isMacOS = !kIsWeb && Platform.isMacOS;
 
     final body = ListView(
-      padding: const EdgeInsets.fromLTRB(0, 8, 0, 48),
+      padding: EdgeInsets.fromLTRB(
+        0,
+        showAppBar ? floatingHeaderTopOffset(context) : 8,
+        0,
+        48,
+      ),
       children: [
         const SettingsSectionHeader(title: 'THEME & APPEARANCE'),
         FrostedSettingsCard(
@@ -521,6 +526,7 @@ class PreferencesSettingsScreen extends ConsumerWidget {
     }
 
     return Scaffold(
+      extendBodyBehindAppBar: true,
       appBar: buildFrostedAppBar(
         context: context,
         title: 'Preferences',

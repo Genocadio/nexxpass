@@ -882,8 +882,11 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     final isDark = theme.brightness == Brightness.dark;
     final primaryBlack = isDark ? Colors.white : const Color(0xFF111114);
 
+    final isMacOS = !kIsWeb && Platform.isMacOS;
+
     return Scaffold(
-      appBar: (!kIsWeb && Platform.isMacOS)
+      extendBodyBehindAppBar: !isMacOS,
+      appBar: isMacOS
           ? const DesktopTitleBar(title: 'Existing Account')
           : buildFrostedAppBar(
               context: context,
@@ -893,7 +896,12 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 520),
           child: ListView(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+            padding: EdgeInsets.fromLTRB(
+              20,
+              isMacOS ? 16 : floatingHeaderTopOffset(context),
+              20,
+              32,
+            ),
             children: [
               // Hero QR Pairing Card
               FrostedSettingsCard(

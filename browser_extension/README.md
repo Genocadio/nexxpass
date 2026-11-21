@@ -288,7 +288,7 @@ This extension is part of the NexxPass project. See the main README for contribu
 
 ## License
 
-See LICENSE file in the repository.
+MIT License — see the [LICENSE](../LICENSE) file in the repository root.
 
 ## Resources
 

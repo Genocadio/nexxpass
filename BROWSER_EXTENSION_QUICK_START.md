@@ -390,7 +390,7 @@ A: No, desktop app must be running and connected. But no internet required—it'
 
 ## License
 
-NexxPass Browser Extension © 2024 NexxServe. Licensed under [your license here].
+NexxPass Browser Extension © 2024-2026 NexxServe. Licensed under the MIT License — see the [LICENSE](LICENSE) file in the repository root.
 
 ---
 

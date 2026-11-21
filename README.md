@@ -211,6 +211,7 @@ flutter test && cd rust && cargo test
 | [`docs/threat-model.md`](docs/threat-model.md)                           | Threat model and mitigations              |
 | [`docs/vault-architecture-design.md`](docs/vault-architecture-design.md) | Vault format v2 design (v2 is implemented) |
 | [`docs/status.md`](docs/status.md)                                       | Current feature status matrix             |
+| [`docs/android-performance-plan.md`](docs/android-performance-plan.md)   | Android speed, jank & stability plan      |
 | `AGENTS.md`                                                              | Task 1: Architecture setup                |
 | `AGENTS2.md`                                                             | Task 2: Vault format + cryptographic core |
 | `AGENTS-task3-biometric.md`                                              | Task 3: Biometric unlock                  |
@@ -218,4 +219,4 @@ flutter test && cd rust && cargo test
 
 ## License
 
-Proprietary. All rights reserved.
+MIT License. See [LICENSE](LICENSE).

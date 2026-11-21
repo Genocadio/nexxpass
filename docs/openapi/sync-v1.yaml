@@ -41,7 +41,8 @@ info:
     ratified.
 
   license:
-    name: Proprietary
+    name: MIT
+    url: https://opensource.org/licenses/MIT
 
 servers:
   - url: https://sync.example.invalid

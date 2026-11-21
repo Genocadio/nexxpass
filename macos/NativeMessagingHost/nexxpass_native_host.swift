@@ -14,31 +14,62 @@ final class NativeMessagingHost {
 
     private let sessionId = UUID().uuidString
     private let callerBrowser: String
+    private let callerDisplayName: String
+    private let callerBundleId: String
+    private let callerTeamId: String
     private let callerExtensionId: String
     private let callerOrigin: String
 
     init() {
         let info = Self.detectCaller()
         self.callerBrowser = info.browser
+        self.callerDisplayName = info.displayName
+        self.callerBundleId = info.bundleId
+        self.callerTeamId = info.teamId
         self.callerExtensionId = info.extensionId
         self.callerOrigin = info.origin
     }
 
-    /// Official Apple Developer Team IDs and bundle ID prefixes for supported macOS browsers.
-    private static let pinnedBrowserIdentities: [(bundleIdPrefix: String, teamId: String, browserKey: String)] = [
-        ("com.google.Chrome", "EQHXZ8M8AV", "chrome"),
-        ("com.brave.Browser", "KL8N8XSYF4", "brave"),
-        ("com.microsoft.edgemac", "UBF8T346G9", "edge"),
-        ("org.mozilla.firefox", "43AQ936H96", "firefox"),
-        ("org.mozilla.nightly", "43AQ936H96", "firefox"),
-        ("org.mozilla.firefoxdeveloperedition", "43AQ936H96", "firefox"),
-        ("com.vivaldi.Vivaldi", "457466739T", "chromium"),
-        ("company.thebrowser.Browser", "S6N382Y83G", "chromium"),
-        ("com.operasoftware.Opera", "A2P9LX4JPN", "chromium")
+    /// Official Apple Developer Team IDs and bundle ID prefixes for known macOS browsers.
+    /// Each browser/fork gets its own distinct `browserKey` and friendly `displayName`
+    /// so approvals and pairing tokens remain isolated per browser.
+    private static let pinnedBrowserIdentities: [(bundleIdPrefix: String, teamId: String, browserKey: String, displayName: String)] = [
+        ("com.google.Chrome", "EQHXZ8M8AV", "chrome", "Google Chrome"),
+        ("com.brave.Browser", "KL8N8XSYF4", "brave", "Brave"),
+        ("com.microsoft.edgemac", "UBF8T346G9", "edge", "Microsoft Edge"),
+        ("org.mozilla.firefox", "43AQ936H96", "firefox", "Mozilla Firefox"),
+        ("org.mozilla.nightly", "43AQ936H96", "firefox", "Firefox Nightly"),
+        ("org.mozilla.firefoxdeveloperedition", "43AQ936H96", "firefox", "Firefox Developer Edition"),
+        ("app.zen-browser.zen", "9V5K9TP787", "zen", "Zen Browser"),
+        ("com.vivaldi.Vivaldi", "457466739T", "vivaldi", "Vivaldi"),
+        ("company.thebrowser.Browser", "S6N382Y83G", "arc", "Arc"),
+        ("com.operasoftware.Opera", "A2P9LX4JPN", "opera", "Opera")
     ]
 
-    private static func verifyAndIdentifyBrowserParent(ppid: pid_t, parentPath: String) -> String? {
-        guard ppid > 1, parentPath.contains(".app/contents/") else {
+    private static func appDisplayName(fromExecutablePath path: String, fallbackBundleId: String) -> String {
+        if let range = path.range(of: ".app/", options: .caseInsensitive) {
+            let appBundlePath = String(path[..<range.upperBound].dropLast())
+            if let bundle = Bundle(path: appBundlePath) {
+                if let display = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String, !display.isEmpty {
+                    return display
+                }
+                if let name = bundle.object(forInfoDictionaryKey: "CFBundleName") as? String, !name.isEmpty {
+                    return name
+                }
+            }
+            let base = URL(fileURLWithPath: appBundlePath).deletingPathExtension().lastPathComponent
+            if !base.isEmpty {
+                return base
+            }
+        }
+        return fallbackBundleId
+    }
+
+    private static func verifyAndIdentifyBrowserParent(
+        ppid: pid_t,
+        parentPath: String
+    ) -> (browserKey: String, displayName: String, bundleId: String, teamId: String)? {
+        guard ppid > 1, parentPath.lowercased().contains(".app/contents/") else {
             return nil
         }
         var anchorReq: SecRequirement?
@@ -64,19 +95,35 @@ final class NativeMessagingHost {
         guard SecCodeCopySigningInformation(staticCode, flags, &signingInfoRef) == errSecSuccess,
               let signingInfo = signingInfoRef as? [String: Any],
               let bundleId = signingInfo[kSecCodeInfoIdentifier as String] as? String,
-              let teamId = signingInfo[kSecCodeInfoTeamIdentifier as String] as? String else {
+              !bundleId.isEmpty,
+              let teamId = signingInfo[kSecCodeInfoTeamIdentifier as String] as? String,
+              !teamId.isEmpty else {
             return nil
         }
 
+        // Tier 1: Built-in pinned browsers with canonical key & friendly name.
         for entry in pinnedBrowserIdentities {
             if bundleId.hasPrefix(entry.bundleIdPrefix) && teamId == entry.teamId {
-                return entry.browserKey
+                return (entry.browserKey, entry.displayName, bundleId, teamId)
             }
         }
-        return nil
+
+        // Tier 2: Any other Apple-signed `.app` browser fork (LibreWolf, Waterfox,
+        // Floorp, Dia, Helium, Orion, etc.). BrowserExtensionManager will prompt
+        // the user with the app's real name, Bundle ID, and Apple Team ID, then
+        // pin `(bundleId, teamId, pairingHash)` on approval (TOFU).
+        let displayName = appDisplayName(fromExecutablePath: parentPath, fallbackBundleId: bundleId)
+        return (bundleId.lowercased(), displayName, bundleId, teamId)
     }
 
-    private static func detectCaller() -> (browser: String, extensionId: String, origin: String) {
+    private static func detectCaller() -> (
+        browser: String,
+        displayName: String,
+        bundleId: String,
+        teamId: String,
+        extensionId: String,
+        origin: String
+    ) {
         var origin = ""
         var extensionId = ""
 
@@ -92,16 +139,16 @@ final class NativeMessagingHost {
             }
         }
 
-        // Identify and verify parent browser process via proc_pidpath(getppid()) + pinned Team ID / Bundle ID
+        // Identify and verify parent browser process via proc_pidpath(getppid()) + Apple signature
         let ppid = getppid()
         var pathBuf = [CChar](repeating: 0, count: 4096)
         let len = proc_pidpath(ppid, &pathBuf, UInt32(pathBuf.count))
-        let parentPath = len > 0 ? String(cString: pathBuf).lowercased() : ""
-        guard let verifiedBrowser = verifyAndIdentifyBrowserParent(ppid: ppid, parentPath: parentPath) else {
-            return ("unknown", extensionId, origin)
+        let parentPath = len > 0 ? String(cString: pathBuf) : ""
+        guard let verified = verifyAndIdentifyBrowserParent(ppid: ppid, parentPath: parentPath) else {
+            return ("unknown", "", "", "", extensionId, origin)
         }
 
-        return (verifiedBrowser, extensionId, origin)
+        return (verified.browserKey, verified.displayName, verified.bundleId, verified.teamId, extensionId, origin)
     }
 
     func run() {
@@ -177,6 +224,9 @@ final class NativeMessagingHost {
             "requestId": requestId,
             "payload": jsonString,
             "callerBrowser": callerBrowser,
+            "callerDisplayName": callerDisplayName,
+            "callerBundleId": callerBundleId,
+            "callerTeamId": callerTeamId,
             "callerExtensionId": callerExtensionId,
             "callerOrigin": callerOrigin,
             "callerSessionId": sessionId

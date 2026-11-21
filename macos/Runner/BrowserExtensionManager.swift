@@ -401,6 +401,10 @@ class BrowserExtensionManager {
     "NexxPass_BrowserPairingHash_\(key)"
   }
 
+  private static func browserTeamIdKey(_ key: String) -> String {
+    "NexxPass_BrowserTeamId_\(key)"
+  }
+
   private static func computePairingHashAndFingerprint(_ base64Key: String?) -> (hash: String, fingerprint: String)? {
     guard let raw = base64Key?.trimmingCharacters(in: .whitespacesAndNewlines),
           !raw.isEmpty,
@@ -471,6 +475,9 @@ class BrowserExtensionManager {
     let incomingPairingKey = params["clientPairingKey"] as? String
     let incomingPairing = Self.computePairingHashAndFingerprint(incomingPairingKey)
     let callerBrowser = ((userInfo["callerBrowser"] as? String) ?? "unknown").lowercased()
+    let callerDisplayName = (userInfo["callerDisplayName"] as? String) ?? ""
+    let callerBundleId = (userInfo["callerBundleId"] as? String) ?? ""
+    let callerTeamId = (userInfo["callerTeamId"] as? String) ?? ""
     let callerExtensionId = (userInfo["callerExtensionId"] as? String) ?? ""
     let callerSessionId = (userInfo["callerSessionId"] as? String) ?? ""
 
@@ -497,8 +504,10 @@ class BrowserExtensionManager {
       let idMatches = registeredId.isEmpty || callerExtensionId.isEmpty || registeredId == callerExtensionId
       let savedPairingHash = UserDefaults.standard.string(forKey: Self.browserPairingHashKey(callerBrowser)) ?? ""
       let pairingMatches = savedPairingHash.isEmpty || incomingPairing == nil || savedPairingHash == incomingPairing?.hash
+      let savedTeamId = UserDefaults.standard.string(forKey: Self.browserTeamIdKey(callerBrowser)) ?? ""
+      let teamMatches = savedTeamId.isEmpty || callerTeamId.isEmpty || savedTeamId == callerTeamId
 
-      if callerBrowser == "unknown" || sessionDeniedBrowsers.contains(callerBrowser) || (allowed && (!idMatches || !pairingMatches)) {
+      if callerBrowser == "unknown" || sessionDeniedBrowsers.contains(callerBrowser) || (allowed && (!idMatches || !pairingMatches || !teamMatches)) {
         postNativeHostResponse(
           requestId: requestId,
           obj: makeErrorPayload(
@@ -520,6 +529,9 @@ class BrowserExtensionManager {
           DispatchQueue.main.async { [weak self] in
             self?.promptBrowserApproval(
               for: callerBrowser,
+              displayNameOverride: callerDisplayName,
+              bundleId: callerBundleId,
+              teamId: callerTeamId,
               extensionId: callerExtensionId,
               pairingHash: incomingPairing?.hash,
               pairingFingerprint: incomingPairing?.fingerprint
@@ -527,8 +539,13 @@ class BrowserExtensionManager {
           }
         }
         return
-      } else if savedPairingHash.isEmpty, let pairHash = incomingPairing?.hash {
-        UserDefaults.standard.set(pairHash, forKey: Self.browserPairingHashKey(callerBrowser))
+      } else {
+        if savedPairingHash.isEmpty, let pairHash = incomingPairing?.hash {
+          UserDefaults.standard.set(pairHash, forKey: Self.browserPairingHashKey(callerBrowser))
+        }
+        if savedTeamId.isEmpty, !callerTeamId.isEmpty {
+          UserDefaults.standard.set(callerTeamId, forKey: Self.browserTeamIdKey(callerBrowser))
+        }
       }
     }
 
@@ -537,6 +554,9 @@ class BrowserExtensionManager {
 
   private func promptBrowserApproval(
     for browserKey: String,
+    displayNameOverride: String = "",
+    bundleId: String = "",
+    teamId: String = "",
     extensionId: String,
     pairingHash: String? = nil,
     pairingFingerprint: String? = nil
@@ -546,22 +566,35 @@ class BrowserExtensionManager {
     case "chrome": displayName = "Google Chrome"
     case "edge": displayName = "Microsoft Edge"
     case "firefox": displayName = "Mozilla Firefox"
+    case "zen": displayName = "Zen Browser"
     case "brave": displayName = "Brave"
+    case "arc": displayName = "Arc"
+    case "vivaldi": displayName = "Vivaldi"
+    case "opera": displayName = "Opera"
     case "chromium": displayName = "Chromium"
     case "safari": displayName = "Safari"
-    default: displayName = browserKey.capitalized
+    default: displayName = !displayNameOverride.isEmpty ? displayNameOverride : browserKey.capitalized
     }
 
-    let fpSuffix = (pairingFingerprint != nil && !pairingFingerprint!.isEmpty)
-      ? "\nPairing Fingerprint: \(pairingFingerprint!)"
-      : ""
+    let isCustomFork = !["chrome", "edge", "firefox", "zen", "brave", "arc", "vivaldi", "opera", "chromium", "safari"].contains(browserKey)
+    var detailParts: [String] = []
+    if isCustomFork && !bundleId.isEmpty {
+      detailParts.append("Bundle ID: \(bundleId)")
+    }
+    if isCustomFork && !teamId.isEmpty {
+      detailParts.append("Apple Team ID: \(teamId)")
+    }
+    if let fp = pairingFingerprint, !fp.isEmpty {
+      detailParts.append("Pairing Fingerprint: \(fp)")
+    }
+    let detailSuffix = detailParts.isEmpty ? "" : "\n" + detailParts.joined(separator: "\n")
 
     let alert = NSAlert()
     alert.messageText = "Allow \(displayName) to connect?"
     if extensionId.isEmpty {
-      alert.informativeText = "The NexxPass browser extension in \(displayName) is requesting access to your vault for autofill and password generation.\(fpSuffix)"
+      alert.informativeText = "The NexxPass browser extension in \(displayName) is requesting access to your vault for autofill and password generation.\(detailSuffix)"
     } else {
-      alert.informativeText = "The NexxPass browser extension in \(displayName) (\(extensionId)) is requesting access to your vault for autofill and password generation.\(fpSuffix)"
+      alert.informativeText = "The NexxPass browser extension in \(displayName) (\(extensionId)) is requesting access to your vault for autofill and password generation.\(detailSuffix)"
     }
     alert.alertStyle = .informational
     alert.addButton(withTitle: "Allow")
@@ -576,11 +609,14 @@ class BrowserExtensionManager {
     if approved {
       UserDefaults.standard.set(true, forKey: Self.browserAllowedKey(browserKey))
       let extIdToSave = extensionId.isEmpty
-        ? (browserKey == "firefox" ? Self.defaultFirefoxExtensionId : Self.defaultChromiumExtensionId)
+        ? ((browserKey == "firefox" || browserKey == "zen") ? Self.defaultFirefoxExtensionId : Self.defaultChromiumExtensionId)
         : extensionId
       UserDefaults.standard.set(extIdToSave, forKey: Self.browserIdKey(browserKey))
       if let pairHash = pairingHash, !pairHash.isEmpty {
         UserDefaults.standard.set(pairHash, forKey: Self.browserPairingHashKey(browserKey))
+      }
+      if !teamId.isEmpty {
+        UserDefaults.standard.set(teamId, forKey: Self.browserTeamIdKey(browserKey))
       }
       sessionDeniedBrowsers.remove(browserKey)
       registerNativeHost()
@@ -596,6 +632,7 @@ class BrowserExtensionManager {
     } else {
       UserDefaults.standard.set(false, forKey: Self.browserAllowedKey(browserKey))
       UserDefaults.standard.removeObject(forKey: Self.browserPairingHashKey(browserKey))
+      UserDefaults.standard.removeObject(forKey: Self.browserTeamIdKey(browserKey))
       sessionDeniedBrowsers.insert(browserKey)
       for item in queued {
         postNativeHostResponse(

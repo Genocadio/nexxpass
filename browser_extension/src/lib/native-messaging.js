@@ -277,11 +277,11 @@ class NativeMessagingClient {
    */
   async getVaultStatus() {
     const response = await this.send('getVaultStatus', {}, { noAuth: true });
-    if (response.success) {
-      this.vaultStatus = response.data.status;
-      if (this.vaultStatus !== 'unlocked') {
-        await this._persistSessionKey(null);
-      }
+    if (response?.success && response.data?.status === 'unlocked') {
+      this.vaultStatus = 'unlocked';
+    } else {
+      this.vaultStatus = 'locked';
+      await this._persistSessionKey(null);
     }
     return response;
   }

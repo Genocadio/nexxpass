@@ -196,6 +196,18 @@ class SyncEngine {
       return;
     }
 
+    // Sync private keys live inside the encrypted vault and are loaded on
+    // unlock. Running sync before unlock would cause SyncCrypto.init() to
+    // generate a throwaway key and fail to persist it into the locked vault.
+    if (!VaultService.instance.isUnlocked() &&
+        SettingsStore.syncIdentityPrivateKey.isEmpty) {
+      debugPrint(
+        '[SyncEngine] Vault is locked and sync keys are not loaded; deferring sync until unlock.',
+      );
+      stateNotifier.value = SyncState.idle;
+      return;
+    }
+
     if (_isBusy) return;
     _isBusy = true;
     stateNotifier.value = SyncState.syncing;
@@ -374,14 +386,49 @@ class SyncEngine {
     }
 
     try {
+      final folders = await VaultService.instance.listFolders();
       final records = await VaultService.instance.listRecords();
 
-      if (records.isEmpty) {
+      if (folders.isEmpty && records.isEmpty) {
         return 0;
       }
 
       final mutations = <SyncMutation>[];
       final initialVersions = <String, int>{};
+
+      // Seed folders BEFORE records so newly paired devices receive the real
+      // folder UUIDs first instead of inventing a local fallback "Personal"
+      // folder and triggering folder/record conflicts back to the source.
+      for (final folder in folders) {
+        final uuid = folder.uuid;
+        if (uuid.isEmpty) continue;
+        final folderPayload = {
+          'item_type': 'folder',
+          'uuid': folder.uuid,
+          'name': folder.name,
+          'parent_uuid': folder.parentUuid,
+          'favorite': folder.favorite,
+          'created_at': folder.createdAt,
+          'updated_at': folder.updatedAt,
+        };
+        final blob = await SyncCrypto.instance.encryptItemBlob(
+          jsonBytes: utf8.encode(jsonEncode(folderPayload)),
+          itemId: uuid,
+          newItemVersion: 1,
+          keyVersion: 1,
+        );
+        mutations.add(
+          SyncMutation(
+            op: 'put',
+            operationId: const Uuid().v4(),
+            itemId: uuid,
+            baseVersion: 0,
+            keyVersion: 1,
+            blob: blob,
+          ),
+        );
+        initialVersions[uuid] = 1;
+      }
 
       for (final record in records) {
         final uuid = record.uuid;
@@ -484,6 +531,14 @@ class SyncEngine {
             break;
           }
 
+          // Skip items whose exact version we already hold locally (e.g. our
+          // own just-pushed items echoed back before the pull watermark catches
+          // up). Without this check, the source device re-imports all of its
+          // own records and triggers false conflicts against pending local edits.
+          if (storedVer > 0 && item.version == storedVer && !item.deleted) {
+            continue;
+          }
+
           if (item.deleted) {
             final proof = item.deleteProof;
             final isVerified =
@@ -526,113 +581,75 @@ class SyncEngine {
                     orElse: () => null,
                   );
 
+              var skipRemoteOverride = false;
               if (conflictingMutation != null) {
+                // Last-Write-Wins (newer overrides) — no conflict prompts or
+                // duplicate "(Conflicted Copy)" forks.
                 try {
-                  final crypto = SyncCrypto.instance;
-                  final keyVersion = item.keyVersion ?? 1;
-                  final syncKey = crypto.getSyncKey(keyVersion: keyVersion);
-                  late final bool isDifferent;
+                  final remoteUpdatedMs =
+                      DateTime.tryParse(item.updatedAt)?.millisecondsSinceEpoch ??
+                      0;
+                  int localUpdatedMs = 0;
                   try {
-                    isDifferent = await rust.syncRecordConflicts(
-                      itemId: item.itemId,
-                      version: item.version,
-                      keyVersion: keyVersion,
-                      blob: item.blob!,
-                      accountId: crypto.accountId,
-                      syncKey: syncKey,
-                    );
-                  } finally {
-                    syncKey.fillRange(0, syncKey.length, 0);
-                  }
-
-                  if (isDifferent) {
                     final localRecord = await VaultService.instance.getRecord(
                       item.itemId,
                     );
-                    debugPrint(
-                      '[SyncEngine] Conflict detected on ${item.itemId} ("${localRecord.title}"). Preserving local fork...',
-                    );
-                    final forkTitle = '${localRecord.title} (Conflicted Copy)';
-                    final forkRecord = rust.NewRecord(
-                      title: forkTitle,
-                      username: localRecord.username,
-                      password: localRecord.password,
-                      url: localRecord.url,
-                      totpSecret: localRecord.totpSecret,
-                      uris: localRecord.uris,
-                      notes: localRecord.notes,
-                      tags: localRecord.tags,
-                      favorite: false,
-                      archived: localRecord.archived,
-                      recordType: localRecord.recordType,
-                      login: localRecord.login,
-                      secureNote: localRecord.secureNote,
-                      card: localRecord.card,
-                      identity: localRecord.identity,
-                      sshKey: localRecord.sshKey,
-                      wifi: localRecord.wifi,
-                      database: localRecord.database,
-                      apiCredential: localRecord.apiCredential,
-                      passkey: localRecord.passkey,
-                      customFields: localRecord.customFields,
-                      securityQuestions: localRecord.securityQuestions,
-                      passwordHistory: localRecord.passwordHistory,
-                      linkedRecords: localRecord.linkedRecords,
-                      folderUuid: localRecord.folderUuid,
-                    );
-                    final forkedId = await VaultService.instance.addRecord(
-                      forkRecord,
-                    );
-                    if (localRecord.attachments.isNotEmpty) {
-                      await rust.syncCloneAttachments(
-                        sourceRecordId: item.itemId,
-                        targetRecordId: forkedId,
-                      );
-                    }
-                    final forkBlob = await SyncCrypto.instance
+                    localUpdatedMs = localRecord.updatedAt * 1000;
+                  } catch (_) {
+                    // Folder or missing local record: let remote win cleanly.
+                  }
+
+                  if (localUpdatedMs > remoteUpdatedMs + 1000 &&
+                      conflictingMutation.op == 'put') {
+                    // Local edit is strictly newer: rebase the pending local
+                    // mutation onto `item.version` and keep local data so the
+                    // push phase cleanly publishes the newer edit.
+                    final rebasedBlob = await SyncCrypto.instance
                         .encryptRecordBlob(
-                          itemId: forkedId,
-                          newItemVersion: 1,
+                          itemId: item.itemId,
+                          newItemVersion: item.version + 1,
                           keyVersion: 1,
                         );
+                    await _outbox.acknowledge([
+                      conflictingMutation.operationId,
+                    ]);
                     await _outbox.enqueue(
                       op: 'put',
-                      itemId: forkedId,
-                      baseVersion: 0,
+                      itemId: item.itemId,
+                      baseVersion: item.version,
                       keyVersion: 1,
-                      blob: forkBlob,
+                      blob: rebasedBlob,
                     );
-                    await SyncVersionStore.instance.setVersion(forkedId, 1);
-
-                    await SyncConflictStore.instance.recordConflict(
-                      originalUuid: item.itemId,
-                      originalTitle: localRecord.title,
-                      conflictedCopyUuid: forkedId,
-                      remoteVersion: item.version,
-                    );
-
+                    versionUpdates[item.itemId] = item.version;
+                    skipRemoteOverride = true;
+                  } else {
+                    // Remote is newer (or equal): drop stale local mutation
+                    // and let the incoming remote version override cleanly.
                     await _outbox.acknowledge([
                       conflictingMutation.operationId,
                     ]);
                   }
-                } catch (conflictErr) {
+                } catch (lwwErr) {
                   debugPrint(
-                    '[SyncEngine] Error during conflict fork: $conflictErr',
+                    '[SyncEngine] LWW resolution fallback to remote for ${item.itemId}: $lwwErr',
                   );
-                  pageErrorOccurred = true;
-                  break;
+                  await _outbox.acknowledge([
+                    conflictingMutation.operationId,
+                  ]);
                 }
               }
 
-              incomingItems.add(
-                rust.SyncPullItem(
-                  itemId: item.itemId,
-                  version: item.version,
-                  keyVersion: item.keyVersion ?? 1,
-                  blob: item.blob!,
-                ),
-              );
-              versionUpdates[item.itemId] = item.version;
+              if (!skipRemoteOverride) {
+                incomingItems.add(
+                  rust.SyncPullItem(
+                    itemId: item.itemId,
+                    version: item.version,
+                    keyVersion: item.keyVersion ?? 1,
+                    blob: item.blob!,
+                  ),
+                );
+                versionUpdates[item.itemId] = item.version;
+              }
             } catch (e) {
               debugPrint(
                 '[SyncEngine] Error validating remote item ${item.itemId}: $e',
@@ -683,7 +700,25 @@ class SyncEngine {
             debugPrint(
               '[SyncEngine] Successfully imported ${importedRecords.length} records into local vault.',
             );
+            Map<String, int>? localAttachmentCounts;
+            final recordsNeedingAttachmentWork = importedRecords.where((record) {
+              if (record.attachments.isNotEmpty) return true;
+              return false;
+            }).toList();
+            if (recordsNeedingAttachmentWork.length < importedRecords.length) {
+              try {
+                localAttachmentCounts = {
+                  for (final r in await VaultService.instance.listRecords())
+                    r.uuid: r.attachmentCount,
+                };
+              } catch (_) {}
+            }
             for (final record in importedRecords) {
+              if (record.attachments.isEmpty &&
+                  localAttachmentCounts != null &&
+                  (localAttachmentCounts[record.recordId] ?? 0) == 0) {
+                continue;
+              }
               await _pullRecordAttachments(record.recordId, record.attachments);
             }
           } catch (e) {
@@ -746,7 +781,7 @@ class SyncEngine {
   }
 
   Future<bool> _executePushPhase() async {
-    Set<String>? localRecordIds;
+    Map<String, int>? localAttachmentCounts;
     while (true) {
       final pending = await _outbox.getPending();
       if (pending.isEmpty) break;
@@ -757,19 +792,43 @@ class SyncEngine {
           );
           return false;
         }
-        localRecordIds ??= (await VaultService.instance.listRecords())
-            .map((record) => record.uuid)
-            .toSet();
+        localAttachmentCounts ??= {
+          for (final record in await VaultService.instance.listRecords())
+            record.uuid: record.attachmentCount,
+        };
       }
 
-      // Push batch in chunks of 50
-      final batch = pending.take(50).toList();
+      // Deduplicate by itemId before pushing: NexxPassSync rejects any batch
+      // containing two operations for the same item_id with 400 invalid_input.
+      // Keep the latest mutation for each itemId and drop superseded older ones.
+      final latestByItemId = <String, SyncMutation>{};
+      final supersededOpIds = <String>[];
+      for (final m in pending) {
+        final prev = latestByItemId[m.itemId];
+        if (prev != null) {
+          supersededOpIds.add(prev.operationId);
+        }
+        latestByItemId[m.itemId] = m;
+      }
+      if (supersededOpIds.isNotEmpty) {
+        await _outbox.acknowledge(supersededOpIds);
+      }
+
+      // Push batch in chunks of 50 unique items
+      final batch = latestByItemId.values.take(50).toList();
       final attachmentIdsByRecord = <String, List<String>>{};
+      final mutationBaseVersionByRecord = <String, int>{};
       for (final mutation in batch) {
         if (mutation.op == 'put' &&
-            (localRecordIds?.contains(mutation.itemId) ?? false)) {
-          attachmentIdsByRecord[mutation.itemId] =
-              await _uploadRecordAttachments(mutation.itemId);
+            (localAttachmentCounts?.containsKey(mutation.itemId) ?? false)) {
+          mutationBaseVersionByRecord[mutation.itemId] = mutation.baseVersion;
+          final attCount = localAttachmentCounts?[mutation.itemId] ?? 0;
+          if (attCount > 0) {
+            attachmentIdsByRecord[mutation.itemId] =
+                await _uploadRecordAttachments(mutation.itemId);
+          } else {
+            attachmentIdsByRecord[mutation.itemId] = const <String>[];
+          }
         }
       }
       Map<String, dynamic> response;
@@ -805,6 +864,7 @@ class SyncEngine {
       final appliedIds = <String>[];
       final batchVersionUpdates = <String, int>{};
       final successfulRecordPuts = <String>{};
+      final versionConflicts = <(SyncMutation, int?)>[];
 
       for (final res in results) {
         final status = res['status'] as String?;
@@ -838,14 +898,110 @@ class SyncEngine {
               status == 'item_gone' ||
               status == 'stale') {
             appliedIds.add(opId);
+          } else if (status == 'base_version_conflict' && mut != null) {
+            versionConflicts.add((mut, version));
           }
         }
       }
 
-      for (final recordId in successfulRecordPuts) {
-        await _client.reconcileAttachments(
-          recordId: recordId,
-          keepIds: attachmentIdsByRecord[recordId]!,
+      // Resolve base_version_conflict with Last-Write-Wins auto-rebase so
+      // stale baseVersions never permanently wedge the outbox.
+      var needsFullPullReconcile = false;
+      for (final (mut, serverVersion) in versionConflicts) {
+        final knownServerVer =
+            serverVersion ?? SyncVersionStore.instance.getVersion(mut.itemId);
+        if (knownServerVer > mut.baseVersion) {
+          batchVersionUpdates[mut.itemId] = knownServerVer;
+          try {
+            if (mut.op == 'put') {
+              String? rebasedBlob;
+              if (localAttachmentCounts?.containsKey(mut.itemId) ?? false) {
+                rebasedBlob = await SyncCrypto.instance.encryptRecordBlob(
+                  itemId: mut.itemId,
+                  newItemVersion: knownServerVer + 1,
+                  keyVersion: 1,
+                );
+              } else {
+                final folders = await VaultService.instance.listFolders();
+                rust.Folder? folder;
+                for (final f in folders) {
+                  if (f.uuid == mut.itemId) {
+                    folder = f;
+                    break;
+                  }
+                }
+                if (folder != null) {
+                  final folderPayload = {
+                    'item_type': 'folder',
+                    'uuid': folder.uuid,
+                    'name': folder.name,
+                    'parent_uuid': folder.parentUuid,
+                    'favorite': folder.favorite,
+                    'created_at': folder.createdAt,
+                    'updated_at': folder.updatedAt,
+                  };
+                  rebasedBlob = await SyncCrypto.instance.encryptItemBlob(
+                    jsonBytes: utf8.encode(jsonEncode(folderPayload)),
+                    itemId: mut.itemId,
+                    newItemVersion: knownServerVer + 1,
+                    keyVersion: 1,
+                  );
+                }
+              }
+              if (rebasedBlob != null) {
+                await _outbox.enqueue(
+                  op: 'put',
+                  itemId: mut.itemId,
+                  baseVersion: knownServerVer,
+                  keyVersion: 1,
+                  blob: rebasedBlob,
+                );
+              }
+              appliedIds.add(mut.operationId);
+            } else if (mut.op == 'delete') {
+              await _outbox.enqueue(
+                op: 'delete',
+                itemId: mut.itemId,
+                baseVersion: knownServerVer,
+              );
+              appliedIds.add(mut.operationId);
+            }
+          } catch (e) {
+            debugPrint(
+              '[SyncEngine] Failed to rebase conflicted item ${mut.itemId}: $e',
+            );
+          }
+        } else {
+          // Older server didn't return `version` on conflict: reset watermark
+          // to 0 so the next pull fetches the authoritative server version.
+          needsFullPullReconcile = true;
+        }
+      }
+      if (needsFullPullReconcile) {
+        SettingsStore.syncWatermarkSeq = 0;
+      }
+
+      // Only reconcile attachments on the server when the record either has
+      // attachments or is an update (`baseVersion > 0`) that might have
+      // removed a previous attachment. Skipping empty initial puts avoids
+      // hundreds of sequential HTTPS round-trips during initial vault sync.
+      final recordsToReconcile = successfulRecordPuts.where((recordId) {
+        final keepIds = attachmentIdsByRecord[recordId]!;
+        final baseVer = mutationBaseVersionByRecord[recordId] ?? 0;
+        return keepIds.isNotEmpty || baseVer > 0;
+      }).toList();
+      for (var i = 0; i < recordsToReconcile.length; i += 6) {
+        final chunk = recordsToReconcile.sublist(
+          i,
+          (i + 6).clamp(0, recordsToReconcile.length),
+        );
+        await Future.wait(
+          chunk.map(
+            (recordId) => _client.reconcileAttachments(
+              recordId: recordId,
+              keepIds: attachmentIdsByRecord[recordId]!,
+            ),
+          ),
         );
       }
 
@@ -856,8 +1012,13 @@ class SyncEngine {
       if (appliedIds.isNotEmpty) {
         await _outbox.acknowledge(appliedIds);
       } else {
-        // If no items were acknowledged in this round, break to prevent spinning
-        break;
+        // Unacknowledged mutations remain in the outbox — surface an error
+        // instead of silently marking the sync cycle "complete".
+        debugPrint(
+          '[SyncEngine] Push batch returned 0 acknowledged items (${batch.length} still pending); marking sync error.',
+        );
+        stateNotifier.value = SyncState.error;
+        return false;
       }
 
       // Yield event loop between pushes to keep UI responsive

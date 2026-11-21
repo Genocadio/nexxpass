@@ -13,8 +13,6 @@ import '../../../core/rust/api/core.dart' as rust;
 import '../../../services/vault_service.dart';
 import '../../../services/clipboard_service.dart';
 import '../../../services/platform_service.dart';
-import '../../../services/sync/sync_conflict_service.dart';
-import '../widgets/sync_conflict_dialog.dart';
 import '../../../widgets/totp_code_view.dart';
 import '../../../widgets/vault_favicon.dart';
 import '../providers/vault_provider.dart';
@@ -1224,74 +1222,6 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
               32,
             ),
                   children: [
-                    ValueListenableBuilder<List<SyncConflict>>(
-                      valueListenable:
-                          SyncConflictStore.instance.conflictsNotifier,
-                      builder: (context, conflicts, _) {
-                        final conflict = SyncConflictStore.instance
-                            .getConflict(widget.uuid);
-                        if (conflict == null) return const SizedBox.shrink();
-                        final isDark =
-                            Theme.of(context).brightness == Brightness.dark;
-                        return Container(
-                          margin: const EdgeInsets.only(bottom: 16),
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: Colors.amber
-                                .withValues(alpha: isDark ? 0.15 : 0.1),
-                            borderRadius: BorderRadius.circular(AppRadius.md),
-                            border: Border.all(
-                              color: Colors.amber.withValues(alpha: 0.4),
-                              width: 1.2,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.sync_problem_rounded,
-                                  color: Colors.amber, size: 22),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Text(
-                                      'Sync Conflict Detected',
-                                      style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.bold),
-                                    ),
-                                    Text(
-                                      'Modified on another device simultaneously.',
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        color: (isDark
-                                                ? Colors.white
-                                                : AppColors.mainBlack)
-                                            .withValues(alpha: 0.7),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              FilledButton.tonal(
-                                onPressed: () =>
-                                    SyncConflictResolutionDialog.show(
-                                        context, conflict),
-                                style: FilledButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 10, vertical: 6),
-                                  minimumSize: Size.zero,
-                                  tapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                child: const Text('Review',
-                                    style: TextStyle(fontSize: 12)),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
                     Center(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 16),

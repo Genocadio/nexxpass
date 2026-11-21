@@ -173,15 +173,16 @@ class BackgroundManager {
   async _updateVaultStatus() {
     try {
       const response = await this.nativeMessaging.getVaultStatus();
-      if (response.success) {
-        const nextStatus = response.data.status;
-        const changed = this.vaultState.status !== nextStatus;
-        this.vaultState.status = nextStatus;
-        this.vaultState.lastUpdate = Date.now();
-        this._updateActionBadge(nextStatus);
-        if (changed) {
-          this._broadcastVaultStatus(nextStatus);
-        }
+      const nextStatus =
+        response?.success && response.data?.status === 'unlocked'
+          ? 'unlocked'
+          : 'locked';
+      const changed = this.vaultState.status !== nextStatus;
+      this.vaultState.status = nextStatus;
+      this.vaultState.lastUpdate = Date.now();
+      this._updateActionBadge(nextStatus);
+      if (changed) {
+        this._broadcastVaultStatus(nextStatus);
       }
     } catch (err) {
       console.warn('[NexxPass Background] Failed to update vault status:', err.message);
@@ -617,14 +618,15 @@ class BackgroundManager {
   async _handleGetVaultStatus(sendResponse) {
     try {
       const response = await this.nativeMessaging.getVaultStatus();
-      if (response?.success && response.data?.status) {
-        const nextStatus = response.data.status;
-        const changed = this.vaultState.status !== nextStatus;
-        this.vaultState.status = nextStatus;
-        this._updateActionBadge(nextStatus);
-        if (changed) {
-          this._broadcastVaultStatus(nextStatus);
-        }
+      const nextStatus =
+        response?.success && response.data?.status === 'unlocked'
+          ? 'unlocked'
+          : 'locked';
+      const changed = this.vaultState.status !== nextStatus;
+      this.vaultState.status = nextStatus;
+      this._updateActionBadge(nextStatus);
+      if (changed) {
+        this._broadcastVaultStatus(nextStatus);
       }
       sendResponse(response);
     } catch (err) {
@@ -840,13 +842,30 @@ class BackgroundManager {
 
       if (formKind === 'login' || request.includePasskeys) {
         try {
-          const pkResp = await this.nativeMessaging.send(
-            'discoverPasskeys',
-            { rpId: request.rpId || request.domain },
-            { promptUnlock: false }
-          );
-          if (pkResp?.success && Array.isArray(pkResp.data?.passkeys)) {
-            passkeys = pkResp.data.passkeys;
+          const tabUrl = sender?.url || sender?.tab?.url || '';
+          let tabOrigin = '';
+          let tabHost = '';
+          if (tabUrl) {
+            try {
+              const parsed = new URL(tabUrl);
+              tabOrigin = parsed.origin;
+              tabHost = parsed.hostname;
+            } catch (_) {}
+          }
+          const effectiveRpId = request.rpId || tabHost || request.domain;
+          if (effectiveRpId && tabOrigin) {
+            const pkResp = await this.nativeMessaging.send(
+              'discoverPasskeys',
+              {
+                rpId: effectiveRpId,
+                origin: tabOrigin,
+                includeParentDomains: true,
+              },
+              { promptUnlock: false }
+            );
+            if (pkResp?.success && Array.isArray(pkResp.data?.passkeys)) {
+              passkeys = pkResp.data.passkeys;
+            }
           }
         } catch (_) {}
       }

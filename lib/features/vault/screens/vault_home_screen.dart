@@ -16,11 +16,9 @@ import '../../../core/rust/api/core.dart' as rust;
 import '../../../core/utils/perf_log.dart';
 import '../../../services/clipboard_service.dart';
 import '../../../services/favicon_cache.dart';
-import '../../../services/sync/sync_conflict_service.dart';
 import '../../../services/sync/sync_engine.dart';
 import '../../../services/system_theme_service.dart';
 import '../../../services/vault_service.dart';
-import '../widgets/sync_conflict_dialog.dart';
 import '../../../core/constants/settings_store.dart';
 import '../../../widgets/app_dock.dart';
 import '../../../widgets/app_logo.dart';
@@ -2983,56 +2981,6 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
               else
                 const SizedBox(height: 12),
               _buildActiveFolderPill(scheme),
-              ValueListenableBuilder<List<SyncConflict>>(
-                valueListenable: SyncConflictStore.instance.conflictsNotifier,
-                builder: (context, conflicts, _) {
-                  if (conflicts.isEmpty) return const SizedBox.shrink();
-                  final isDark =
-                      Theme.of(context).brightness == Brightness.dark;
-                  return Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: () => SyncConflictResolutionDialog.show(
-                          context, conflicts.first),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: Colors.amber
-                              .withValues(alpha: isDark ? 0.15 : 0.1),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: Colors.amber.withValues(alpha: 0.4),
-                            width: 1.2,
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.sync_problem_rounded,
-                                color: Colors.amber, size: 20),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                '${conflicts.length} sync conflict${conflicts.length > 1 ? "s" : ""} detected',
-                                style: const TextStyle(
-                                    fontSize: 13, fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                            const Text('Review',
-                                style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                    color: Colors.amber)),
-                            const Icon(Icons.chevron_right,
-                                size: 16, color: Colors.amber),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
             ],
           ),
         ),

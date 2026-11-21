@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,6 +11,8 @@ import '../core/utils/perf_log.dart';
 import '../features/autofill/autofill_bridge.dart';
 import '../features/passkey/passkey_ceremony.dart';
 import '../features/vault/providers/vault_provider.dart';
+import '../services/browser_extension_bridge.dart';
+import '../services/platform_service.dart';
 import '../services/sync/sync_engine.dart';
 import '../services/vault_service.dart';
 import 'app.dart';
@@ -68,6 +74,20 @@ class _NexxPassBootstrapState extends State<NexxPassBootstrap> {
       ]);
       if (RustLib.instance.initialized) {
         debugPrint('[Bootstrap] rust ready');
+      }
+      // On desktop hot-restart, Dart state resets to locked while the native
+      // Rust dylib's static session stays unlocked in process memory — leaving
+      // the browser extension and menu bar stuck in "unlocked" mode until the
+      // user manually relocks. Reconcile native state with the fresh isolate.
+      if (!kIsWeb &&
+          (Platform.isMacOS || Platform.isWindows || Platform.isLinux)) {
+        if (VaultService.instance.isUnlocked()) {
+          try {
+            await VaultService.instance.lockVault();
+          } catch (_) {}
+        }
+        BrowserExtensionBridge.revokeSession();
+        unawaited(PlatformService.setVaultUnlocked(false));
       }
       // Serve autofill queries from the main engine's isolate so the
       // AutofillService can reach the Rust bridge without a background engine.

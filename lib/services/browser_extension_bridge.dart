@@ -992,17 +992,39 @@ class BrowserExtensionBridge {
     );
     if (validationErr != null) return validationErr;
 
-    final passkeys = await VaultService.instance.discoverPasskeys(rpId);
-    final list = passkeys
-        .map((p) => {
-              'credentialId': p.credentialId,
-              'rpId': p.rpId,
-              'rpName': p.rpName,
-              'userName': p.userName,
-              'userDisplayName': p.userDisplayName,
-              'recordUuid': p.recordUuid,
-            })
-        .toList();
+    final includeParentDomains = params['includeParentDomains'] == true;
+    final cleanRpId = rpId.toLowerCase().replaceAll(RegExp(r'\.+$'), '');
+    final candidateRpIds = <String>[cleanRpId];
+    if (includeParentDomains) {
+      final regDomain = _registrableDomain(cleanRpId);
+      if (regDomain.isNotEmpty) {
+        var current = cleanRpId;
+        while (current != regDomain) {
+          final dot = current.indexOf('.');
+          if (dot < 0) break;
+          current = current.substring(dot + 1);
+          if (_registrableDomain(current).isEmpty) break;
+          candidateRpIds.add(current);
+        }
+      }
+    }
+
+    final seenCredentialIds = <String>{};
+    final list = <Map<String, dynamic>>[];
+    for (final candidate in candidateRpIds) {
+      final passkeys = await VaultService.instance.discoverPasskeys(candidate);
+      for (final p in passkeys) {
+        if (!seenCredentialIds.add(p.credentialId)) continue;
+        list.add({
+          'credentialId': p.credentialId,
+          'rpId': p.rpId,
+          'rpName': p.rpName,
+          'userName': p.userName,
+          'userDisplayName': p.userDisplayName,
+          'recordUuid': p.recordUuid,
+        });
+      }
+    }
     return _ok(id, {'passkeys': list});
   }
 

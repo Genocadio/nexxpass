@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -328,9 +328,10 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
       body: SafeArea(
         child: DesktopAuthCard(
           maxWidth: 420,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-            child: Column(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+              child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -339,13 +340,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                 ),
                 const SizedBox(height: 24),
                 Text('NexxPass', style: theme.textTheme.headlineMedium),
-                const SizedBox(height: 8),
-                Text(
-                  'Enter your master password to unlock your vault.',
-                  style: theme.textTheme.bodyLarge,
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 36),
+                const SizedBox(height: 28),
                 TextField(
                   controller: _passwordController,
                   obscureText: _obscurePassword,
@@ -432,6 +427,9 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                           else if (hasText)
                             Material(
                               color: theme.colorScheme.primary,
+                              elevation: 2,
+                              shadowColor: theme.colorScheme.primary
+                                  .withValues(alpha: 0.4),
                               shape: const CircleBorder(),
                               clipBehavior: Clip.antiAlias,
                               child: InkWell(
@@ -440,12 +438,12 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                                 child: Tooltip(
                                   message: 'Unlock',
                                   child: SizedBox(
-                                    width: 36,
-                                    height: 36,
+                                    width: 40,
+                                    height: 40,
                                     child: Icon(
-                                      Icons.lock_open_rounded,
+                                      Icons.arrow_forward_rounded,
                                       color: theme.colorScheme.onPrimary,
-                                      size: 19,
+                                      size: 22,
                                     ),
                                   ),
                                 ),
@@ -454,6 +452,9 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                           else if (canUseBiometrics)
                             Material(
                               color: theme.colorScheme.primary,
+                              elevation: 2,
+                              shadowColor: theme.colorScheme.primary
+                                  .withValues(alpha: 0.4),
                               shape: const CircleBorder(),
                               clipBehavior: Clip.antiAlias,
                               child: InkWell(
@@ -462,12 +463,12 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                                 child: Tooltip(
                                   message: 'Unlock with biometrics',
                                   child: SizedBox(
-                                    width: 36,
-                                    height: 36,
+                                    width: 40,
+                                    height: 40,
                                     child: Icon(
                                       Icons.fingerprint_rounded,
                                       color: theme.colorScheme.onPrimary,
-                                      size: 20,
+                                      size: 24,
                                     ),
                                   ),
                                 ),
@@ -517,6 +518,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
           ),
         ),
       ),
+    ),
     ),
   );
 }

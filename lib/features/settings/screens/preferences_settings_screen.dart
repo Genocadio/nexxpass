@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../services/system_theme_service.dart';
@@ -287,17 +287,25 @@ class PreferencesSettingsScreen extends ConsumerWidget {
                     style: TextStyle(fontWeight: FontWeight.w600),
                   ),
                   subtitle: const Text(
-                    'Automatically start NexxPass in the Menu Bar when you log in to your Mac',
+                    'Automatically launch NexxPass in the background with the Menu Bar icon when you log in to your Mac',
                   ),
                   trailing: Switch.adaptive(
                     value: launchAtLogin,
                     onChanged: (val) {
                       ref.read(launchAtLoginProvider.notifier).state = val;
+                      if (val) {
+                        ref.read(keepInBackgroundProvider.notifier).state = true;
+                        ref.read(menuBarEnabledProvider.notifier).state = true;
+                      }
                     },
                   ),
                   onTap: () {
-                    ref.read(launchAtLoginProvider.notifier).state =
-                        !launchAtLogin;
+                    final next = !launchAtLogin;
+                    ref.read(launchAtLoginProvider.notifier).state = next;
+                    if (next) {
+                      ref.read(keepInBackgroundProvider.notifier).state = true;
+                      ref.read(menuBarEnabledProvider.notifier).state = true;
+                    }
                   },
                 ),
                 const Divider(height: 1, indent: 52),

@@ -344,3 +344,190 @@ String? defaultFolderUuid(List<rust.Folder> folders) {
     ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
   return sorted.first.uuid;
 }
+
+/// User-friendly presentation of a stored record URI (website domain or
+/// human-readable Android/iOS app name).
+class UriDisplayInfo {
+  final String label;
+  final String display;
+  final bool isAndroidApp;
+  final bool isIosApp;
+  final bool isInsecureHttp;
+
+  const UriDisplayInfo({
+    required this.label,
+    required this.display,
+    this.isAndroidApp = false,
+    this.isIosApp = false,
+    this.isInsecureHttp = false,
+  });
+
+  bool get isApp => isAndroidApp || isIosApp;
+}
+
+const _knownAppNames = <String, String>{
+  'com.google.android.gm': 'Gmail',
+  'com.google.android.youtube': 'YouTube',
+  'com.google.android.apps.docs': 'Google Docs',
+  'com.google.android.apps.maps': 'Google Maps',
+  'com.google.android.apps.photos': 'Google Photos',
+  'com.google.android.keep': 'Google Keep',
+  'com.twitter.android': 'X (Twitter)',
+  'com.atebits.Tweetie2': 'X (Twitter)',
+  'com.facebook.katana': 'Facebook',
+  'com.facebook.orca': 'Messenger',
+  'com.instagram.android': 'Instagram',
+  'com.burbn.instagram': 'Instagram',
+  'com.zhiliaoapp.musically': 'TikTok',
+  'com.netflix.mediaclient': 'Netflix',
+  'com.spotify.music': 'Spotify',
+  'com.whatsapp': 'WhatsApp',
+  'net.whatsapp.WhatsApp': 'WhatsApp',
+  'com.ubercab': 'Uber',
+  'com.amazon.mShop.android.shopping': 'Amazon Shopping',
+  'com.microsoft.office.outlook': 'Outlook',
+  'com.microsoft.teams': 'Microsoft Teams',
+  'com.linkedin.android': 'LinkedIn',
+  'com.reddit.frontpage': 'Reddit',
+  'com.pinterest': 'Pinterest',
+  'com.snapchat.android': 'Snapchat',
+  'org.telegram.messenger': 'Telegram',
+  'ph.telegra.Telegraph': 'Telegram',
+  'com.Slack': 'Slack',
+  'com.tinyspeck.chatlyio': 'Slack',
+};
+
+String _friendlyAppNameFromBundle(String rawId) {
+  final id = rawId.trim();
+  if (id.isEmpty) return 'App';
+  final known = _knownAppNames[id] ?? _knownAppNames[id.toLowerCase()];
+  if (known != null) return known;
+
+  const dropPrefixes = {
+    'com',
+    'org',
+    'net',
+    'io',
+    'app',
+    'de',
+    'uk',
+    'me',
+    'co',
+    'in',
+    'fr',
+    'dev',
+  };
+  const dropSuffixes = {
+    'android',
+    'ios',
+    'app',
+    'mobile',
+    'client',
+    'mediaclient',
+    'lite',
+  };
+
+  var parts = id
+      .split('.')
+      .map((s) => s.trim())
+      .where((s) => s.isNotEmpty)
+      .toList();
+  while (parts.length > 1 && dropPrefixes.contains(parts.first.toLowerCase())) {
+    parts.removeAt(0);
+  }
+  while (parts.length > 1 && dropSuffixes.contains(parts.last.toLowerCase())) {
+    parts.removeLast();
+  }
+  final filteredParts = parts
+      .where((p) => p.toLowerCase() != 'android' && p.toLowerCase() != 'ios')
+      .toList();
+  if (filteredParts.isNotEmpty) {
+    parts = filteredParts;
+  }
+
+  final words = parts
+      .expand((p) => p.split(RegExp(r'[_-]+')))
+      .where((w) => w.isNotEmpty)
+      .map((w) => w[0].toUpperCase() + (w.length > 1 ? w.substring(1) : ''))
+      .toList();
+  return words.isEmpty ? id : words.join(' ');
+}
+
+UriDisplayInfo formatUriDisplay(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) {
+    return const UriDisplayInfo(label: 'Website', display: '');
+  }
+  final lower = trimmed.toLowerCase();
+  if (lower.startsWith('androidapp://') || lower.startsWith('android://')) {
+    final pkg = trimmed.substring(trimmed.indexOf('://') + 3).split('/').first;
+    return UriDisplayInfo(
+      label: 'App',
+      display: _friendlyAppNameFromBundle(pkg),
+      isAndroidApp: true,
+    );
+  }
+  if (lower.startsWith('iosapp://') ||
+      lower.startsWith('ios://') ||
+      lower.startsWith('appleapp://')) {
+    final bundle =
+        trimmed.substring(trimmed.indexOf('://') + 3).split('/').first;
+    return UriDisplayInfo(
+      label: 'App',
+      display: _friendlyAppNameFromBundle(bundle),
+      isIosApp: true,
+    );
+  }
+
+  final isInsecureHttp = lower.startsWith('http://');
+  final withScheme = trimmed.contains('://') ? trimmed : 'https://$trimmed';
+  final uri = Uri.tryParse(withScheme);
+  if (uri != null && uri.host.isNotEmpty) {
+    var host = uri.host;
+    if (host.startsWith('www.')) host = host.substring(4);
+    return UriDisplayInfo(
+      label: 'Website',
+      display: host,
+      isInsecureHttp: isInsecureHttp,
+    );
+  }
+  return UriDisplayInfo(
+    label: 'Website',
+    display: trimmed,
+    isInsecureHttp: isInsecureHttp,
+  );
+}
+
+/// Formats a record's stored title for display: if the title is a raw URL or
+/// mobile app URI (e.g. `https://www.example.com/` or `android://...`),
+/// returns its clean domain or friendly app name.
+String formatRecordTitle(String rawTitle, {String fallback = ''}) {
+  final trimmed = rawTitle.trim();
+  if (trimmed.isEmpty) return fallback;
+  final lower = trimmed.toLowerCase();
+  final looksLikeUri = lower.startsWith('http://') ||
+      lower.startsWith('https://') ||
+      lower.startsWith('android://') ||
+      lower.startsWith('androidapp://') ||
+      lower.startsWith('ios://') ||
+      lower.startsWith('iosapp://') ||
+      lower.startsWith('appleapp://') ||
+      lower.startsWith('www.');
+  if (looksLikeUri) {
+    final formatted = formatUriDisplay(trimmed).display;
+    if (formatted.isNotEmpty) return formatted;
+  }
+  return trimmed;
+}
+
+/// Returns true if any of the record's primary URI, URL, or URI-shaped title
+/// uses plain `http://`.
+bool isInsecureRecordUri({String? primaryUri, String? url, String? title}) {
+  for (final candidate in [primaryUri, url, title]) {
+    if (candidate != null &&
+        candidate.trim().toLowerCase().startsWith('http://')) {
+      return true;
+    }
+  }
+  return false;
+}

@@ -1,8 +1,9 @@
 import 'dart:async';
-import 'dart:typed_data';
+import 'dart:io';
 
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/settings_store.dart';
@@ -190,6 +191,9 @@ class _SecuritySettingsScreenState
   Widget build(BuildContext context) {
     final autoLockTimeout = ref.watch(autoLockTimeoutProvider);
     final flagSecure = ref.watch(flagSecureEnabledProvider);
+    final lockOnScreenLock = ref.watch(lockOnScreenLockProvider);
+    final lockOnWindowClose = ref.watch(lockOnWindowCloseProvider);
+    final localOnlyClipboard = ref.watch(localOnlyClipboardProvider);
     final quickUnlock = ref.watch(biometricEnrolledProvider);
     final reverifyDays = ref.watch(reverifyIntervalDaysProvider);
     final pinFallback = ref.watch(pinFallbackEnabledProvider);
@@ -197,6 +201,9 @@ class _SecuritySettingsScreenState
     final unlockMaxDelaySecs = ref.watch(unlockMaxDelaySecsProvider);
     final clipTimeout = ref.watch(clipboardTimeoutProvider);
     final websiteIcons = ref.watch(websiteIconsEnabledProvider);
+    final allowInsecureCaptures = ref.watch(allowInsecureCapturesProvider);
+    final captureBlacklist = ref.watch(captureBlacklistProvider);
+    final isMacOS = !kIsWeb && Platform.isMacOS;
 
     final body = ListView(
       padding: const EdgeInsets.fromLTRB(0, 8, 0, 48),
@@ -309,7 +316,9 @@ class _SecuritySettingsScreenState
                   ),
                   subtitle: Text(
                     autoLockTimeout == 0
-                        ? 'Immediately on exit'
+                        ? (isMacOS
+                            ? 'Immediately when hidden or backgrounded'
+                            : 'Immediately on exit')
                         : (autoLockTimeout < 0
                             ? 'Never (manual only)'
                             : '${autoLockTimeout ~/ 60} min'),
@@ -338,33 +347,76 @@ class _SecuritySettingsScreenState
                     },
                   ),
                 ),
-                const Divider(height: 1, indent: 52),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  secondary: const SettingsIconBadge(
-                    icon: CupertinoIcons.shield,
+                if (isMacOS) ...[
+                  const Divider(height: 1, indent: 52),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    secondary: const SettingsIconBadge(
+                      icon: CupertinoIcons.moon_zzz,
+                    ),
+                    title: const Text(
+                      'Lock when Mac sleeps or screen locks',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: const Text(
+                      'Automatically lock the vault when your Mac goes to sleep, the display sleeps, or the screen is locked',
+                    ),
+                    value: lockOnScreenLock,
+                    onChanged: (val) {
+                      ref.read(lockOnScreenLockProvider.notifier).state = val;
+                    },
                   ),
-                  title: const Text(
-                    'Screen capture protection',
-                    style: TextStyle(fontWeight: FontWeight.w600),
+                  const Divider(height: 1, indent: 52),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    secondary: const SettingsIconBadge(
+                      icon: CupertinoIcons.macwindow,
+                    ),
+                    title: const Text(
+                      'Lock when main window closes',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: const Text(
+                      'Immediately lock the vault when closing the main NexxPass window (⌘W)',
+                    ),
+                    value: lockOnWindowClose,
+                    onChanged: (val) {
+                      ref.read(lockOnWindowCloseProvider.notifier).state = val;
+                    },
                   ),
-                  subtitle: const Text(
-                    'Blocks screenshots and app switcher preview (FLAG_SECURE)',
+                ] else ...[
+                  const Divider(height: 1, indent: 52),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    secondary: const SettingsIconBadge(
+                      icon: CupertinoIcons.shield,
+                    ),
+                    title: const Text(
+                      'Screen capture protection',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: const Text(
+                      'Blocks screenshots and app switcher preview (FLAG_SECURE)',
+                    ),
+                    value: flagSecure,
+                    onChanged: (val) {
+                      ref.read(flagSecureEnabledProvider.notifier).state = val;
+                      unawaited(() async {
+                        try {
+                          await PlatformService.setSecureFlag(val);
+                        } catch (_) {}
+                      }());
+                    },
                   ),
-                  value: flagSecure,
-                  onChanged: (val) {
-                    ref.read(flagSecureEnabledProvider.notifier).state = val;
-                    unawaited(() async {
-                      try {
-                        await PlatformService.setSecureFlag(val);
-                      } catch (_) {}
-                    }());
-                  },
-                ),
+                ],
               ],
             ),
           ),
-          const SettingsSectionHeader(title: 'QUICK UNLOCK (BIOMETRIC)'),
+          SettingsSectionHeader(
+            title: isMacOS
+                ? 'TOUCH ID & QUICK UNLOCK'
+                : 'QUICK UNLOCK (BIOMETRIC)',
+          ),
           FrostedSettingsCard(
             child: Column(
               children: [
@@ -373,13 +425,23 @@ class _SecuritySettingsScreenState
                   secondary: const SettingsIconBadge(
                     icon: CupertinoIcons.viewfinder_circle,
                   ),
-                  title: const Text(
-                    'Use biometrics to unlock',
-                    style: TextStyle(fontWeight: FontWeight.w600),
+                  title: Text(
+                    isMacOS
+                        ? 'Unlock with Touch ID'
+                        : 'Use biometrics to unlock',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
                   subtitle: quickUnlock
-                      ? const Text('Unlock with a fingerprint or face match')
-                      : const Text('Your secret stays sealed in device hardware'),
+                      ? Text(
+                          isMacOS
+                              ? 'Unlock the vault and Menu Bar popover with Touch ID or Apple Watch'
+                              : 'Unlock with a fingerprint or face match',
+                        )
+                      : Text(
+                          isMacOS
+                              ? 'Your secret stays sealed in the macOS Secure Enclave & Keychain'
+                              : 'Your secret stays sealed in device hardware',
+                        ),
                   value: quickUnlock,
                   onChanged: (val) => _setBiometricEnabled(val),
                 ),
@@ -431,12 +493,16 @@ class _SecuritySettingsScreenState
                               secondary: const SettingsIconBadge(
                                 icon: CupertinoIcons.number,
                               ),
-                              title: const Text(
-                                'Allow device PIN/password fallback',
-                                style: TextStyle(fontWeight: FontWeight.w600),
+                              title: Text(
+                                isMacOS
+                                    ? 'Allow macOS login password fallback'
+                                    : 'Allow device PIN/password fallback',
+                                style: const TextStyle(fontWeight: FontWeight.w600),
                               ),
-                              subtitle: const Text(
-                                'Authenticate with phone unlock method as a fallback. Takes effect at the next enrolment.',
+                              subtitle: Text(
+                                isMacOS
+                                    ? 'Allow unlocking with your Mac user account password when Touch ID is unavailable. Takes effect at the next enrollment.'
+                                    : 'Authenticate with phone unlock method as a fallback. Takes effect at the next enrolment.',
                               ),
                               value: pinFallback,
                               onChanged: (val) {
@@ -471,7 +537,11 @@ class _SecuritySettingsScreenState
                     'Clipboard auto-clear',
                     style: TextStyle(fontWeight: FontWeight.w600),
                   ),
-                  subtitle: Text('$clipTimeout seconds (minimum 10s)'),
+                  subtitle: Text(
+                    isMacOS
+                        ? '$clipTimeout seconds • Marked concealed for macOS clipboard managers'
+                        : '$clipTimeout seconds (minimum 10s)',
+                  ),
                   trailing: DropdownButton<int>(
                     value: clipTimeout,
                     underline: const SizedBox(),
@@ -493,6 +563,26 @@ class _SecuritySettingsScreenState
                     },
                   ),
                 ),
+                if (isMacOS) ...[
+                  const Divider(height: 1, indent: 52),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    secondary: const SettingsIconBadge(
+                      icon: CupertinoIcons.doc_on_clipboard,
+                    ),
+                    title: const Text(
+                      'Block Universal Clipboard (Handoff)',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: const Text(
+                      'Keep copied passwords and 2FA codes on this Mac only and prevent syncing to nearby iPhone or iPad devices',
+                    ),
+                    value: localOnlyClipboard,
+                    onChanged: (val) {
+                      ref.read(localOnlyClipboardProvider.notifier).state = val;
+                    },
+                  ),
+                ],
                 const Divider(height: 1, indent: 52),
                 SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
@@ -514,6 +604,50 @@ class _SecuritySettingsScreenState
               ],
             ),
           ),
+          const SettingsSectionHeader(title: 'CAPTURE & AUTOFILL'),
+          FrostedSettingsCard(
+            child: Column(
+              children: [
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: const SettingsIconBadge(
+                    icon: Icons.http_rounded,
+                  ),
+                  title: const Text(
+                    'Allow insecure captures',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: const Text(
+                    'Permit saving credentials from non-HTTPS (HTTP) links',
+                  ),
+                  value: allowInsecureCaptures,
+                  onChanged: (val) {
+                    ref.read(allowInsecureCapturesProvider.notifier).state =
+                        val;
+                  },
+                ),
+                const Divider(height: 1, indent: 52),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const SettingsIconBadge(
+                    icon: Icons.block_rounded,
+                  ),
+                  title: const Text(
+                    'Capture blacklist',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    captureBlacklist.isEmpty
+                        ? 'No blocked domains or apps'
+                        : '${captureBlacklist.length} blocked '
+                            '${captureBlacklist.length == 1 ? 'entry' : 'entries'}',
+                  ),
+                  trailing: const Icon(Icons.chevron_right, size: 20),
+                  onTap: () => _showBlacklistDialog(context),
+                ),
+              ],
+            ),
+          ),
         ],
       );
 
@@ -531,6 +665,138 @@ class _SecuritySettingsScreenState
       ),
       body: body,
     );
+  }
+
+  void _showBlacklistDialog(BuildContext context) {
+    final controller = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => Consumer(
+        builder: (ctx, dialogRef, _) {
+          final entries = dialogRef.watch(captureBlacklistProvider);
+          final scheme = Theme.of(ctx).colorScheme;
+
+          void addEntry() {
+            final normalized =
+                SettingsStore.normalizeBlacklistEntry(controller.text);
+            if (normalized.isEmpty) return;
+            if (!entries.contains(normalized)) {
+              dialogRef.read(captureBlacklistProvider.notifier).state = [
+                ...entries,
+                normalized,
+              ];
+            }
+            controller.clear();
+          }
+
+          return AlertDialog(
+            title: const Text(
+              'Capture blacklist',
+              textAlign: TextAlign.center,
+            ),
+            content: SizedBox(
+              width: 340,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'NexxPass will not offer to save or autofill credentials on these domains or apps.',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: controller,
+                          decoration: const InputDecoration(
+                            labelText: 'Domain or app ID',
+                            hintText: 'e.g. intranet.local or com.bank.app',
+                          ),
+                          onSubmitted: (_) => addEntry(),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton.filled(
+                        tooltip: 'Add to blacklist',
+                        onPressed: addEntry,
+                        icon: const Icon(Icons.add_rounded),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  if (entries.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Text(
+                        'No blocked domains or apps yet.',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                          color: scheme.outline,
+                        ),
+                      ),
+                    )
+                  else
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 200),
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: entries.length,
+                        separatorBuilder: (_, _) => const Divider(height: 1),
+                        itemBuilder: (_, index) {
+                          final item = entries[index];
+                          return ListTile(
+                            dense: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                            ),
+                            leading: Icon(
+                              Icons.block_rounded,
+                              size: 18,
+                              color: scheme.error,
+                            ),
+                            title: Text(
+                              item,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            trailing: IconButton(
+                              icon: const Icon(
+                                Icons.delete_outline_rounded,
+                                size: 18,
+                              ),
+                              tooltip: 'Remove',
+                              onPressed: () {
+                                dialogRef
+                                    .read(captureBlacklistProvider.notifier)
+                                    .state = entries
+                                    .where((e) => e != item)
+                                    .toList();
+                              },
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            actionsAlignment: MainAxisAlignment.center,
+            actions: [
+              FilledButton.icon(
+                onPressed: () => Navigator.of(ctx).pop(),
+                icon: const Icon(Icons.check_rounded, size: 18),
+                label: const Text('Done', maxLines: 1, softWrap: false),
+              ),
+            ],
+          );
+        },
+      ),
+    ).whenComplete(controller.dispose);
   }
 
   void _showChangePasswordDialog(BuildContext context) {
@@ -630,19 +896,22 @@ class _MasterPasswordReentryDialogState
           ],
         ),
       ),
+      actionsAlignment: MainAxisAlignment.center,
       actions: [
-        TextButton(
+        TextButton.icon(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          icon: const Icon(Icons.close_rounded, size: 18),
+          label: const Text('Cancel', maxLines: 1, softWrap: false),
         ),
-        FilledButton(
+        FilledButton.icon(
           style: FilledButton.styleFrom(
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(12),
             ),
           ),
           onPressed: _submit,
-          child: const Text('Confirm'),
+          icon: const Icon(Icons.check_rounded, size: 18),
+          label: const Text('Confirm', maxLines: 1, softWrap: false),
         ),
       ],
     );
@@ -808,21 +1077,24 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
           ),
         ),
       ),
+      actionsAlignment: MainAxisAlignment.center,
       actions: [
-        TextButton(
+        TextButton.icon(
           onPressed: _loading ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          icon: const Icon(Icons.close_rounded, size: 18),
+          label: const Text('Cancel', maxLines: 1, softWrap: false),
         ),
-        FilledButton(
+        FilledButton.icon(
           style: FilledButton.styleFrom(
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(12),
             ),
           ),
           onPressed: _loading ? null : _submit,
-          child: _loading
+          icon: _loading
               ? const FilledButtonSpinner(size: 18)
-              : const Text('Update'),
+              : const Icon(Icons.check_rounded, size: 18),
+          label: const Text('Update', maxLines: 1, softWrap: false),
         ),
       ],
     );

@@ -84,14 +84,22 @@ class AppLifecycleObserver with WidgetsBindingObserver {
     noteUserInteraction = noteInteraction;
     // On macOS, lock the vault when the system screen locks or enters sleep.
     SystemThemeService.onScreenLocked = _onSystemScreenLocked;
+    SystemThemeService.onMainWindowClosed = _onMainWindowClosed;
     // A fresh window from app start: opening never locks by itself.
     resetInactivityTimer();
   }
 
   void _onSystemScreenLocked() {
     if (_disposed) return;
+    if (!ref.read(lockOnScreenLockProvider)) return;
     // Respect "Never (-1)" only if the user explicitly disabled auto-lock.
     if (ref.read(autoLockTimeoutProvider) < 0) return;
+    unawaited(_lock());
+  }
+
+  void _onMainWindowClosed() {
+    if (_disposed) return;
+    if (!ref.read(lockOnWindowCloseProvider)) return;
     unawaited(_lock());
   }
 
@@ -108,6 +116,9 @@ class AppLifecycleObserver with WidgetsBindingObserver {
     }
     if (SystemThemeService.onScreenLocked == _onSystemScreenLocked) {
       SystemThemeService.onScreenLocked = null;
+    }
+    if (SystemThemeService.onMainWindowClosed == _onMainWindowClosed) {
+      SystemThemeService.onMainWindowClosed = null;
     }
     WidgetsBinding.instance.removeObserver(this);
     _inactivityTimer?.cancel();

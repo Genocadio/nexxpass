@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 /// Service that interacts with native macOS platform channels to detect
@@ -38,6 +38,9 @@ class SystemThemeService {
 
   /// Optional callback invoked when macOS reports that the screen locked or went to sleep.
   static VoidCallback? onScreenLocked;
+
+  /// Optional callback invoked when the main macOS window is closed/hidden by the user (⌘W).
+  static VoidCallback? onMainWindowClosed;
 
   /// Optional callback invoked when macOS wakes from system sleep.
   static VoidCallback? onSystemWake;
@@ -79,6 +82,8 @@ class SystemThemeService {
         }
       } else if (call.method == 'onSystemScreenLocked') {
         onScreenLocked?.call();
+      } else if (call.method == 'onMainWindowClosed') {
+        onMainWindowClosed?.call();
       } else if (call.method == 'onSystemDidWake') {
         onSystemWake?.call();
       } else if (call.method == 'onLaunchAtLoginChanged') {

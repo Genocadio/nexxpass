@@ -43,7 +43,11 @@
     "128": "assets/icons/icon-128.png"
   },
   "background": {
-    "service_worker": "src/background/background.js"
+    "service_worker": "src/background/background.js",
+    "scripts": [
+      "src/lib/native-messaging.js",
+      "src/background/background.js"
+    ]
   },
   "content_scripts": [
     {

@@ -6,7 +6,13 @@ class AppDelegate: FlutterAppDelegate {
   private var launchAtLoginMenuItem: NSMenuItem?
   private var keepInBackgroundMenuItem: NSMenuItem?
 
+  override func applicationWillFinishLaunching(_ notification: Notification) {
+    MacOSBackgroundAndLoginManager.shared.recordLaunchNotification(notification)
+    super.applicationWillFinishLaunching(notification)
+  }
+
   override func applicationDidFinishLaunching(_ notification: Notification) {
+    MacOSBackgroundAndLoginManager.shared.recordLaunchNotification(notification)
     if let iconImage = NSImage(named: "AppIcon") {
       NSApplication.shared.applicationIconImage = iconImage
     }
@@ -16,13 +22,12 @@ class AppDelegate: FlutterAppDelegate {
     MacOSBackgroundAndLoginManager.shared.startStableBackgroundMode()
     MacOSBackgroundAndLoginManager.shared.requestLaunchAtLoginOnFirstRunIfNeeded()
     buildNativeMainMenu()
-    MacOSMenuBarAgent.shared.setupStatusItem()
     super.applicationDidFinishLaunching(notification)
 
-    let launchedDefault = (notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool) ?? true
-    if MacOSBackgroundAndLoginManager.shared.wasLaunchedAtLogin || !launchedDefault {
+    if MacOSBackgroundAndLoginManager.shared.wasLaunchedAtLogin {
+      MainFlutterWindow.shared?.hideToMenuBarBackground()
       DispatchQueue.main.async {
-        MainFlutterWindow.shared?.orderOut(nil)
+        MainFlutterWindow.shared?.hideToMenuBarBackground()
       }
     }
   }
@@ -203,6 +208,14 @@ class AppDelegate: FlutterAppDelegate {
     appMenu.addItem(showAllItem)
 
     appMenu.addItem(NSMenuItem.separator())
+
+    let uninstallItem = NSMenuItem(
+      title: "Uninstall / Clean Up Integrations…",
+      action: #selector(handleMenuUninstall(_:)),
+      keyEquivalent: ""
+    )
+    uninstallItem.target = self
+    appMenu.addItem(uninstallItem)
 
     let quitItem = NSMenuItem(
       title: "Quit NexxPass",
@@ -466,7 +479,11 @@ class AppDelegate: FlutterAppDelegate {
   }
 
   @objc private func handleMenuCloseWindow(_ sender: Any?) {
-    MainFlutterWindow.shared?.orderOut(nil)
+    if MacOSBackgroundAndLoginManager.shared.isKeepInBackgroundEnabled() {
+      MainFlutterWindow.shared?.hideToMenuBarBackground()
+    } else {
+      MainFlutterWindow.shared?.close()
+    }
   }
 
   @objc private func handleMenuSearch(_ sender: Any?) {
@@ -507,6 +524,10 @@ class AppDelegate: FlutterAppDelegate {
     let nextState = !MacOSBackgroundAndLoginManager.shared.isKeepInBackgroundEnabled()
     MacOSBackgroundAndLoginManager.shared.setKeepInBackground(enabled: nextState)
     refreshBackgroundMenuStates()
+  }
+
+  @objc private func handleMenuUninstall(_ sender: Any?) {
+    MacOSBackgroundAndLoginManager.shared.presentNativeUninstallDialog()
   }
 
   private func refreshBackgroundMenuStates() {

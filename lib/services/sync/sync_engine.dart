@@ -112,9 +112,14 @@ class SyncEngine {
       }
     });
 
-    // 2. Listen for app coming to the foreground (launch or resume)
+    // 2. Listen for app lifecycle transitions (pause timer in background to save mobile battery)
     _lifecycleListener = AppLifecycleListener(
+      onPause: () {
+        _periodicTimer?.cancel();
+        _periodicTimer = null;
+      },
       onResume: () {
+        _startPeriodicTimer();
         if (SettingsStore.syncEnabled && VaultService.instance.isUnlocked()) {
           debugPrint('[SyncEngine] App resumed, resuming sync check...');
           unawaited(triggerSync(silent: true));
@@ -123,6 +128,15 @@ class SyncEngine {
     );
 
     // 3. Periodic background check every 5 minutes while the app is active
+    _startPeriodicTimer();
+
+    // 4. Initial check on startup
+    if (SettingsStore.syncEnabled && VaultService.instance.isUnlocked()) {
+      unawaited(triggerSync(silent: true));
+    }
+  }
+
+  void _startPeriodicTimer() {
     _periodicTimer?.cancel();
     _periodicTimer = Timer.periodic(const Duration(minutes: 5), (_) {
       if (SettingsStore.syncEnabled && VaultService.instance.isUnlocked()) {
@@ -130,11 +144,6 @@ class SyncEngine {
         unawaited(triggerSync(silent: true));
       }
     });
-
-    // 4. Initial check on startup
-    if (SettingsStore.syncEnabled && VaultService.instance.isUnlocked()) {
-      unawaited(triggerSync(silent: true));
-    }
   }
 
   void dispose() {

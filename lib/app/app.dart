@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/constants/app_constants.dart';
@@ -44,6 +46,7 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
         _lifecycleObserver.noteExternalUnlock();
         unawaited(_syncUnlockedVaultAndRoute());
       },
+      onLocked: _handleGlobalLockVault,
     );
     // The passkey ceremony unlocks the vault from outside the unlock screen;
     // flip the same provider the router and unlock screen use so the rest of
@@ -51,19 +54,23 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
     PasskeyCeremonyController.instance.onUnlocked = () {
       ref.read(isUnlockedProvider.notifier).state = true;
     };
-    // Apply the persisted FLAG_SECURE setting on launch (Android only).
-    unawaited(
-      PlatformService.setSecureFlag(ref.read(flagSecureEnabledProvider)),
-    );
-    // Register NexxPass with the system as a credential-transfer export
-    // source (Android 16+), so other password managers can pull credentials
-    // out. The actual export stays gated behind unlock + confirmation.
-    unawaited(PlatformService.registerCredentialExport());
+    if (kIsWeb || !Platform.isMacOS) {
+      // Apply the persisted FLAG_SECURE setting on launch (Android only).
+      unawaited(
+        PlatformService.setSecureFlag(ref.read(flagSecureEnabledProvider)),
+      );
+      // Register NexxPass with the system as a credential-transfer export
+      // source (Android 16+), so other password managers can pull credentials
+      // out. The actual export stays gated behind unlock + confirmation.
+      unawaited(PlatformService.registerCredentialExport());
+    }
     // Register the vault path with the Rust core (locked-state biometric
     // queries run before any session) and probe biometric availability.
     unawaited(() async {
       try {
         await VaultService.instance.registerDbPath();
+        final exists = await VaultService.instance.vaultExists();
+        unawaited(PlatformService.setVaultExists(exists));
         await refreshBiometricState(ref);
       } catch (_) {
         // Non-fatal: biometric state will be probed again on next interaction.
@@ -106,8 +113,18 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
   @override
   Widget build(BuildContext context) {
     ref.listen<bool>(isUnlockedProvider, (_, unlocked) {
+      if (unlocked) {
+        unawaited(PlatformService.setVaultExists(true));
+      }
       unawaited(PlatformService.setVaultUnlocked(unlocked));
       if (unlocked) {
+        unawaited(BrowserExtensionBridge.syncMenuBarItems());
+      } else {
+        BrowserExtensionBridge.revokeSession();
+      }
+    });
+    ref.listen(recordsProvider, (_, _) {
+      if (ref.read(isUnlockedProvider)) {
         unawaited(BrowserExtensionBridge.syncMenuBarItems());
       }
     });
@@ -134,6 +151,9 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
         child: MaterialApp.router(
           title: AppConstants.appName,
           debugShowCheckedModeBanner: false,
+          scrollBehavior: const MaterialScrollBehavior().copyWith(
+            scrollbars: false,
+          ),
           theme: AppTheme.build(
             brightness: Brightness.light,
             accentColor: accentColor,

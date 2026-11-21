@@ -1,11 +1,9 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/settings_store.dart';
-import '../../../services/qr_scanner.dart';
 import '../../../services/sync/sync_crypto.dart';
 import '../../../services/sync/sync_engine.dart';
 import '../../../widgets/filled_button_spinner.dart';
@@ -46,52 +44,6 @@ class _SyncSetupWizardScreenState
   void dispose() {
     _deviceNameController.dispose();
     super.dispose();
-  }
-
-  Future<void> _launchQrScanner() async {
-    final scanned = await QrScanner.instance.scanSync(context);
-    if (scanned == null || scanned.isEmpty || !mounted) return;
-    _handleScannedPairing(scanned);
-  }
-
-  void _handleScannedPairing(String scanned) {
-    String? serverUrl;
-    String? accountId;
-
-    try {
-      final trimmed = scanned.trim();
-      if (trimmed.startsWith('{')) {
-        final json = jsonDecode(trimmed) as Map<String, dynamic>;
-        serverUrl = json['server'] as String?;
-        accountId = json['account_id'] as String?;
-      } else {
-        final uri = Uri.parse(trimmed);
-        if (uri.queryParameters.containsKey('server')) {
-          serverUrl = uri.queryParameters['server'];
-        } else if (uri.host.isNotEmpty) {
-          serverUrl =
-              '${uri.scheme}://${uri.host}${uri.hasPort ? ':${uri.port}' : ''}';
-        }
-        accountId =
-            uri.queryParameters['account'] ?? uri.queryParameters['account_id'];
-      }
-    } catch (_) {
-      accountId = scanned.trim();
-    }
-
-    if (serverUrl != null && serverUrl.isNotEmpty) {
-      SettingsStore.syncServerUrl = serverUrl;
-    }
-    if (accountId != null && accountId.isNotEmpty) {
-      SettingsStore.syncAccountId = accountId;
-    }
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Pairing details loaded from QR code!'),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
   }
 
   Future<void> _completeSetup() async {
@@ -236,29 +188,6 @@ class _SyncSetupWizardScreenState
                               style: TextStyle(fontSize: 12),
                             ),
                           ),
-                          const Divider(height: 1, indent: 48),
-                          // macOS shows pairing codes instead of scanning them.
-                          if (qrScanSupported) ...[
-                            ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: const SettingsIconBadge(
-                                icon: Icons.qr_code_scanner,
-                              ),
-                              title: const Text(
-                                'Scan QR Code to Pair',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 14.5,
-                                ),
-                              ),
-                              subtitle: const Text(
-                                'Scan the QR code displayed on another device to link this vault.',
-                                style: TextStyle(fontSize: 12),
-                              ),
-                              trailing: const Icon(Icons.chevron_right, size: 20),
-                              onTap: _launchQrScanner,
-                            ),
-                          ],
                         ],
                       ),
                     ),

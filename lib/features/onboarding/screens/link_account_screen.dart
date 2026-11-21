@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -63,6 +63,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   bool _isProcessing = false;
   final SyncClient _syncClient = SyncClient();
   Timer? _pollTimer;
+  Timer? _autoRotateTimer;
   String? _pendingEncryptedPayload;
   String? _activeSasCode;
   bool _isCheckingRelay = false;
@@ -70,7 +71,15 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   @override
   void initState() {
     super.initState();
-    _deviceId = SyncCrypto.instance.deviceId;
+    // Always start with a fresh device UUID for a new pairing session so an
+    // earlier incomplete attempt's device_id cannot collide on the server.
+    if (widget.initialScannedUri == null && widget.initialRecoveryBytes == null) {
+      final freshId = const Uuid().v4();
+      SettingsStore.syncDeviceId = freshId;
+      _deviceId = freshId;
+    } else {
+      _deviceId = SyncCrypto.instance.deviceId;
+    }
     _deviceLabel = Platform.isAndroid
         ? 'Android Phone'
         : (Platform.isMacOS ? 'Mac' : 'Desktop Device');
@@ -91,13 +100,14 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _autoRotateTimer?.cancel();
     _syncClient.close();
     super.dispose();
   }
 
   Future<void> _buildPairingUri() async {
     try {
-      await SyncCrypto.instance.init();
+      await SyncCrypto.instance.init(persistToVault: false);
       final devId = SyncCrypto.instance.deviceId;
       final edPub = await SyncCrypto.instance.devicePublicKeyBase64Url;
       final xPub = await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;
@@ -109,6 +119,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
         });
       }
       _startPairingRelayPolling();
+      _startAutoRotateTimer();
     } catch (_) {
       final devId = SyncCrypto.instance.deviceId;
       if (mounted) {
@@ -119,7 +130,29 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
         });
       }
       _startPairingRelayPolling();
+      _startAutoRotateTimer();
     }
+  }
+
+  void _startAutoRotateTimer() {
+    _autoRotateTimer?.cancel();
+    if (!widget.enablePolling) return;
+    _autoRotateTimer = Timer.periodic(const Duration(seconds: 60), (_) {
+      if (!mounted) return;
+      if (_isProcessing ||
+          _activeSasCode != null ||
+          _pendingEncryptedPayload != null) {
+        return;
+      }
+      unawaited(_rotateSessionCodeSilently());
+    });
+  }
+
+  Future<void> _rotateSessionCodeSilently() async {
+    final newId = const Uuid().v4();
+    SettingsStore.syncDeviceId = newId;
+    _deviceId = newId;
+    await _buildPairingUri();
   }
 
   void _startPairingRelayPolling() {
@@ -219,6 +252,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     required String masterPassword,
   }) async {
     await _initializeLocalVault(masterPassword);
+    await SyncCrypto.instance.persistPairingKeysToVault();
 
     SettingsStore.syncAccountId = accountId;
     final ok = await SettingsStore.setSyncVaultKeySecure(SyncCrypto.base64UrlNoPad(vaultKey));
@@ -230,30 +264,12 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     SettingsStore.syncRegisteredOnServer = true;
     SettingsStore.syncInitialSeeded = true;
     SettingsStore.syncWatermarkSeq = 0;
+    await SyncCrypto.instance.init();
 
     unawaited(SyncEngine.instance.triggerSync(silent: false));
 
     if (mounted) {
       context.go('/vault');
-    }
-  }
-
-  Future<void> _regenerateDeviceAndCode() async {
-    _pollTimer?.cancel();
-    _pendingEncryptedPayload = null;
-    _activeSasCode = null;
-    final newId = const Uuid().v4();
-    SettingsStore.syncDeviceId = newId;
-    _deviceId = newId;
-    await _buildPairingUri();
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Generated fresh pairing session code.'),
-          duration: Duration(seconds: 2),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
     }
   }
 
@@ -633,12 +649,17 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                 ],
               ),
             ),
+            actionsAlignment: MainAxisAlignment.center,
             actions: [
-              TextButton(
+              TextButton.icon(
+                icon: const Icon(Icons.close_rounded, size: 18),
                 onPressed: busy ? null : () => Navigator.of(ctx).pop(),
-                child: const Text('Cancel'),
+                label: const Text('Cancel', maxLines: 1, softWrap: false),
               ),
-              FilledButton(
+              FilledButton.icon(
+                icon: busy
+                    ? const FilledButtonSpinner(size: 16)
+                    : const Icon(Icons.lock_open_rounded, size: 18),
                 onPressed: busy || !codesMatchConfirmed
                     ? null
                     : () async {
@@ -667,6 +688,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                           final unwrappedKv = await SyncCrypto.instance.unwrapDeviceWrap(
                             wrapBytes: wrapBytes,
                             keyVersion: keyVersion,
+                            accountIdOverride: SyncCrypto.decodeBase64Url(accountId),
                           );
 
                           await _applyCredentialsAndSync(
@@ -684,9 +706,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                           });
                         }
                       },
-                child: busy
-                    ? const FilledButtonSpinner(size: 18)
-                    : const Text('Unlock & Sync'),
+                label: const Text('Unlock & Sync', maxLines: 1, softWrap: false),
               ),
             ],
           );
@@ -791,12 +811,14 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                 ],
               ),
             ),
+            actionsAlignment: MainAxisAlignment.center,
             actions: [
-              TextButton(
+              TextButton.icon(
                 onPressed: busy ? null : () => Navigator.of(ctx).pop(),
-                child: const Text('Cancel'),
+                icon: const Icon(Icons.close_rounded, size: 18),
+                label: const Text('Cancel', maxLines: 1, softWrap: false),
               ),
-              FilledButton(
+              FilledButton.icon(
                 onPressed: busy
                     ? null
                     : () async {
@@ -842,9 +864,10 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                           }
                         }
                       },
-                child: busy
+                icon: busy
                     ? const FilledButtonSpinner(size: 18)
-                    : Text(buttonText),
+                    : const Icon(Icons.lock_open_rounded, size: 18),
+                label: Text(buttonText, maxLines: 1, softWrap: false),
               ),
             ],
           );
@@ -1021,13 +1044,6 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                         fontFamilyFallback: AppFonts.monoFallback,
                         color: primaryBlack.withValues(alpha: 0.6),
                       ),
-                    ),
-                    const SizedBox(height: 4),
-                    TextButton.icon(
-                      icon: const Icon(Icons.refresh, size: 16),
-                      label: const Text('New Session Code',
-                          style: TextStyle(fontSize: 12)),
-                      onPressed: _regenerateDeviceAndCode,
                     ),
                   ],
                 ),

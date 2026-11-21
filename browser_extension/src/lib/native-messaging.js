@@ -89,12 +89,25 @@ class NativeMessagingClient {
     const {
       timeout = MESSAGE_TIMEOUT,
       noAuth = false,  // Skip HMAC for ping/health checks
+      promptUnlock = true,
     } = options;
 
-    const needsAuth = !noAuth && action !== 'unlockVault';
+    const needsAuth = !noAuth && action !== 'unlockVault' && action !== 'lockVault';
     if (needsAuth) {
       await this._restoreSessionKey();
       if (!this.sessionKey) {
+        if (!promptUnlock) {
+          const statusResp = await this.getVaultStatus();
+          if (!statusResp?.success || statusResp.data?.status !== 'unlocked') {
+            return {
+              success: false,
+              error: {
+                code: 'VAULT_LOCKED',
+                message: 'NexxPass vault is locked. Click Unlock to access credentials.'
+              }
+            };
+          }
+        }
         const unlockResult = await this.unlockVault('auth_request');
         if (!unlockResult.success || !this.sessionKey) {
           return unlockResult;
@@ -126,6 +139,18 @@ class NativeMessagingClient {
       ['SESSION_REQUIRED', 'MISSING_SIGNATURE', 'INVALID_SIGNATURE'].includes(response.error?.code)
     ) {
       await this._persistSessionKey(null);
+      if (!promptUnlock) {
+        const statusResp = await this.getVaultStatus();
+        if (!statusResp?.success || statusResp.data?.status !== 'unlocked') {
+          return {
+            success: false,
+            error: {
+              code: 'VAULT_LOCKED',
+              message: 'NexxPass vault is locked. Click Unlock to access credentials.'
+            }
+          };
+        }
+      }
       const unlockResult = await this.unlockVault('reauth_request');
       if (unlockResult.success && this.sessionKey) {
         return this.send(action, params, options, true);
@@ -144,6 +169,21 @@ class NativeMessagingClient {
   }
 
   /**
+   * lockVault - Lock desktop vault and clear extension session
+   */
+  async lockVault() {
+    await this._persistSessionKey(null);
+    this.vaultStatus = 'locked';
+    clearTimeout(this._autoLockTimer);
+    try {
+      await this.send('lockVault', {}, { noAuth: true });
+    } catch (_) {
+      // Ignore if native host is unreachable
+    }
+    return { success: true, data: { status: 'locked' } };
+  }
+
+  /**
    * unlockVault - Request vault unlock
    */
   async unlockVault(reason = 'autofill_request') {
@@ -157,12 +197,14 @@ class NativeMessagingClient {
           // Schedule auto-lock in 15 minutes
           this._scheduleAutoLock(15 * 60 * 1000);
         }
-      } else if (response.error?.code === 'USER_CANCELLED') {
+      } else {
         this.vaultStatus = 'locked';
+        await this._persistSessionKey(null);
       }
       return response;
     } catch (err) {
       this.vaultStatus = 'locked';
+      await this._persistSessionKey(null);
       throw err;
     }
   }
@@ -174,23 +216,50 @@ class NativeMessagingClient {
     const response = await this.send('getVaultStatus', {}, { noAuth: true });
     if (response.success) {
       this.vaultStatus = response.data.status;
+      if (this.vaultStatus !== 'unlocked') {
+        await this._persistSessionKey(null);
+      }
     }
     return response;
   }
 
   /**
-   * searchCredentials - Find credentials by domain or query
+   * searchCredentials - Find credentials by domain, query, or formKind
    */
-  async searchCredentials(domain = null, query = null, limit = 10) {
-    // Ensure vault is unlocked and sessionKey is established
-    if (this.vaultStatus !== 'unlocked' || !this.sessionKey) {
+  async searchCredentials(domain = null, query = null, limit = 10, formKind = 'login', options = {}) {
+    const { promptUnlock = true } = options;
+    const statusResp = await this.getVaultStatus();
+    const isDesktopUnlocked = statusResp?.success && statusResp.data?.status === 'unlocked';
+
+    if (!isDesktopUnlocked) {
+      if (!promptUnlock) {
+        return {
+          success: false,
+          error: {
+            code: 'VAULT_LOCKED',
+            message: 'Vault is locked. Unlock NexxPass to view suggestions.'
+          }
+        };
+      }
       const unlockResult = await this.unlockVault('search_request');
       if (!unlockResult.success) {
-        throw new Error(unlockResult.error?.message || 'Vault unlock cancelled');
+        return unlockResult;
+      }
+    } else if (!this.sessionKey) {
+      const unlockResult = await this.unlockVault('session_sync');
+      if (!unlockResult.success) {
+        return unlockResult;
       }
     }
 
-    return this.send('searchCredentials', { domain, query, limit });
+    return this.send('searchCredentials', { domain, query, limit, formKind }, { promptUnlock });
+  }
+
+  /**
+   * getTotpCode - Generate live 6-digit authenticator code for a credential
+   */
+  async getTotpCode(credentialId, domain = null) {
+    return this.send('getTotpCode', { credentialId, domain });
   }
 
   /**

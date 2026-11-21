@@ -707,7 +707,10 @@ class NexxPassAutofillService : AutofillService() {
                     Intent(context, MainActivity::class.java),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
                 )
-                buildInlinePresentation(context, inlineSpec, displayTitle, displaySubtitle, attributionPendingIntent)
+                // On the keyboard inline strip, show only the username/identity when
+                // present — no need to repeat the matched website name/URL.
+                val inlineSubtitle = if (username.isNotEmpty()) "" else "Saved login"
+                buildInlinePresentation(context, inlineSpec, displayTitle, inlineSubtitle, attributionPendingIntent)
             } else null
 
             val builder = Dataset.Builder(presentation)

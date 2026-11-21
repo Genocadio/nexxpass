@@ -701,10 +701,13 @@ class CredentialProviderViewController: ASCredentialProviderViewController {
             return
         }
 
-        var completed = false
-        var observerToken: NSObjectProtocol?
+        final class IPCState: @unchecked Sendable {
+            var completed = false
+            var observerToken: NSObjectProtocol?
+        }
+        let state = IPCState()
 
-        observerToken = DistributedNotificationCenter.default().addObserver(
+        state.observerToken = DistributedNotificationCenter.default().addObserver(
             forName: ipcResponseNotification,
             object: nil,
             queue: .main
@@ -713,12 +716,13 @@ class CredentialProviderViewController: ASCredentialProviderViewController {
                   let userInfo = notification.userInfo,
                   let respId = userInfo["requestId"] as? String,
                   respId == requestId,
-                  !completed else {
+                  !state.completed else {
                 return
             }
-            completed = true
-            if let token = observerToken {
+            state.completed = true
+            if let token = state.observerToken {
                 DistributedNotificationCenter.default().removeObserver(token)
+                state.observerToken = nil
             }
             self.deleteEphemeralIPCKey(requestId: requestId)
 
@@ -753,10 +757,11 @@ class CredentialProviderViewController: ASCredentialProviderViewController {
         )
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
-            guard let self = self, !completed else { return }
-            completed = true
-            if let token = observerToken {
+            guard let self = self, !state.completed else { return }
+            state.completed = true
+            if let token = state.observerToken {
                 DistributedNotificationCenter.default().removeObserver(token)
+                state.observerToken = nil
             }
             self.deleteEphemeralIPCKey(requestId: requestId)
             self.statusLabel?.stringValue = timeoutError

@@ -56,8 +56,8 @@ class BackgroundManager {
       await this._loadNativeMessagingClient();
     }
 
-    // Check vault status periodically
-    setInterval(() => this._updateVaultStatus(), 30000);
+    // Check vault status periodically (every 5s to keep in-page lock dots in sync)
+    setInterval(() => this._updateVaultStatus(), 5000);
 
     // Initial status check
     await this._updateVaultStatus();
@@ -113,7 +113,10 @@ class BackgroundManager {
       const resp = await fetch(chrome.runtime.getURL(`assets/icons/icon-${size}.png`));
       const blob = await resp.blob();
       const bitmap = await createImageBitmap(blob);
-      const canvas = new OffscreenCanvas(size, size);
+      const canvas = typeof OffscreenCanvas !== 'undefined'
+        ? new OffscreenCanvas(size, size)
+        : (typeof document !== 'undefined' ? Object.assign(document.createElement('canvas'), { width: size, height: size }) : null);
+      if (!canvas) continue;
       const ctx = canvas.getContext('2d');
 
       // Slightly dimmed icon + red dot in top-right corner
@@ -141,6 +144,29 @@ class BackgroundManager {
     return result;
   }
 
+  _broadcastVaultStatus(status) {
+    // Broadcast status to popup if open
+    chrome.runtime.sendMessage({
+      type: 'vaultStatusUpdate',
+      status
+    }).catch(() => {});
+
+    // Broadcast status to all open content script tabs so auto-suggestion icons update their locked dot
+    try {
+      chrome.tabs?.query({}, (tabs) => {
+        if (!Array.isArray(tabs)) return;
+        for (const tab of tabs) {
+          if (tab?.id != null) {
+            chrome.tabs.sendMessage(tab.id, {
+              type: 'vaultStatusUpdate',
+              status
+            }).catch(() => {});
+          }
+        }
+      });
+    } catch (_) {}
+  }
+
   /**
    * Update vault status periodically
    */
@@ -148,22 +174,23 @@ class BackgroundManager {
     try {
       const response = await this.nativeMessaging.getVaultStatus();
       if (response.success) {
-        this.vaultState.status = response.data.status;
+        const nextStatus = response.data.status;
+        const changed = this.vaultState.status !== nextStatus;
+        this.vaultState.status = nextStatus;
         this.vaultState.lastUpdate = Date.now();
-        this._updateActionBadge(response.data.status);
-        
-        // Broadcast status to popup if open
-        chrome.runtime.sendMessage({
-          type: 'vaultStatusUpdate',
-          status: response.data.status
-        }).catch(() => {
-          // Popup not open, ignore
-        });
+        this._updateActionBadge(nextStatus);
+        if (changed) {
+          this._broadcastVaultStatus(nextStatus);
+        }
       }
     } catch (err) {
       console.warn('[NexxPass Background] Failed to update vault status:', err.message);
-      this.vaultState.status = 'unknown';
-      this._updateActionBadge('unknown');
+      const changed = this.vaultState.status !== 'locked';
+      this.vaultState.status = 'locked';
+      this._updateActionBadge('locked');
+      if (changed) {
+        this._broadcastVaultStatus('locked');
+      }
     }
   }
 
@@ -201,15 +228,24 @@ class BackgroundManager {
           break;
 
         case 'lockVault':
-          await this.nativeMessaging._persistSessionKey?.(null);
-          this.nativeMessaging.vaultStatus = 'locked';
+          await this.nativeMessaging.lockVault();
           this.vaultState.status = 'locked';
+          this.vaultState.lastUpdate = Date.now();
           this._updateActionBadge('locked');
-          sendResponse({ success: true });
+          this._broadcastVaultStatus('locked');
+          sendResponse({ success: true, data: { status: 'locked' } });
           break;
 
         case 'searchCredentials':
           await this._handleSearchCredentials(request, sendResponse);
+          break;
+
+        case 'getTotpCode':
+          try {
+            sendResponse(await this.nativeMessaging.getTotpCode(request.credentialId, request.domain));
+          } catch (err) {
+            sendResponse({ success: false, error: { code: 'NATIVE_ERROR', message: err.message } });
+          }
           break;
 
         case 'getCredentialForFill':
@@ -233,7 +269,13 @@ class BackgroundManager {
           break;
 
         case 'discoverPasskeys':
-          sendResponse(await this.nativeMessaging.send('discoverPasskeys', { rpId: request.rpId }));
+          sendResponse(
+            await this.nativeMessaging.send(
+              'discoverPasskeys',
+              { rpId: request.rpId },
+              { promptUnlock: request.promptUnlock !== false }
+            )
+          );
           break;
 
         case 'registerPasskey':
@@ -288,8 +330,25 @@ class BackgroundManager {
       }
     }
 
-    console.log('[NexxPass Background] Content script ready for tab', tabId, 'domain:', request.domain);
-    sendResponse({ received: true, pendingSave });
+    // Refresh live vault status so the content script knows immediately whether to render the locked dot
+    try {
+      const statusResp = await this.nativeMessaging.getVaultStatus();
+      if (statusResp?.success && statusResp.data?.status) {
+        this.vaultState.status = statusResp.data.status;
+        this._updateActionBadge(this.vaultState.status);
+      }
+    } catch (_) {
+      this.vaultState.status = 'locked';
+    }
+
+    const effectiveVaultStatus = this.vaultState.status === 'unlocked' ? 'unlocked' : 'locked';
+
+    console.log('[NexxPass Background] Content script ready for tab', tabId, 'domain:', request.domain, 'vaultStatus:', effectiveVaultStatus);
+    sendResponse({
+      received: true,
+      pendingSave,
+      vaultStatus: effectiveVaultStatus
+    });
   }
 
   async _getPendingSaveMap() {
@@ -324,29 +383,39 @@ class BackgroundManager {
     let alreadySaved = false;
 
     try {
+      const statusResp = await this.nativeMessaging.getVaultStatus();
+      const isUnlocked = statusResp?.success && statusResp.data?.status === 'unlocked';
+
       if (
-        capture.recordType === 'login' &&
+        (capture.recordType === 'login' || capture.recordType === 'authenticator') &&
         capture.domain &&
-        this.nativeMessaging.vaultStatus === 'unlocked' &&
-        this.nativeMessaging.sessionKey
+        isUnlocked
       ) {
-        const searchResp = await this.nativeMessaging.searchCredentials(capture.domain, null, 10);
+        const searchResp = await this.nativeMessaging.searchCredentials(
+          capture.domain,
+          null,
+          10,
+          'login',
+          { promptUnlock: false }
+        );
         const creds = searchResp?.success ? (searchResp.data?.credentials || []) : [];
         if (creds.length > 0) {
           const submittedUser = (capture.username || '').trim().toLowerCase();
           matchedCredential =
-            creds.find(c => (c.username || '').trim().toLowerCase() === submittedUser) ||
+            (submittedUser && creds.find(c => (c.username || '').trim().toLowerCase() === submittedUser)) ||
             creds[0];
 
-          if (matchedCredential) {
+          if (matchedCredential && capture.recordType === 'login' && !capture.totpSecret) {
             const fillResp = await this.nativeMessaging.fillCredential(
               matchedCredential.id,
               capture.domain
             );
             const existingUser = (fillResp?.data?.username || '').trim().toLowerCase();
             const existingPass = fillResp?.data?.password || '';
+            const hasCustomFields = Array.isArray(capture.customFields) && capture.customFields.length > 0;
             if (
               fillResp?.success &&
+              !hasCustomFields &&
               existingPass === (capture.password || '') &&
               (!submittedUser || existingUser === submittedUser)
             ) {
@@ -408,8 +477,20 @@ class BackgroundManager {
   async _handleGetVaultStatus(sendResponse) {
     try {
       const response = await this.nativeMessaging.getVaultStatus();
+      if (response?.success && response.data?.status) {
+        const nextStatus = response.data.status;
+        const changed = this.vaultState.status !== nextStatus;
+        this.vaultState.status = nextStatus;
+        this._updateActionBadge(nextStatus);
+        if (changed) {
+          this._broadcastVaultStatus(nextStatus);
+        }
+      }
       sendResponse(response);
     } catch (err) {
+      this.vaultState.status = 'locked';
+      this._updateActionBadge('locked');
+      this._broadcastVaultStatus('locked');
       sendResponse({
         success: false,
         error: {
@@ -430,9 +511,17 @@ class BackgroundManager {
         this.vaultState.status = 'unlocked';
         this.vaultState.lastUpdate = Date.now();
         this._updateActionBadge('unlocked');
+        this._broadcastVaultStatus('unlocked');
+      } else {
+        this.vaultState.status = 'locked';
+        this._updateActionBadge('locked');
+        this._broadcastVaultStatus('locked');
       }
       sendResponse(response);
     } catch (err) {
+      this.vaultState.status = 'locked';
+      this._updateActionBadge('locked');
+      this._broadcastVaultStatus('locked');
       sendResponse({
         success: false,
         error: {
@@ -448,8 +537,14 @@ class BackgroundManager {
    */
   async _handleSearchCredentials(request, sendResponse) {
     try {
-      const { domain, query, limit } = request;
-      const response = await this.nativeMessaging.searchCredentials(domain, query, limit);
+      const { domain, query, limit, formKind, promptUnlock } = request;
+      const response = await this.nativeMessaging.searchCredentials(
+        domain,
+        query,
+        limit || 10,
+        formKind || 'login',
+        { promptUnlock: promptUnlock !== false }
+      );
       sendResponse(response);
     } catch (err) {
       sendResponse({
@@ -547,33 +642,81 @@ class BackgroundManager {
    * Handle: showAutofillMenu
    */
   async _handleShowAutofillMenu(request, sender, sendResponse) {
-    console.log('[NexxPass Background] Showing autofill menu for domain:', request.domain);
+    const formKind = request.formKind || 'login';
+    console.log('[NexxPass Background] Showing autofill menu for domain:', request.domain, 'kind:', formKind);
 
     try {
-      // Search for credentials matching the domain
-      const searchResponse = await this.nativeMessaging.searchCredentials(request.domain);
-
-      if (!searchResponse.success) {
+      // Check live lock state first so locked vaults never behave as unlocked
+      const statusResp = await this.nativeMessaging.getVaultStatus();
+      const isUnlocked = statusResp?.success && statusResp.data?.status === 'unlocked';
+      if (!isUnlocked) {
+        this.vaultState.status = 'locked';
+        this._updateActionBadge('locked');
+        this._broadcastVaultStatus('locked');
         sendResponse({
           success: false,
+          locked: true,
+          vaultStatus: 'locked',
+          error: {
+            code: 'VAULT_LOCKED',
+            message: 'Vault is locked. Unlock NexxPass to access suggestions.'
+          }
+        });
+        return;
+      }
+
+      if (this.vaultState.status !== 'unlocked') {
+        this.vaultState.status = 'unlocked';
+        this._updateActionBadge('unlocked');
+        this._broadcastVaultStatus('unlocked');
+      }
+
+      // Search for credentials matching the domain and formKind
+      const searchResponse = await this.nativeMessaging.searchCredentials(
+        request.domain,
+        null,
+        15,
+        formKind,
+        { promptUnlock: false }
+      );
+
+      if (!searchResponse.success) {
+        if (searchResponse.error?.code === 'VAULT_LOCKED') {
+          this.vaultState.status = 'locked';
+          this._updateActionBadge('locked');
+          this._broadcastVaultStatus('locked');
+        }
+        sendResponse({
+          success: false,
+          locked: searchResponse.error?.code === 'VAULT_LOCKED',
+          vaultStatus: this.vaultState.status,
           error: searchResponse.error
         });
         return;
       }
 
       const credentials = searchResponse.data?.credentials || [];
+      let passkeys = [];
 
-      // Open popup with autofill menu
-      const popupUrl = new URL('popup/popup.html', chrome.runtime.getURL('/'));
-      popupUrl.searchParams.set('mode', 'autofill-menu');
-      popupUrl.searchParams.set('domain', request.domain);
-      popupUrl.searchParams.set('credentials', JSON.stringify(credentials));
+      if (formKind === 'login' || request.includePasskeys) {
+        try {
+          const pkResp = await this.nativeMessaging.send(
+            'discoverPasskeys',
+            { rpId: request.rpId || request.domain },
+            { promptUnlock: false }
+          );
+          if (pkResp?.success && Array.isArray(pkResp.data?.passkeys)) {
+            passkeys = pkResp.data.passkeys;
+          }
+        } catch (_) {}
+      }
 
-      // For now, send credentials to popup via message
-      // In production, you'd use a dedicated popup window or popover
       sendResponse({
         success: true,
-        credentials: credentials,
+        vaultStatus: 'unlocked',
+        credentials,
+        passkeys,
+        formKind,
         mode: 'autofill-menu'
       });
 
@@ -592,6 +735,7 @@ class BackgroundManager {
    * Handle tab activation
    */
   _onTabActivated(activeInfo) {
+    this._updateVaultStatus();
     const context = this.contextTabs.get(activeInfo.tabId);
     if (context) {
       console.log('[NexxPass Background] Tab activated:', context.domain);

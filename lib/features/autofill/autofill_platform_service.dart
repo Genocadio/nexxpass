@@ -84,6 +84,10 @@ abstract class AutofillPlatformService {
   void registerOnDemandPasswordHandler(
     Future<String?> Function(String uuid)? handler, {
     Future<String?> Function(String uuid)? totpHandler,
+    Future<Map<String, dynamic>?> Function(List<String> uuids)?
+    totpBatchHandler,
+    Future<Map<String, dynamic>?> Function(Map<String, dynamic> args)?
+    createRecordHandler,
     Future<String?> Function({
       required String rpId,
       required String userName,
@@ -256,6 +260,10 @@ class ChannelAutofillPlatformService extends AutofillPlatformService {
   void registerOnDemandPasswordHandler(
     Future<String?> Function(String uuid)? handler, {
     Future<String?> Function(String uuid)? totpHandler,
+    Future<Map<String, dynamic>?> Function(List<String> uuids)?
+    totpBatchHandler,
+    Future<Map<String, dynamic>?> Function(Map<String, dynamic> args)?
+    createRecordHandler,
     Future<String?> Function({
       required String rpId,
       required String userName,
@@ -273,6 +281,8 @@ class ChannelAutofillPlatformService extends AutofillPlatformService {
   }) {
     if (handler == null &&
         totpHandler == null &&
+        totpBatchHandler == null &&
+        createRecordHandler == null &&
         passkeyRegisterHandler == null &&
         passkeyAssertionHandler == null) {
       _channel.setMethodCallHandler(null);
@@ -280,6 +290,21 @@ class ChannelAutofillPlatformService extends AutofillPlatformService {
     }
     _channel.setMethodCallHandler((call) async {
       final args = call.arguments;
+      if (call.method == 'resolveMenuBarTotps' &&
+          totpBatchHandler != null &&
+          args is Map) {
+        final rawUuids = args['uuids'];
+        if (rawUuids is! List) return null;
+        final uuids = rawUuids.whereType<String>().toList();
+        return await totpBatchHandler(uuids);
+      }
+      if (call.method == 'createRecordFromMenuBar' &&
+          createRecordHandler != null &&
+          args is Map) {
+        return await createRecordHandler(
+          args.map((k, v) => MapEntry(k.toString(), v)),
+        );
+      }
       if (call.method == 'registerPasskeyFromExtension' &&
           passkeyRegisterHandler != null &&
           args is Map) {

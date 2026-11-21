@@ -1,5 +1,10 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../../app/vault_lock.dart';
+import '../../../services/platform_service.dart';
 import '../../../services/vault_service.dart';
 import '../../../widgets/app_logo.dart';
 import '../widgets/settings_frosted_widgets.dart';
@@ -170,6 +175,55 @@ class _AboutSettingsScreenState extends State<AboutSettingsScreen> {
               ],
             ),
           ),
+
+          if (!kIsWeb && Platform.isMacOS) ...[
+            const SettingsSectionHeader(title: 'APP & SYSTEM CLEANUP'),
+            FrostedSettingsCard(
+              child: Column(
+                children: [
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const SettingsIconBadge(
+                      icon: Icons.power_settings_new_rounded,
+                    ),
+                    title: const Text(
+                      'Quit NexxPass',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: const Text(
+                      'Close NexxPass and stop the Menu Bar helper',
+                    ),
+                    trailing: const Icon(Icons.chevron_right, size: 20),
+                    onTap: () => PlatformService.quitApp(),
+                  ),
+                  const Divider(height: 1, indent: 52),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: SettingsIconBadge(
+                      icon: Icons.delete_sweep_outlined,
+                      color: theme.colorScheme.error,
+                    ),
+                    title: Text(
+                      'Uninstall & Clean Up macOS Integrations…',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: theme.colorScheme.error,
+                      ),
+                    ),
+                    subtitle: const Text(
+                      'Remove Login Item, LaunchAgent, Browser Native Messaging manifests, Keychain entries, and optionally delete vault data & move app to Trash',
+                    ),
+                    trailing: Icon(
+                      Icons.chevron_right,
+                      size: 20,
+                      color: theme.colorScheme.error,
+                    ),
+                    onTap: () => _showUninstallDialog(context),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       );
 
@@ -186,6 +240,84 @@ class _AboutSettingsScreenState extends State<AboutSettingsScreen> {
         title: 'About',
       ),
       body: body,
+    );
+  }
+
+  Future<void> _showUninstallDialog(BuildContext context) async {
+    final theme = Theme.of(context);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        constraints: const BoxConstraints(maxWidth: 440),
+        title: const Text('Uninstall & Clean Up NexxPass?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'This removes NexxPass from /Applications and cleans up all macOS integrations:\n'
+              '• /Applications/NexxPass.app (moved to Trash)\n'
+              '• Login Item & LaunchAgent (com.nexxserve.nexxpass.login.plist)\n'
+              '• Browser Native Messaging manifests (Chrome, Brave, Edge, Firefox, Chromium, Vivaldi)\n'
+              '• macOS AutoFill credential identities & Keychain keys',
+              style: TextStyle(fontSize: 13, height: 1.45),
+            ),
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              icon: const Icon(Icons.delete_forever_outlined, size: 18),
+              style: FilledButton.styleFrom(
+                backgroundColor: theme.colorScheme.error,
+                foregroundColor: theme.colorScheme.onError,
+                minimumSize: const Size(double.infinity, 42),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                alignment: Alignment.center,
+              ),
+              onPressed: () async {
+                Navigator.of(ctx).pop();
+                await closeVaultSession();
+                await PlatformService.performUninstallCleanup(
+                  deleteVaultData: true,
+                  moveAppToTrash: true,
+                  quitAfter: true,
+                );
+              },
+              label: const Text(
+                'Delete Everything & Uninstall App',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.cleaning_services_outlined, size: 18),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(double.infinity, 42),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                alignment: Alignment.center,
+              ),
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                PlatformService.performUninstallCleanup(
+                  deleteVaultData: false,
+                  moveAppToTrash: true,
+                  quitAfter: true,
+                );
+              },
+              label: const Text(
+                'Uninstall App Only (Keep Vault Data)',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextButton(
+              style: TextButton.styleFrom(
+                minimumSize: const Size(double.infinity, 38),
+              ),
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

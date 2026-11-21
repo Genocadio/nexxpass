@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -178,14 +180,19 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
   void didUpdateWidget(RecordDetailScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.uuid != widget.uuid) {
+      setState(() {
+        _passwordVisible = false;
+        _loadError = null;
+      });
       _loadRecord();
     }
   }
 
   Future<void> _loadRecord() async {
+    final targetUuid = widget.uuid;
     final started = Stopwatch()..start();
     try {
-      final rec = await VaultService.instance.getRecord(widget.uuid);
+      final rec = await VaultService.instance.getRecord(targetUuid);
       rust.Record? linkedCard;
       if (rec.identity?.linkedCardUuid != null &&
           rec.identity!.linkedCardUuid!.isNotEmpty) {
@@ -195,9 +202,9 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
           );
         } catch (_) {}
       }
-      if (mounted) {
+      if (mounted && widget.uuid == targetUuid) {
         debugPrint(
-          '[RecordDetail] ${widget.uuid} visible in '
+          '[RecordDetail] $targetUuid visible in '
           '${started.elapsedMilliseconds}ms',
         );
         setState(() {
@@ -210,7 +217,7 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
       }
       unawaited(_loadFolders());
     } catch (e) {
-      if (mounted) {
+      if (mounted && widget.uuid == targetUuid) {
         setState(() {
           _loading = false;
           _loadError = e is VaultError
@@ -283,10 +290,12 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
             ),
           ),
         ),
+        actionsAlignment: MainAxisAlignment.center,
         actions: [
-          TextButton(
+          TextButton.icon(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
+            icon: const Icon(Icons.close_rounded, size: 18),
+            label: const Text('Cancel', maxLines: 1, softWrap: false),
           ),
         ],
       ),
@@ -708,17 +717,21 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
           'saved passkey for ${pk.rpId} will be deleted. You would need to '
           'create a new passkey on the site to sign in this way again.',
         ),
+        actionsAlignment: MainAxisAlignment.center,
         actions: [
-          TextButton(
+          TextButton.icon(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
+            icon: const Icon(Icons.close_rounded, size: 18),
+            label: const Text('Cancel', maxLines: 1, softWrap: false),
           ),
-          FilledButton(
+          FilledButton.icon(
             style: FilledButton.styleFrom(
-              foregroundColor: Theme.of(ctx).colorScheme.error,
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
             ),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Remove'),
+            icon: const Icon(Icons.delete_outline_rounded, size: 18),
+            label: const Text('Remove', maxLines: 1, softWrap: false),
           ),
         ],
       ),
@@ -942,18 +955,21 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
           '"${_record?.title}" will be moved to Recently deleted. It stays '
           'there for 30 days, then is removed for good.',
         ),
+        actionsAlignment: MainAxisAlignment.center,
         actions: [
-          TextButton(
+          TextButton.icon(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
+            icon: const Icon(Icons.close_rounded, size: 18),
+            label: const Text('Cancel', maxLines: 1, softWrap: false),
           ),
-          FilledButton(
+          FilledButton.icon(
             onPressed: () => Navigator.pop(ctx, true),
             style: FilledButton.styleFrom(
               backgroundColor: Theme.of(ctx).colorScheme.error,
               foregroundColor: Theme.of(ctx).colorScheme.onError,
             ),
-            child: const Text('Move to trash'),
+            icon: const Icon(Icons.delete_outline_rounded, size: 18),
+            label: const Text('Trash', maxLines: 1, softWrap: false),
           ),
         ],
       ),
@@ -996,44 +1012,48 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
     required VoidCallback onTap,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(22),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-        child: Container(
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            color: isDark
-                ? const Color(0xFF181824).withValues(alpha: 0.82)
-                : Colors.white.withValues(alpha: 0.90),
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.16)
-                  : Colors.black.withValues(alpha: 0.10),
-              width: 1.2,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
-                blurRadius: 14,
-                offset: const Offset(0, 3),
-              ),
-            ],
+    final skipBlur = !kIsWeb && Platform.isAndroid;
+    final btn = Container(
+      width: 44,
+      height: 44,
+      decoration: BoxDecoration(
+        color: isDark
+            ? const Color(0xFF181824).withValues(alpha: skipBlur ? 0.94 : 0.82)
+            : Colors.white.withValues(alpha: skipBlur ? 0.96 : 0.90),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.16)
+              : Colors.black.withValues(alpha: 0.10),
+          width: 1.2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
+            blurRadius: 14,
+            offset: const Offset(0, 3),
           ),
-          child: Material(
-            color: Colors.transparent,
-            child: IconButton(
-              icon: Icon(icon, size: 20),
-              color: isDark ? Colors.white : AppColors.mainBlack,
-              tooltip: tooltip,
-              padding: EdgeInsets.zero,
-              onPressed: onTap,
-            ),
-          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: IconButton(
+          icon: Icon(icon, size: 20),
+          color: isDark ? Colors.white : AppColors.mainBlack,
+          tooltip: tooltip,
+          padding: EdgeInsets.zero,
+          onPressed: onTap,
         ),
       ),
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(22),
+      child: skipBlur
+          ? btn
+          : BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+              child: btn,
+            ),
     );
   }
 
@@ -1079,79 +1099,94 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
     );
   }
 
+  Widget _buildDetailSkeleton(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bone = isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : Colors.black.withValues(alpha: 0.06);
+
+    Widget boneBox({
+      double? width,
+      required double height,
+      double radius = 10,
+    }) =>
+        Container(
+          width: width,
+          height: height,
+          decoration: BoxDecoration(
+            color: bone,
+            borderRadius: BorderRadius.circular(radius),
+          ),
+        );
+
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 580),
+        child: ListView(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            MediaQuery.paddingOf(context).top + 72,
+            16,
+            32,
+          ),
+          children: [
+            Center(
+              child: Column(
+                children: [
+                  boneBox(width: 56, height: 56, radius: 16),
+                  const SizedBox(height: 14),
+                  boneBox(width: 180, height: 22, radius: 8),
+                  const SizedBox(height: 8),
+                  boneBox(width: 120, height: 14, radius: 6),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+            for (var i = 0; i < 3; i++)
+              _frostedCard(
+                context: context,
+                margin: const EdgeInsets.symmetric(vertical: 6),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      boneBox(width: 72, height: 11, radius: 5),
+                      const SizedBox(height: 8),
+                      boneBox(width: i == 1 ? 140 : 210, height: 16, radius: 6),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLeadingActionButton(BuildContext context) {
+    if (widget.embedded) {
+      if (widget.onClose == null) return const SizedBox.shrink();
+      return _buildFloatingGlassIconButton(
+        icon: Icons.close_rounded,
+        tooltip: 'Close',
+        onTap: widget.onClose!,
+      );
+    }
+    return _buildFloatingGlassIconButton(
+      icon: Icons.arrow_back,
+      tooltip: 'Back',
+      onTap: () => Navigator.maybePop(context),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
-      return Scaffold(
-        body: Stack(
-          children: [
-            const Center(child: CircularProgressIndicator()),
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 8,
-                  ),
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 580),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: _buildFloatingGlassIconButton(
-                          icon: Icons.arrow_back,
-                          tooltip: 'Back',
-                          onTap: () => Navigator.maybePop(context),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-    if (_record == null) {
-      return Scaffold(
-        body: Stack(
-          children: [
-            Center(child: Text(_loadError ?? 'Record not found.')),
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 8,
-                  ),
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 580),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: _buildFloatingGlassIconButton(
-                          icon: Icons.arrow_back,
-                          tooltip: 'Back',
-                          onTap: () => Navigator.maybePop(context),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-    final rec = _record!;
+    final rec = _record;
     final allRecords = ref.watch(recordsProvider);
     final cardCount = allRecords
         .where((r) => r.recordType == 'card')
@@ -1160,21 +1195,30 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
         .where((r) => r.recordType == 'identity')
         .length;
 
-    return Scaffold(
-      body: Stack(
-        children: [
-          Positioned.fill(
-            child: Align(
-              alignment: Alignment.topCenter,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 580),
-                child: ListView(
-                  padding: EdgeInsets.fromLTRB(
-                    16,
-                    MediaQuery.paddingOf(context).top + 60,
-                    16,
-                    32,
-                  ),
+    final Widget bodyContent;
+    if (_loading && rec == null) {
+      bodyContent = KeyedSubtree(
+        key: const ValueKey('__detail_skeleton__'),
+        child: _buildDetailSkeleton(context),
+      );
+    } else if (rec == null) {
+      bodyContent = Center(
+        key: const ValueKey('__detail_error__'),
+        child: Text(_loadError ?? 'Record not found.'),
+      );
+    } else {
+      bodyContent = Align(
+        key: ValueKey(rec.uuid),
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 580),
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              MediaQuery.paddingOf(context).top + 60,
+              16,
+              32,
+            ),
                   children: [
                     ValueListenableBuilder<List<SyncConflict>>(
                       valueListenable:
@@ -1262,7 +1306,7 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
                           children: [
                             Flexible(
                               child: Text(
-                                rec.title,
+                                formatRecordTitle(rec.title),
                                 style: Theme.of(context).textTheme.headlineSmall
                                     ?.copyWith(fontWeight: FontWeight.bold),
                                 textAlign: TextAlign.center,
@@ -1283,16 +1327,69 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
                             ],
                           ],
                         ),
-                        if (rec.url != null && rec.url!.isNotEmpty)
+                        if ((rec.url != null && rec.url!.isNotEmpty) ||
+                            isInsecureRecordUri(
+                              url: rec.url,
+                              title: rec.title,
+                            ))
                           Padding(
                             padding: const EdgeInsets.only(top: 4),
-                            child: Text(
-                              rec.url!,
-                              style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(
-                                    color: Theme.of(context).colorScheme.outline,
-                                  ),
-                              textAlign: TextAlign.center,
+                            child: Builder(
+                              builder: (context) {
+                                final raw = (rec.url != null && rec.url!.isNotEmpty)
+                                    ? rec.url!
+                                    : rec.title;
+                                final info = formatUriDisplay(raw);
+                                final headerTitle = formatRecordTitle(rec.title);
+                                final showLabelText =
+                                    info.display.isNotEmpty &&
+                                    info.display != headerTitle;
+                                return Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    if (info.isApp) ...[
+                                      Icon(
+                                        info.isAndroidApp
+                                            ? Icons.android_rounded
+                                            : Icons.phone_iphone_rounded,
+                                        size: 14,
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.outline,
+                                      ),
+                                      if (showLabelText) const SizedBox(width: 4),
+                                    ] else if (info.isInsecureHttp) ...[
+                                      const Tooltip(
+                                        message: 'Insecure HTTP link',
+                                        child: Icon(
+                                          Icons.lock_open_rounded,
+                                          size: 14,
+                                          color: AppColors.warningStrong,
+                                        ),
+                                      ),
+                                      if (showLabelText) const SizedBox(width: 4),
+                                    ],
+                                    if (showLabelText)
+                                      Flexible(
+                                        child: Text(
+                                          info.display,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall
+                                              ?.copyWith(
+                                                color: Theme.of(
+                                                  context,
+                                                ).colorScheme.outline,
+                                              ),
+                                          textAlign: TextAlign.center,
+                                        ),
+                                      ),
+                                  ],
+                                );
+                              },
                             ),
                           ),
                       ],
@@ -1479,7 +1576,10 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
                       onCopy: _copyToClipboard,
                     ),
                   if (rec.url != null && rec.url!.isNotEmpty)
-                    _FieldTile(label: 'URL', value: rec.url!),
+                    _UrlTile(
+                      url: rec.url!,
+                      onCopy: () => _copyToClipboard('URL', rec.url!),
+                    ),
                 ] else if (rec.recordType == rust.RecordType.authenticator) ...[
                   // An authenticator-only record: the code *is* the content, so it
                   // leads, large, where a login would show its username.
@@ -1542,14 +1642,12 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           for (var i = 0; i < rec.uris.length; i++) ...[
-                            _FieldTile(
-                              label: (i == 0 ||
-                                          (rec.url != null &&
-                                              rec.uris[i].uri == rec.url)) &&
-                                      hasMultipleUris
-                                  ? 'URL (Primary)'
-                                  : 'URL',
-                              value: rec.uris[i].uri,
+                            _UrlTile(
+                              isPrimary: hasMultipleUris &&
+                                  (i == 0 ||
+                                      (rec.url != null &&
+                                          rec.uris[i].uri == rec.url)),
+                              url: rec.uris[i].uri,
                               showFavorite: hasMultipleUris &&
                                   (i == 0 ||
                                       (rec.url != null &&
@@ -1562,7 +1660,10 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
                       );
                     }(),
                   ] else if (rec.url != null && rec.url!.isNotEmpty)
-                    _FieldTile(label: 'URL', value: rec.url!),
+                    _UrlTile(
+                      url: rec.url!,
+                      onCopy: () => _copyToClipboard('URL', rec.url!),
+                    ),
                   // A login that also holds a passkey shows its credential facts
                   // (and the detach action) right after the fillable fields.
                   if (rec.passkey != null) ..._passkeyTiles(rec),
@@ -1591,40 +1692,40 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
               ],
             ),
           ),
-        ),
-      ),
-      Positioned(
-        top: 0,
-        left: 0,
-        right: 0,
-        child: SafeArea(
-          bottom: false,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 580),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 8,
-                ),
-                child: Row(
-                  children: [
-                    if (widget.embedded)
-                      (widget.onClose != null
-                          ? _buildFloatingGlassIconButton(
-                              icon: Icons.close_rounded,
-                              tooltip: 'Close',
-                              onTap: widget.onClose!,
-                            )
-                          : const SizedBox.shrink())
-                    else
-                      _buildFloatingGlassIconButton(
-                        icon: Icons.arrow_back,
-                        tooltip: 'Back',
-                        onTap: () => Navigator.maybePop(context),
-                      ),
-                    const Spacer(),
-                    _buildFloatingGlassActions(
+        );
+    }
+
+    return Scaffold(
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 180),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              child: bodyContent,
+            ),
+          ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: SafeArea(
+              bottom: false,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 580),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        _buildLeadingActionButton(context),
+                        const Spacer(),
+                        if (rec != null)
+                          _buildFloatingGlassActions(
                       children: [
                         IconButton(
                           icon: Icon(
@@ -1993,6 +2094,114 @@ class _FieldTile extends StatelessWidget {
                 onPressed: onCopy,
               )
             : null,
+      ),
+    );
+  }
+}
+
+/// Displays a friendly app name (for Android/iOS app links) or main domain
+/// (for websites) by default, and reveals the raw link/identifier on
+/// long-press (mobile) or double-click (desktop).
+class _UrlTile extends StatefulWidget {
+  final bool isPrimary;
+  final String url;
+  final VoidCallback? onCopy;
+  final bool showFavorite;
+
+  const _UrlTile({
+    this.isPrimary = false,
+    required this.url,
+    this.onCopy,
+    this.showFavorite = false,
+  });
+
+  @override
+  State<_UrlTile> createState() => _UrlTileState();
+}
+
+class _UrlTileState extends State<_UrlTile> {
+  bool _showFull = false;
+
+  void _toggle(UriDisplayInfo info) {
+    if (info.display == widget.url.trim()) return;
+    setState(() => _showFull = !_showFull);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final info = formatUriDisplay(widget.url);
+    final hasMore = info.display != widget.url.trim();
+    final labelText =
+        widget.isPrimary ? '${info.label} (Primary)' : info.label;
+    final scheme = Theme.of(context).colorScheme;
+
+    return _frostedCard(
+      context: context,
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onLongPress: hasMore ? () => _toggle(info) : null,
+        onDoubleTap: hasMore ? () => _toggle(info) : null,
+        child: ListTile(
+          leading: Icon(
+            info.isAndroidApp
+                ? Icons.android_rounded
+                : (info.isIosApp
+                    ? Icons.phone_iphone_rounded
+                    : Icons.language_rounded),
+            size: 20,
+            color: scheme.onSurfaceVariant,
+          ),
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  labelText,
+                  style: AppText.caption(context),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (widget.showFavorite) ...[
+                const SizedBox(width: 6),
+                const Icon(
+                  Icons.star_rounded,
+                  size: 16,
+                  color: AppColors.favorite,
+                ),
+              ],
+            ],
+          ),
+          subtitle: Row(
+            children: [
+              if (info.isInsecureHttp) ...[
+                const Tooltip(
+                  message: 'Insecure HTTP link',
+                  child: Icon(
+                    Icons.lock_open_rounded,
+                    size: 15,
+                    color: AppColors.warningStrong,
+                  ),
+                ),
+                const SizedBox(width: 5),
+              ],
+              Expanded(
+                child: Text(
+                  _showFull ? widget.url : info.display,
+                  maxLines: _showFull ? 6 : 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+          trailing: widget.onCopy != null
+              ? IconButton(
+                  icon: const Icon(Icons.copy_outlined),
+                  tooltip: info.isApp ? 'Copy App ID' : 'Copy URL',
+                  onPressed: widget.onCopy,
+                )
+              : null,
+        ),
       ),
     );
   }

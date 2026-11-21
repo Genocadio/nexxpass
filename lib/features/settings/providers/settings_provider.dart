@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/settings_store.dart';
@@ -57,6 +57,37 @@ final flagSecureEnabledProvider =
       (ref) => PersistedNotifier<bool>(
         SettingsStore.flagSecure,
         (v) => SettingsStore.flagSecure = v,
+      ),
+    );
+
+/// Whether the vault locks automatically when the macOS screen locks or sleeps.
+/// Default: ON. Persisted to SharedPreferences.
+final lockOnScreenLockProvider =
+    StateNotifierProvider<PersistedNotifier<bool>, bool>(
+      (ref) => PersistedNotifier<bool>(
+        SettingsStore.lockOnScreenLock,
+        (v) => SettingsStore.lockOnScreenLock = v,
+      ),
+    );
+
+/// Whether closing the main macOS window (⌘W) immediately locks the vault.
+/// Default: OFF. Persisted to SharedPreferences.
+final lockOnWindowCloseProvider =
+    StateNotifierProvider<PersistedNotifier<bool>, bool>(
+      (ref) => PersistedNotifier<bool>(
+        SettingsStore.lockOnWindowClose,
+        (v) => SettingsStore.lockOnWindowClose = v,
+      ),
+    );
+
+/// Whether copied secrets on macOS are restricted to the local Mac only
+/// (`NSPasteboard.ContentsOptions.currentHostOnly`), blocking Universal Clipboard / Handoff.
+/// Default: ON. Persisted to SharedPreferences.
+final localOnlyClipboardProvider =
+    StateNotifierProvider<PersistedNotifier<bool>, bool>(
+      (ref) => PersistedNotifier<bool>(
+        SettingsStore.localOnlyClipboard,
+        (v) => SettingsStore.localOnlyClipboard = v,
       ),
     );
 
@@ -118,6 +149,24 @@ final accentColorSettingProvider =
       (ref) => PersistedNotifier<String>(
         SettingsStore.accentColorSetting,
         (v) => SettingsStore.accentColorSetting = v,
+      ),
+    );
+
+/// Whether credential capture is permitted on plain HTTP (non-HTTPS) links.
+final allowInsecureCapturesProvider =
+    StateNotifierProvider<PersistedNotifier<bool>, bool>(
+      (ref) => PersistedNotifier<bool>(
+        SettingsStore.allowInsecureCaptures,
+        (v) => SettingsStore.allowInsecureCaptures = v,
+      ),
+    );
+
+/// Domains and app package IDs excluded from credential capture and autofill.
+final captureBlacklistProvider =
+    StateNotifierProvider<PersistedNotifier<List<String>>, List<String>>(
+      (ref) => PersistedNotifier<List<String>>(
+        SettingsStore.captureBlacklist,
+        (v) => SettingsStore.captureBlacklist = v,
       ),
     );
 

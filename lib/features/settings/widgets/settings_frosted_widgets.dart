@@ -1,6 +1,8 @@
+import 'dart:io';
 import 'dart:ui';
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A frosted glass card container for settings sections and items.
 class FrostedSettingsCard extends StatelessWidget {
@@ -18,38 +20,43 @@ class FrostedSettingsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final skipBlur = !kIsWeb && Platform.isAndroid;
+    final card = Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: isDark
+            ? const Color(0xFF16161B).withValues(alpha: skipBlur ? 0.94 : 0.75)
+            : Colors.white.withValues(alpha: skipBlur ? 0.96 : 0.85),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.08)
+              : Colors.black.withValues(alpha: 0.06),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: child,
+      ),
+    );
+
     return Container(
       margin: margin,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(18),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-          child: Container(
-            padding: padding,
-            decoration: BoxDecoration(
-              color: isDark
-                  ? const Color(0xFF16161B).withValues(alpha: 0.75)
-                  : Colors.white.withValues(alpha: 0.85),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: isDark
-                    ? Colors.white.withValues(alpha: 0.08)
-                    : Colors.black.withValues(alpha: 0.06),
+        child: skipBlur
+            ? card
+            : BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                child: card,
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.03),
-                  blurRadius: 10,
-                  offset: const Offset(0, 3),
-                ),
-              ],
-            ),
-            child: Material(
-              color: Colors.transparent,
-              child: child,
-            ),
-          ),
-        ),
       ),
     );
   }

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../core/constants/settings_store.dart';
 import '../../core/rust/api/core.dart' as rust;
 import '../../core/rust/frb_generated.dart';
 import '../../services/vault_service.dart';
@@ -722,6 +723,9 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
   final password = _argString(arguments, 'password');
   final url = _argString(arguments, 'url');
   final package = _argString(arguments, 'package');
+  if (!SettingsStore.isUrlAllowedForCapture(url, domain: package)) {
+    return {'success': false, 'blocked': true, 'error': 'Blocked by security settings'};
+  }
   final action = _argString(arguments, 'action');
   final isCard = _argBool(arguments, 'card');
   final isIdentity = _argBool(arguments, 'identity');

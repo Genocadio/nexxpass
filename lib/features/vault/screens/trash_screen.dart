@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -90,14 +90,21 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
           '"${item.title}" and everything attached to it will be deleted '
           'permanently. This cannot be undone.',
         ),
+        actionsAlignment: MainAxisAlignment.center,
         actions: [
-          TextButton(
+          TextButton.icon(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
+            icon: const Icon(Icons.close_rounded, size: 18),
+            label: const Text('Cancel', maxLines: 1, softWrap: false),
           ),
-          FilledButton(
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Delete forever'),
+            icon: const Icon(Icons.delete_forever_rounded, size: 18),
+            label: const Text('Delete', maxLines: 1, softWrap: false),
           ),
         ],
       ),

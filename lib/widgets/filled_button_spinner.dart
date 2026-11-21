@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Indeterminate spinner for a [FilledButton] that is busy.
 ///

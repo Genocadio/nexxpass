@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../features/settings/providers/settings_provider.dart';
@@ -124,6 +124,33 @@ class VaultFavicon extends ConsumerWidget {
       return monogram;
     }
 
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
+    final decodePx = (size * dpr).round().clamp(16, 256);
+
+    Widget buildImage(String path) => Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(borderRadius),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Image.file(
+        File(path),
+        width: size,
+        height: size,
+        cacheWidth: decodePx,
+        cacheHeight: decodePx,
+        fit: BoxFit.contain,
+        errorBuilder: (context, error, stackTrace) => monogram,
+      ),
+    );
+
+    final alreadyCached = FaviconCache.instance.cachedPath(domain);
+    if (alreadyCached != null) {
+      return buildImage(alreadyCached);
+    }
+
     // Kick the idempotent, single-flight resolve (disk probe → silent
     // background download). The body only touches synchronous guards before
     // handing off, so calling it from build() schedules no rebuild itself;
@@ -138,22 +165,7 @@ class VaultFavicon extends ConsumerWidget {
           // Still downloading (or failed): the monogram stands in silently.
           return monogram;
         }
-        return Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(borderRadius),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Image.file(
-            File(cached),
-            width: size,
-            height: size,
-            fit: BoxFit.contain,
-            errorBuilder: (context, error, stackTrace) => monogram,
-          ),
-        );
+        return buildImage(cached);
       },
     );
   }

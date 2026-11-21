@@ -25,6 +25,12 @@ class SettingsStore {
   static int get clipboardTimeout => _prefs?.getInt('clipboard_timeout') ?? 30;
   static int get autoLockTimeout => _prefs?.getInt('auto_lock_timeout') ?? 120;
   static bool get flagSecure => _prefs?.getBool('flag_secure') ?? true;
+  static bool get lockOnScreenLock =>
+      _prefs?.getBool('lock_on_screen_lock') ?? true;
+  static bool get lockOnWindowClose =>
+      _prefs?.getBool('lock_on_window_close') ?? false;
+  static bool get localOnlyClipboard =>
+      _prefs?.getBool('local_only_clipboard') ?? true;
   // Opt-in: favicons are fetched from Google's public s2 endpoint, so
   // defaulting on would make a vault that promises "no tracking" phone home
   // the moment a record list renders.
@@ -49,6 +55,79 @@ class SettingsStore {
       _prefs?.getBool('browser_extension_enabled') ?? true;
   static set browserExtensionEnabled(bool v) =>
       _prefs?.setBool('browser_extension_enabled', v);
+
+  // Capture & Autofill policy:
+  // - Insecure (non-HTTPS) captures are off by default.
+  // - Blacklist blocks capture & autofill for matching domains/app packages.
+  static bool? _inMemoryAllowInsecureCaptures;
+  static List<String>? _inMemoryCaptureBlacklist;
+
+  static bool get allowInsecureCaptures =>
+      _prefs?.getBool('allow_insecure_captures') ??
+      _inMemoryAllowInsecureCaptures ??
+      false;
+  static set allowInsecureCaptures(bool v) {
+    _inMemoryAllowInsecureCaptures = v;
+    _prefs?.setBool('allow_insecure_captures', v);
+  }
+
+  static List<String> get captureBlacklist => List<String>.unmodifiable(
+    _prefs?.getStringList('capture_blacklist') ??
+        _inMemoryCaptureBlacklist ??
+        const <String>[],
+  );
+  static set captureBlacklist(List<String> entries) {
+    final cleaned = entries
+        .map(normalizeBlacklistEntry)
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    _inMemoryCaptureBlacklist = cleaned;
+    _prefs?.setStringList('capture_blacklist', cleaned);
+  }
+
+  static String normalizeBlacklistEntry(String raw) {
+    var s = raw.trim().toLowerCase();
+    if (s.isEmpty) return '';
+    if (s.contains('://')) {
+      final uri = Uri.tryParse(s);
+      if (uri != null && uri.host.isNotEmpty) {
+        s = uri.host.toLowerCase();
+      } else {
+        s = s.substring(s.indexOf('://') + 3).split('/').first;
+      }
+    } else {
+      s = s.split('/').first;
+    }
+    if (s.startsWith('www.')) s = s.substring(4);
+    return s;
+  }
+
+  static bool isDomainBlacklisted(String? domainOrUrl) {
+    if (domainOrUrl == null || domainOrUrl.trim().isEmpty) return false;
+    final list = captureBlacklist;
+    if (list.isEmpty) return false;
+    final host = normalizeBlacklistEntry(domainOrUrl);
+    if (host.isEmpty) return false;
+    for (final blocked in list) {
+      if (host == blocked || host.endsWith('.$blocked')) return true;
+    }
+    return false;
+  }
+
+  static bool isUrlAllowedForCapture(String? rawUrl, {String? domain}) {
+    if (isDomainBlacklisted(rawUrl) || isDomainBlacklisted(domain)) {
+      return false;
+    }
+    if (!allowInsecureCaptures && rawUrl != null) {
+      final lower = rawUrl.trim().toLowerCase();
+      if (lower.startsWith('http://')) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   // Cloud Backup & Sync: Default false (100% local by default).
   static bool? _inMemorySyncEnabled;
@@ -123,6 +202,12 @@ class SettingsStore {
   static set clipboardTimeout(int v) => _prefs?.setInt('clipboard_timeout', v);
   static set autoLockTimeout(int v) => _prefs?.setInt('auto_lock_timeout', v);
   static set flagSecure(bool v) => _prefs?.setBool('flag_secure', v);
+  static set lockOnScreenLock(bool v) =>
+      _prefs?.setBool('lock_on_screen_lock', v);
+  static set lockOnWindowClose(bool v) =>
+      _prefs?.setBool('lock_on_window_close', v);
+  static set localOnlyClipboard(bool v) =>
+      _prefs?.setBool('local_only_clipboard', v);
   static set websiteIcons(bool v) => _prefs?.setBool('website_icons', v);
   static set themeMode(String v) => _prefs?.setString('theme_mode', v);
   static set accentColorSetting(String v) =>

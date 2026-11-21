@@ -59,6 +59,7 @@ class ClipboardService {
     unawaited(PlatformService.writeSensitiveClipboard(
       value,
       timeoutMs: clampedTimeout.inMilliseconds,
+      localOnly: SettingsStore.localOnlyClipboard,
     ));
 
     _clearTimer = Timer(clampedTimeout, () => _clearIfStillOurs(value));

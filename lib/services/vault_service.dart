@@ -9,6 +9,7 @@ import '../core/errors/vault_errors.dart';
 import '../core/rust/api/core.dart' as rust;
 import '../core/rust/errors.dart' as frb;
 import '../features/autofill/autofill_platform_service.dart';
+import '../features/vault/providers/vault_provider.dart' show formatRecordTitle;
 import 'secure_storage_service.dart';
 import 'sync/sync_crypto.dart';
 import 'sync/sync_engine.dart';
@@ -573,6 +574,115 @@ class RustVaultService extends VaultService {
             return null;
           }
         },
+        totpBatchHandler: (List<String> uuids) async {
+          if (!_isUnlocked) return null;
+          final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+          final out = <String, dynamic>{};
+          for (final uuid in uuids) {
+            try {
+              final record = await getRecord(uuid);
+              final secret = record.totpSecret;
+              if (secret == null || secret.trim().isEmpty) continue;
+              final code = await TotpService.instance.generate(secret, nowSec);
+              if (!code.valid) continue;
+              out[uuid] = {
+                'code': code.code,
+                'period': code.period <= 0 ? 30 : code.period,
+                'remaining': code.remaining,
+              };
+            } catch (_) {}
+          }
+          return out;
+        },
+        createRecordHandler: (Map<String, dynamic> args) async {
+          if (!_isUnlocked) {
+            return {'ok': false, 'error': 'Vault is locked'};
+          }
+          try {
+            final typeStr = (args['recordType'] as String?) ?? 'login';
+            final title = ((args['title'] as String?) ?? '').trim();
+            final username = ((args['username'] as String?) ?? '').trim();
+            final password = (args['password'] as String?) ?? '';
+            final urlRaw = ((args['url'] as String?) ?? '').trim();
+            final notesRaw = ((args['notes'] as String?) ?? '').trim();
+            final folders = await listFolders();
+            final folderUuid = folders.isNotEmpty ? folders.first.uuid : null;
+
+            final url = urlRaw.isEmpty
+                ? null
+                : (urlRaw.contains('://') ? urlRaw : 'https://$urlRaw');
+            final uris = url == null
+                ? const <rust.RecordUri>[]
+                : [
+                    rust.RecordUri(
+                      uri: url,
+                      matchMode: 'domain',
+                      pattern: '',
+                    ),
+                  ];
+
+            final rust.RecordType recordType;
+            rust.LoginData? loginData;
+            rust.CardData? cardData;
+            rust.SecureNoteData? noteData;
+            String effectiveTitle = title;
+            String effectiveUsername = username;
+            String effectivePassword = password;
+
+            switch (typeStr) {
+              case 'card':
+                recordType = rust.RecordType.card;
+                effectiveTitle = title.isEmpty ? 'Payment Card' : title;
+                cardData = rust.CardData(
+                  cardholderName: username,
+                  number: password,
+                  code: '',
+                );
+                effectiveUsername = username;
+                effectivePassword = '';
+                break;
+              case 'secure_note':
+                recordType = rust.RecordType.secureNote;
+                effectiveTitle = title.isEmpty ? 'Secure Note' : title;
+                noteData = rust.SecureNoteData(
+                  body: notesRaw.isEmpty ? password : notesRaw,
+                  format: 'plaintext',
+                );
+                effectiveUsername = '';
+                effectivePassword = '';
+                break;
+              default:
+                recordType = rust.RecordType.login;
+                effectiveTitle = title.isEmpty
+                    ? (urlRaw.isNotEmpty ? urlRaw : 'Login')
+                    : title;
+                loginData = rust.LoginData(
+                  username: username,
+                  password: password,
+                  uris: uris,
+                );
+            }
+
+            final uuid = await addRecord(
+              rust.NewRecord(
+                title: effectiveTitle,
+                username: effectiveUsername,
+                password: effectivePassword,
+                url: url,
+                uris: uris,
+                notes: notesRaw.isEmpty ? null : notesRaw,
+                recordType: recordType,
+                login: loginData,
+                card: cardData,
+                secureNote: noteData,
+                folderUuid: folderUuid,
+              ),
+            );
+            return {'ok': true, 'uuid': uuid};
+          } catch (e) {
+            return {'ok': false, 'error': e.toString()};
+          }
+        },
         passkeyRegisterHandler: ({
           required String rpId,
           required String userName,
@@ -664,6 +774,7 @@ class RustVaultService extends VaultService {
       final favByUuid = <String, bool>{};
 
       for (final rec in records) {
+        if (rec.archived) continue;
         favByUuid[rec.uuid] = rec.favorite;
         final cleanHost = _extractCleanHost(
           rec.url,
@@ -672,25 +783,48 @@ class RustVaultService extends VaultService {
         if (cleanHost.isNotEmpty) {
           candidateDomains.add(cleanHost);
         }
-        if (rec.recordType != 'login') continue;
-        if (cleanHost.isEmpty) continue;
+        final isMenuBarType = rec.recordType == 'login' ||
+            rec.recordType == 'authenticator' ||
+            rec.recordType == 'passkey' ||
+            rec.recordType == 'card';
+        if (!isMenuBarType) continue;
 
         syncList.add({
           'uuid': rec.uuid,
-          'title': rec.title,
-          'username': rec.username,
+          'title': formatRecordTitle(rec.title),
+          'username': rec.recordType == 'card'
+              ? (rec.cardBrand ?? 'Payment card')
+              : rec.username,
           'domain': cleanHost,
           'favorite': rec.favorite,
-          'hasTotp': rec.hasTotp,
-          'isPasskey': false,
+          'hasTotp': rec.hasTotp || rec.recordType == 'authenticator',
+          'isPasskey': rec.recordType == 'passkey',
+          'hasPasskey':
+              rec.recordType == 'passkey' || rec.tags.contains('passkey'),
+          'recordType': rec.recordType,
+          'cardBrand': rec.cardBrand ?? '',
         });
       }
 
       // Discover non-sensitive passkey projections (private keys never leave Rust)
       final seenPasskeyIds = <String>{};
-      for (final domain in candidateDomains) {
-        try {
-          final passkeys = await discoverPasskeys(domain);
+      final domainList = candidateDomains.toList(growable: false);
+      const batchSize = 16;
+      for (var i = 0; i < domainList.length; i += batchSize) {
+        final batch = domainList.sublist(
+          i,
+          (i + batchSize) > domainList.length ? domainList.length : i + batchSize,
+        );
+        final results = await Future.wait(
+          batch.map((domain) async {
+            try {
+              return await discoverPasskeys(domain);
+            } catch (_) {
+              return const <rust.PasskeyDescriptor>[];
+            }
+          }),
+        );
+        for (final passkeys in results) {
           for (final pk in passkeys) {
             if (!seenPasskeyIds.add(pk.credentialId)) continue;
             final displayUser =
@@ -716,7 +850,7 @@ class RustVaultService extends VaultService {
               'userHandleB64u': userHandleB64u,
             });
           }
-        } catch (_) {}
+        }
       }
 
       await AutofillPlatformService.instance.syncCredentialIdentities(syncList);

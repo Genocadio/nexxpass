@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app/tokens.dart';
@@ -84,6 +84,7 @@ class _TotpListCodeState extends ConsumerState<TotpListCode> {
   void dispose() {
     _stopTicking();
     _confirmTimer?.cancel();
+    _code = null;
     super.dispose();
   }
 
@@ -231,34 +232,36 @@ class _TotpListCodeState extends ConsumerState<TotpListCode> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        CircularProgressIndicator(
-                          value: progress,
-                          strokeWidth: 2,
-                          backgroundColor: scheme.surfaceContainerHighest,
-                          valueColor: AlwaysStoppedAnimation<Color>(
-                            _copied
-                                ? AppColors.success
-                                : (urgent ? scheme.error : scheme.primary),
+                  RepaintBoundary(
+                    child: SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          CircularProgressIndicator(
+                            value: progress,
+                            strokeWidth: 2,
+                            backgroundColor: scheme.surfaceContainerHighest,
+                            valueColor: AlwaysStoppedAnimation<Color>(
+                              _copied
+                                  ? AppColors.success
+                                  : (urgent ? scheme.error : scheme.primary),
+                            ),
                           ),
-                        ),
-                        // A bare arc at 20px reads as a spinner; the clock
-                        // glyph is what says "countdown", and it gives way to
-                        // the check while a copy is confirmed.
-                        if (_copied)
-                          const Icon(Icons.check, size: 12, color: AppColors.success)
-                        else
-                          Icon(
-                            Icons.schedule,
-                            size: 10,
-                            color: urgent ? scheme.error : scheme.primary,
-                          ),
-                      ],
+                          // A bare arc at 20px reads as a spinner; the clock
+                          // glyph is what says "countdown", and it gives way to
+                          // the check while a copy is confirmed.
+                          if (_copied)
+                            const Icon(Icons.check, size: 12, color: AppColors.success)
+                          else
+                            Icon(
+                              Icons.schedule,
+                              size: 10,
+                              color: urgent ? scheme.error : scheme.primary,
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                   const SizedBox(width: 8),

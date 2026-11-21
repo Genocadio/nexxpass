@@ -1,8 +1,8 @@
 import 'dart:io';
 
-import 'package:flutter/cupertino.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../settings/screens/browser_extension_settings_screen.dart';
@@ -218,36 +218,41 @@ class _AutofillSettingsScreenState
                     : Colors.black.withValues(alpha: 0.06),
               ),
             ),
-            child: Column(
-              children: [
-                SwitchListTile.adaptive(
-                  secondary: Icon(CupertinoIcons.lock_shield, color: scheme.primary),
-                  title: const Text('Auto-fill Passwords & Credentials'),
-                  subtitle: const Text(
-                    'Suggest and fill saved usernames and passwords when clicking into login forms.',
+            child: Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(12),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: [
+                  SwitchListTile.adaptive(
+                    secondary: Icon(CupertinoIcons.lock_shield, color: scheme.primary),
+                    title: const Text('Auto-fill Passwords & Credentials'),
+                    subtitle: const Text(
+                      'Suggest and fill saved usernames and passwords when clicking into login forms.',
+                    ),
+                    value: fillEnabled,
+                    onChanged: _handleToggleFill,
                   ),
-                  value: fillEnabled,
-                  onChanged: _handleToggleFill,
-                ),
-                Divider(
-                  height: 1,
-                  color: isDark
-                    ? Colors.white.withValues(alpha: 0.07)
-                    : Colors.black.withValues(alpha: 0.07),
-                ),
-                SwitchListTile.adaptive(
-                  secondary: const Icon(
-                    CupertinoIcons.viewfinder_circle,
-                    color: Color(0xFF34C759),
+                  Divider(
+                    height: 1,
+                    color: isDark
+                      ? Colors.white.withValues(alpha: 0.07)
+                      : Colors.black.withValues(alpha: 0.07),
                   ),
-                  title: const Text('Passkeys & FIDO2 WebAuthn Requests'),
-                  subtitle: const Text(
-                    'Allow NexxPass to register new passkeys and authenticate passkey sign-in prompts across Safari and browsers.',
+                  SwitchListTile.adaptive(
+                    secondary: const Icon(
+                      CupertinoIcons.viewfinder_circle,
+                      color: Color(0xFF34C759),
+                    ),
+                    title: const Text('Passkeys & FIDO2 WebAuthn Requests'),
+                    subtitle: const Text(
+                      'Allow NexxPass to register new passkeys and authenticate passkey sign-in prompts across Safari and browsers.',
+                    ),
+                    value: fillEnabled,
+                    onChanged: _handleToggleFill,
                   ),
-                  value: fillEnabled,
-                  onChanged: _handleToggleFill,
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 10),
@@ -287,27 +292,32 @@ class _AutofillSettingsScreenState
                     : Colors.black.withValues(alpha: 0.06),
               ),
             ),
-            child: ListTile(
-              leading: const Icon(
-                CupertinoIcons.globe,
-                color: Color(0xFF5856D6),
+            child: Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(12),
+              clipBehavior: Clip.antiAlias,
+              child: ListTile(
+                leading: const Icon(
+                  CupertinoIcons.globe,
+                  color: Color(0xFF5856D6),
+                ),
+                title: const Text('Browser Extension & Native Messaging'),
+                subtitle: const Text(
+                  'Manage Chrome, Firefox, and Edge extensions, extension IDs, and allowed browsers.',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () {
+                  if (widget.onOpenBrowserExtension != null) {
+                    widget.onOpenBrowserExtension!();
+                  } else {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const BrowserExtensionSettingsScreen(),
+                      ),
+                    );
+                  }
+                },
               ),
-              title: const Text('Browser Extension & Native Messaging'),
-              subtitle: const Text(
-                'Manage Chrome, Firefox, and Edge extensions, extension IDs, and allowed browsers.',
-              ),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () {
-                if (widget.onOpenBrowserExtension != null) {
-                  widget.onOpenBrowserExtension!();
-                } else {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => const BrowserExtensionSettingsScreen(),
-                    ),
-                  );
-                }
-              },
             ),
           ),
           const SizedBox(height: 18),
@@ -334,35 +344,40 @@ class _AutofillSettingsScreenState
                     : Colors.black.withValues(alpha: 0.06),
               ),
             ),
-            child: Column(
-              children: [
-                ListTile(
-                  leading: const Icon(
-                    Icons.shield_outlined,
-                    color: Color(0xFF007AFF),
+            child: Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(12),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: const Icon(
+                      Icons.shield_outlined,
+                      color: Color(0xFF007AFF),
+                    ),
+                    title: const Text('Phishing Protection & Domain Matching'),
+                    subtitle: const Text(
+                      'Credentials only auto-fill on exact website domain matches. Untrusted or cross-domain phishing attempts are rejected automatically.',
+                    ),
                   ),
-                  title: const Text('Phishing Protection & Domain Matching'),
-                  subtitle: const Text(
-                    'Credentials only auto-fill on exact website domain matches. Untrusted or cross-domain phishing attempts are rejected automatically.',
+                  Divider(
+                    height: 1,
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.07)
+                        : Colors.black.withValues(alpha: 0.07),
                   ),
-                ),
-                Divider(
-                  height: 1,
-                  color: isDark
-                      ? Colors.white.withValues(alpha: 0.07)
-                      : Colors.black.withValues(alpha: 0.07),
-                ),
-                const ListTile(
-                  leading: Icon(
-                    Icons.keyboard_command_key_rounded,
-                    color: Color(0xFFAF52DE),
+                  const ListTile(
+                    leading: Icon(
+                      Icons.keyboard_command_key_rounded,
+                      color: Color(0xFFAF52DE),
+                    ),
+                    title: Text('Quick Search & Copy (⌘F)'),
+                    subtitle: Text(
+                      'Press ⌘F in NexxPass at any time to instantly search, copy, or view any login, card, or passkey.',
+                    ),
                   ),
-                  title: Text('Quick Search & Copy (⌘F)'),
-                  subtitle: Text(
-                    'Press ⌘F in NexxPass at any time to instantly search, copy, or view any login, card, or passkey.',
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ],

@@ -3,7 +3,8 @@ import 'dart:io';
 import 'dart:ui';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -464,12 +465,14 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                 ),
               ),
             ),
+            actionsAlignment: MainAxisAlignment.center,
             actions: [
-              TextButton(
+              TextButton.icon(
                 onPressed: () => Navigator.of(ctx).pop(null),
-                child: const Text('Cancel'),
+                icon: const Icon(Icons.close_rounded, size: 18),
+                label: const Text('Cancel', maxLines: 1, softWrap: false),
               ),
-              FilledButton(
+              FilledButton.icon(
                 key: const Key('nxp_decrypt_submit_button'),
                 style: FilledButton.styleFrom(
                   shape: RoundedRectangleBorder(
@@ -483,7 +486,8 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                     Navigator.of(ctx).pop(controller.text);
                   }
                 },
-                child: const Text('Unlock & Scan'),
+                icon: const Icon(Icons.lock_open_rounded, size: 18),
+                label: const Text('Unlock', maxLines: 1, softWrap: false),
               ),
             ],
           );
@@ -1621,24 +1625,26 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
               padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
             ),
           ),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: _loading || _pickerOpening || _transferOpening
-                ? null
-                : _importFromApp,
-            icon: _transferOpening
-                ? const FilledButtonSpinner(size: 18)
-                : const Icon(Icons.swap_horiz, size: 20),
-            label: Text(
-              _transferOpening ? 'Waiting for app…' : 'From Another App',
-            ),
-            style: OutlinedButton.styleFrom(
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
+          if (kIsWeb || !Platform.isMacOS) ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _loading || _pickerOpening || _transferOpening
+                  ? null
+                  : _importFromApp,
+              icon: _transferOpening
+                  ? const FilledButtonSpinner(size: 18)
+                  : const Icon(Icons.swap_horiz, size: 20),
+              label: Text(
+                _transferOpening ? 'Waiting for app…' : 'From Another App',
               ),
-              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
+              style: OutlinedButton.styleFrom(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );

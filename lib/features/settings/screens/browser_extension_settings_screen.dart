@@ -1,6 +1,7 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/constants/app_constants.dart';
 import '../../../services/platform_service.dart';
 import '../providers/settings_provider.dart';
 import '../widgets/settings_frosted_widgets.dart';
@@ -244,7 +245,7 @@ class _BrowserExtensionSettingsScreenState
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
                 itemCount: browsers.length,
-                separatorBuilder: (_, __) => const Divider(height: 1),
+                separatorBuilder: (_, _) => const Divider(height: 1),
                 itemBuilder: (context, index) {
                   final browser = browsers[index];
                   return _buildBrowserItem(context, browser);
@@ -581,10 +582,12 @@ class _BrowserExtensionSettingsScreenState
               _detailRow('Platform:', browser.platform),
           ],
         ),
+        actionsAlignment: MainAxisAlignment.center,
         actions: [
-          TextButton(
+          FilledButton.icon(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
+            icon: const Icon(Icons.close_rounded, size: 18),
+            label: const Text('Close', maxLines: 1, softWrap: false),
           ),
         ],
       ),
@@ -620,12 +623,18 @@ class _BrowserExtensionSettingsScreenState
         content: Text(
           'Are you sure you want to revoke access for ${browser.name}? The extension will need to re-authenticate the next time it connects.',
         ),
+        actionsAlignment: MainAxisAlignment.center,
         actions: [
-          TextButton(
+          TextButton.icon(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
+            icon: const Icon(Icons.close_rounded, size: 18),
+            label: const Text('Cancel', maxLines: 1, softWrap: false),
           ),
-          TextButton(
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
+            ),
             onPressed: () async {
               try {
                 await PlatformService.revokeBrowserAccess(
@@ -648,7 +657,8 @@ class _BrowserExtensionSettingsScreenState
                 );
               }
             },
-            child: const Text('Revoke', style: TextStyle(color: Colors.red)),
+            icon: const Icon(Icons.link_off_rounded, size: 18),
+            label: const Text('Revoke', maxLines: 1, softWrap: false),
           ),
         ],
       ),
@@ -715,19 +725,20 @@ class _BrowserExtensionSettingsScreenState
             ],
           ),
         ),
+        actionsAlignment: MainAxisAlignment.center,
         actions: [
-          TextButton(
+          TextButton.icon(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
+            icon: const Icon(Icons.close_rounded, size: 18),
+            label: const Text('Close', maxLines: 1, softWrap: false),
           ),
-          TextButton(
+          FilledButton.icon(
             onPressed: () {
               // Open documentation
-              PlatformService.openURL(
-                'https://docs.nexxpass.com/browser-extension',
-              );
+              PlatformService.openURL(AppConstants.browserExtensionDocsUrl);
             },
-            child: const Text('Documentation'),
+            icon: const Icon(Icons.open_in_new_rounded, size: 18),
+            label: const Text('Docs', maxLines: 1, softWrap: false),
           ),
         ],
       ),
@@ -762,9 +773,7 @@ class _BrowserExtensionSettingsScreenState
               title: const Text('Chrome Web Store'),
               subtitle: const Text('For Chrome and Chromium browsers'),
               onTap: () {
-                PlatformService.openURL(
-                  'https://chromewebstore.google.com/detail/nexxpass/...',
-                );
+                PlatformService.openURL(AppConstants.chromeWebStoreUrl);
                 Navigator.pop(context);
               },
             ),
@@ -773,18 +782,18 @@ class _BrowserExtensionSettingsScreenState
               title: const Text('Firefox Add-ons'),
               subtitle: const Text('For Firefox'),
               onTap: () {
-                PlatformService.openURL(
-                  'https://addons.mozilla.org/firefox/addon/nexxpass/',
-                );
+                PlatformService.openURL(AppConstants.firefoxAddonsUrl);
                 Navigator.pop(context);
               },
             ),
           ],
         ),
+        actionsAlignment: MainAxisAlignment.center,
         actions: [
-          TextButton(
+          FilledButton.icon(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
+            icon: const Icon(Icons.close_rounded, size: 18),
+            label: const Text('Close', maxLines: 1, softWrap: false),
           ),
         ],
       ),

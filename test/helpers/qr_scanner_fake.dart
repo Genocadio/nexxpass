@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:nexxpass/services/qr_scanner.dart';
 
 /// A QR scanner that returns a canned decode instead of opening a camera.

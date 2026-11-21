@@ -10,8 +10,9 @@
     "build": "web-ext build --source-dir . --target chromium --overwrite-dest",
     "build-firefox": "web-ext build --source-dir . --target firefox-desktop --overwrite-dest",
     "lint": "web-ext lint --source-dir .",
-    "pack:chrome": "zip -r nexxpass-chrome.zip src/ manifest.json -x '*.DS_Store'",
-    "pack:firefox": "zip -r nexxpass-firefox.zip src/ manifest.json -x '*.DS_Store'",
+    "pack:chrome": "./build_packages.sh",
+    "pack:firefox": "./build_packages.sh",
+    "pack:all": "./build_packages.sh",
     "test": "echo 'Add tests later'",
     "validate": "npm run lint && npm run test"
   },

@@ -1,5 +1,8 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -142,23 +145,27 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Revoke Device Session?'),
+        actionsAlignment: MainAxisAlignment.center,
+        title: const Text('Revoke Device Session?', textAlign: TextAlign.center),
         content: Text(
           'Are you sure you want to disconnect "${device.deviceLabel}"? '
           'It will immediately lose access to sync changes to this vault.',
+          textAlign: TextAlign.center,
         ),
         actions: [
-          TextButton(
+          TextButton.icon(
+            icon: const Icon(Icons.close_rounded, size: 18),
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
+            label: const Text('Cancel', maxLines: 1, softWrap: false),
           ),
-          FilledButton(
+          FilledButton.icon(
+            icon: const Icon(Icons.link_off_rounded, size: 18),
             style: FilledButton.styleFrom(
               backgroundColor: Theme.of(ctx).colorScheme.error,
               foregroundColor: Colors.white,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Revoke Session'),
+            label: const Text('Revoke', maxLines: 1, softWrap: false),
           ),
         ],
       ),
@@ -291,7 +298,45 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
     }
   }
 
+  Future<bool> _ensureSyncReadyForPairing() async {
+    if (!SettingsStore.syncEnabled) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Set up Cloud Sync on this device before pairing another device.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return false;
+    }
+    if (!SettingsStore.syncRegisteredOnServer ||
+        SettingsStore.syncAccountId.isEmpty ||
+        SettingsStore.syncVaultKey.isEmpty) {
+      await SyncEngine.instance.triggerSync(silent: false);
+      if (!SettingsStore.syncRegisteredOnServer ||
+          SettingsStore.syncAccountId.isEmpty ||
+          SettingsStore.syncVaultKey.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Cloud Sync is not registered with the sync server yet. Please run Sync Now first.',
+              ),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+        return false;
+      }
+    }
+    return true;
+  }
+
   Future<void> _launchQrPairing() async {
+    final ready = await _ensureSyncReadyForPairing();
+    if (!ready || !mounted) return;
+
     final authenticated = await _authenticateForPairing();
     if (!authenticated || !mounted) return;
 
@@ -394,6 +439,9 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
   }
 
   Future<void> _showPairingQrDialog() async {
+    final ready = await _ensureSyncReadyForPairing();
+    if (!ready || !mounted) return;
+
     final authenticated = await _authenticateForPairing();
     if (!authenticated || !mounted) return;
 
@@ -505,23 +553,27 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Turn Off Cloud Sync?'),
+        actionsAlignment: MainAxisAlignment.center,
+        title: const Text('Turn Off Cloud Sync?', textAlign: TextAlign.center),
         content: const Text(
           'Your vault will no longer synchronize with other devices. '
           'Your local data remains completely safe on this device.',
+          textAlign: TextAlign.center,
         ),
         actions: [
-          TextButton(
+          TextButton.icon(
+            icon: const Icon(Icons.close_rounded, size: 18),
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
+            label: const Text('Cancel', maxLines: 1, softWrap: false),
           ),
-          FilledButton(
+          FilledButton.icon(
+            icon: const Icon(Icons.cloud_off_rounded, size: 18),
             style: FilledButton.styleFrom(
               backgroundColor: Theme.of(ctx).colorScheme.error,
               foregroundColor: Colors.white,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Turn Off Sync'),
+            label: const Text('Turn Off', maxLines: 1, softWrap: false),
           ),
         ],
       ),
@@ -754,13 +806,18 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
         ? SettingsStore.syncDeviceId
         : SyncCrypto.instance.deviceId;
 
-    if (_devices.isEmpty) {
+    final visibleDevices = _devices.where((d) => !d.isRevoked).toList();
+
+    if (visibleDevices.isEmpty) {
+      final isMac = !kIsWeb && Platform.isMacOS;
       return ListTile(
         contentPadding: EdgeInsets.zero,
-        leading: const SettingsIconBadge(icon: Icons.smartphone_rounded),
-        title: const Text(
-          'This Device',
-          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
+        leading: SettingsIconBadge(
+          icon: isMac ? Icons.laptop_mac_rounded : Icons.smartphone_rounded,
+        ),
+        title: Text(
+          isMac ? 'This Mac' : 'This Device',
+          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
         ),
         subtitle: Text(
           _devicesError != null ? 'Local session • Offline' : 'Active session',
@@ -789,9 +846,9 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
 
     return Column(
       children: [
-        for (var i = 0; i < _devices.length; i++) ...[
+        for (var i = 0; i < visibleDevices.length; i++) ...[
           if (i > 0) const Divider(height: 1, indent: 52),
-          _buildDeviceTile(_devices[i], currentDeviceId, theme, primaryBlack),
+          _buildDeviceTile(visibleDevices[i], currentDeviceId, theme, primaryBlack),
         ],
       ],
     );
@@ -1120,9 +1177,12 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 20),
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Cancel'),
+              Center(
+                child: TextButton.icon(
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                  onPressed: () => Navigator.of(context).pop(),
+                  label: const Text('Cancel', maxLines: 1, softWrap: false),
+                ),
               ),
             ] else if (_error != null) ...[
               Center(
@@ -1148,9 +1208,12 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 20),
-              FilledButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Close'),
+              Center(
+                child: FilledButton.icon(
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                  onPressed: () => Navigator.of(context).pop(),
+                  label: const Text('Close', maxLines: 1, softWrap: false),
+                ),
               ),
             ] else if (_approved) ...[
               Center(
@@ -1185,9 +1248,12 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 20),
-              FilledButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Done'),
+              Center(
+                child: FilledButton.icon(
+                  icon: const Icon(Icons.check_rounded, size: 18),
+                  onPressed: () => Navigator.of(context).pop(),
+                  label: const Text('Done', maxLines: 1, softWrap: false),
+                ),
               ),
             ] else ...[
               // Comparison & Approval state
@@ -1258,18 +1324,31 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
               ),
               const SizedBox(height: 20),
               Row(
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Expanded(
-                    child: OutlinedButton(
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.close_rounded, size: 18),
                       onPressed: () => Navigator.of(context).pop(),
-                      child: const Text('Reject'),
+                      label: const Text(
+                        'Reject',
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: FilledButton(
+                    child: FilledButton.icon(
+                      icon: const Icon(Icons.check_rounded, size: 18),
                       onPressed: _approvePairing,
-                      child: const Text('Approve Device'),
+                      label: const Text(
+                        'Approve',
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ),
                 ],
@@ -1304,6 +1383,7 @@ class _PairingMasterPasswordDialogState
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      actionsAlignment: MainAxisAlignment.center,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       title: const Row(
         children: [
@@ -1348,16 +1428,18 @@ class _PairingMasterPasswordDialogState
         ],
       ),
       actions: [
-        TextButton(
+        TextButton.icon(
+          icon: const Icon(Icons.close_rounded, size: 18),
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          label: const Text('Cancel', maxLines: 1, softWrap: false),
         ),
-        FilledButton(
+        FilledButton.icon(
+          icon: const Icon(Icons.verified_user_outlined, size: 18),
           onPressed: () {
             final pwd = _controller.text;
             if (pwd.isNotEmpty) Navigator.of(context).pop(pwd);
           },
-          child: const Text('Verify'),
+          label: const Text('Verify', maxLines: 1, softWrap: false),
         ),
       ],
     );

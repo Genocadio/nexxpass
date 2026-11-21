@@ -155,8 +155,63 @@
   };
 
   creds.get = async function (options) {
-    if (!options?.publicKey || options.mediation === 'conditional') {
+    if (!options?.publicKey) {
       return origGet(options);
+    }
+
+    if (options.mediation === 'conditional') {
+      const id = 'nxp-cond-' + Math.random().toString(36).slice(2) + Date.now();
+      const serialized = serializeForJson(options.publicKey);
+      const rpId = serialized?.rpId || window.location.hostname;
+
+      window.postMessage({
+        source: 'nexxpass-webauthn-conditional-init',
+        id,
+        origin: window.location.origin,
+        rpId,
+        requestJson: JSON.stringify(serialized),
+        options: serialized,
+      }, '*');
+
+      return new Promise((resolve, reject) => {
+        let settled = false;
+
+        function onConditionalResolve(event) {
+          if (event.source !== window || settled) return;
+          const data = event.data;
+          if (!data || data.source !== 'nexxpass-webauthn-conditional-resolve') return;
+          if (data.id && data.id !== id) return;
+          if (data.credentialJson) {
+            settled = true;
+            window.removeEventListener('message', onConditionalResolve);
+            try {
+              const parsed = typeof data.credentialJson === 'string'
+                ? JSON.parse(data.credentialJson)
+                : data.credentialJson;
+              resolve(buildCredentialObject('get', parsed));
+            } catch (err) {
+              reject(err);
+            }
+          }
+        }
+
+        window.addEventListener('message', onConditionalResolve);
+
+        origGet(options).then((nativeCred) => {
+          if (settled) return;
+          settled = true;
+          window.removeEventListener('message', onConditionalResolve);
+          resolve(nativeCred);
+        }).catch((err) => {
+          if (settled) return;
+          // Keep conditional listener alive if native conditional UI was aborted or unsupported
+          if (options.signal?.aborted) {
+            settled = true;
+            window.removeEventListener('message', onConditionalResolve);
+            reject(err);
+          }
+        });
+      });
     }
 
     const res = await askExtension('get', options.publicKey);

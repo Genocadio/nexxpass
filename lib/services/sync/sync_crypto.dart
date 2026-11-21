@@ -35,6 +35,7 @@ class SyncCrypto {
   String? _deviceId;
   List<int>? _accountId;
   List<int>? _identitySeed;
+  List<int>? _deviceSeed;
 
   @visibleForTesting
   Future<String> Function({
@@ -91,7 +92,12 @@ class SyncCrypto {
   }
 
   /// Initialize or load device keys and account ID from persistent storage.
-  Future<void> init() async {
+  ///
+  /// When [persistToVault] is `false` (used on [LinkAccountScreen] before a local
+  /// vault exists), the Ed25519 / X25519 keys are generated and held in memory
+  /// so the pairing QR code always contains valid public keys. Call
+  /// [persistPairingKeysToVault] once the local vault is created/unlocked.
+  Future<void> init({bool persistToVault = true}) async {
     // 1. Device ID (UUIDv4)
     var devId = SettingsStore.syncDeviceId;
     if (devId.isEmpty) {
@@ -114,15 +120,19 @@ class SyncCrypto {
       } catch (e) {
         throw StateError('Stored sync identity private key is corrupted: $e');
       }
+    } else if (!persistToVault && _identitySeed != null && _identitySeed!.length == 32) {
+      identitySeed = _identitySeed!;
     } else {
       identitySeed = _generateRandomBytes(32);
-      final ok = await SettingsStore.setSyncIdentityPrivateKeySecure(
-        base64UrlNoPad(identitySeed),
-      );
-      if (!ok) {
-        throw StateError(
-          'Failed to persist sync identity private key to secure storage',
+      if (persistToVault) {
+        final ok = await SettingsStore.setSyncIdentityPrivateKeySecure(
+          base64UrlNoPad(identitySeed),
         );
+        if (!ok) {
+          throw StateError(
+            'Failed to persist sync identity private key to secure storage',
+          );
+        }
       }
     }
     _identitySeed = identitySeed;
@@ -148,11 +158,15 @@ class SyncCrypto {
       } catch (e) {
         throw StateError('Stored sync account ID is corrupted: $e');
       }
+    } else if (!persistToVault && _accountId != null && _accountId!.length == 32) {
+      // Keep the in-memory placeholder account ID until pairing completes.
     } else {
       // Generate 32 CSPRNG bytes for account ID (independent of identity public key)
       final accountSeed = _generateRandomBytes(32);
       _accountId = accountSeed;
-      SettingsStore.syncAccountId = base64UrlNoPad(_accountId!);
+      if (persistToVault) {
+        SettingsStore.syncAccountId = base64UrlNoPad(_accountId!);
+      }
     }
 
     // 5. Ed25519 Device KeyPair
@@ -169,17 +183,22 @@ class SyncCrypto {
       } catch (e) {
         throw StateError('Stored sync device private key is corrupted: $e');
       }
+    } else if (!persistToVault && _deviceSeed != null && _deviceSeed!.length == 32) {
+      seedBytes = _deviceSeed!;
     } else {
       seedBytes = _generateRandomBytes(32);
-      final ok = await SettingsStore.setSyncDevicePrivateKeySecure(
-        base64UrlNoPad(seedBytes),
-      );
-      if (!ok) {
-        throw StateError(
-          'Failed to persist sync device private key to secure storage',
+      if (persistToVault) {
+        final ok = await SettingsStore.setSyncDevicePrivateKeySecure(
+          base64UrlNoPad(seedBytes),
         );
+        if (!ok) {
+          throw StateError(
+            'Failed to persist sync device private key to secure storage',
+          );
+        }
       }
     }
+    _deviceSeed = seedBytes;
 
     _deviceSigningKeyPair = await _ed25519.newKeyPairFromSeed(seedBytes);
     _devicePublicKey = await _deviceSigningKeyPair!.extractPublicKey();
@@ -188,6 +207,8 @@ class SyncCrypto {
     final devXSeed = crypto_pkg.sha256.convert([...seedBytes, 0x01]).bytes;
     _deviceX25519KeyPair = await _x25519.newKeyPairFromSeed(devXSeed);
     _deviceX25519PublicKey = await _deviceX25519KeyPair!.extractPublicKey();
+
+    if (!persistToVault) return;
 
     // 7. Vault Key K_v (32 bytes) - Pre-initialize and persist fail-closed
     final storedVaultKey = SettingsStore.syncVaultKey;
@@ -211,6 +232,20 @@ class SyncCrypto {
       if (!ok) {
         throw StateError('Failed to persist sync vault key to secure storage');
       }
+    }
+  }
+
+  /// Persists in-memory pairing identity/device seeds into the newly unlocked vault.
+  Future<void> persistPairingKeysToVault() async {
+    if (_identitySeed != null && SettingsStore.syncIdentityPrivateKey.isEmpty) {
+      await SettingsStore.setSyncIdentityPrivateKeySecure(
+        base64UrlNoPad(_identitySeed!),
+      );
+    }
+    if (_deviceSeed != null && SettingsStore.syncDevicePrivateKey.isEmpty) {
+      await SettingsStore.setSyncDevicePrivateKeySecure(
+        base64UrlNoPad(_deviceSeed!),
+      );
     }
   }
 
@@ -878,12 +913,13 @@ class SyncCrypto {
   Future<List<int>> unwrapDeviceWrap({
     required List<int> wrapBytes,
     int keyVersion = 1,
+    List<int>? accountIdOverride,
   }) async {
-    if (_deviceX25519KeyPair == null) await init();
+    if (_deviceX25519KeyPair == null) await init(persistToVault: false);
     return unwrapSyncKey(
       wrapBytes: wrapBytes,
       recipientKeyPair: _deviceX25519KeyPair!,
-      accountId: accountId,
+      accountId: accountIdOverride ?? accountId,
       keyVersion: keyVersion,
       recipientDeviceId: deviceId,
     );

@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -48,16 +48,21 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
   }
 
   void _onPasswordChanged(String value) {
-    setState(() {
-      _errorMessage = null;
-      _strengthScore = -1;
-      _strengthCrackTime = null;
-      _strengthFeedback = null;
-    });
     _strengthDebounce?.cancel();
-    if (value.isEmpty) return;
+    if (value.isEmpty) {
+      setState(() {
+        _errorMessage = null;
+        _strengthScore = -1;
+        _strengthCrackTime = null;
+        _strengthFeedback = null;
+      });
+      return;
+    }
+    if (_errorMessage != null) {
+      setState(() => _errorMessage = null);
+    }
     _strengthDebounce = Timer(
-      const Duration(milliseconds: 300),
+      const Duration(milliseconds: 250),
       () => _updateStrength(value),
     );
   }
@@ -186,15 +191,21 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
       body: SafeArea(
         child: DesktopAuthCard(
           maxWidth: 480,
+          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
           child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+            padding: (!kIsWeb && Platform.isMacOS)
+                ? EdgeInsets.zero
+                : const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Center(
+                Center(
                   child: Padding(
-                    padding: EdgeInsets.only(top: 8, bottom: 20),
-                    child: AppLogo(size: 64),
+                    padding: EdgeInsets.only(
+                      top: (!kIsWeb && Platform.isMacOS) ? 0 : 8,
+                      bottom: (!kIsWeb && Platform.isMacOS) ? 14 : 20,
+                    ),
+                    child: AppLogo(size: (!kIsWeb && Platform.isMacOS) ? 52 : 64),
                   ),
                 ),
                 Text('Choose a master password', style: theme.textTheme.titleLarge),

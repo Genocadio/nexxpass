@@ -4,9 +4,9 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
 
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -42,6 +42,8 @@ import '../../../widgets/desktop_title_bar.dart';
 
 /// Navigation tabs on the home screen single dock.
 enum _HomeTab { vault, monitor, generator, settings }
+
+enum _MonitorCategory { weak, reused, stale, expiring, noTwoFactor }
 
 /// Every dashboard card, in the order the grid shows them.
 const _dashboardScopes = <String>[
@@ -182,6 +184,8 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   /// Monitor state.
   rust.PasswordHealth? _passwordHealth;
   bool _loadingMonitor = false;
+  _MonitorCategory? _monitorCategory;
+  String? _selectedMonitorRecordUuid;
 
   /// Set when records change while an audit is still running, so the newer
   /// state is audited instead of dropped on the floor.
@@ -610,18 +614,22 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           'A ${isCard ? "card" : "login"} $identified is already saved. '
           'Update it with the newly captured details?',
         ),
+        actionsAlignment: MainAxisAlignment.center,
         actions: [
-          TextButton(
+          TextButton.icon(
             onPressed: () => Navigator.pop(ctx, 'discard'),
-            child: const Text('Discard'),
+            icon: const Icon(Icons.close_rounded, size: 18),
+            label: const Text('Discard', maxLines: 1, softWrap: false),
           ),
-          TextButton(
+          OutlinedButton.icon(
             onPressed: () => Navigator.pop(ctx, 'new'),
-            child: const Text('Save as new'),
+            icon: const Icon(Icons.add_rounded, size: 18),
+            label: const Text('New', maxLines: 1, softWrap: false),
           ),
-          FilledButton(
+          FilledButton.icon(
             onPressed: () => Navigator.pop(ctx, 'update'),
-            child: const Text('Update'),
+            icon: const Icon(Icons.check_rounded, size: 18),
+            label: const Text('Update', maxLines: 1, softWrap: false),
           ),
         ],
       ),
@@ -693,10 +701,12 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
             ),
           ),
         ),
+        actionsAlignment: MainAxisAlignment.center,
         actions: [
-          TextButton(
+          TextButton.icon(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Later'),
+            icon: const Icon(Icons.schedule_rounded, size: 18),
+            label: const Text('Later', maxLines: 1, softWrap: false),
           ),
         ],
       ),
@@ -1338,18 +1348,24 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           body: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
-                width: _desktopSidebarOpen ? 240.0 : 0.0,
-                child: ClipRect(
-                  child: OverflowBox(
-                    minWidth: 240.0,
-                    maxWidth: 240.0,
-                    alignment: Alignment.topLeft,
-                    child: _buildDesktopSidebar(context, scheme),
-                  ),
-                ),
+              Builder(
+                builder: (context) {
+                  final sidebarWidth =
+                      _isCompactDesktopSidebar(context) ? 84.0 : 240.0;
+                  return AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    width: _desktopSidebarOpen ? sidebarWidth : 0.0,
+                    child: ClipRect(
+                      child: OverflowBox(
+                        minWidth: sidebarWidth,
+                        maxWidth: sidebarWidth,
+                        alignment: Alignment.topLeft,
+                        child: _buildDesktopSidebar(context, scheme),
+                      ),
+                    ),
+                  );
+                },
               ),
               Expanded(
                 child: Column(
@@ -1796,7 +1812,19 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                           isActive: _desktopSidebarOpen,
                           onTap: _toggleDesktopSidebar,
                         ),
-                        const SizedBox(width: 10),
+                        if (_currentTab == _HomeTab.monitor &&
+                            _monitorCategory != null) ...[
+                          const SizedBox(width: 8),
+                          _buildTopDockCircleButton(
+                            context: context,
+                            icon: CupertinoIcons.chevron_back,
+                            tooltip: 'Back to Security Monitor',
+                            onTap: () => setState(() {
+                              _monitorCategory = null;
+                              _selectedMonitorRecordUuid = null;
+                            }),
+                          ),
+                        ],
                         if (_currentTab == _HomeTab.vault) ...[
                           const SizedBox(width: 10),
                           _buildFolderDropdownButton(context, scheme, isDark),
@@ -1805,7 +1833,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                     ),
                     const SizedBox(width: 12),
 
-                    // Center Section: Settings Breadcrumbs when in settings, Search bar when in vault
+                    // Center Section: Settings Breadcrumbs when in settings, Monitor title when in monitor, Search bar when in vault
                     Expanded(
                       child: Center(
                         child: _currentTab == _HomeTab.settings
@@ -1842,6 +1870,22 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                                   ),
                                 ],
                               )
+                            : _currentTab == _HomeTab.monitor
+                            ? Text(
+                                _monitorCategory == null
+                                    ? 'Security Monitor'
+                                    : _monitorCategoryTitle(
+                                        _monitorCategory!,
+                                        _passwordHealth,
+                                      ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.onSurface,
+                                ),
+                              )
                             : _buildDesktopSearchBar(context, scheme, isDark),
                       ),
                     ),
@@ -1851,6 +1895,18 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        if (_currentTab == _HomeTab.monitor) ...[
+                          _buildTopDockCircleButton(
+                            context: context,
+                            icon: CupertinoIcons.search,
+                            tooltip: 'Search Vault (⌘F)',
+                            onTap: () {
+                              setState(() => _currentTab = _HomeTab.vault);
+                              _searchFocusNode.requestFocus();
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                        ],
                         if (_currentTab != _HomeTab.settings) ...[
                           // Add Item (+): Circular primary button, only '+', no text
                           _buildTopDockCircleButton(
@@ -2036,12 +2092,16 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     );
   }
 
+  bool _isCompactDesktopSidebar(BuildContext context) =>
+      MediaQuery.sizeOf(context).width < 960;
+
   Widget _buildDesktopSidebar(BuildContext context, ColorScheme scheme) {
     if (_currentTab == _HomeTab.settings) {
       return _buildDesktopSettingsSidebar(context, scheme);
     }
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final compact = _isCompactDesktopSidebar(context);
     final allRecords = ref.watch(recordsProvider);
     final visibleRecords = _currentFolder == null
         ? allRecords
@@ -2050,8 +2110,10 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     return ClipRect(
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
-        child: Container(
-          width: 240,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          width: compact ? 84 : 240,
           decoration: BoxDecoration(
             color: isDark
                 ? const Color(0xFF14141E).withValues(alpha: 0.70)
@@ -2144,6 +2206,17 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     String? actionTooltip,
   }) {
     final theme = Theme.of(context);
+    if (_isCompactDesktopSidebar(context)) {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(8, isFirst ? 2 : 10, 8, 6),
+        child: isFirst
+            ? const SizedBox.shrink()
+            : Divider(
+                height: 1,
+                color: theme.colorScheme.outlineVariant.withValues(alpha: 0.4),
+              ),
+      );
+    }
 
     return Padding(
       padding: EdgeInsets.fromLTRB(10, isFirst ? 4 : 14, 6, 6),
@@ -2194,8 +2267,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   }) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final compact = _isCompactDesktopSidebar(context);
 
-    return Container(
+    final tile = Container(
       margin: const EdgeInsets.symmetric(vertical: 2),
       decoration: BoxDecoration(
         color: isSelected
@@ -2216,69 +2290,85 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           borderRadius: BorderRadius.circular(10),
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7.5),
-            child: Row(
-              children: [
-                Icon(
-                  icon,
-                  size: 18,
-                  color: isSelected
-                      ? theme.colorScheme.primary
-                      : (iconColor ??
-                          theme.colorScheme.onSurfaceVariant
-                              .withValues(alpha: 0.85)),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      fontSize: 13,
-                      fontWeight:
-                          isSelected ? FontWeight.w600 : FontWeight.w500,
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 0 : 10,
+              vertical: compact ? 9 : 7.5,
+            ),
+            child: compact
+                ? Center(
+                    child: Icon(
+                      icon,
+                      size: 19,
                       color: isSelected
                           ? theme.colorScheme.primary
-                          : theme.colorScheme.onSurface
-                              .withValues(alpha: 0.88),
+                          : (iconColor ??
+                              theme.colorScheme.onSurfaceVariant
+                                  .withValues(alpha: 0.85)),
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                if (count != null && count > 0)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 7,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: isSelected
-                          ? theme.colorScheme.primary
-                              .withValues(alpha: 0.20)
-                          : (isDark
-                              ? Colors.white.withValues(alpha: 0.08)
-                              : Colors.black.withValues(alpha: 0.05)),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      '$count',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight:
-                            isSelected ? FontWeight.w700 : FontWeight.w600,
+                  )
+                : Row(
+                    children: [
+                      Icon(
+                        icon,
+                        size: 18,
                         color: isSelected
                             ? theme.colorScheme.primary
-                            : theme.colorScheme.onSurfaceVariant
-                                .withValues(alpha: 0.75),
+                            : (iconColor ??
+                                theme.colorScheme.onSurfaceVariant
+                                    .withValues(alpha: 0.85)),
                       ),
-                    ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          title,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontSize: 13,
+                            fontWeight:
+                                isSelected ? FontWeight.w600 : FontWeight.w500,
+                            color: isSelected
+                                ? theme.colorScheme.primary
+                                : theme.colorScheme.onSurface
+                                    .withValues(alpha: 0.88),
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (count != null && count > 0)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? theme.colorScheme.primary
+                                    .withValues(alpha: 0.20)
+                                : (isDark
+                                    ? Colors.white.withValues(alpha: 0.08)
+                                    : Colors.black.withValues(alpha: 0.05)),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '$count',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight:
+                                  isSelected ? FontWeight.w700 : FontWeight.w600,
+                              color: isSelected
+                                  ? theme.colorScheme.primary
+                                  : theme.colorScheme.onSurfaceVariant
+                                      .withValues(alpha: 0.75),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-              ],
-            ),
           ),
         ),
       ),
     );
+    return compact ? Tooltip(message: title, child: tile) : tile;
   }
 
   Widget _buildSidebarScopeItem({
@@ -2324,12 +2414,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   Widget _buildDesktopMainContent(BuildContext context, ColorScheme scheme) {
     return switch (_currentTab) {
       _HomeTab.settings => _buildDesktopSettingsContent(context, scheme),
-      _HomeTab.monitor => Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 760),
-            child: _buildMonitorTab(),
-          ),
-        ),
+      _HomeTab.monitor => _buildMonitorTab(),
       _HomeTab.generator => Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 640),
@@ -2348,11 +2433,12 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         .where((r) => _currentFolder == null || r.folderUuid == _currentFolder)
         .toList();
 
+    final listWidth = MediaQuery.sizeOf(context).width < 960 ? 250.0 : 340.0;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SizedBox(
-          width: 340,
+          width: listWidth,
           child: ClipRect(
             child: BackdropFilter(
               filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
@@ -2470,14 +2556,22 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           ),
         ),
         Expanded(
-          child: _selectedRecordUuid != null
-              ? RecordDetailScreen(
-                  key: ValueKey(_selectedRecordUuid),
-                  uuid: _selectedRecordUuid!,
-                  embedded: true,
-                  onClose: () => setState(() => _selectedRecordUuid = null),
-                )
-              : _buildDesktopEmptyDetail(context, scheme),
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 180),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            child: _selectedRecordUuid != null
+                ? RecordDetailScreen(
+                    key: const ValueKey('desktop_vault_detail'),
+                    uuid: _selectedRecordUuid!,
+                    embedded: true,
+                    onClose: () => setState(() => _selectedRecordUuid = null),
+                  )
+                : KeyedSubtree(
+                    key: const ValueKey('desktop_vault_empty'),
+                    child: _buildDesktopEmptyDetail(context, scheme),
+                  ),
+          ),
         ),
       ],
     );
@@ -2582,9 +2676,10 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        record.title.trim().isEmpty
-                            ? _recordTypeLabel(record.recordType)
-                            : record.title,
+                        formatRecordTitle(
+                          record.title,
+                          fallback: _recordTypeLabel(record.recordType),
+                        ),
                         style: theme.textTheme.bodyMedium?.copyWith(
                           fontWeight:
                               isSelected ? FontWeight.w600 : FontWeight.w500,
@@ -2606,36 +2701,90 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
+                      if (hasTwoFactor(record)) ...[
+                        const SizedBox(height: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? Colors.white.withValues(alpha: 0.06)
+                                : Colors.black.withValues(alpha: 0.04),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.10)
+                                  : Colors.black.withValues(alpha: 0.06),
+                              width: 0.8,
+                            ),
+                          ),
+                          child: TotpListCode(uuid: record.uuid, height: 22),
+                        ),
+                      ],
                     ],
                   ),
                 ),
-                if (record.hasTotp) ...[
+                if (hasPasskey(record) ||
+                    isCard ||
+                    record.favorite ||
+                    isInsecureRecordUri(
+                      primaryUri: record.primaryUri,
+                      url: record.url,
+                      title: record.title,
+                    )) ...[
                   const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 1.5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.authenticator.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      '2FA',
-                      style: TextStyle(
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.authenticator,
-                      ),
-                    ),
-                  ),
-                ],
-                if (record.favorite) ...[
-                  const SizedBox(width: 4),
-                  Icon(
-                    CupertinoIcons.star_fill,
-                    size: 14,
-                    color: AppColors.favorite,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (isInsecureRecordUri(
+                        primaryUri: record.primaryUri,
+                        url: record.url,
+                        title: record.title,
+                      ))
+                        const Padding(
+                          padding: EdgeInsets.only(right: 4),
+                          child: Tooltip(
+                            message: 'Insecure HTTP link',
+                            child: Icon(
+                              Icons.lock_open_rounded,
+                              size: 14,
+                              color: AppColors.warningStrong,
+                            ),
+                          ),
+                        ),
+                      if (hasPasskey(record))
+                        const Padding(
+                          padding: EdgeInsets.only(right: 4),
+                          child: Tooltip(
+                            message: 'Passkey',
+                            child: Icon(
+                              Icons.vpn_key_outlined,
+                              size: 15,
+                              color: AppColors.passkey,
+                            ),
+                          ),
+                        ),
+                      if (isCard)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 4),
+                          child: Tooltip(
+                            message: 'Payment Card',
+                            child: Icon(
+                              Icons.credit_card_outlined,
+                              size: 15,
+                              color: scheme.secondary,
+                            ),
+                          ),
+                        ),
+                      if (record.favorite)
+                        const Icon(
+                          CupertinoIcons.star_fill,
+                          size: 14,
+                          color: AppColors.favorite,
+                        ),
+                    ],
                   ),
                 ],
               ],
@@ -3259,10 +3408,13 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                   itemCount: records.length,
                   itemBuilder: (context, i) {
                     final rec = records[i];
-                    return _VaultRecordCard(
-                      record: rec,
-                      scheme: scheme,
-                      onTap: () => context.push('/vault/record/${rec.uuid}'),
+                    return KeyedSubtree(
+                      key: ValueKey(rec.uuid),
+                      child: _VaultRecordCard(
+                        record: rec,
+                        scheme: scheme,
+                        onTap: () => context.push('/vault/record/${rec.uuid}'),
+                      ),
                     );
                   },
                 ),
@@ -3398,44 +3550,48 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     required ColorScheme scheme,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(22),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-        child: Container(
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            color: isDark
-                ? const Color(0xFF181824).withValues(alpha: 0.82)
-                : Colors.white.withValues(alpha: 0.90),
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.16)
-                  : Colors.black.withValues(alpha: 0.10),
-              width: 1.2,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
-                blurRadius: 14,
-                offset: const Offset(0, 3),
-              ),
-            ],
+    final skipBlur = !kIsWeb && Platform.isAndroid;
+    final btn = Container(
+      width: 44,
+      height: 44,
+      decoration: BoxDecoration(
+        color: isDark
+            ? const Color(0xFF181824).withValues(alpha: skipBlur ? 0.94 : 0.82)
+            : Colors.white.withValues(alpha: skipBlur ? 0.96 : 0.90),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.16)
+              : Colors.black.withValues(alpha: 0.10),
+          width: 1.2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
+            blurRadius: 14,
+            offset: const Offset(0, 3),
           ),
-          child: Material(
-            color: Colors.transparent,
-            child: IconButton(
-              icon: Icon(icon, size: 20),
-              color: isDark ? Colors.white : AppColors.mainBlack,
-              tooltip: tooltip,
-              padding: EdgeInsets.zero,
-              onPressed: onTap,
-            ),
-          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: IconButton(
+          icon: Icon(icon, size: 20),
+          color: isDark ? Colors.white : AppColors.mainBlack,
+          tooltip: tooltip,
+          padding: EdgeInsets.zero,
+          onPressed: onTap,
         ),
       ),
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(22),
+      child: skipBlur
+          ? btn
+          : BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+              child: btn,
+            ),
     );
   }
 
@@ -3797,11 +3953,21 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                 height: 1.4,
               ),
             ),
+            actionsAlignment: MainAxisAlignment.center,
             actions: [
-              TextButton(
+              TextButton.icon(
                 onPressed: () => Navigator.of(ctx).pop(false),
-                child: Text(
+                icon: Icon(
+                  Icons.close_rounded,
+                  size: 18,
+                  color: dark
+                      ? Colors.white70
+                      : AppColors.mainBlack.withValues(alpha: 0.7),
+                ),
+                label: Text(
                   'Cancel',
+                  maxLines: 1,
+                  softWrap: false,
                   style: TextStyle(
                     color: dark
                         ? Colors.white70
@@ -3809,7 +3975,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                   ),
                 ),
               ),
-              FilledButton(
+              FilledButton.icon(
                 style: FilledButton.styleFrom(
                   backgroundColor: Theme.of(ctx).colorScheme.error,
                   foregroundColor: Colors.white,
@@ -3818,7 +3984,8 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                   ),
                 ),
                 onPressed: () => Navigator.of(ctx).pop(true),
-                child: const Text('Delete'),
+                icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                label: const Text('Delete', maxLines: 1, softWrap: false),
               ),
             ],
           ),
@@ -4408,169 +4575,380 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         ? AppColors.warningStrong
         : scheme.error;
 
-    return Column(
-      children: [
-        SafeArea(
-          bottom: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: Text(
-              'Security Monitor',
-              style: Theme.of(context).textTheme.titleLarge
-                  ?.copyWith(fontWeight: FontWeight.bold),
-            ),
-          ),
-        ),
-        Expanded(
-          child: !hasRecords
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 32),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.health_and_safety_outlined,
-                          size: 56,
-                          color: scheme.onSurfaceVariant,
+    final totalIssues =
+        (health?.weak.length ?? 0) +
+        (health?.reusedCount ?? 0) +
+        _staleLogins.length +
+        _expiring.length +
+        (health?.noTwoFactor ?? 0);
+
+    final isDesktopShell = (!kIsWeb &&
+            (Platform.isMacOS || Platform.isWindows || Platform.isLinux)) ||
+        MediaQuery.sizeOf(context).width >= 768;
+
+    return PopScope(
+      canPop: _monitorCategory == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _monitorCategory != null) {
+          setState(() {
+            _monitorCategory = null;
+            _selectedMonitorRecordUuid = null;
+          });
+        }
+      },
+      child: Column(
+        children: [
+          if (!isDesktopShell)
+            SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+                child: _monitorCategory == null
+                    ? Center(
+                        child: Text(
+                          'Security Monitor',
+                          style: Theme.of(context).textTheme.titleLarge
+                              ?.copyWith(fontWeight: FontWeight.bold),
                         ),
-                        const SizedBox(height: 16),
-                        Text(
-                          'Nothing to monitor yet',
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
+                      )
+                    : Row(
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.arrow_back_rounded),
+                            tooltip: 'Back to Security Monitor',
+                            onPressed: () => setState(() {
+                              _monitorCategory = null;
+                              _selectedMonitorRecordUuid = null;
+                            }),
                           ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'Add logins to your vault and the monitor will '
-                          'score password health, flag weak and reused '
-                          'credentials, and track expiring items.',
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.bodySmall?.copyWith(
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              _monitorCategoryTitle(_monitorCategory!, health),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleLarge
+                                  ?.copyWith(fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+            ),
+          Expanded(
+            child: !hasRecords
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 32),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.health_and_safety_outlined,
+                            size: 56,
                             color: scheme.onSurfaceVariant,
                           ),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-              : _loadingMonitor && health == null
-              ? const Center(child: CircularProgressIndicator())
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-                  children: [
-                    // Overall Health Score Hero
-                    Card(
-                      elevation: 2,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: AppRadius.radiusLg,
+                          const SizedBox(height: 16),
+                          Text(
+                            'Nothing to monitor yet',
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Add logins to your vault and the monitor will '
+                            'score password health, flag weak and reused '
+                            'credentials, and track expiring items.',
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
                       ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(20),
-                        child: Row(
-                          children: [
-                            Stack(
-                              alignment: Alignment.center,
-                              children: [
-                                SizedBox(
-                                  width: 84,
-                                  height: 84,
-                                  child: CircularProgressIndicator(
-                                    value: (score / 100.0).clamp(0.0, 1.0),
-                                    strokeWidth: 8,
-                                    backgroundColor:
-                                        scheme.surfaceContainerHighest,
-                                    valueColor: AlwaysStoppedAnimation<Color>(
-                                      scoreColor,
-                                    ),
-                                  ),
-                                ),
-                                Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      '$score',
-                                      style: theme.textTheme.headlineMedium
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.bold,
-                                            color: scoreColor,
-                                          ),
-                                    ),
-                                    Text(
-                                      '/100',
-                                      style: theme.textTheme.labelSmall,
-                                    ),
-                                  ],
-                                ),
+                    ),
+                  )
+                : _loadingMonitor && health == null
+                ? const Center(child: CircularProgressIndicator())
+                : LayoutBuilder(
+                    builder: (context, constraints) {
+                      final maxW = constraints.maxWidth;
+                      final isWide = maxW >= 900;
+                      final isTablet = maxW >= 600;
+                      final hPad = isTablet ? 24.0 : 16.0;
+                      final bottomPad = isWide ? 32.0 : 96.0;
+
+                      if (_monitorCategory != null) {
+                        return _buildMonitorCategoryDetails(
+                          context: context,
+                          category: _monitorCategory!,
+                          health: health,
+                          maxW: maxW,
+                          hPad: hPad,
+                          bottomPad: bottomPad,
+                        );
+                      }
+
+                      final strongCount = (health != null &&
+                              health.scoreCounts.length >= 5)
+                          ? (health.scoreCounts[3] + health.scoreCounts[4])
+                          : 0;
+
+                      final heroCard = Card(
+                        elevation: 0,
+                        margin: EdgeInsets.zero,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: AppRadius.radiusLg,
+                          side: BorderSide(
+                            color: scoreColor.withValues(alpha: 0.25),
+                            width: 1.2,
+                          ),
+                        ),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            borderRadius: AppRadius.radiusLg,
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                scoreColor.withValues(alpha: 0.08),
+                                scheme.surface.withValues(alpha: 0.0),
                               ],
                             ),
-                            const SizedBox(width: 20),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 24,
+                            vertical: 22,
+                          ),
+                          child: Row(
+                            children: [
+                              Stack(
+                                alignment: Alignment.center,
                                 children: [
-                                  Text(
-                                    scoreLabel,
-                                    style: theme.textTheme.titleMedium
-                                        ?.copyWith(
-                                          fontWeight: FontWeight.bold,
-                                          color: scoreColor,
-                                        ),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    health == null || health.total == 0
-                                        ? 'Add logins to your vault to monitor password health and weak credentials.'
-                                        : '${health.total} accounts monitored. '
-                                              '${health.weak.length + health.reusedCount + _staleLogins.length + _expiring.length == 0 ? "No active security vulnerabilities detected." : "Review flagged items below to strengthen your vault."}',
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color: scheme.onSurfaceVariant,
+                                  SizedBox(
+                                    width: 92,
+                                    height: 92,
+                                    child: CircularProgressIndicator(
+                                      value: (score / 100.0).clamp(0.0, 1.0),
+                                      strokeWidth: 9,
+                                      strokeCap: StrokeCap.round,
+                                      backgroundColor:
+                                          scheme.surfaceContainerHighest,
+                                      valueColor: AlwaysStoppedAnimation<Color>(
+                                        scoreColor,
+                                      ),
                                     ),
+                                  ),
+                                  Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        '$score',
+                                        style: theme.textTheme.headlineMedium
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w800,
+                                              color: scoreColor,
+                                              height: 1.0,
+                                            ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '/ 100',
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ),
-                            ),
-                          ],
+                              const SizedBox(width: 24),
+                              Expanded(
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: scoreColor.withValues(
+                                          alpha: 0.14,
+                                        ),
+                                        borderRadius: BorderRadius.circular(20),
+                                      ),
+                                      child: Text(
+                                        scoreLabel,
+                                        style: theme.textTheme.labelMedium
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w700,
+                                              color: scoreColor,
+                                            ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      health == null || health.total == 0
+                                          ? 'Add logins to your vault to monitor password health and weak credentials.'
+                                          : '${health.total} accounts monitored · '
+                                                '${totalIssues == 0 ? "All clear, no risks detected." : "$totalIssues items need attention."}',
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
+                      );
 
-                    // Quick Metric Grid
-                    _MonitorGrid(
-                      weakCount: health?.weak.length ?? 0,
-                      reusedCount: health?.reusedCount ?? 0,
-                      staleCount: _staleLogins.length,
-                      expiringCardsCount: _expiring.length,
-                      noTwoFactorCount: health?.noTwoFactor ?? 0,
-                    ),
-                    const SizedBox(height: 16),
+                      final metricGrid = _MonitorGrid(
+                        weakCount: health?.weak.length ?? 0,
+                        reusedCount: health?.reusedCount ?? 0,
+                        staleCount: _staleLogins.length,
+                        expiringCardsCount: _expiring.length,
+                        noTwoFactorCount: health?.noTwoFactor ?? 0,
+                        strongCount: strongCount,
+                        onSelectCategory: (cat) => setState(() {
+                          _monitorCategory = cat;
+                          _selectedMonitorRecordUuid = null;
+                        }),
+                      );
 
-                    // 1. Weak Passwords Section
-                    if (health != null && health.weak.isNotEmpty) ...[
+                      return SingleChildScrollView(
+                        padding: EdgeInsets.fromLTRB(
+                          hPad,
+                          12,
+                          hPad,
+                          bottomPad,
+                        ),
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minHeight: (constraints.maxHeight - 12 - bottomPad)
+                                .clamp(0.0, double.infinity),
+                          ),
+                          child: Center(
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 920),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  heroCard,
+                                  const SizedBox(height: 18),
+                                  metricGrid,
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _monitorCategoryTitle(
+    _MonitorCategory category,
+    rust.PasswordHealth? health,
+  ) => switch (category) {
+    _MonitorCategory.weak =>
+      'Weak Passwords (${health?.weak.length ?? 0})',
+    _MonitorCategory.reused =>
+      'Reused Passwords (${health?.reusedCount ?? 0})',
+    _MonitorCategory.stale => 'Long Time No Change (${_staleLogins.length})',
+    _MonitorCategory.expiring => 'Expiring Soon (${_expiring.length})',
+    _MonitorCategory.noTwoFactor =>
+      'Without 2FA (${health?.noTwoFactor ?? 0})',
+  };
+
+  Widget _buildMonitorCategoryDetails({
+    required BuildContext context,
+    required _MonitorCategory category,
+    required rust.PasswordHealth? health,
+    required double maxW,
+    required double hPad,
+    required double bottomPad,
+  }) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDesktopShell = (!kIsWeb &&
+            (Platform.isMacOS || Platform.isWindows || Platform.isLinux)) ||
+        MediaQuery.sizeOf(context).width >= 768;
+    final isSplit =
+        (isDesktopShell || maxW >= 720) && category != _MonitorCategory.noTwoFactor;
+
+    void openRecord(String uuid) {
+      if (isSplit) {
+        setState(() => _selectedMonitorRecordUuid = uuid);
+      } else {
+        context.push('/vault/record/$uuid');
+      }
+    }
+
+    Widget buildListColumn({required bool singleColumn}) {
+      return switch (category) {
+        _MonitorCategory.weak =>
+          health == null || health.weak.isEmpty
+              ? _buildCategoryEmpty(context, 'No weak passwords found.')
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (!isSplit)
                       _SectionTitle(
                         title: 'Weak Passwords (${health.weak.length})',
                         subtitle: 'Guessable or easily crackable in minutes',
                         icon: Icons.warning_amber_rounded,
                         tone: scheme.error,
                       ),
+                    if (singleColumn)
                       for (final item in health.weak)
                         _MonitorRow(
                           icon: Icons.gpp_bad_outlined,
                           tone: scheme.error,
-                          title: item.title,
+                          title: formatRecordTitle(item.title),
                           subtitle:
                               '${item.username.isNotEmpty ? "${item.username} · " : ""}${item.crackTime.isNotEmpty ? item.crackTime : "Crackable in seconds"}',
                           subtitleColor: scheme.error,
-                          onTap: () =>
-                              context.push('/vault/record/${item.uuid}'),
-                        ),
-                      const SizedBox(height: 12),
-                    ],
-
-                    // 2. Reused Passwords / Duplicates Section
-                    if (health != null && health.reused.isNotEmpty) ...[
+                          selected: _selectedMonitorRecordUuid == item.uuid,
+                          onTap: () => openRecord(item.uuid),
+                        )
+                    else
+                      _ResponsiveMonitorCards(
+                        children: [
+                          for (final item in health.weak)
+                            _MonitorRow(
+                              margin: EdgeInsets.zero,
+                              icon: Icons.gpp_bad_outlined,
+                              tone: scheme.error,
+                              title: formatRecordTitle(item.title),
+                              subtitle:
+                                  '${item.username.isNotEmpty ? "${item.username} · " : ""}${item.crackTime.isNotEmpty ? item.crackTime : "Crackable in seconds"}',
+                              subtitleColor: scheme.error,
+                              selected: _selectedMonitorRecordUuid == item.uuid,
+                              onTap: () => openRecord(item.uuid),
+                            ),
+                        ],
+                      ),
+                  ],
+                ),
+        _MonitorCategory.reused =>
+          health == null || health.reused.isEmpty
+              ? _buildCategoryEmpty(context, 'No reused passwords found.')
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (!isSplit)
                       _SectionTitle(
                         title:
                             'Reused Passwords (${health.reusedCount} entries)',
@@ -4578,100 +4956,142 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                         icon: Icons.copy_all_outlined,
                         tone: AppColors.attention,
                       ),
-                      for (final group in health.reused)
-                        Card(
-                          margin: const EdgeInsets.symmetric(vertical: 4),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: AppRadius.radiusMd,
-                          ),
-                          clipBehavior: Clip.antiAlias,
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    _ToneAvatar(
-                                      icon: Icons.copy_all_outlined,
-                                      tone: AppColors.attention,
-                                      size: 36,
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Text(
-                                        'Shared by ${group.items.length} '
-                                        'accounts:',
-                                        style: theme.textTheme.labelMedium
-                                            ?.copyWith(
-                                              color: AppColors.attention,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 8),
-                                const Divider(height: 1),
-                                for (final item in group.items)
-                                  ListTile(
-                                    dense: true,
-                                    contentPadding: EdgeInsets.zero,
-                                    leading: _ToneAvatar(
-                                      icon: Icons.link_outlined,
-                                      tone: AppColors.attention,
-                                      size: 32,
-                                    ),
-                                    title: Text(item.title),
-                                    subtitle: item.username.isNotEmpty
-                                        ? Text(item.username)
-                                        : null,
-                                    trailing: Icon(
-                                      Icons.chevron_right,
-                                      size: 18,
-                                      color: scheme.outline,
-                                    ),
-                                    onTap: () => context.push(
-                                      '/vault/record/${item.uuid}',
+                    for (final group in health.reused)
+                      Card(
+                        margin: const EdgeInsets.symmetric(vertical: 4),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: AppRadius.radiusMd,
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  _ToneAvatar(
+                                    icon: Icons.copy_all_outlined,
+                                    tone: AppColors.attention,
+                                    size: 36,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      'Shared by ${group.items.length} accounts:',
+                                      style: theme.textTheme.labelMedium
+                                          ?.copyWith(
+                                            color: AppColors.attention,
+                                            fontWeight: FontWeight.w700,
+                                          ),
                                     ),
                                   ),
-                              ],
-                            ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              const Divider(height: 1),
+                              for (final item in group.items)
+                                ListTile(
+                                  dense: true,
+                                  selected:
+                                      _selectedMonitorRecordUuid == item.uuid,
+                                  selectedTileColor: scheme.primary.withValues(
+                                    alpha: 0.10,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: AppRadius.radiusSm,
+                                  ),
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                  ),
+                                  leading: _ToneAvatar(
+                                    icon: Icons.link_outlined,
+                                    tone: AppColors.attention,
+                                    size: 32,
+                                  ),
+                                  title: Text(
+                                    formatRecordTitle(item.title),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  subtitle: item.username.isNotEmpty
+                                      ? Text(
+                                          item.username,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        )
+                                      : null,
+                                  trailing: Icon(
+                                    Icons.chevron_right,
+                                    size: 18,
+                                    color: scheme.outline,
+                                  ),
+                                  onTap: () => openRecord(item.uuid),
+                                ),
+                            ],
                           ),
                         ),
-                      const SizedBox(height: 12),
-                    ],
-
-                    // 3. Stale Passwords (Long Time No Change)
-                    if (_staleLogins.isNotEmpty) ...[
+                      ),
+                  ],
+                ),
+        _MonitorCategory.stale =>
+          _staleLogins.isEmpty
+              ? _buildCategoryEmpty(context, 'No stale passwords found.')
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (!isSplit)
                       _SectionTitle(
                         title: 'Long Time No Change (${_staleLogins.length})',
                         subtitle: 'Passwords unchanged for over 90 days',
                         icon: Icons.history_outlined,
                         tone: AppColors.database,
                       ),
+                    if (singleColumn)
                       for (final item in _staleLogins)
                         _MonitorRow(
                           icon: Icons.history_outlined,
                           tone: AppColors.database,
-                          title: item.title,
+                          title: formatRecordTitle(item.title),
                           subtitle: item.username.isNotEmpty
                               ? item.username
                               : 'Password not rotated recently',
-                          onTap: () =>
-                              context.push('/vault/record/${item.uuid}'),
-                        ),
-                      const SizedBox(height: 12),
-                    ],
-
-                    // 4. Expiring cards, passports and licences
-                    if (_expiring.isNotEmpty) ...[
+                          selected: _selectedMonitorRecordUuid == item.uuid,
+                          onTap: () => openRecord(item.uuid),
+                        )
+                    else
+                      _ResponsiveMonitorCards(
+                        children: [
+                          for (final item in _staleLogins)
+                            _MonitorRow(
+                              margin: EdgeInsets.zero,
+                              icon: Icons.history_outlined,
+                              tone: AppColors.database,
+                              title: formatRecordTitle(item.title),
+                              subtitle: item.username.isNotEmpty
+                                  ? item.username
+                                  : 'Password not rotated recently',
+                              selected: _selectedMonitorRecordUuid == item.uuid,
+                              onTap: () => openRecord(item.uuid),
+                            ),
+                        ],
+                      ),
+                  ],
+                ),
+        _MonitorCategory.expiring =>
+          _expiring.isEmpty
+              ? _buildCategoryEmpty(context, 'No expiring cards or documents.')
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (!isSplit)
                       _SectionTitle(
                         title: 'Expiring Soon (${_expiring.length})',
                         subtitle: 'Cards and documents needing renewal',
                         icon: Icons.event_busy_outlined,
                         tone: AppColors.warningStrong,
                       ),
+                    if (singleColumn)
                       for (final item in _expiring)
                         _MonitorRow(
                           icon: switch (item.kind) {
@@ -4680,7 +5100,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                             _ => Icons.directions_car_outlined,
                           },
                           tone: AppColors.warningStrong,
-                          title: item.title,
+                          title: formatRecordTitle(item.title),
                           subtitle:
                               '${_expiryKindLabel(item.kind)} · '
                               '${item.daysLeft < 0 ? 'expired' : 'expires'} '
@@ -4688,37 +5108,172 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                               '${item.daysLeft < 0 ? '' : ' (${item.daysLeft} days)'}',
                           subtitleColor: AppColors.warningStrong,
                           subtitleWeight: FontWeight.w600,
-                          onTap: () =>
-                              context.push('/vault/record/${item.uuid}'),
-                        ),
-                      const SizedBox(height: 12),
-                    ],
-
-                    // 5. Without 2FA Alert
-                    if (health != null && health.noTwoFactor > 0) ...[
-                      _SectionTitle(
-                        title: 'Without 2FA (${health.noTwoFactor})',
-                        subtitle: 'Logins lacking time-based one-time password security',
-                        icon: Icons.shield_outlined,
-                        tone: scheme.outline,
-                      ),
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Text(
-                            '${health.noTwoFactor} accounts rely purely on single-factor passwords. '
-                            'Link an authenticator key to critical accounts to prevent account takeover.',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: scheme.onSurfaceVariant,
+                          selected: _selectedMonitorRecordUuid == item.uuid,
+                          onTap: () => openRecord(item.uuid),
+                        )
+                    else
+                      _ResponsiveMonitorCards(
+                        children: [
+                          for (final item in _expiring)
+                            _MonitorRow(
+                              margin: EdgeInsets.zero,
+                              icon: switch (item.kind) {
+                                'card' => Icons.credit_card,
+                                'passport' => Icons.flight_outlined,
+                                _ => Icons.directions_car_outlined,
+                              },
+                              tone: AppColors.warningStrong,
+                              title: formatRecordTitle(item.title),
+                              subtitle:
+                                  '${_expiryKindLabel(item.kind)} · '
+                                  '${item.daysLeft < 0 ? 'expired' : 'expires'} '
+                                  '${item.expiresOn}'
+                                  '${item.daysLeft < 0 ? '' : ' (${item.daysLeft} days)'}',
+                              subtitleColor: AppColors.warningStrong,
+                              subtitleWeight: FontWeight.w600,
+                              selected: _selectedMonitorRecordUuid == item.uuid,
+                              onTap: () => openRecord(item.uuid),
                             ),
-                          ),
-                        ),
+                        ],
                       ),
-                    ],
                   ],
                 ),
+        _MonitorCategory.noTwoFactor =>
+          (health?.noTwoFactor ?? 0) == 0
+              ? _buildCategoryEmpty(context, 'All logins have 2FA configured.')
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _SectionTitle(
+                      title: 'Without 2FA (${health!.noTwoFactor})',
+                      subtitle:
+                          'Logins lacking time-based one-time password security',
+                      icon: Icons.shield_outlined,
+                      tone: scheme.outline,
+                    ),
+                    Card(
+                      margin: EdgeInsets.zero,
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Row(
+                          children: [
+                            _ToneAvatar(
+                              icon: Icons.shield_outlined,
+                              tone: scheme.outline,
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Text(
+                                '${health.noTwoFactor} accounts rely purely on single-factor passwords. '
+                                'Link an authenticator key to critical accounts to prevent account takeover.',
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+      };
+    }
+
+    if (isSplit) {
+      final isDark = theme.brightness == Brightness.dark;
+      final listWidth = maxW < 720 ? 250.0 : (maxW >= 1000 ? 340.0 : 280.0);
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: listWidth,
+            child: ClipRect(
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? const Color(0xFF101018).withValues(alpha: 0.65)
+                        : const Color(0xFFFAFAFC).withValues(alpha: 0.72),
+                    border: Border(
+                      right: BorderSide(
+                        color: isDark
+                            ? Colors.white.withValues(alpha: 0.08)
+                            : Colors.black.withValues(alpha: 0.06),
+                        width: 0.8,
+                      ),
+                    ),
+                  ),
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.fromLTRB(12, 8, 12, bottomPad),
+                    child: buildListColumn(singleColumn: true),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 180),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              child: _selectedMonitorRecordUuid != null
+                  ? RecordDetailScreen(
+                      key: const ValueKey('desktop_monitor_detail'),
+                      uuid: _selectedMonitorRecordUuid!,
+                      embedded: true,
+                      onClose: () =>
+                          setState(() => _selectedMonitorRecordUuid = null),
+                    )
+                  : KeyedSubtree(
+                      key: const ValueKey('desktop_monitor_empty'),
+                      child: _buildDesktopEmptyDetail(context, scheme),
+                    ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(hPad, 8, hPad, bottomPad),
+      child: buildListColumn(singleColumn: false),
+    );
+  }
+
+  Widget _buildCategoryEmpty(BuildContext context, String message) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.check_circle_outline_rounded,
+              size: 40,
+              color: AppColors.success,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              message,
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Nothing needs attention in this category.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 
@@ -4817,12 +5372,15 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   Widget _buildDesktopSettingsSidebar(BuildContext context, ColorScheme scheme) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final syncEnabled = ref.watch(syncEnabledProvider);
+    final compact = _isCompactDesktopSidebar(context);
 
     return ClipRect(
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
-        child: Container(
-          width: 240,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          width: compact ? 84 : 240,
           decoration: BoxDecoration(
             color: isDark
                 ? const Color(0xFF14141E).withValues(alpha: 0.70)
@@ -4928,8 +5486,32 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isSelected = _desktopSettingsCategory == category;
+    final compact = _isCompactDesktopSidebar(context);
 
-    return Padding(
+    final badge = Container(
+      width: 26,
+      height: 26,
+      decoration: BoxDecoration(
+        color: badgeColor,
+        borderRadius: BorderRadius.circular(6),
+        boxShadow: [
+          BoxShadow(
+            color: badgeColor.withValues(alpha: 0.35),
+            blurRadius: 4,
+            offset: const Offset(0, 1),
+          ),
+        ],
+      ),
+      child: Center(
+        child: Icon(
+          icon,
+          size: 15,
+          color: Colors.white,
+        ),
+      ),
+    );
+
+    final tile = Padding(
       padding: const EdgeInsets.symmetric(vertical: 1.5),
       child: Material(
         color: isSelected
@@ -4944,55 +5526,40 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
             });
           },
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            child: Row(
-              children: [
-                // macOS System Settings Apple-style rounded square badge
-                Container(
-                  width: 26,
-                  height: 26,
-                  decoration: BoxDecoration(
-                    color: badgeColor,
-                    borderRadius: BorderRadius.circular(6),
-                    boxShadow: [
-                      BoxShadow(
-                        color: badgeColor.withValues(alpha: 0.35),
-                        blurRadius: 4,
-                        offset: const Offset(0, 1),
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 0 : 8,
+              vertical: compact ? 8 : 6,
+            ),
+            child: compact
+                ? Center(child: badge)
+                : Row(
+                    children: [
+                      badge,
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight:
+                                isSelected ? FontWeight.w600 : FontWeight.w500,
+                            color: isSelected
+                                ? (isDark ? Colors.white : scheme.primary)
+                                : (isDark
+                                    ? Colors.white.withValues(alpha: 0.90)
+                                    : const Color(0xFF1C1C1E)),
+                          ),
+                        ),
                       ),
                     ],
                   ),
-                  child: Center(
-                    child: Icon(
-                      icon,
-                      size: 15,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                      color: isSelected
-                          ? (isDark ? Colors.white : scheme.primary)
-                          : (isDark
-                              ? Colors.white.withValues(alpha: 0.90)
-                              : const Color(0xFF1C1C1E)),
-                    ),
-                  ),
-                ),
-              ],
-            ),
           ),
         ),
       ),
     );
+    return compact ? Tooltip(message: title, child: tile) : tile;
   }
 
   Widget _buildDesktopSettingsContent(BuildContext context, ColorScheme scheme) {
@@ -5226,6 +5793,8 @@ class _MonitorGrid extends StatelessWidget {
   final int staleCount;
   final int expiringCardsCount;
   final int noTwoFactorCount;
+  final int strongCount;
+  final ValueChanged<_MonitorCategory> onSelectCategory;
 
   const _MonitorGrid({
     required this.weakCount,
@@ -5233,84 +5802,182 @@ class _MonitorGrid extends StatelessWidget {
     required this.staleCount,
     required this.expiringCardsCount,
     required this.noTwoFactorCount,
+    required this.strongCount,
+    required this.onSelectCategory,
   });
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
 
     final items = [
       (
+        _MonitorCategory.weak,
         'Weak Passwords',
-        '$weakCount',
+        'Easy to guess',
+        weakCount,
         Icons.warning_amber_rounded,
-        weakCount > 0 ? scheme.error : scheme.primary,
+        weakCount > 0 ? scheme.error : AppColors.success,
       ),
       (
+        _MonitorCategory.reused,
         'Reused Passwords',
-        '$reusedCount',
+        'Shared credentials',
+        reusedCount,
         Icons.copy_all_outlined,
-        reusedCount > 0 ? AppColors.attention : scheme.primary,
+        reusedCount > 0 ? AppColors.attention : AppColors.success,
       ),
       (
+        _MonitorCategory.stale,
         'Stale (>90 days)',
-        '$staleCount',
+        'Needs rotation',
+        staleCount,
         Icons.history_outlined,
-        staleCount > 0 ? AppColors.database : scheme.primary,
+        staleCount > 0 ? AppColors.database : AppColors.success,
       ),
       (
+        _MonitorCategory.expiring,
         'Expiring Cards',
-        '$expiringCardsCount',
+        'Needs renewal',
+        expiringCardsCount,
         Icons.credit_card_off_outlined,
-        expiringCardsCount > 0 ? AppColors.warningStrong : scheme.primary,
+        expiringCardsCount > 0 ? AppColors.warningStrong : AppColors.success,
       ),
       (
+        _MonitorCategory.noTwoFactor,
         'Without 2FA',
-        '$noTwoFactorCount',
+        'Single-factor logins',
+        noTwoFactorCount,
         Icons.shield_outlined,
-        noTwoFactorCount > 0 ? scheme.outline : scheme.primary,
+        noTwoFactorCount > 0 ? scheme.outline : AppColors.success,
+      ),
+      (
+        null,
+        'Strong Logins',
+        'Well protected',
+        strongCount,
+        Icons.verified_user_outlined,
+        AppColors.success,
       ),
     ];
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final itemWidth = (constraints.maxWidth - 12) / 2;
+        final columns = constraints.maxWidth >= 600 ? 3 : 2;
+        const spacing = 14.0;
+        final itemWidth =
+            (constraints.maxWidth - spacing * (columns - 1)) / columns;
         return Wrap(
-          spacing: 12,
-          runSpacing: 12,
+          spacing: spacing,
+          runSpacing: spacing,
           children: [
-            for (final (label, value, icon, tone) in items)
+            for (final (category, label, hint, count, icon, tone) in items)
               SizedBox(
                 width: itemWidth,
                 child: Card(
                   margin: EdgeInsets.zero,
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(icon, size: 20, color: tone),
-                        const SizedBox(height: 6),
-                        Text(
-                          value,
-                          style: TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.bold,
-                            color: tone,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: AppRadius.radiusMd,
+                    side: BorderSide(
+                      color: tone.withValues(alpha: 0.18),
+                      width: 1,
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: category == null
+                        ? null
+                        : () => onSelectCategory(category),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              _ToneAvatar(icon: icon, tone: tone, size: 36),
+                              if (category != null)
+                                Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: 20,
+                                  color: scheme.onSurfaceVariant.withValues(
+                                    alpha: 0.65,
+                                  ),
+                                )
+                              else
+                                Icon(
+                                  Icons.check_circle_rounded,
+                                  size: 18,
+                                  color: AppColors.success.withValues(
+                                    alpha: 0.85,
+                                  ),
+                                ),
+                            ],
                           ),
-                        ),
-                        Text(
-                          label,
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: scheme.onSurfaceVariant),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
+                          const SizedBox(height: 12),
+                          Text(
+                            '$count',
+                            style: TextStyle(
+                              fontSize: 26,
+                              fontWeight: FontWeight.w800,
+                              color: tone,
+                              height: 1.0,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            label,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            hint,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Arranges Security Monitor cards in a responsive multi-column grid on
+/// tablet and desktop so rows never stretch awkwardly across wide screens.
+class _ResponsiveMonitorCards extends StatelessWidget {
+  final List<Widget> children;
+
+  const _ResponsiveMonitorCards({required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final w = constraints.maxWidth;
+        final columns = w >= 600 ? 2 : 1;
+        const spacing = 12.0;
+        final itemWidth = (w - spacing * (columns - 1)) / columns;
+        return Wrap(
+          spacing: spacing,
+          runSpacing: 10,
+          children: [
+            for (final child in children) SizedBox(width: itemWidth, child: child),
           ],
         );
       },
@@ -5349,6 +6016,8 @@ class _MonitorRow extends StatelessWidget {
   final String subtitle;
   final Color? subtitleColor;
   final FontWeight? subtitleWeight;
+  final EdgeInsetsGeometry margin;
+  final bool selected;
   final VoidCallback onTap;
 
   const _MonitorRow({
@@ -5358,6 +6027,8 @@ class _MonitorRow extends StatelessWidget {
     required this.subtitle,
     this.subtitleColor,
     this.subtitleWeight,
+    this.margin = const EdgeInsets.symmetric(vertical: 4),
+    this.selected = false,
     required this.onTap,
   });
 
@@ -5366,8 +6037,14 @@ class _MonitorRow extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return Card(
-      margin: const EdgeInsets.symmetric(vertical: 4),
-      shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusMd),
+      margin: margin,
+      color: selected ? scheme.primary.withValues(alpha: 0.12) : null,
+      shape: RoundedRectangleBorder(
+        borderRadius: AppRadius.radiusMd,
+        side: selected
+            ? BorderSide(color: scheme.primary.withValues(alpha: 0.45))
+            : BorderSide.none,
+      ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         borderRadius: AppRadius.radiusMd,
@@ -5604,96 +6281,101 @@ class _RecentCard extends StatelessWidget {
 
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-
-    return SizedBox(
-      width: 168,
-      child: ClipRRect(
+    final skipBlur = !kIsWeb && Platform.isAndroid;
+    final card = Container(
+      decoration: BoxDecoration(
+        color: isDark
+            ? const Color(0xFF181824).withValues(alpha: skipBlur ? 0.94 : 0.82)
+            : Colors.white.withValues(alpha: skipBlur ? 0.96 : 0.90),
         borderRadius: BorderRadius.circular(18),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-          child: Container(
-            decoration: BoxDecoration(
-              color: isDark
-                  ? const Color(0xFF181824).withValues(alpha: 0.82)
-                  : Colors.white.withValues(alpha: 0.90),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: isDark
-                    ? Colors.white.withValues(alpha: 0.16)
-                    : Colors.black.withValues(alpha: 0.09),
-                width: 1.2,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.30 : 0.06),
-                  blurRadius: 14,
-                  offset: const Offset(0, 4),
-                ),
-              ],
-            ),
-            child: Material(
-              color: Colors.transparent,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(18),
-                onTap: () => context.push('/vault/record/${record.uuid}'),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                  child: Row(
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.16)
+              : Colors.black.withValues(alpha: 0.09),
+          width: 1.2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.30 : 0.06),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: () => context.push('/vault/record/${record.uuid}'),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+            child: Row(
+              children: [
+                if (record.recordType == 'login')
+                  VaultFavicon(url: record.url, title: record.title, size: 36)
+                else
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: tone.withValues(alpha: isDark ? 0.20 : 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: tone.withValues(alpha: isDark ? 0.30 : 0.18),
+                        width: 1,
+                      ),
+                    ),
+                    child: Icon(icon, color: tone, size: 18),
+                  ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (record.recordType == 'login')
-                        VaultFavicon(url: record.url, title: record.title, size: 36)
-                      else
-                        Container(
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            color: tone.withValues(alpha: isDark ? 0.20 : 0.14),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: tone.withValues(alpha: isDark ? 0.30 : 0.18),
-                              width: 1,
-                            ),
-                          ),
-                          child: Icon(icon, color: tone, size: 18),
+                      Text(
+                        formatRecordTitle(
+                          record.title,
+                          fallback: _recordTypeLabel(record.recordType),
                         ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              record.title.trim().isEmpty
-                                  ? _recordTypeLabel(record.recordType)
-                                  : record.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                fontWeight: FontWeight.w600,
-                                color: isDark ? Colors.white : AppColors.mainBlack,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              subtitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: isDark
-                                    ? Colors.white.withValues(alpha: 0.55)
-                                    : scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: isDark ? Colors.white : AppColors.mainBlack,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.55)
+                              : scheme.onSurfaceVariant,
                         ),
                       ),
                     ],
                   ),
                 ),
-              ),
+              ],
             ),
           ),
         ),
+      ),
+    );
+
+    return SizedBox(
+      width: 168,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(18),
+        child: skipBlur
+            ? card
+            : BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                child: card,
+              ),
       ),
     );
   }
@@ -6258,9 +6940,10 @@ class _VaultRecordCard extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              record.title.trim().isEmpty
-                                  ? _recordTypeLabel(record.recordType)
-                                  : record.title,
+                              formatRecordTitle(
+                                record.title,
+                                fallback: _recordTypeLabel(record.recordType),
+                              ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: Theme.of(context).textTheme.titleMedium
@@ -6274,14 +6957,53 @@ class _VaultRecordCard extends StatelessWidget {
                               style: Theme.of(context).textTheme.bodyMedium
                                   ?.copyWith(color: scheme.onSurfaceVariant),
                             ),
-                            if (record.url != null && !isCard) ...[
+                            if ((record.primaryUri ?? record.url ?? '')
+                                    .trim()
+                                    .isNotEmpty &&
+                                !isCard) ...[
                               const SizedBox(height: 3),
-                              Text(
-                                record.url!,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.bodySmall
-                                    ?.copyWith(color: scheme.outline),
+                              Builder(
+                                builder: (_) {
+                                  final uriInfo = formatUriDisplay(
+                                    (record.primaryUri ?? record.url)!,
+                                  );
+                                  return Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (uriInfo.isApp) ...[
+                                        Icon(
+                                          uriInfo.isAndroidApp
+                                              ? Icons.android_rounded
+                                              : Icons.phone_iphone_rounded,
+                                          size: 13,
+                                          color: scheme.outline,
+                                        ),
+                                        const SizedBox(width: 4),
+                                      ] else if (uriInfo.isInsecureHttp) ...[
+                                        const Tooltip(
+                                          message: 'Insecure HTTP link',
+                                          child: Icon(
+                                            Icons.lock_open_rounded,
+                                            size: 13,
+                                            color: AppColors.warningStrong,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
+                                      ],
+                                      Flexible(
+                                        child: Text(
+                                          uriInfo.display,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall
+                                              ?.copyWith(color: scheme.outline),
+                                        ),
+                                      ),
+                                    ],
+                                  );
+                                },
                               ),
                             ],
                             // The live 2FA code lives in the row itself: reaching it
@@ -6314,7 +7036,8 @@ class _VaultRecordCard extends StatelessWidget {
                         ),
                       ),
                       if (hasFavorite(record) ||
-                          (hasPasskey(record) && record.recordType != 'passkey')) ...[
+                          hasPasskey(record) ||
+                          isCard) ...[
                         const SizedBox(width: 8),
                         Column(
                           mainAxisSize: MainAxisSize.min,
@@ -6325,13 +7048,22 @@ class _VaultRecordCard extends StatelessWidget {
                                 size: 20,
                                 color: AppColors.favorite,
                               ),
-                            if (hasPasskey(record) && record.recordType != 'passkey')
+                            if (hasPasskey(record))
                               const Padding(
                                 padding: EdgeInsets.only(top: 2),
                                 child: Icon(
                                   Icons.vpn_key_outlined,
                                   size: 16,
                                   color: AppColors.passkey,
+                                ),
+                              ),
+                            if (isCard)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 2),
+                                child: Icon(
+                                  Icons.credit_card_outlined,
+                                  size: 16,
+                                  color: scheme.secondary,
                                 ),
                               ),
                           ],

@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../core/errors/vault_errors.dart';
 import '../../../services/vault_service.dart';
@@ -461,10 +461,12 @@ class _ExportVaultDialogState extends State<ExportVaultDialog> {
           ),
         ),
       ),
+      actionsAlignment: MainAxisAlignment.center,
       actions: [
-        TextButton(
+        TextButton.icon(
           onPressed: _loading ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          icon: const Icon(Icons.close_rounded, size: 18),
+          label: const Text('Cancel', maxLines: 1, softWrap: false),
         ),
         FilledButton.icon(
           key: const Key('export_submit_button'),
@@ -472,7 +474,11 @@ class _ExportVaultDialogState extends State<ExportVaultDialog> {
           icon: _loading
               ? const FilledButtonSpinner(size: 18)
               : const Icon(Icons.file_upload, size: 18),
-          label: Text(_loading ? 'Exporting…' : 'Export'),
+          label: Text(
+            _loading ? 'Exporting…' : 'Export',
+            maxLines: 1,
+            softWrap: false,
+          ),
         ),
       ],
     );

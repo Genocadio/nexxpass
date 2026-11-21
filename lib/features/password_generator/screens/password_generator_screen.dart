@@ -1,6 +1,8 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../core/rust/api/core.dart' as rust;
 import '../../../services/vault_service.dart';
@@ -749,11 +751,44 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
     required ValueChanged<bool> onSelected,
     required bool isDark,
   }) {
+    final skipBlur = !kIsWeb && Platform.isAndroid;
     return ClipRRect(
       borderRadius: BorderRadius.circular(18),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-        child: Container(
+      child: skipBlur
+          ? _buildOptionCardBody(
+              label: label,
+              code: code,
+              icon: icon,
+              selected: selected,
+              onSelected: onSelected,
+              isDark: isDark,
+              skipBlur: skipBlur,
+            )
+          : BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+              child: _buildOptionCardBody(
+                label: label,
+                code: code,
+                icon: icon,
+                selected: selected,
+                onSelected: onSelected,
+                isDark: isDark,
+                skipBlur: skipBlur,
+              ),
+            ),
+    );
+  }
+
+  Widget _buildOptionCardBody({
+    required String label,
+    required String code,
+    required IconData icon,
+    required bool selected,
+    required ValueChanged<bool> onSelected,
+    required bool isDark,
+    required bool skipBlur,
+  }) {
+    return Container(
           decoration: BoxDecoration(
             color: selected
                 ? (isDark
@@ -838,9 +873,7 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
               ),
             ),
           ),
-        ),
-      ),
-    );
+        );
   }
 
   /// Builds a full-width frosted option card for 'Exclude ambiguous'.
@@ -852,19 +885,16 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
     required ValueChanged<bool> onSelected,
     required bool isDark,
   }) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(18),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-        child: Container(
-          decoration: BoxDecoration(
-            color: selected
-                ? (isDark
-                    ? const Color(0xFF1E1E2C).withValues(alpha: 0.70)
-                    : Colors.white.withValues(alpha: 0.85))
-                : (isDark
-                    ? const Color(0xFF14141E).withValues(alpha: 0.40)
-                    : Colors.white.withValues(alpha: 0.40)),
+    final skipBlur = !kIsWeb && Platform.isAndroid;
+    final card = Container(
+      decoration: BoxDecoration(
+        color: selected
+            ? (isDark
+                ? const Color(0xFF1E1E2C).withValues(alpha: skipBlur ? 0.92 : 0.70)
+                : Colors.white.withValues(alpha: skipBlur ? 0.95 : 0.85))
+            : (isDark
+                ? const Color(0xFF14141E).withValues(alpha: skipBlur ? 0.85 : 0.40)
+                : Colors.white.withValues(alpha: skipBlur ? 0.85 : 0.40)),
             borderRadius: BorderRadius.circular(18),
             border: Border.all(
               color: selected
@@ -967,8 +997,15 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
               ),
             ),
           ),
-        ),
-      ),
+        );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: skipBlur
+          ? card
+          : BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+              child: card,
+            ),
     );
   }
 }

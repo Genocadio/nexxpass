@@ -113,6 +113,10 @@ class FakeAutofillPlatformService extends AutofillPlatformService {
   void registerOnDemandPasswordHandler(
     Future<String?> Function(String uuid)? handler, {
     Future<String?> Function(String uuid)? totpHandler,
+    Future<Map<String, dynamic>?> Function(List<String> uuids)?
+    totpBatchHandler,
+    Future<Map<String, dynamic>?> Function(Map<String, dynamic> args)?
+    createRecordHandler,
     Future<String?> Function({
       required String rpId,
       required String userName,

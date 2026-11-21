@@ -84,6 +84,7 @@ class PopupController {
     this.newItemUrl = document.getElementById('newItemUrl');
     this.newItemUsername = document.getElementById('newItemUsername');
     this.newItemPassword = document.getElementById('newItemPassword');
+    this.newItemTotp = document.getElementById('newItemTotp');
     this.toggleNewPasswordBtn = document.getElementById('toggleNewPasswordBtn');
     this.fillNewPasswordBtn = document.getElementById('fillNewPasswordBtn');
     this.newItemCardHolder = document.getElementById('newItemCardHolder');
@@ -151,6 +152,17 @@ class PopupController {
       if (this.newItemPassword) {
         this.newItemPassword.value = generated;
         this.newItemPassword.type = 'text';
+      }
+    });
+
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (msg?.type === 'vaultStatusUpdate' && msg.status) {
+        this.vaultStatus = msg.status;
+        if (msg.status === 'locked') {
+          this._showState('locked');
+        } else if (msg.status === 'unlocked' && this.currentState === 'locked') {
+          this._loadVaultMetadata().then(() => this._showState('unlocked'));
+        }
       }
     });
   }
@@ -364,10 +376,56 @@ class PopupController {
   _createCredentialItem(credential) {
     const item = document.createElement('div');
     item.className = 'credential-item';
-    item.innerHTML = `
+    item.style.display = 'flex';
+    item.style.alignItems = 'center';
+    item.style.justifyContent = 'space-between';
+    item.style.gap = '8px';
+
+    const subtitle = credential.username || credential.cardBrand || credential.domain || credential.recordType || '';
+    const info = document.createElement('div');
+    info.style.overflow = 'hidden';
+    info.innerHTML = `
       <div class="credential-title">${this._escapeHtml(credential.title)}</div>
-      <div class="credential-username">${this._escapeHtml(credential.username)}</div>
+      <div class="credential-username">${this._escapeHtml(subtitle)}</div>
     `;
+    item.appendChild(info);
+
+    if (credential.hasTotp) {
+      const totpBtn = document.createElement('button');
+      totpBtn.type = 'button';
+      totpBtn.className = 'btn btn-secondary';
+      totpBtn.style.padding = '4px 8px';
+      totpBtn.style.fontSize = '11px';
+      totpBtn.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace';
+      totpBtn.style.flex = 'none';
+      totpBtn.textContent = credential.totpCode
+        ? `${credential.totpCode.slice(0, 3)} ${credential.totpCode.slice(3)}`
+        : '2FA';
+      totpBtn.title = 'Copy & fill 2FA authenticator code';
+      totpBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        try {
+          const resp = await chrome.runtime.sendMessage({
+            type: 'getTotpCode',
+            credentialId: credential.id,
+            domain: credential.domain
+          });
+          const code = resp?.data?.code || credential.totpCode;
+          if (code) {
+            await navigator.clipboard.writeText(code);
+            totpBtn.textContent = `✓ ${code}`;
+            const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+            if (tabs[0]?.id != null) {
+              chrome.tabs.sendMessage(tabs[0].id, { type: 'fillTotpCode', code }).catch(() => {});
+            }
+            setTimeout(() => {
+              totpBtn.textContent = `${code.slice(0, 3)} ${code.slice(3)}`;
+            }, 1800);
+          }
+        } catch (_) {}
+      });
+      item.appendChild(totpBtn);
+    }
 
     item.addEventListener('click', () => {
       this._fillWithCredential(credential.id, credential.domain);
@@ -566,6 +624,7 @@ class PopupController {
       this.newItemPassword.value = '';
       this.newItemPassword.type = 'password';
     }
+    if (this.newItemTotp) this.newItemTotp.value = '';
     if (this.newItemCardHolder) this.newItemCardHolder.value = '';
     if (this.newItemCardNumber) this.newItemCardNumber.value = '';
     if (this.newItemCardMonth) this.newItemCardMonth.value = '';
@@ -624,8 +683,9 @@ class PopupController {
       const url = this.newItemUrl?.value.trim() || '';
       const username = this.newItemUsername?.value.trim() || '';
       const password = this.newItemPassword?.value || '';
-      if (!username && !password) {
-        this._showNewItemError('Enter a username or password.');
+      const totpSecret = this.newItemTotp?.value.trim() || '';
+      if (!username && !password && !totpSecret) {
+        this._showNewItemError('Enter a username, password, or 2FA authenticator key.');
         return;
       }
       let domain = '';
@@ -635,12 +695,13 @@ class PopupController {
         }
       } catch (_) {}
       credentialData = {
-        recordType: 'login',
+        recordType: (!username && !password && totpSecret) ? 'authenticator' : 'login',
         title: title || domain || username || 'Saved Login',
         url,
         domain,
         username,
-        password
+        password,
+        totpSecret
       };
     } else if (this.newItemType === 'card') {
       const cardNumber = (this.newItemCardNumber?.value || '').replace(/\s+/g, '');

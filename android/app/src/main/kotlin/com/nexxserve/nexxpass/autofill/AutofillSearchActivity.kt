@@ -1,7 +1,7 @@
 package com.nexxserve.nexxpass.autofill
 
-import android.app.Activity
 import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
 import android.app.assist.AssistStructure
 import android.content.Intent
 import android.os.Build
@@ -19,7 +19,9 @@ import android.view.autofill.AutofillId
 import android.view.autofill.AutofillManager
 import android.widget.BaseAdapter
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.ListView
+import android.widget.ProgressBar
 import android.widget.TextView
 import com.nexxserve.nexxpass.R
 import io.flutter.embedding.engine.FlutterEngine
@@ -43,7 +45,7 @@ import java.util.concurrent.Executors
  * the returned dataset only contains values for the fields of the form the
  * user was filling.
  */
-class AutofillSearchActivity : Activity() {
+class AutofillSearchActivity : AppCompatActivity() {
 
     companion object {
         private const val TAG = "AutofillSearch"
@@ -78,8 +80,11 @@ class AutofillSearchActivity : Activity() {
 
     private lateinit var subtitleView: TextView
     private lateinit var filterInput: EditText
+    private lateinit var clearButton: ImageButton
     private lateinit var listView: ListView
+    private lateinit var loadingView: ProgressBar
     private lateinit var emptyView: TextView
+    private val searchAdapter = SearchAdapter()
 
     private var allRecords: List<Map<String, String>> = emptyList()
     private var engine: FlutterEngine? = null
@@ -89,6 +94,7 @@ class AutofillSearchActivity : Activity() {
     private var formKind: String = "login"
     private var searchDomain: String = ""
     private var lockedDialog: AlertDialog? = null
+    private var isFilling: Boolean = false
 
     /** The form the accessibility service detected, when this is an a11y pick. */
     private var accessibilityForm: AccessibilityForm? = null
@@ -132,8 +138,18 @@ class AutofillSearchActivity : Activity() {
 
         subtitleView = findViewById(R.id.autofill_search_subtitle)
         filterInput = findViewById(R.id.autofill_search_filter)
+        clearButton = findViewById(R.id.autofill_search_clear)
         listView = findViewById(R.id.autofill_search_list)
+        loadingView = findViewById(R.id.autofill_search_loading)
         emptyView = findViewById(R.id.autofill_search_empty)
+
+        findViewById<ImageButton>(R.id.autofill_search_close).setOnClickListener {
+            finishCanceled()
+        }
+        clearButton.setOnClickListener {
+            filterInput.text?.clear()
+        }
+        listView.adapter = searchAdapter
 
         val domain = intent.getStringExtra(NexxPassAutofillService.EXTRA_SEARCH_DOMAIN).orEmpty()
         searchDomain = domain
@@ -205,9 +221,13 @@ class AutofillSearchActivity : Activity() {
         filterInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: Editable?) = applyFilter()
+            override fun afterTextChanged(s: Editable?) {
+                clearButton.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE
+                applyFilter()
+            }
         })
         listView.setOnItemClickListener { parent, _, position, _ ->
+            if (isFilling) return@setOnItemClickListener
             @Suppress("UNCHECKED_CAST")
             val record = parent.adapter.getItem(position) as? Map<String, String> ?: return@setOnItemClickListener
             fillWith(record)
@@ -242,6 +262,8 @@ class AutofillSearchActivity : Activity() {
 
     private fun loadRecords() {
         subtitleView.text = "Loading vault…"
+        loadingView.visibility = View.VISIBLE
+        emptyView.visibility = View.GONE
         executor.execute {
             try {
                 val obtained = NexxPassAutofillService.obtainEngine(
@@ -249,7 +271,10 @@ class AutofillSearchActivity : Activity() {
                     NexxPassAutofillService.UNLOCK_ENGINE_READY_TIMEOUT_MS
                 )
                 if (obtained == null) {
-                    post { showNotice("NexxPass is still starting. Try again in a moment.") }
+                    post {
+                        loadingView.visibility = View.GONE
+                        showNotice("NexxPass is still starting. Try again in a moment.")
+                    }
                     return@execute
                 }
                 engine = obtained
@@ -257,7 +282,10 @@ class AutofillSearchActivity : Activity() {
                     NexxPassAutofillService.queryBridge(obtained, "isUnlocked", null) as? Boolean
                         ?: false
                 if (!unlocked) {
-                    post { showLocked() }
+                    post {
+                        loadingView.visibility = View.GONE
+                        showLocked()
+                    }
                     return@execute
                 }
                 val raw = NexxPassAutofillService.queryBridge(obtained, "listRecords", null)
@@ -266,6 +294,7 @@ class AutofillSearchActivity : Activity() {
                 val records = decodeRecords(raw)
                     .filter { it["recordType"] == if (formKind == "card") "card" else "login" }
                 post {
+                    loadingView.visibility = View.GONE
                     allRecords = records
                     val noun = if (formKind == "card") "card" else "login"
                     subtitleView.text = if (records.isEmpty()) {
@@ -278,13 +307,18 @@ class AutofillSearchActivity : Activity() {
             } catch (e: Exception) {
                 // An exception escaping an executor Runnable reaches the
                 // default uncaught handler and kills the app process.
-                post { showNotice("Could not reach the vault. Try again in a moment.") }
+                post {
+                    loadingView.visibility = View.GONE
+                    showNotice("Could not reach the vault. Try again in a moment.")
+                }
             }
         }
     }
 
     private fun fillWith(record: Map<String, String>) {
         val selectedEngine = engine ?: return
+        if (isFilling) return
+        isFilling = true
         subtitleView.text = "Filling…"
         executor.execute {
             try {
@@ -324,6 +358,7 @@ class AutofillSearchActivity : Activity() {
                 }
                 post {
                     if (dataset == null) {
+                        isFilling = false
                         subtitleView.text = if (formKind == "card") {
                             "Could not fill that card"
                         } else {
@@ -350,6 +385,7 @@ class AutofillSearchActivity : Activity() {
                 // Same as loadRecords: an escaping exception here would
                 // reach the uncaught handler and kill the app process.
                 post {
+                    isFilling = false
                     subtitleView.text = if (formKind == "card") {
                         "Could not fill that card"
                     } else {
@@ -432,8 +468,7 @@ class AutofillSearchActivity : Activity() {
                     (record["cardBrand"] ?: "").lowercase().contains(query)
             }
         }
-        listView.adapter = SearchAdapter(filtered)
-        val noun = if (formKind == "card") "card" else "login"
+        searchAdapter.updateRows(filtered)
         when {
             allRecords.isEmpty() -> {
                 emptyView.text = if (formKind == "card") "No saved cards yet" else "No saved logins yet"
@@ -448,8 +483,8 @@ class AutofillSearchActivity : Activity() {
     }
 
     private fun showLocked() {
-        if (isFinishing) return
-        lockedDialog = AlertDialog.Builder(this, R.style.Theme_NexxPass_AutofillDialog)
+        if (isFinishing || isDestroyed) return
+        lockedDialog = AlertDialog.Builder(this, R.style.Theme_NexxPass_UnlockDialog)
             .setTitle("NexxPass is locked")
             .setMessage("Unlock NexxPass, then choose Search NexxPass again.")
             .setCancelable(false)
@@ -459,7 +494,7 @@ class AutofillSearchActivity : Activity() {
     }
 
     private fun showNotice(message: String) {
-        if (isFinishing) return
+        if (isFinishing || isDestroyed) return
         subtitleView.text = message
     }
 
@@ -488,7 +523,11 @@ class AutofillSearchActivity : Activity() {
     }
 
     private fun post(block: () -> Unit) {
-        mainHandler.post(block)
+        mainHandler.post {
+            if (!isFinishing && !isDestroyed) {
+                block()
+            }
+        }
     }
 
     private fun decodeRecords(raw: Any?): List<Map<String, String>> {
@@ -512,9 +551,13 @@ class AutofillSearchActivity : Activity() {
      * Two-line list row: title, then username. `simple_list_item_2` keeps the
      * whole screen visually native without extra resources.
      */
-    private inner class SearchAdapter(
-        private val rows: List<Map<String, String>>
-    ) : BaseAdapter() {
+    private inner class SearchAdapter : BaseAdapter() {
+        private var rows: List<Map<String, String>> = emptyList()
+
+        fun updateRows(next: List<Map<String, String>>) {
+            rows = next
+            notifyDataSetChanged()
+        }
 
         override fun getCount(): Int = rows.size
 
@@ -524,12 +567,16 @@ class AutofillSearchActivity : Activity() {
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val view = convertView ?: layoutInflater.inflate(
-                android.R.layout.simple_list_item_2, parent, false
+                R.layout.autofill_search_row, parent, false
             )
             val record = rows[position]
-            val text1 = view.findViewById<TextView>(android.R.id.text1)
-            val text2 = view.findViewById<TextView>(android.R.id.text2)
-            text1.text = record["title"].orEmpty().ifEmpty { "NexxPass" }
+            val title = record["title"].orEmpty().ifEmpty { "NexxPass" }
+            val avatarView = view.findViewById<TextView>(R.id.autofill_row_avatar)
+            val text1 = view.findViewById<TextView>(R.id.autofill_row_title)
+            val text2 = view.findViewById<TextView>(R.id.autofill_row_subtitle)
+
+            avatarView.text = title.trim().take(1).uppercase().ifEmpty { "•" }
+            text1.text = title
             // Cards have no username; the brand is what identifies one.
             text2.text = if (formKind == "card") {
                 record["cardBrand"].orEmpty().ifEmpty { "Saved card" }

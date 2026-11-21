@@ -184,14 +184,16 @@ class BrowserExtensionManager {
     guard fileManager.isExecutableFile(atPath: Self.nativeHostBinaryPath) else {
       return false
     }
-    if fileManager.fileExists(atPath: Self.chromeNativeHostPath) {
-      return true
-    }
-    if fileManager.fileExists(atPath: Self.firefoxNativeHostPath) {
-      return true
-    }
-    if fileManager.fileExists(atPath: Self.edgeNativeHostPath) {
-      return true
+    for path in [
+      Self.chromeNativeHostPath,
+      Self.firefoxNativeHostPath,
+      Self.edgeNativeHostPath,
+      Self.braveNativeHostPath,
+      Self.chromiumNativeHostPath
+    ] {
+      if fileManager.fileExists(atPath: path) {
+        return true
+      }
     }
     return false
   }
@@ -307,18 +309,9 @@ class BrowserExtensionManager {
   /// into the user's real ~/Library/Application Support directories (useful when
   /// App Sandbox prevents direct writes outside the app container).
   func getManifestInstallCommand() -> String {
+    let origins = collectAllowedChromiumOrigins()
     let defaults = UserDefaults.standard
-    let chromeId = defaults.string(forKey: "NexxPass_ChromeExtensionId") ?? ""
-    let edgeId = defaults.string(forKey: "NexxPass_EdgeExtensionId") ?? ""
     let firefoxId = defaults.string(forKey: "NexxPass_FirefoxExtensionId") ?? ""
-
-    var origins: [String] = ["chrome-extension://\(Self.defaultChromiumExtensionId)/"]
-    if !chromeId.isEmpty && chromeId != Self.defaultChromiumExtensionId {
-      origins.append("chrome-extension://\(chromeId)/")
-    }
-    if !edgeId.isEmpty && edgeId != Self.defaultChromiumExtensionId && edgeId != chromeId {
-      origins.append("chrome-extension://\(edgeId)/")
-    }
 
     let ffAllowed = firefoxId.isEmpty ? Self.defaultFirefoxExtensionId : firefoxId
     let hostBin = Self.nativeHostBinaryPath.replacingOccurrences(of: "'", with: "'\\''")
@@ -342,11 +335,13 @@ class BrowserExtensionManager {
       .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
 
     return """
-    mkdir -p "$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts" "$HOME/Library/Application Support/Microsoft Edge/NativeMessagingHosts" "$HOME/Library/Application Support/Mozilla/NativeMessagingHosts" && \
+    mkdir -p "$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts" "$HOME/Library/Application Support/Microsoft Edge/NativeMessagingHosts" "$HOME/Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts" "$HOME/Library/Application Support/Chromium/NativeMessagingHosts" "$HOME/Library/Application Support/Mozilla/NativeMessagingHosts" && \
     cat <<'EOF' > "$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.nexxserve.nexxpass.json"
     \(chromiumJson)
     EOF
     cp "$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.nexxserve.nexxpass.json" "$HOME/Library/Application Support/Microsoft Edge/NativeMessagingHosts/com.nexxserve.nexxpass.json" && \
+    cp "$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.nexxserve.nexxpass.json" "$HOME/Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts/com.nexxserve.nexxpass.json" && \
+    cp "$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.nexxserve.nexxpass.json" "$HOME/Library/Application Support/Chromium/NativeMessagingHosts/com.nexxserve.nexxpass.json" && \
     cat <<'EOF' > "$HOME/Library/Application Support/Mozilla/NativeMessagingHosts/com.nexxserve.nexxpass.json"
     \(firefoxJson)
     EOF
@@ -506,6 +501,7 @@ class BrowserExtensionManager {
         : extensionId
       UserDefaults.standard.set(extIdToSave, forKey: Self.browserIdKey(browserKey))
       sessionDeniedBrowsers.remove(browserKey)
+      registerNativeHost()
       for item in queued {
         let action = (item.json["action"] as? String) ?? ""
         forwardToFlutterChannel(
@@ -734,8 +730,55 @@ class BrowserExtensionManager {
     realHomeDirectory + "/Library/Application Support/Microsoft Edge/NativeMessagingHosts/com.nexxserve.nexxpass.json"
   }
 
+  static var braveNativeHostPath: String {
+    realHomeDirectory + "/Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts/com.nexxserve.nexxpass.json"
+  }
+
+  static var chromiumNativeHostPath: String {
+    realHomeDirectory + "/Library/Application Support/Chromium/NativeMessagingHosts/com.nexxserve.nexxpass.json"
+  }
+
+  static var vivaldiNativeHostPath: String {
+    realHomeDirectory + "/Library/Application Support/Vivaldi/NativeMessagingHosts/com.nexxserve.nexxpass.json"
+  }
+
   static var safariExtensionPath: String {
     realHomeDirectory + "/Library/Safari/LocalStorage/nexxpass"
+  }
+
+  /// Removes all installed browser Native Messaging Host manifests and IPC socket files
+  func unregisterAllNativeHostManifests() {
+    if serverSocketFd >= 0 {
+      Darwin.close(serverSocketFd)
+      serverSocketFd = -1
+    }
+    unlink(Self.nativeHostSocketPath)
+    let manifestPaths = [
+      Self.chromeNativeHostPath,
+      Self.firefoxNativeHostPath,
+      Self.edgeNativeHostPath,
+      Self.braveNativeHostPath,
+      Self.chromiumNativeHostPath,
+      Self.vivaldiNativeHostPath
+    ]
+    for path in manifestPaths {
+      try? fileManager.removeItem(atPath: path)
+    }
+  }
+
+  private func collectAllowedChromiumOrigins() -> [String] {
+    let defaults = UserDefaults.standard
+    var allowedOrigins: [String] = ["chrome-extension://\(Self.defaultChromiumExtensionId)/"]
+    for key in ["chrome", "edge", "brave", "chromium"] {
+      if let extId = defaults.string(forKey: Self.browserIdKey(key)),
+         !extId.isEmpty {
+        let origin = "chrome-extension://\(extId)/"
+        if !allowedOrigins.contains(origin) {
+          allowedOrigins.append(origin)
+        }
+      }
+    }
+    return allowedOrigins
   }
 
   // MARK: - Native Host Installation
@@ -771,21 +814,7 @@ class BrowserExtensionManager {
 
       let hostPath = hostDir + "/com.nexxserve.nexxpass.json"
       let appPath = Self.nativeHostBinaryPath
-      let defaults = UserDefaults.standard
-      var allowedOrigins: [String] = ["chrome-extension://\(Self.defaultChromiumExtensionId)/"]
-      if let chromeId = defaults.string(forKey: "NexxPass_ChromeExtensionId"),
-         !chromeId.isEmpty,
-         chromeId != Self.defaultChromiumExtensionId {
-        allowedOrigins.append("chrome-extension://\(chromeId)/")
-      }
-      if let edgeId = defaults.string(forKey: "NexxPass_EdgeExtensionId"),
-         !edgeId.isEmpty,
-         edgeId != Self.defaultChromiumExtensionId {
-        let origin = "chrome-extension://\(edgeId)/"
-        if !allowedOrigins.contains(origin) {
-          allowedOrigins.append(origin)
-        }
-      }
+      let allowedOrigins = collectAllowedChromiumOrigins()
 
       let hostConfig: [String: Any] = [
         "name": "com.nexxserve.nexxpass",

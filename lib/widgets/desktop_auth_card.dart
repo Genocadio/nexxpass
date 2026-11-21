@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Adaptive container that centers and constrains authentication and onboarding
 /// surfaces on macOS and wider desktop screens, preventing overly wide layouts.
@@ -51,9 +51,19 @@ class DesktopAuthCard extends StatelessWidget {
           return child;
         }
 
+        final compactHeight = constraints.maxHeight < 680;
+        final cardPadding = padding ??
+            EdgeInsets.symmetric(
+              horizontal: 32,
+              vertical: compactHeight ? 22 : 36,
+            );
+
         return Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+            padding: EdgeInsets.symmetric(
+              horizontal: 24,
+              vertical: compactHeight ? 12 : 28,
+            ),
             child: ConstrainedBox(
               constraints: BoxConstraints(
                 maxWidth: maxWidth,
@@ -64,7 +74,7 @@ class DesktopAuthCard extends StatelessWidget {
                 children: [
                   if (header != null) ...[
                     header!,
-                    const SizedBox(height: 16),
+                    SizedBox(height: compactHeight ? 10 : 16),
                   ],
                   Container(
                     decoration: BoxDecoration(
@@ -87,11 +97,7 @@ class DesktopAuthCard extends StatelessWidget {
                         ),
                       ],
                     ),
-                    padding: padding ??
-                        const EdgeInsets.symmetric(
-                          horizontal: 32,
-                          vertical: 36,
-                        ),
+                    padding: cardPadding,
                     child: child,
                   ),
                 ],

@@ -30,8 +30,17 @@
          theme like the rest of the app (it used to be locked to Light and
          glared in dark mode); the layout reads ?textColorPrimary/Secondary and
          ?listDivider, which AppCompat resolves for both modes. -->
-    <style name="Theme.NexxPass.AutofillSearch" parent="Theme.AppCompat.DayNight.NoActionBar">
+    <style name="Theme.NexxPass.AutofillSearch" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="android:windowNoTitle">true</item>
+        <item name="colorPrimary">@color/nexxpass_unlock_primary</item>
+        <item name="colorOnPrimary">@color/nexxpass_unlock_on_primary</item>
+        <item name="colorSurface">@color/nexxpass_unlock_surface</item>
+        <item name="colorOnSurface">@color/nexxpass_unlock_on_surface</item>
+        <item name="colorOnSurfaceVariant">@color/nexxpass_unlock_on_surface_variant</item>
+        <item name="colorOutline">@color/nexxpass_unlock_outline</item>
+        <item name="colorSurfaceContainerHighest">@color/nexxpass_unlock_surface_highest</item>
+        <item name="android:windowBackground">@color/nexxpass_unlock_surface</item>
+        <item name="android:statusBarColor">@color/nexxpass_unlock_surface</item>
     </style>
 
     <style name="Theme.NexxPass.Translucent" parent="@android:style/Theme.Translucent.NoTitleBar">

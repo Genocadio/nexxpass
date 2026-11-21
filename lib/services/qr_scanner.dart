@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../features/settings/screens/sync_qr_scan_screen.dart';
 import '../features/vault/screens/qr_scan_screen.dart';

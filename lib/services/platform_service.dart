@@ -90,6 +90,22 @@ class PlatformService {
     }
   }
 
+  /// Notifies the macOS Menu Bar agent whether a vault has been created/linked yet.
+  static Future<void> setVaultExists(bool exists) async {
+    if (kIsWeb || !Platform.isMacOS) return;
+
+    try {
+      await _channel.invokeMethod<void>(
+        'setVaultExists',
+        {'exists': exists},
+      );
+    } on PlatformException {
+      // Unsupported — ignore.
+    } on MissingPluginException {
+      // Channel not registered — ignore.
+    }
+  }
+
   /// Drops down the macOS Menu Bar popover focused on password entry,
   /// or activates the main window if no Menu Bar status item is enabled.
   static Future<String?> showUnlockPrompt() async {
@@ -125,11 +141,16 @@ class PlatformService {
   ///
   /// Falls back to the standard Flutter clipboard when the native channel is
   /// unavailable so the copy always succeeds.
-  static Future<void> writeSensitiveClipboard(String text, {int? timeoutMs}) async {
+  static Future<void> writeSensitiveClipboard(
+    String text, {
+    int? timeoutMs,
+    bool? localOnly,
+  }) async {
     try {
       await _channel.invokeMethod<void>('setSensitiveClip', {
         'text': text,
         'timeoutMs': ?timeoutMs,
+        'localOnly': ?localOnly,
       });
       return;
     } on PlatformException {
@@ -385,7 +406,7 @@ class PlatformService {
         'revokeBrowserAccess',
         {
           'extensionId': extensionId,
-          if (browser != null) 'browser': browser,
+          'browser': ?browser,
         },
       );
     } on PlatformException {
@@ -404,6 +425,45 @@ class PlatformService {
       }
     } catch (e) {
       // Ignore URL launch errors
+    }
+  }
+
+  /// Quits the macOS application and its Menu Bar background helper.
+  static Future<void> quitApp() async {
+    if (kIsWeb || !Platform.isMacOS) return;
+    try {
+      await _channel.invokeMethod<void>('quitApp');
+    } on PlatformException {
+      // Ignore
+    } on MissingPluginException {
+      // Ignore
+    }
+  }
+
+  /// Cleans up all macOS system integrations (Login Item, LaunchAgent plist,
+  /// Browser Native Messaging manifests, AutoFill credential identities, and
+  /// Keychain entries) and optionally deletes local vault data and moves
+  /// NexxPass.app to the Trash before quitting.
+  static Future<void> performUninstallCleanup({
+    required bool deleteVaultData,
+    bool moveAppToTrash = false,
+    bool quitAfter = true,
+  }) async {
+    if (kIsWeb || !Platform.isMacOS) return;
+
+    try {
+      await _channel.invokeMethod<void>(
+        'performUninstallCleanup',
+        {
+          'deleteVaultData': deleteVaultData,
+          'moveAppToTrash': moveAppToTrash,
+          'quitAfter': quitAfter,
+        },
+      );
+    } on PlatformException {
+      // Ignore
+    } on MissingPluginException {
+      // Ignore
     }
   }
 }

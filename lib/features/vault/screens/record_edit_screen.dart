@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:ui';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -1245,14 +1245,21 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           '"${info.filename}" will be deleted from this record. This cannot '
           'be undone.',
         ),
+        actionsAlignment: MainAxisAlignment.center,
         actions: [
-          TextButton(
+          TextButton.icon(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
+            icon: const Icon(Icons.close_rounded, size: 18),
+            label: const Text('Cancel', maxLines: 1, softWrap: false),
           ),
-          FilledButton(
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Remove'),
+            icon: const Icon(Icons.delete_outline_rounded, size: 18),
+            label: const Text('Remove', maxLines: 1, softWrap: false),
           ),
         ],
       ),
@@ -1748,14 +1755,17 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           content: Text(
             '"${target.title}" already has an authenticator key. Replace it?',
           ),
+          actionsAlignment: MainAxisAlignment.center,
           actions: [
-            TextButton(
+            TextButton.icon(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
+              icon: const Icon(Icons.close_rounded, size: 18),
+              label: const Text('Cancel', maxLines: 1, softWrap: false),
             ),
-            FilledButton(
+            FilledButton.icon(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Replace'),
+              icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+              label: const Text('Replace', maxLines: 1, softWrap: false),
             ),
           ],
         ),
@@ -1829,14 +1839,21 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Discard changes?'),
         content: const Text('Your edits to this entry have not been saved.'),
+        actionsAlignment: MainAxisAlignment.center,
         actions: [
-          TextButton(
+          TextButton.icon(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Keep editing'),
+            icon: const Icon(Icons.edit_outlined, size: 18),
+            label: const Text('Keep', maxLines: 1, softWrap: false),
           ),
-          FilledButton(
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Discard'),
+            icon: const Icon(Icons.delete_outline_rounded, size: 18),
+            label: const Text('Discard', maxLines: 1, softWrap: false),
           ),
         ],
       ),
@@ -4078,10 +4095,12 @@ class _LinkTargetPickerState extends State<_LinkTargetPicker> {
           ],
         ),
       ),
+      actionsAlignment: MainAxisAlignment.center,
       actions: [
-        TextButton(
+        TextButton.icon(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          icon: const Icon(Icons.close_rounded, size: 18),
+          label: const Text('Cancel', maxLines: 1, softWrap: false),
         ),
       ],
     );

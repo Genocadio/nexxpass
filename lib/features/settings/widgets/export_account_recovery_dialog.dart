@@ -2,7 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../core/errors/vault_errors.dart';
 import '../../../services/sync/account_recovery_service.dart';
@@ -217,17 +217,20 @@ class _ExportAccountRecoveryDialogState extends State<ExportAccountRecoveryDialo
           ],
         ),
       ),
+      actionsAlignment: MainAxisAlignment.center,
       actions: [
-        TextButton(
+        TextButton.icon(
           onPressed: _loading ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          icon: const Icon(Icons.close_rounded, size: 18),
+          label: const Text('Cancel', maxLines: 1, softWrap: false),
         ),
-        FilledButton(
+        FilledButton.icon(
           key: const Key('recovery_export_submit_button'),
           onPressed: _canSubmit ? _performExport : null,
-          child: _loading
+          icon: _loading
               ? const FilledButtonSpinner(size: 18)
-              : const Text('Export Backup'),
+              : const Icon(Icons.download_rounded, size: 18),
+          label: const Text('Export', maxLines: 1, softWrap: false),
         ),
       ],
     );

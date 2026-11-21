@@ -6,8 +6,10 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../core/constants/settings_store.dart';
 import '../core/rust/api/core.dart' as rust;
 import '../features/biometric/biometric_unlock_service.dart';
+import '../features/vault/providers/vault_provider.dart' show formatRecordTitle;
 import 'platform_service.dart';
 import 'totp_service.dart';
 import 'vault_service.dart';
@@ -21,6 +23,7 @@ class BrowserExtensionBridge {
   static String? _sessionKey;
   static bool _initialized = false;
   static VoidCallback? _onUnlocked;
+  static VoidCallback? _onLocked;
   static final Map<String, int> _seenNonces = <String, int>{};
   static const int _replayWindowMs = 5 * 60 * 1000;
   static const MethodChannel _autofillHostChannel = MethodChannel(
@@ -31,6 +34,7 @@ class BrowserExtensionBridge {
     'ping',
     'getVaultStatus',
     'unlockVault',
+    'lockVault',
   };
 
   /// Clears the active encrypted browser extension session key and replay cache.
@@ -40,9 +44,12 @@ class BrowserExtensionBridge {
   }
 
   /// Registers the platform channel handlers on macOS. Idempotent.
-  static void init({VoidCallback? onUnlocked}) {
+  static void init({VoidCallback? onUnlocked, VoidCallback? onLocked}) {
     if (onUnlocked != null) {
       _onUnlocked = onUnlocked;
+    }
+    if (onLocked != null) {
+      _onLocked = onLocked;
     }
     if (_initialized || kIsWeb || !Platform.isMacOS) return;
     _initialized = true;
@@ -59,15 +66,29 @@ class BrowserExtensionBridge {
     try {
       final items = await VaultService.instance.listRecords();
       final records = items
-          .where((item) => !item.archived && item.recordType == 'login')
+          .where(
+            (item) =>
+                !item.archived &&
+                (item.recordType == 'login' ||
+                    item.recordType == 'authenticator' ||
+                    item.recordType == 'passkey' ||
+                    item.recordType == 'card'),
+          )
           .map((item) => {
                 'uuid': item.uuid,
-                'title': item.title,
-                'username': item.username,
-                'domain': _extractHost(item.primaryUri ?? item.url) ?? '',
+                'title': formatRecordTitle(item.title),
+                'username': item.recordType == 'card'
+                    ? (item.cardBrand ?? 'Payment card')
+                    : item.username,
+                'domain':
+                    _extractHost(item.primaryUri ?? item.url) ?? item.title,
                 'favorite': item.favorite,
-                'hasTotp': item.hasTotp,
-                'isPasskey': false,
+                'hasTotp': item.hasTotp || item.recordType == 'authenticator',
+                'isPasskey': item.recordType == 'passkey',
+                'hasPasskey': item.recordType == 'passkey' ||
+                    item.tags.contains('passkey'),
+                'recordType': item.recordType,
+                'cardBrand': item.cardBrand ?? '',
               })
           .toList();
       await _autofillHostChannel.invokeMethod<bool>(
@@ -207,11 +228,23 @@ class BrowserExtensionBridge {
             'sessionKey': _sessionKey,
           });
 
+        case 'lockVault':
+          revokeSession();
+          try {
+            await VaultService.instance.lockVault();
+          } catch (_) {}
+          await PlatformService.setVaultUnlocked(false);
+          _onLocked?.call();
+          return _ok(id, {'status': 'locked'});
+
         case 'searchCredentials':
           return await _handleSearchCredentials(id, params);
 
         case 'fillCredential':
           return await _handleFillCredential(id, params);
+
+        case 'getTotpCode':
+          return await _handleGetTotpCode(id, params);
 
         case 'saveCredential':
           return await _handleSaveCredential(id, params);
@@ -249,15 +282,45 @@ class BrowserExtensionBridge {
 
     final domain = (params['domain'] as String?)?.trim().toLowerCase();
     final query = (params['query'] as String?)?.trim().toLowerCase();
+    final formKind =
+        ((params['formKind'] as String?) ?? 'login').trim().toLowerCase();
     final limit = (params['limit'] as num?)?.toInt() ?? 10;
+
+    if (SettingsStore.isDomainBlacklisted(domain)) {
+      return _ok(id, {'credentials': const <Map<String, dynamic>>[]});
+    }
 
     final items = await VaultService.instance.listRecords();
     final matches = items.where((item) {
-      if (item.archived || item.recordType != 'login') return false;
+      if (item.archived) return false;
 
-      if (domain != null && domain.isNotEmpty) {
+      if (formKind == 'card') {
+        if (item.recordType != 'card') return false;
+      } else if (formKind == 'identity') {
+        if (item.recordType != 'identity') return false;
+      } else if (formKind == 'totp') {
+        if (!item.hasTotp) return false;
+      } else if (formKind == 'any') {
+        if (!const {'login', 'authenticator', 'card', 'identity'}
+            .contains(item.recordType)) {
+          return false;
+        }
+      } else {
+        if (item.recordType != 'login' && item.recordType != 'authenticator') {
+          return false;
+        }
+      }
+
+      if (domain != null &&
+          domain.isNotEmpty &&
+          formKind != 'card' &&
+          formKind != 'identity') {
         final itemHost = _extractHost(item.primaryUri ?? item.url);
-        if (itemHost == null || !_hostsMatch(domain, itemHost)) {
+        final titleMatchesDomain = item.recordType == 'authenticator' &&
+            domain.contains(item.title.trim().toLowerCase()) &&
+            item.title.trim().length >= 3;
+        if ((itemHost == null || !_hostsMatch(domain, itemHost)) &&
+            !titleMatchesDomain) {
           return false;
         }
       }
@@ -267,6 +330,7 @@ class BrowserExtensionBridge {
           item.title,
           item.username,
           item.primaryUri ?? '',
+          item.cardBrand ?? '',
           ...item.tags,
         ];
         final matched = haystacks.any((h) => h.toLowerCase().contains(query));
@@ -281,8 +345,72 @@ class BrowserExtensionBridge {
       return a.title.toLowerCase().compareTo(b.title.toLowerCase());
     });
 
-    final capped = matches.take(limit.clamp(1, 100)).map(_projectItem).toList();
-    return _ok(id, {'credentials': capped});
+    final selected = matches.take(limit.clamp(1, 100)).toList();
+    final nowSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final projected = <Map<String, dynamic>>[];
+
+    for (final item in selected) {
+      final entry = _projectItem(item);
+      if (item.hasTotp) {
+        try {
+          final full = await VaultService.instance.getRecord(item.uuid);
+          final secret = full.totpSecret ?? full.login?.totp;
+          if (secret != null && secret.isNotEmpty) {
+            final generated =
+                await TotpService.instance.generate(secret, nowSeconds);
+            if (generated.valid && generated.code.isNotEmpty) {
+              entry['totpCode'] = generated.code;
+              entry['totpRemaining'] = generated.remaining;
+              entry['totpPeriod'] = generated.period;
+            }
+          }
+        } catch (_) {}
+      }
+      projected.add(entry);
+    }
+
+    return _ok(id, {'credentials': projected});
+  }
+
+  static Future<Map<String, dynamic>> _handleGetTotpCode(
+    String id,
+    Map<String, dynamic> params,
+  ) async {
+    if (!VaultService.instance.isUnlocked()) {
+      return _err(id, 'VAULT_LOCKED', 'Vault is locked.');
+    }
+
+    final credentialId = (params['credentialId'] as String?)?.trim() ?? '';
+    if (credentialId.isEmpty) {
+      return _err(id, 'INVALID_PARAMS', 'Missing credentialId.');
+    }
+
+    final record = await VaultService.instance.getRecord(credentialId);
+    final totpSecret = record.totpSecret ?? record.login?.totp;
+    if (totpSecret == null || totpSecret.isEmpty) {
+      return _err(id, 'NO_TOTP', 'No authenticator key configured for this item.');
+    }
+
+    final nowSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final generated =
+        await TotpService.instance.generate(totpSecret, nowSeconds);
+    if (!generated.valid || generated.code.isEmpty) {
+      return _err(
+        id,
+        'INVALID_TOTP',
+        generated.error.isNotEmpty ? generated.error : 'Invalid TOTP secret.',
+      );
+    }
+
+    return _ok(id, {
+      'id': record.uuid,
+      'title': record.title,
+      'username': record.login?.username ?? record.username,
+      'code': generated.code,
+      'remaining': generated.remaining,
+      'period': generated.period,
+      'digits': generated.digits,
+    });
   }
 
   static Future<Map<String, dynamic>> _handleFillCredential(
@@ -300,11 +428,16 @@ class BrowserExtensionBridge {
     }
 
     final record = await VaultService.instance.getRecord(credentialId);
+    final isCard =
+        record.recordType == rust.RecordType.card || record.card != null;
+    final isIdentity = record.recordType == rust.RecordType.identity ||
+        record.identity != null;
 
-    if (domain != null && domain.isNotEmpty) {
+    if (!isCard && !isIdentity && domain != null && domain.isNotEmpty) {
       final candidateUris = <String>[
         if (record.url != null && record.url!.isNotEmpty) record.url!,
         ...record.uris.map((u) => u.uri),
+        if (record.login != null) ...record.login!.uris.map((u) => u.uri),
       ];
       if (candidateUris.isNotEmpty) {
         final allowed = candidateUris.any((raw) {
@@ -321,7 +454,59 @@ class BrowserExtensionBridge {
       }
     }
 
+    final customFieldsList = record.customFields
+        .map(
+          (cf) => {
+            'name': cf.name,
+            'value': cf.value,
+            'fieldType': cf.fieldType,
+          },
+        )
+        .toList();
+
+    if (isCard && record.card != null) {
+      final card = record.card!;
+      return _ok(id, {
+        'id': record.uuid,
+        'recordType': 'card',
+        'title': record.title,
+        'cardholderName': card.cardholderName,
+        'cardNumber': card.number,
+        'expMonth': card.expMonth,
+        'expYear': card.expYear,
+        'cardCode': card.code,
+        'cardBrand': card.brand ?? '',
+        'customFields': customFieldsList,
+      });
+    }
+
+    if (isIdentity && record.identity != null) {
+      final ident = record.identity!;
+      return _ok(id, {
+        'id': record.uuid,
+        'recordType': 'identity',
+        'title': record.title,
+        'prefix': ident.prefix,
+        'fullName': ident.fullName,
+        'givenName': ident.givenName,
+        'middleName': ident.middleName,
+        'familyName': ident.familyName,
+        'email': ident.email,
+        'phone': ident.phone,
+        'streetAddress': ident.streetAddress,
+        'extendedAddress': ident.extendedAddress,
+        'locality': ident.locality,
+        'region': ident.region,
+        'postalCode': ident.postalCode,
+        'country': ident.country,
+        'company': ident.company,
+        'customFields': customFieldsList,
+      });
+    }
+
     String? totpCode;
+    int? totpRemaining;
+    int? totpPeriod;
     final totpSecret = record.totpSecret ?? record.login?.totp;
     if (totpSecret != null && totpSecret.isNotEmpty) {
       try {
@@ -330,7 +515,11 @@ class BrowserExtensionBridge {
           totpSecret,
           nowSeconds,
         );
-        totpCode = generated.code;
+        if (generated.valid && generated.code.isNotEmpty) {
+          totpCode = generated.code;
+          totpRemaining = generated.remaining;
+          totpPeriod = generated.period;
+        }
       } catch (_) {
         // Non-fatal: return username/password even if TOTP generation fails.
       }
@@ -338,10 +527,16 @@ class BrowserExtensionBridge {
 
     return _ok(id, {
       'id': record.uuid,
+      'recordType': record.recordType == rust.RecordType.authenticator
+          ? 'authenticator'
+          : 'login',
       'title': record.title,
       'username': record.login?.username ?? record.username,
       'password': record.login?.password ?? record.password,
       'totp': ?totpCode,
+      'totpRemaining': ?totpRemaining,
+      'totpPeriod': ?totpPeriod,
+      'customFields': customFieldsList,
     });
   }
 
@@ -359,17 +554,75 @@ class BrowserExtensionBridge {
     final title = (params['title'] as String?)?.trim();
     final username = (params['username'] as String?) ?? '';
     final password = (params['password'] as String?) ?? '';
+    final rawTotpInput =
+        ((params['totpSecret'] ?? params['totp']) as String?)?.trim() ?? '';
     final url = (params['url'] as String?)?.trim();
     final domain = (params['domain'] as String?)?.trim();
     final effectiveUrl = (url != null && url.isNotEmpty)
         ? url
         : (domain != null && domain.isNotEmpty ? 'https://$domain' : null);
 
+    if (!SettingsStore.isUrlAllowedForCapture(effectiveUrl, domain: domain)) {
+      return _err(
+        id,
+        'CAPTURE_BLOCKED',
+        'Capture is blocked by security settings (insecure HTTP or blacklisted domain).',
+      );
+    }
+
+    String? normalizedTotp;
+    String? totpIssuer;
+    String? totpAccount;
+    if (rawTotpInput.isNotEmpty) {
+      try {
+        final parsed = await TotpService.instance.parseSetup(rawTotpInput);
+        if (parsed.valid && parsed.stored.isNotEmpty) {
+          normalizedTotp = parsed.stored;
+          if (parsed.issuer.isNotEmpty) totpIssuer = parsed.issuer;
+          if (parsed.account.isNotEmpty) totpAccount = parsed.account;
+        } else {
+          normalizedTotp = rawTotpInput;
+        }
+      } catch (_) {
+        normalizedTotp = rawTotpInput;
+      }
+    }
+
+    final incomingCustomFields = <rust.CustomField>[];
+    final rawCustomList = params['customFields'];
+    if (rawCustomList is List) {
+      var order = 0;
+      for (final entry in rawCustomList) {
+        if (entry is Map) {
+          final cfName = (entry['name'] as String?)?.trim() ?? '';
+          final cfVal = (entry['value'] as String?) ?? '';
+          final cfType = (entry['fieldType'] as String?)?.trim() ?? 'text';
+          if (cfName.isNotEmpty && cfVal.isNotEmpty) {
+            incomingCustomFields.add(
+              rust.CustomField(
+                name: cfName,
+                value: cfVal,
+                fieldType: cfType,
+                sortOrder: order++,
+              ),
+            );
+          }
+        }
+      }
+    }
+
     final isCard = recordTypeStr == 'card';
     final isIdentity = recordTypeStr == 'identity';
+    final isAuthenticator = recordTypeStr == 'authenticator' &&
+        username.isEmpty &&
+        password.isEmpty;
     final recordType = isCard
         ? rust.RecordType.card
-        : (isIdentity ? rust.RecordType.identity : rust.RecordType.login);
+        : (isIdentity
+            ? rust.RecordType.identity
+            : (isAuthenticator
+                ? rust.RecordType.authenticator
+                : rust.RecordType.login));
 
     final cardNumber = (params['cardNumber'] as String?)?.trim() ?? '';
     final cardData = isCard
@@ -423,6 +676,8 @@ class BrowserExtensionBridge {
 
     if (existingId != null && existingId.isNotEmpty) {
       final existing = await VaultService.instance.getRecord(existingId);
+      final effectiveTotp =
+          normalizedTotp ?? existing.login?.totp ?? existing.totpSecret;
       final updatedLogin = (!isCard && !isIdentity)
           ? rust.LoginData(
               username: username.isNotEmpty
@@ -431,13 +686,40 @@ class BrowserExtensionBridge {
               password: password.isNotEmpty
                   ? password
                   : (existing.login?.password ?? existing.password),
-              totp: existing.login?.totp ?? existing.totpSecret,
+              totp: effectiveTotp,
               uris: existing.login?.uris.isNotEmpty == true
                   ? existing.login!.uris
                   : uris,
               secondPassword: existing.login?.secondPassword,
             )
           : existing.login;
+
+      final mergedCustomFields = List<rust.CustomField>.from(
+        existing.customFields,
+      );
+      for (final inc in incomingCustomFields) {
+        final idx = mergedCustomFields.indexWhere(
+          (e) => e.name.toLowerCase() == inc.name.toLowerCase(),
+        );
+        if (idx >= 0) {
+          mergedCustomFields[idx] = rust.CustomField(
+            name: mergedCustomFields[idx].name,
+            value: inc.value,
+            fieldType: inc.fieldType,
+            section: mergedCustomFields[idx].section,
+            sortOrder: mergedCustomFields[idx].sortOrder,
+          );
+        } else {
+          mergedCustomFields.add(
+            rust.CustomField(
+              name: inc.name,
+              value: inc.value,
+              fieldType: inc.fieldType,
+              sortOrder: mergedCustomFields.length,
+            ),
+          );
+        }
+      }
 
       final updated = rust.Record(
         uuid: existing.uuid,
@@ -450,7 +732,7 @@ class BrowserExtensionBridge {
             : existing.password,
         url: existing.url ?? effectiveUrl,
         notes: existing.notes,
-        totpSecret: existing.totpSecret,
+        totpSecret: effectiveTotp,
         tags: existing.tags,
         createdAt: existing.createdAt,
         updatedAt: existing.updatedAt,
@@ -465,7 +747,7 @@ class BrowserExtensionBridge {
         database: existing.database,
         apiCredential: existing.apiCredential,
         passkey: existing.passkey,
-        customFields: existing.customFields,
+        customFields: mergedCustomFields,
         securityQuestions: existing.securityQuestions,
         passwordHistory: existing.passwordHistory,
         linkedRecords: existing.linkedRecords,
@@ -481,6 +763,9 @@ class BrowserExtensionBridge {
       return _ok(id, {'id': existingId, 'updated': true});
     }
 
+    final effectiveUsername = username.isNotEmpty
+        ? username
+        : (totpAccount ?? '');
     final defaultTitle = isCard
         ? (cardNumber.length >= 4
             ? 'Card •••• ${cardNumber.substring(cardNumber.length - 4)}'
@@ -489,17 +774,29 @@ class BrowserExtensionBridge {
             ? (_nonEmptyOrNull(params['fullName'] as String?) ??
                 (identityEmail.isNotEmpty ? identityEmail : null) ??
                 'Saved Identity')
-            : (domain ?? effectiveUrl ?? 'Saved Login'));
+            : (totpIssuer ?? domain ?? effectiveUrl ?? 'Saved Login'));
+
+    final loginData = (!isCard && !isIdentity)
+        ? rust.LoginData(
+            username: effectiveUsername,
+            password: password,
+            totp: normalizedTotp,
+            uris: uris,
+          )
+        : null;
 
     final record = rust.NewRecord(
       title: (title != null && title.isNotEmpty) ? title : defaultTitle,
-      username: username,
+      username: effectiveUsername,
       password: password,
       url: effectiveUrl,
+      totpSecret: normalizedTotp,
       uris: uris,
       recordType: recordType,
+      login: loginData,
       card: cardData,
       identity: identityData,
+      customFields: incomingCustomFields,
     );
 
     final newUuid = await VaultService.instance.addRecord(record);
@@ -542,7 +839,12 @@ class BrowserExtensionBridge {
     final includeArchived = (params['includeArchived'] as bool?) ?? false;
     final items = await VaultService.instance.listRecords();
     final filtered = items
-        .where((item) => item.recordType == 'login' && (includeArchived || !item.archived))
+        .where(
+          (item) =>
+              const {'login', 'authenticator', 'card', 'identity'}
+                  .contains(item.recordType) &&
+              (includeArchived || !item.archived),
+        )
         .map(_projectItem)
         .toList();
 
@@ -661,25 +963,86 @@ class BrowserExtensionBridge {
       'id': item.uuid,
       'title': item.title,
       'username': item.username,
+      'recordType': item.recordType,
+      'cardBrand': item.cardBrand ?? '',
       'domain': _extractHost(item.primaryUri ?? item.url) ?? '',
       'hasTotp': item.hasTotp,
       'favorite': item.favorite,
     };
   }
 
+  static const Set<String> _multiPartPublicSuffixes = {
+    'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'net.uk',
+    'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
+    'co.jp', 'ne.jp', 'or.jp', 'ac.jp', 'go.jp',
+    'co.nz', 'org.nz', 'net.nz', 'govt.nz',
+    'co.za', 'org.za', 'gov.za',
+    'com.br', 'org.br', 'gov.br',
+    'com.sg', 'edu.sg', 'gov.sg',
+    'co.rw', 'gov.rw', 'ac.rw', 'org.rw',
+    'co.ke', 'or.ke', 'go.ke',
+    'co.in', 'net.in', 'org.in', 'gov.in',
+    'com.mx', 'org.mx', 'gob.mx',
+    'com.cn', 'net.cn', 'org.cn', 'gov.cn',
+    'com.hk', 'org.hk', 'edu.hk', 'gov.hk',
+    'com.tw', 'org.tw', 'edu.tw', 'gov.tw',
+  };
+
   static String? _extractHost(String? raw) {
     if (raw == null || raw.trim().isEmpty) return null;
     final trimmed = raw.trim().toLowerCase();
-    final parsed = Uri.tryParse(trimmed.contains('://') ? trimmed : 'https://$trimmed');
-    final host = parsed?.host;
-    if (host == null || host.isEmpty) return null;
+    final parsed =
+        Uri.tryParse(trimmed.contains('://') ? trimmed : 'https://$trimmed');
+    var host = parsed?.host ?? '';
+    while (host.endsWith('.')) {
+      host = host.substring(0, host.length - 1);
+    }
+    if (host.startsWith('www.') && host.length > 4) {
+      host = host.substring(4);
+    }
+    if (host.isEmpty) return null;
     return host;
   }
 
-  static bool _hostsMatch(String requestHost, String recordHost) {
-    if (requestHost == recordHost) return true;
-    return requestHost.endsWith('.$recordHost') ||
-        recordHost.endsWith('.$requestHost');
+  static bool _isIPv4(String host) {
+    final parts = host.split('.');
+    if (parts.length != 4) return false;
+    for (final p in parts) {
+      final n = int.tryParse(p);
+      if (n == null || n < 0 || n > 255) return false;
+    }
+    return true;
+  }
+
+  static String _registrableDomain(String normalizedHost) {
+    if (normalizedHost.isEmpty) return '';
+    if (_isIPv4(normalizedHost) || normalizedHost == 'localhost') {
+      return normalizedHost;
+    }
+    final labels = normalizedHost.split('.');
+    if (labels.length < 2) return '';
+    final lastTwo = '${labels[labels.length - 2]}.${labels[labels.length - 1]}';
+    if (_multiPartPublicSuffixes.contains(lastTwo)) {
+      if (labels.length < 3) return '';
+      return '${labels[labels.length - 3]}.$lastTwo';
+    }
+    return lastTwo;
+  }
+
+  static bool _hostsMatch(String requestRawHost, String recordRawHost) {
+    final reqHost = _extractHost(requestRawHost) ?? '';
+    final recHost = _extractHost(recordRawHost) ?? '';
+    if (reqHost.isEmpty || recHost.isEmpty) return false;
+    if (reqHost == recHost) return true;
+    if (_isIPv4(reqHost) || _isIPv4(recHost)) return false;
+
+    final reqEtld1 = _registrableDomain(reqHost);
+    final recEtld1 = _registrableDomain(recHost);
+    if (reqEtld1.isEmpty || reqEtld1 != recEtld1) return false;
+
+    final reqValid = reqHost == reqEtld1 || reqHost.endsWith('.$reqEtld1');
+    final recValid = recHost == recEtld1 || recHost.endsWith('.$recEtld1');
+    return reqValid && recValid;
   }
 
   static Map<String, dynamic>? _verifyRequest(

@@ -657,7 +657,7 @@ class SyncClient {
 
   /// Submits an encrypted pairing relay payload for a new device via POST /v1/pairings/relay.
   ///
-  /// Signed using the account's master identity private key.
+  /// Signed using the active device's Ed25519 private key.
   Future<void> submitPairingRelay({
     required String deviceId,
     required String encryptedPayload,
@@ -668,7 +668,7 @@ class SyncClient {
       method: 'POST',
       path: '/v1/pairings/relay',
       bodyJson: body,
-      isIdentity: true,
+      isIdentity: false,
     );
   }
 

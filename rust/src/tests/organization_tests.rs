@@ -849,4 +849,208 @@ mod tests {
 
         lock_vault().expect("lock");
     }
+
+    // ── Trash cache, preloaded envelopes & streaming attachment hash tests ──
+
+    #[test]
+    fn test_trash_cache_warmed_on_unlock_and_invalidated_on_mutations() {
+        let (_tmp, path, _guard) = open_vault();
+
+        let keep = add_login("Keep");
+        let drop_id = add_login("Drop");
+        trash_record(drop_id.clone()).expect("trash Drop");
+        lock_vault().expect("lock");
+
+        // Re-unlock: preloaded v2 envelopes must warm trash_cache immediately
+        // before any caller invokes list_trashed_records().
+        unlock_vault(path, b"testpass".to_vec()).expect("unlock");
+        let cached_after_unlock = crate::vault::state::with_session(|s| {
+            Ok(s.trash_cache.lock().unwrap().as_ref().map(|v| v.len()))
+        })
+        .expect("session");
+        assert_eq!(
+            cached_after_unlock,
+            Some(1),
+            "unlock_vault must warm trash_cache from preloaded envelopes"
+        );
+
+        let trashed = list_trashed_records().expect("list trashed");
+        assert_eq!(trashed.len(), 1);
+        assert_eq!(trashed[0].uuid, drop_id);
+
+        // Trashing another record must invalidate trash_cache immediately.
+        trash_record(keep.clone()).expect("trash Keep");
+        let after_trash = crate::vault::state::with_session(|s| {
+            Ok(s.trash_cache.lock().unwrap().is_none())
+        })
+        .expect("session");
+        assert!(after_trash, "trash_record must invalidate trash_cache");
+
+        // Next list_trashed_records repopulates the cache with both entries.
+        assert_eq!(list_trashed_records().expect("list trashed 2").len(), 2);
+        let cached_after_list = crate::vault::state::with_session(|s| {
+            Ok(s.trash_cache.lock().unwrap().as_ref().map(|v| v.len()))
+        })
+        .expect("session");
+        assert_eq!(cached_after_list, Some(2));
+
+        // Restoring a record must invalidate trash_cache.
+        restore_record(keep).expect("restore Keep");
+        let after_restore = crate::vault::state::with_session(|s| {
+            Ok(s.trash_cache.lock().unwrap().is_none())
+        })
+        .expect("session");
+        assert!(after_restore, "restore_record must invalidate trash_cache");
+        assert_eq!(list_trashed_records().expect("list trashed 1").len(), 1);
+
+        // Purging a record must invalidate trash_cache.
+        purge_record(drop_id).expect("purge Drop");
+        let after_purge = crate::vault::state::with_session(|s| {
+            Ok(s.trash_cache.lock().unwrap().is_none())
+        })
+        .expect("session");
+        assert!(after_purge, "purge_record must invalidate trash_cache");
+        assert!(list_trashed_records().expect("list trashed 0").is_empty());
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_unlock_preloaded_envelopes_matches_fresh_db_load() {
+        let (_tmp, path, _guard) = open_vault();
+
+        let live_login = add_login("Live Login");
+        let trashed_login = add_login("Trashed Login");
+        let expiring_card = add_record(NewRecord {
+            title: "Expiring Card".to_string(),
+            record_type: RecordType::Card,
+            card: Some(CardData {
+                exp_month: Some(1),
+                exp_year: Some(2001),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .expect("add card");
+        trash_record(trashed_login.clone()).expect("trash");
+        lock_vault().expect("lock");
+
+        // Unlock warms list_cache, trash_cache, and expiry_cache from
+        // the preloaded v2 envelopes read during verify_vault_integrity.
+        unlock_vault(path, b"testpass".to_vec()).expect("unlock");
+        let (has_list, has_trash, has_expiry) = crate::vault::state::with_session(|s| {
+            Ok((
+                s.list_cache.lock().unwrap().is_some(),
+                s.trash_cache.lock().unwrap().is_some(),
+                s.expiry_cache.lock().unwrap().is_some(),
+            ))
+        })
+        .expect("session");
+        assert!(has_list, "list_cache warmed on unlock");
+        assert!(has_trash, "trash_cache warmed on unlock");
+        assert!(has_expiry, "expiry_cache warmed on unlock");
+
+        let preloaded_live: Vec<String> = list_records()
+            .expect("live")
+            .into_iter()
+            .map(|r| r.uuid)
+            .collect();
+        let preloaded_trash: Vec<String> = list_trashed_records()
+            .expect("trash")
+            .into_iter()
+            .map(|r| r.uuid)
+            .collect();
+        let preloaded_expiring: Vec<String> = expiring_records(30)
+            .expect("expiring")
+            .into_iter()
+            .map(|r| r.uuid)
+            .collect();
+
+        // Force a fresh SQLite load and verify exact parity.
+        crate::vault::state::invalidate_session_cache();
+        let fresh_live: Vec<String> = list_records()
+            .expect("fresh live")
+            .into_iter()
+            .map(|r| r.uuid)
+            .collect();
+        let fresh_trash: Vec<String> = list_trashed_records()
+            .expect("fresh trash")
+            .into_iter()
+            .map(|r| r.uuid)
+            .collect();
+        let fresh_expiring: Vec<String> = expiring_records(30)
+            .expect("fresh expiring")
+            .into_iter()
+            .map(|r| r.uuid)
+            .collect();
+
+        assert_eq!(preloaded_live, fresh_live);
+        assert_eq!(preloaded_trash, fresh_trash);
+        assert_eq!(preloaded_expiring, fresh_expiring);
+        assert!(fresh_live.contains(&live_login));
+        assert!(fresh_live.contains(&expiring_card));
+        assert_eq!(fresh_trash, vec![trashed_login]);
+        assert_eq!(fresh_expiring, vec![expiring_card]);
+
+        lock_vault().expect("lock");
+    }
+
+    #[test]
+    fn test_streaming_attachment_hash_unlock_detects_tampering_and_defers_aead() {
+        let (_tmp, path, _guard) = open_vault();
+
+        let rec_uuid = add_login("With PDF");
+        let payload = vec![0x5Au8; 64 * 1024];
+        let meta = add_attachment(
+            rec_uuid.clone(),
+            "statement.pdf".to_string(),
+            "application/pdf".to_string(),
+            payload.clone(),
+        )
+        .expect("add attachment");
+
+        // Verify streaming load_attachment_hashes returns the exact BLAKE3 hash
+        // of the stored attachment envelope.
+        let conn = crate::database::open_db(&path).expect("open db");
+        let hashes = crate::database::load_attachment_hashes(&conn).expect("load hashes");
+        assert_eq!(hashes.len(), 1);
+        assert!(
+            hashes.contains_key(&(meta.aid as u64)),
+            "streaming hash map must contain the attachment aid"
+        );
+        drop(conn);
+
+        // Normal lock/unlock succeeds via streaming hash check and defers AEAD
+        // decryption until read_attachment is called.
+        lock_vault().expect("lock");
+        unlock_vault(path.clone(), b"testpass".to_vec()).expect("unlock intact");
+        let decrypted = read_attachment(rec_uuid.clone(), meta.aid).expect("read attachment");
+        assert_eq!(decrypted, payload);
+        lock_vault().expect("lock");
+
+        // Flip 1 byte in the attachment envelope directly in SQLite: unlock
+        // must still reject the vault via the streaming BLAKE3 manifest check.
+        {
+            let conn = crate::database::open_db(&path).expect("open db");
+            let mut env: Vec<u8> = conn
+                .query_row(
+                    "SELECT envelope FROM attachments WHERE aid = ?1",
+                    [meta.aid],
+                    |row| row.get(0),
+                )
+                .expect("read envelope");
+            env[0] ^= 0x01;
+            conn.execute(
+                "UPDATE attachments SET envelope = ?1 WHERE aid = ?2",
+                rusqlite::params![env, meta.aid],
+            )
+            .expect("corrupt envelope");
+        }
+
+        let err = unlock_vault(path, b"testpass".to_vec()).expect_err("must reject tamper");
+        assert!(
+            matches!(err, NexxError::VaultIntegrityError { .. }),
+            "expected VaultIntegrityError on flipped attachment byte, got {err:?}"
+        );
+    }
 }

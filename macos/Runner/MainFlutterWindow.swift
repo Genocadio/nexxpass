@@ -1689,6 +1689,36 @@ private final class MenuBarCircleButton: NSButton {
   }
 }
 
+private final class MenuBarHoverCheckbox: NSButton {
+  private var trackingAreaRef: NSTrackingArea?
+  var onHoverChanged: ((Bool) -> Void)?
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let existing = trackingAreaRef {
+      removeTrackingArea(existing)
+    }
+    let area = NSTrackingArea(
+      rect: bounds,
+      options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+      owner: self,
+      userInfo: nil
+    )
+    addTrackingArea(area)
+    trackingAreaRef = area
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    super.mouseEntered(with: event)
+    onHoverChanged?(true)
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    super.mouseExited(with: event)
+    onHoverChanged?(false)
+  }
+}
+
 private final class MenuBarClickableCardView: NSView {
   private var isHovered = false
   private var trackingAreaRef: NSTrackingArea?
@@ -2000,7 +2030,7 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
 
     let stack = NSStackView(frame: NSRect(x: 0, y: 0, width: 328, height: 0))
     stack.orientation = .vertical
-    stack.alignment = .leading
+    stack.alignment = .centerX
     stack.spacing = 6
     stack.translatesAutoresizingMaskIntoConstraints = false
     docView.addSubview(stack)
@@ -2015,28 +2045,28 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
     root.addSubview(scroll)
 
     // 3b. Inline New Entry Form (Unlocked, toggled via + button)
-    let addBox = NSView(frame: NSRect(x: 16, y: 112, width: 328, height: 288))
+    let addBox = NSView(frame: NSRect(x: 16, y: 126, width: 328, height: 254))
     addBox.isHidden = true
 
     let typeSeg = NSSegmentedControl(labels: ["Login", "Card", "Note"], trackingMode: .selectOne, target: self, action: #selector(handleAddTypeChanged))
     typeSeg.selectedSegment = 0
-    typeSeg.frame = NSRect(x: 0, y: 254, width: 328, height: 26)
+    typeSeg.frame = NSRect(x: 0, y: 224, width: 328, height: 26)
     self.addTypeControl = typeSeg
     addBox.addSubview(typeSeg)
 
-    let titleFld = NSTextField(frame: NSRect(x: 0, y: 216, width: 328, height: 28))
+    let titleFld = NSTextField(frame: NSRect(x: 0, y: 186, width: 328, height: 28))
     titleFld.placeholderString = "Title (e.g. GitHub)"
     titleFld.bezelStyle = .roundedBezel
     self.addTitleField = titleFld
     addBox.addSubview(titleFld)
 
-    let userFld = NSTextField(frame: NSRect(x: 0, y: 178, width: 328, height: 28))
+    let userFld = NSTextField(frame: NSRect(x: 0, y: 148, width: 328, height: 28))
     userFld.placeholderString = "Username or Email"
     userFld.bezelStyle = .roundedBezel
     self.addUsernameField = userFld
     addBox.addSubview(userFld)
 
-    let passFld = NSTextField(frame: NSRect(x: 0, y: 140, width: 294, height: 28))
+    let passFld = NSTextField(frame: NSRect(x: 0, y: 110, width: 294, height: 28))
     passFld.placeholderString = "Password"
     passFld.bezelStyle = .roundedBezel
     self.addPasswordField = passFld
@@ -2051,11 +2081,11 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
       target: self,
       action: #selector(handleFillGeneratedPassword)
     )
-    genFillBtn.frame = NSRect(x: 300, y: 140, width: 28, height: 28)
+    genFillBtn.frame = NSRect(x: 300, y: 110, width: 28, height: 28)
     self.addGenerateButton = genFillBtn
     addBox.addSubview(genFillBtn)
 
-    let urlFld = NSTextField(frame: NSRect(x: 0, y: 102, width: 328, height: 28))
+    let urlFld = NSTextField(frame: NSRect(x: 0, y: 72, width: 328, height: 28))
     urlFld.placeholderString = "Website (optional, e.g. github.com)"
     urlFld.bezelStyle = .roundedBezel
     self.addUrlField = urlFld
@@ -2065,13 +2095,13 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
     addStat.font = NSFont.systemFont(ofSize: 11, weight: .medium)
     addStat.textColor = .systemRed
     addStat.alignment = .center
-    addStat.frame = NSRect(x: 0, y: 74, width: 328, height: 18)
+    addStat.frame = NSRect(x: 0, y: 44, width: 328, height: 18)
     self.addStatusLabel = addStat
     addBox.addSubview(addStat)
 
     let cancelAddBtn = NSButton(title: "Cancel", target: self, action: #selector(handleCancelAddEntry))
     cancelAddBtn.bezelStyle = .rounded
-    cancelAddBtn.frame = NSRect(x: 68, y: 34, width: 88, height: 30)
+    cancelAddBtn.frame = NSRect(x: 68, y: 4, width: 88, height: 30)
     self.addCancelButton = cancelAddBtn
     addBox.addSubview(cancelAddBtn)
 
@@ -2081,7 +2111,7 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
     if #available(macOS 11.0, *) {
       saveAddBtn.bezelColor = .controlAccentColor
     }
-    saveAddBtn.frame = NSRect(x: 172, y: 34, width: 88, height: 30)
+    saveAddBtn.frame = NSRect(x: 172, y: 4, width: 88, height: 30)
     self.addSaveButton = saveAddBtn
     addBox.addSubview(saveAddBtn)
 
@@ -2089,11 +2119,11 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
     root.addSubview(addBox)
 
     // 4. Locked State View (Direct Password + Touch ID Unlock in Menu Bar)
-    let locked = NSView(frame: NSRect(x: 16, y: 112, width: 328, height: 288))
+    let locked = NSView(frame: NSRect(x: 16, y: 146, width: 328, height: 214))
     locked.wantsLayer = true
     locked.layer?.masksToBounds = true
 
-    let lockHeroBg = NSView(frame: NSRect(x: 140, y: 214, width: 48, height: 48))
+    let lockHeroBg = NSView(frame: NSRect(x: 140, y: 156, width: 48, height: 48))
     lockHeroBg.wantsLayer = true
     lockHeroBg.layer?.cornerRadius = 24
     lockHeroBg.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.14).cgColor
@@ -2110,7 +2140,7 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
     let lockTitle = NSTextField(labelWithString: "Vault is Locked")
     lockTitle.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
     lockTitle.alignment = .center
-    lockTitle.frame = NSRect(x: 16, y: 186, width: 296, height: 20)
+    lockTitle.frame = NSRect(x: 16, y: 128, width: 296, height: 20)
     self.lockTitleLabel = lockTitle
     locked.addSubview(lockTitle)
 
@@ -2118,11 +2148,11 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
     lockMsg.font = NSFont.systemFont(ofSize: 11.5, weight: .regular)
     lockMsg.textColor = .secondaryLabelColor
     lockMsg.alignment = .center
-    lockMsg.frame = NSRect(x: 16, y: 164, width: 296, height: 16)
+    lockMsg.frame = NSRect(x: 16, y: 106, width: 296, height: 16)
     self.lockSubtitleLabel = lockMsg
     locked.addSubview(lockMsg)
 
-    let unlockBar = NSView(frame: NSRect(x: 20, y: 102, width: 288, height: 38))
+    let unlockBar = NSView(frame: NSRect(x: 20, y: 44, width: 288, height: 38))
     unlockBar.wantsLayer = true
     unlockBar.layer?.cornerRadius = 12
     if #available(macOS 10.15, *) {
@@ -2162,7 +2192,7 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
     let setupBtn = NSButton(title: "Open NexxPass Setup", target: self, action: #selector(handleOpenMainApp))
     setupBtn.bezelStyle = .rounded
     setupBtn.keyEquivalent = "\r"
-    setupBtn.frame = NSRect(x: 44, y: 102, width: 240, height: 34)
+    setupBtn.frame = NSRect(x: 44, y: 44, width: 240, height: 34)
     setupBtn.isHidden = true
     self.openSetupButton = setupBtn
     locked.addSubview(setupBtn)
@@ -2172,7 +2202,7 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
     lockErr.textColor = .systemRed
     lockErr.alignment = .center
     lockErr.lineBreakMode = .byTruncatingTail
-    lockErr.frame = NSRect(x: 16, y: 68, width: 296, height: 18)
+    lockErr.frame = NSRect(x: 16, y: 10, width: 296, height: 18)
     self.lockedStatusLabel = lockErr
     locked.addSubview(lockErr)
 
@@ -2205,19 +2235,23 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
     genHint.textColor = .controlAccentColor
     genHint.alignment = .right
     genHint.isHidden = true
-    genHint.frame = NSRect(x: 202, y: 15, width: 82, height: 14)
+    genHint.frame = NSRect(x: 182, y: 15, width: 102, height: 14)
     self.generatorHintLabel = genHint
     genHeader.addSubview(genHint)
 
-    genCard.onHoverChanged = { [weak self] hovering in
-      guard let self = self else { return }
-      self.generatorHintLabel.isHidden = !hovering
-      self.generatorPasswordLabel.frame = NSRect(
-        x: 12,
-        y: 13,
-        width: hovering ? 186 : 268,
-        height: 18
-      )
+    func updateGeneratorHint(_ text: String?) {
+      if let text = text {
+        self.generatorHintLabel.stringValue = text
+        self.generatorHintLabel.isHidden = false
+        self.generatorPasswordLabel.frame = NSRect(x: 12, y: 13, width: 166, height: 18)
+      } else {
+        self.generatorHintLabel.isHidden = true
+        self.generatorPasswordLabel.frame = NSRect(x: 12, y: 13, width: 268, height: 18)
+      }
+    }
+
+    genCard.onHoverChanged = { hovering in
+      updateGeneratorHint(hovering ? "Click to copy" : nil)
     }
 
     let configBtn = MenuBarCircleButton(
@@ -2236,18 +2270,18 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
     genCard.addSubview(genHeader)
 
     // Expandable configuration panel (hidden when minimized)
-    let configContainer = NSView(frame: NSRect(x: 0, y: 0, width: 328, height: 88))
+    let configContainer = NSView(frame: NSRect(x: 0, y: 0, width: 328, height: 62))
     configContainer.isHidden = true
     self.generatorConfigContainer = configContainer
 
-    let configDivider = NSBox(frame: NSRect(x: 12, y: 87, width: 304, height: 1))
+    let configDivider = NSBox(frame: NSRect(x: 12, y: 61, width: 304, height: 1))
     configDivider.boxType = .separator
     configContainer.addSubview(configDivider)
 
     let lenLabel = NSTextField(labelWithString: "Length: \(genLength)")
     lenLabel.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold)
     lenLabel.textColor = .labelColor
-    lenLabel.frame = NSRect(x: 12, y: 56, width: 78, height: 16)
+    lenLabel.frame = NSRect(x: 16, y: 34, width: 76, height: 16)
     self.generatorLengthLabel = lenLabel
     configContainer.addSubview(lenLabel)
 
@@ -2260,42 +2294,69 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
     )
     lenSlider.isContinuous = true
     lenSlider.controlSize = .small
-    lenSlider.frame = NSRect(x: 94, y: 55, width: 222, height: 18)
+    lenSlider.frame = NSRect(x: 96, y: 33, width: 216, height: 18)
     self.generatorLengthSlider = lenSlider
     configContainer.addSubview(lenSlider)
 
-    func makeOptionCheckbox(title: String, checked: Bool, frame: NSRect) -> NSButton {
-      let btn = NSButton(checkboxWithTitle: title, target: self, action: #selector(handleGeneratorOptionChanged(_:)))
+    func makeOptionCheckbox(title: String, hint: String, tooltip: String, checked: Bool) -> MenuBarHoverCheckbox {
+      let btn = MenuBarHoverCheckbox(checkboxWithTitle: title, target: self, action: #selector(handleGeneratorOptionChanged(_:)))
       btn.controlSize = .small
       btn.font = NSFont.systemFont(ofSize: 11, weight: .medium)
       btn.state = checked ? .on : .off
-      btn.frame = frame
+      btn.toolTip = tooltip
+      btn.onHoverChanged = { hovering in
+        updateGeneratorHint(hovering ? hint : nil)
+      }
+      btn.sizeToFit()
       return btn
     }
 
-    let upperChk = makeOptionCheckbox(title: "A-Z", checked: genUseUpper, frame: NSRect(x: 12, y: 30, width: 72, height: 20))
+    let upperChk = makeOptionCheckbox(
+      title: "A-Z",
+      hint: "Uppercase A–Z",
+      tooltip: "Include uppercase letters (A–Z)",
+      checked: genUseUpper
+    )
     self.generatorUpperCheck = upperChk
-    configContainer.addSubview(upperChk)
 
-    let lowerChk = makeOptionCheckbox(title: "a-z", checked: genUseLower, frame: NSRect(x: 86, y: 30, width: 72, height: 20))
+    let lowerChk = makeOptionCheckbox(
+      title: "a-z",
+      hint: "Lowercase a–z",
+      tooltip: "Include lowercase letters (a–z)",
+      checked: genUseLower
+    )
     self.generatorLowerCheck = lowerChk
-    configContainer.addSubview(lowerChk)
 
-    let digitsChk = makeOptionCheckbox(title: "0-9", checked: genUseDigits, frame: NSRect(x: 160, y: 30, width: 72, height: 20))
+    let digitsChk = makeOptionCheckbox(
+      title: "0-9",
+      hint: "Numbers 0–9",
+      tooltip: "Include numbers (0–9)",
+      checked: genUseDigits
+    )
     self.generatorDigitsCheck = digitsChk
-    configContainer.addSubview(digitsChk)
 
-    let symbolsChk = makeOptionCheckbox(title: "!@#$", checked: genUseSymbols, frame: NSRect(x: 234, y: 30, width: 82, height: 20))
+    let symbolsChk = makeOptionCheckbox(
+      title: "!@#",
+      hint: "Symbols !@#$",
+      tooltip: "Include special symbols (!@#$%^&*-_=+)",
+      checked: genUseSymbols
+    )
     self.generatorSymbolsCheck = symbolsChk
-    configContainer.addSubview(symbolsChk)
 
     let ambigChk = makeOptionCheckbox(
-      title: "Exclude ambiguous (I, l, 1, O, 0)",
-      checked: genExcludeAmbiguous,
-      frame: NSRect(x: 12, y: 6, width: 296, height: 20)
+      title: "No I1O0",
+      hint: "No I, l, 1, O, 0",
+      tooltip: "Exclude ambiguous characters (I, l, 1, O, 0)",
+      checked: genExcludeAmbiguous
     )
     self.generatorAmbiguousCheck = ambigChk
-    configContainer.addSubview(ambigChk)
+
+    let optionsRow = NSStackView(views: [upperChk, lowerChk, digitsChk, symbolsChk, ambigChk])
+    optionsRow.orientation = .horizontal
+    optionsRow.alignment = .centerY
+    optionsRow.distribution = .equalSpacing
+    optionsRow.frame = NSRect(x: 14, y: 8, width: 300, height: 20)
+    configContainer.addSubview(optionsRow)
 
     genCard.addSubview(configContainer)
     root.addSubview(genCard)
@@ -2457,7 +2518,7 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
         emptyLabel.heightAnchor.constraint(equalToConstant: 40)
       ])
       listStackView.addArrangedSubview(emptyLabel)
-      listDocumentView.frame = NSRect(x: 0, y: 0, width: 328, height: 252)
+      listDocumentView.frame = NSRect(x: 0, y: 0, width: 328, height: 212)
       return
     }
 
@@ -2623,7 +2684,7 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
       listStackView.addArrangedSubview(row)
     }
 
-    let contentHeight = max(252, totalHeight)
+    let contentHeight = max(212, totalHeight)
     listDocumentView.frame = NSRect(x: 0, y: 0, width: 328, height: contentHeight)
   }
 
@@ -2660,19 +2721,13 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
   }
 
   private func applyGeneratorExpandLayout(animated: Bool = false) {
-    let extra: CGFloat = isGeneratorExpanded ? 88 : 0
-    let popoverHeight: CGFloat = 460 + extra
+    let extra: CGFloat = isGeneratorExpanded ? 62 : 0
     let cardHeight: CGFloat = 44 + extra
     let headerY: CGFloat = extra
-    let contentY: CGFloat = 108 + extra
-
-    MacOSMenuBarAgent.shared.setPopoverHeight(popoverHeight)
-    self.view.frame = NSRect(x: 0, y: 0, width: 360, height: popoverHeight)
-
-    searchField.frame = NSRect(x: 16, y: 416 + extra, width: 328, height: 30)
-    addButton.frame = NSRect(x: 126, y: 12, width: 28, height: 28)
-    lockButton.frame = NSRect(x: 166, y: 12, width: 28, height: 28)
-    openAppButton.frame = NSRect(x: 206, y: 12, width: 28, height: 28)
+    let scrollY: CGFloat = 108 + extra
+    let scrollHeight: CGFloat = 300 - extra
+    let addY: CGFloat = isGeneratorExpanded ? 170 : 126
+    let lockedY: CGFloat = isGeneratorExpanded ? 186 : 146
 
     generatorConfigContainer.isHidden = !isGeneratorExpanded
     generatorCard.clickableRegion = NSRect(x: 0, y: headerY, width: 284, height: 44)
@@ -2687,16 +2742,16 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
         ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         generatorCard.animator().frame = NSRect(x: 16, y: 52, width: 328, height: cardHeight)
         generatorHeaderView.animator().frame = NSRect(x: 0, y: headerY, width: 328, height: 44)
-        scrollView.animator().frame = NSRect(x: 16, y: contentY, width: 328, height: 300)
-        addEntryContainer.animator().frame = NSRect(x: 16, y: contentY, width: 328, height: 288)
-        lockedContainer.animator().frame = NSRect(x: 16, y: contentY, width: 328, height: 288)
+        scrollView.animator().frame = NSRect(x: 16, y: scrollY, width: 328, height: scrollHeight)
+        addEntryContainer.animator().frame = NSRect(x: 16, y: addY, width: 328, height: 254)
+        lockedContainer.animator().frame = NSRect(x: 16, y: lockedY, width: 328, height: 214)
       }
     } else {
       generatorCard.frame = NSRect(x: 16, y: 52, width: 328, height: cardHeight)
       generatorHeaderView.frame = NSRect(x: 0, y: headerY, width: 328, height: 44)
-      scrollView.frame = NSRect(x: 16, y: contentY, width: 328, height: 300)
-      addEntryContainer.frame = NSRect(x: 16, y: contentY, width: 328, height: 288)
-      lockedContainer.frame = NSRect(x: 16, y: contentY, width: 328, height: 288)
+      scrollView.frame = NSRect(x: 16, y: scrollY, width: 328, height: scrollHeight)
+      addEntryContainer.frame = NSRect(x: 16, y: addY, width: 328, height: 254)
+      lockedContainer.frame = NSRect(x: 16, y: lockedY, width: 328, height: 214)
     }
   }
 

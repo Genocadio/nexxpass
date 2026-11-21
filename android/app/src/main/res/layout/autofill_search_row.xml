@@ -13,9 +13,9 @@
 
     <TextView
         android:id="@+id/autofill_row_avatar"
-        android:layout_width="38dp"
-        android:layout_height="38dp"
-        android:alpha="0.9"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:alpha="0.92"
         android:background="@drawable/autofill_avatar_circle"
         android:gravity="center"
         android:textColor="@color/nexxpass_unlock_on_primary"
@@ -54,8 +54,8 @@
     <ImageView
         android:layout_width="18dp"
         android:layout_height="18dp"
-        android:alpha="0.55"
+        android:alpha="0.50"
         android:contentDescription="@null"
-        android:src="@android:drawable/ic_media_play"
+        android:src="@drawable/ic_autofill_chevron_right"
         android:tint="@color/nexxpass_unlock_on_surface_variant" />
 </LinearLayout>

@@ -178,6 +178,22 @@ class AutofillSearchActivity : AppCompatActivity() {
             AppIdentity.resolve(this, sourcePackage)
         )
 
+        // Match the infinite-scrolling list's top padding to the actual
+        // floating header height so the first card starts cleanly below it
+        // whether the centered app/web source pill is shown or hidden.
+        val headerView = findViewById<View>(R.id.autofill_search_header)
+        headerView.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            val topPad = v.height + (4 * resources.displayMetrics.density).toInt()
+            if (listView.paddingTop != topPad) {
+                listView.setPadding(
+                    listView.paddingLeft,
+                    topPad,
+                    listView.paddingRight,
+                    listView.paddingBottom
+                )
+            }
+        }
+
         if (accessibilityPick) {
             // The fields come from the service's last detection, not from an
             // AssistStructure, so there is nothing to parse here. A form that

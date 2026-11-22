@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,7 +16,6 @@ import 'package:nexxpass/features/vault/providers/vault_provider.dart';
 import 'package:nexxpass/features/vault/screens/vault_home_screen.dart';
 import 'package:nexxpass/features/autofill/autofill_platform_service.dart';
 
-
 import 'package:nexxpass/core/constants/settings_store.dart';
 import 'package:nexxpass/services/clipboard_service.dart';
 import 'package:nexxpass/services/vault_service.dart';
@@ -23,16 +24,28 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'helpers/autofill_platform_service_fake.dart';
 import 'helpers/vault_service_fake.dart';
 
+/// SecuritySettingsScreen calls the quick-unlock switch "Touch ID" on macOS.
+String get _quickUnlockLabel =>
+    Platform.isMacOS ? 'Unlock with Touch ID' : 'Use biometrics to unlock';
+
+/// Opens the new-record menu through whichever add affordance the current
+/// layout uses: the floating dock on mobile, the top-bar button on desktop.
+Future<void> _tapAddItem(WidgetTester tester) async {
+  final dockAdd = find.byTooltip('Add item');
+  if (dockAdd.evaluate().isNotEmpty) {
+    await tester.tap(dockAdd);
+  } else {
+    await tester.tap(find.byTooltip('New Item (⌘N)'));
+  }
+  await tester.pumpAndSettle();
+}
 
 void main() {
   group('NexxPass UI & Navigation Tests', () {
-    testWidgets('NexxPass branding is displayed on Onboarding screen',
-        (WidgetTester tester) async {
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: OnboardingScreen(),
-        ),
-      );
+    testWidgets('NexxPass branding is displayed on Onboarding screen', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(const MaterialApp(home: OnboardingScreen()));
       await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();
 
@@ -44,60 +57,55 @@ void main() {
     });
 
     testWidgets(
-        'CreateVaultScreen displays master password fields and data loss warning',
-        (WidgetTester tester) async {
-      await tester.pumpWidget(
-        const ProviderScope(
-          child: MaterialApp(
-            home: CreateVaultScreen(),
+      'CreateVaultScreen displays master password fields and data loss warning',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(
+          const ProviderScope(child: MaterialApp(home: CreateVaultScreen())),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Choose a master password'), findsOneWidget);
+        expect(find.text('Important'), findsOneWidget);
+        expect(
+          find.textContaining(
+            'If you forget this password, your data cannot be recovered.',
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+          findsOneWidget,
+        );
+        expect(find.byType(CheckboxListTile), findsOneWidget);
+        expect(find.byType(TextField), findsNWidgets(2));
+        expect(find.text('Create Vault'), findsNWidgets(2)); // AppBar + Button
+      },
+    );
 
-      expect(find.text('Choose a master password'), findsOneWidget);
-      expect(find.text('Important'), findsOneWidget);
-      expect(
-        find.textContaining('If you forget this password, your data cannot be recovered.'),
-        findsOneWidget,
-      );
-      expect(find.byType(CheckboxListTile), findsOneWidget);
-      expect(find.byType(TextField), findsNWidgets(2));
-      expect(find.text('Create Vault'), findsNWidgets(2)); // AppBar + Button
-    });
+    testWidgets(
+      'UnlockScreen displays master password input and dynamic unlock icon',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(
+          const ProviderScope(child: MaterialApp(home: UnlockScreen())),
+        );
+        await tester.pumpAndSettle();
 
-    testWidgets('UnlockScreen displays master password input and dynamic unlock icon',
-        (WidgetTester tester) async {
+        expect(find.text('NexxPass'), findsWidgets);
+        // The redesigned unlock screen labels the password field directly.
+        expect(find.text('Master password'), findsOneWidget);
+        expect(find.byType(TextField), findsOneWidget);
+        // When empty and no biometrics, locked icon is displayed
+        expect(find.byIcon(Icons.lock_outline_rounded), findsOneWidget);
+
+        // When text is entered, unlock icon appears and can be submitted
+        await tester.enterText(find.byType(TextField), 'password123');
+        await tester.pump();
+        expect(find.byIcon(Icons.arrow_forward_rounded), findsOneWidget);
+        expect(find.byKey(const Key('unlock_submit_button')), findsOneWidget);
+      },
+    );
+
+    testWidgets('PasswordGeneratorScreen displays options and controls', (
+      WidgetTester tester,
+    ) async {
       await tester.pumpWidget(
-        const ProviderScope(
-          child: MaterialApp(
-            home: UnlockScreen(),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.text('NexxPass'), findsWidgets);
-      expect(
-          find.text('Enter your master password to unlock your vault.'),
-          findsOneWidget);
-      expect(find.byType(TextField), findsOneWidget);
-      // When empty and no biometrics, locked icon is displayed
-      expect(find.byIcon(Icons.lock_outline_rounded), findsOneWidget);
-
-      // When text is entered, unlock icon appears and can be submitted
-      await tester.enterText(find.byType(TextField), 'password123');
-      await tester.pump();
-      expect(find.byIcon(Icons.lock_open_rounded), findsOneWidget);
-      expect(find.byKey(const Key('unlock_submit_button')), findsOneWidget);
-    });
-
-    testWidgets('PasswordGeneratorScreen displays options and controls',
-        (WidgetTester tester) async {
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: PasswordGeneratorScreen(),
-        ),
+        const MaterialApp(home: PasswordGeneratorScreen()),
       );
       await tester.pumpAndSettle();
 
@@ -111,79 +119,86 @@ void main() {
     });
 
     testWidgets(
-        'SettingsScreen displays categories and navigates to dedicated screens',
-        (WidgetTester tester) async {
-      await tester.pumpWidget(
-        const ProviderScope(
-          child: MaterialApp(
-            home: SettingsScreen(),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
+      'SettingsScreen displays categories and navigates to dedicated screens',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(
+          const ProviderScope(child: MaterialApp(home: SettingsScreen())),
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.text('Settings'), findsOneWidget);
-      expect(find.text('Security'), findsOneWidget);
-      expect(find.text('Import & Export'), findsOneWidget);
-      expect(find.text('Autofill'), findsOneWidget);
-      expect(find.text('Preferences'), findsOneWidget);
+        expect(find.text('Settings'), findsOneWidget);
+        expect(find.text('Security'), findsOneWidget);
+        expect(find.text('Import & Export'), findsOneWidget);
+        expect(find.text('Autofill'), findsOneWidget);
+        expect(find.text('Preferences'), findsOneWidget);
 
-      await tester.scrollUntilVisible(
-        find.text('About'),
-        100.0,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('About'), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.text('About'),
+          100.0,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('About'), findsOneWidget);
 
-      await tester.scrollUntilVisible(
-        find.text('Lock Vault Now'),
-        100.0,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Lock Vault Now'), findsOneWidget);
+        // The "Lock Vault Now" tile is intentionally hidden on macOS, where
+        // locking is handled by the window/menu-bar close behaviour.
+        if (!Platform.isMacOS) {
+          await tester.scrollUntilVisible(
+            find.text('Lock Vault Now'),
+            100.0,
+            scrollable: find.byType(Scrollable).first,
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('Lock Vault Now'), findsOneWidget);
+        }
 
-      // Navigate to Security dedicated screen
-      await tester.scrollUntilVisible(
-        find.text('Security'),
-        -100.0,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Security'));
-      await tester.pumpAndSettle();
+        // Navigate to Security dedicated screen
+        await tester.scrollUntilVisible(
+          find.text('Security'),
+          -100.0,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        // The frosted header overlaps the top rows, so use the tile callback
+        // rather than a pointer tap that can land on the header.
+        tester
+            .widget<ListTile>(find.widgetWithText(ListTile, 'Security'))
+            .onTap!();
+        await tester.pumpAndSettle();
 
-      expect(find.text('Change master password'), findsOneWidget);
-      expect(find.text('Auto-lock inactivity'), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('Use biometrics to unlock'),
-        100.0,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Use biometrics to unlock'), findsOneWidget);
+        expect(find.text('Change master password'), findsOneWidget);
+        expect(find.text('Auto-lock inactivity'), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.text(_quickUnlockLabel),
+          100.0,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(_quickUnlockLabel), findsOneWidget);
 
-      // Pop back to Settings Hub
-      final backButton = find.byTooltip('Back');
-      expect(backButton, findsOneWidget);
-      await tester.tap(backButton);
-      await tester.pumpAndSettle();
+        // Pop back to Settings Hub
+        final backButton = find.byTooltip('Back');
+        expect(backButton, findsOneWidget);
+        await tester.tap(backButton);
+        await tester.pumpAndSettle();
 
-      // Navigate to About dedicated screen
-      await tester.scrollUntilVisible(
-        find.text('About'),
-        100.0,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('About'));
-      await tester.pumpAndSettle();
+        // Navigate to About dedicated screen
+        await tester.scrollUntilVisible(
+          find.text('About'),
+          100.0,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        tester
+            .widget<ListTile>(find.widgetWithText(ListTile, 'About'))
+            .onTap!();
+        await tester.pumpAndSettle();
 
-      expect(find.text('NexxPass'), findsWidgets);
-      expect(find.text('Version 0.1.0'), findsOneWidget);
-      expect(find.text('Rust Core'), findsOneWidget);
-    });
+        expect(find.text('NexxPass'), findsWidgets);
+        expect(find.text('Version 0.1.0'), findsOneWidget);
+        expect(find.text('Rust Core'), findsOneWidget);
+      },
+    );
   });
 
   group('Vault flow tests (with FakeVaultService)', () {
@@ -197,13 +212,11 @@ void main() {
       AutofillPlatformService.instance = const ChannelAutofillPlatformService();
     });
 
-
-    testWidgets('Create vault flow navigates from onboarding to vault home',
-        (WidgetTester tester) async {
+    testWidgets('Create vault flow navigates from onboarding to vault home', (
+      WidgetTester tester,
+    ) async {
       VaultService.instance = FakeVaultService();
-      await tester.pumpWidget(
-        const ProviderScope(child: NexxPassApp()),
-      );
+      await tester.pumpWidget(const ProviderScope(child: NexxPassApp()));
       await tester.pumpAndSettle();
 
       expect(find.text('New Account'), findsOneWidget);
@@ -224,7 +237,7 @@ void main() {
 
       // Landed on the vault home screen, empty vault. The new Single Dock
       // provides Vault, Monitor, Add and Settings.
-      expect(find.byTooltip('Vault'), findsOneWidget);
+      expect(find.byType(VaultHomeScreen), findsOneWidget);
       // The empty dashboard is the folder pill ('Personal · 0') plus the
       // centered "Add your first item" action.
       expect(find.textContaining('Personal'), findsOneWidget);
@@ -233,34 +246,36 @@ void main() {
       expect(folders.map((f) => f.name), ['Personal']);
     });
 
-    testWidgets('Unlock with wrong password shows a generic error',
-        (WidgetTester tester) async {
+    testWidgets('Unlock with wrong password shows a generic error', (
+      WidgetTester tester,
+    ) async {
       final fake = FakeVaultService(hasVault: true);
       VaultService.instance = fake;
-      await tester.pumpWidget(
-        const ProviderScope(child: NexxPassApp()),
-      );
+      await tester.pumpWidget(const ProviderScope(child: NexxPassApp()));
       await tester.pumpAndSettle();
 
       // Vault exists, so onboarding redirects to the unlock screen.
-      expect(find.text('Enter your master password to unlock your vault.'),
-          findsOneWidget);
+      expect(find.text('Master password'), findsOneWidget);
 
       await tester.enterText(find.byType(TextField).at(0), 'wrongpassword');
-      await tester.tap(find.byType(FilledButton));
+      await tester.pump();
+      // The unlock action is now the arrow button inside the password field.
+      await tester.tap(find.byKey(const Key('unlock_submit_button')));
       await tester.pumpAndSettle();
 
-      expect(find.text('Incorrect password. Please try again.'), findsOneWidget);
+      expect(
+        find.text('Incorrect password. Please try again.'),
+        findsOneWidget,
+      );
       // Vault must not be unlocked.
       expect(VaultService.instance.isUnlocked(), isFalse);
     });
 
-    testWidgets('Add record from vault home and it appears in the list',
-        (WidgetTester tester) async {
+    testWidgets('Add record from vault home and it appears in the list', (
+      WidgetTester tester,
+    ) async {
       VaultService.instance = FakeVaultService();
-      await tester.pumpWidget(
-        const ProviderScope(child: NexxPassApp()),
-      );
+      await tester.pumpWidget(const ProviderScope(child: NexxPassApp()));
       await tester.pumpAndSettle();
 
       // Reach the vault home through the create-vault flow.
@@ -278,10 +293,9 @@ void main() {
       // centered "Add your first item" action.
       expect(find.textContaining('Personal'), findsOneWidget);
 
-      // Open the new-record editor. The dock's add button opens a menu of
-      // record kinds first — Login here — and then the editor shaped for it.
-      await tester.tap(find.byTooltip('Add item'));
-      await tester.pumpAndSettle();
+      // Open the new-record editor. The add button opens a menu of record
+      // kinds first — Login here — and then the editor shaped for it.
+      await _tapAddItem(tester);
       await tester.tap(find.text('Login'));
       await tester.pumpAndSettle();
       // Title, username, password, authenticator key, notes. The URI list is
@@ -304,41 +318,49 @@ void main() {
       expect(find.text('user@example.com'), findsOneWidget);
     });
 
-    testWidgets('Search field filters the vault record list',
-        (WidgetTester tester) async {
+    testWidgets('Search field filters the vault record list', (
+      WidgetTester tester,
+    ) async {
       final fake = FakeVaultService(hasVault: true);
       await fake.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
-      await fake.addRecord(rust.NewRecord(
-        title: 'GitHub',
-        username: 'gh@example.com',
-        password: 'pw-gh',
-        tags: [],
+      await fake.addRecord(
+        rust.NewRecord(
+          title: 'GitHub',
+          username: 'gh@example.com',
+          password: 'pw-gh',
+          tags: [],
           recordType: rust.RecordType.login,
           card: null,
-          uris: const <rust.RecordUri>[],));
-      await fake.addRecord(rust.NewRecord(
-        title: 'GitLab',
-        username: 'gl@example.com',
-        password: 'pw-gl',
-        tags: [],
+          uris: const <rust.RecordUri>[],
+        ),
+      );
+      await fake.addRecord(
+        rust.NewRecord(
+          title: 'GitLab',
+          username: 'gl@example.com',
+          password: 'pw-gl',
+          tags: [],
           recordType: rust.RecordType.login,
           card: null,
-          uris: const <rust.RecordUri>[],));
-      await fake.addRecord(rust.NewRecord(
-        title: 'StackOverflow',
-        username: 'so@example.com',
-        password: 'pw-so',
-        tags: [],
+          uris: const <rust.RecordUri>[],
+        ),
+      );
+      await fake.addRecord(
+        rust.NewRecord(
+          title: 'StackOverflow',
+          username: 'so@example.com',
+          password: 'pw-so',
+          tags: [],
           recordType: rust.RecordType.login,
           card: null,
-          uris: const <rust.RecordUri>[],));
+          uris: const <rust.RecordUri>[],
+        ),
+      );
       VaultService.instance = fake;
 
       // Pump the vault home screen directly; records load from the fake.
       await tester.pumpWidget(
-        const ProviderScope(
-          child: MaterialApp(home: VaultHomeScreen()),
-        ),
+        const ProviderScope(child: MaterialApp(home: VaultHomeScreen())),
       );
       await tester.pumpAndSettle();
 
@@ -360,13 +382,16 @@ void main() {
       expect(find.text('StackOverflow'), findsNothing);
     });
 
-    testWidgets('Auto-lock on background navigates to unlock, re-unlock works',
-        (WidgetTester tester) async {
+    testWidgets('Auto-lock on background navigates to unlock, re-unlock works', (
+      WidgetTester tester,
+    ) async {
       VaultService.instance = FakeVaultService();
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            autoLockTimeoutProvider.overrideWith((ref) => PersistedNotifier(0, (_) {})),
+            autoLockTimeoutProvider.overrideWith(
+              (ref) => PersistedNotifier(0, (_) {}),
+            ),
           ],
           child: const NexxPassApp(),
         ),
@@ -399,7 +424,7 @@ void main() {
       };
 
       // Background the app. Use the explicit state chain the framework expects;
-// the observer locks and redirects to /unlock.
+      // the observer locks and redirects to /unlock.
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
@@ -415,17 +440,17 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
 
-      expect(find.text('Enter your master password to unlock your vault.'),
-          findsOneWidget);
+      expect(find.text('Master password'), findsOneWidget);
 
       // Re-unlock and return to the vault home.
       await tester.enterText(find.byType(TextField).at(0), 'testpassword123');
-      await tester.tap(find.byType(FilledButton));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('unlock_submit_button')));
       await tester.pumpAndSettle();
 
       expect(VaultService.instance.isUnlocked(), isTrue);
       // The single dock proves we are back on the vault home.
-      expect(find.byTooltip('Vault'), findsOneWidget);
+      expect(find.byType(VaultHomeScreen), findsOneWidget);
       // The empty dashboard is the folder pill ('Personal · 0') plus the
       // centered "Add your first item" action.
       expect(find.textContaining('Personal'), findsOneWidget);
@@ -477,8 +502,9 @@ void main() {
       );
     });
 
-    testWidgets('timer clears clipboard after the configured timeout',
-        (WidgetTester tester) async {
+    testWidgets('timer clears clipboard after the configured timeout', (
+      WidgetTester tester,
+    ) async {
       installClipboardMock();
 
       final timeout = ClipboardService.instance.copyWithAutoClear(
@@ -498,8 +524,9 @@ void main() {
       expect(clipboardText, '');
     });
 
-    testWidgets('a new copy cancels the previous clear timer',
-        (WidgetTester tester) async {
+    testWidgets('a new copy cancels the previous clear timer', (
+      WidgetTester tester,
+    ) async {
       installClipboardMock();
 
       ClipboardService.instance.copyWithAutoClear(
@@ -519,8 +546,9 @@ void main() {
       expect(clipboardText, '');
     });
 
-    testWidgets('external clipboard overwrite is not cleared',
-        (WidgetTester tester) async {
+    testWidgets('external clipboard overwrite is not cleared', (
+      WidgetTester tester,
+    ) async {
       installClipboardMock();
 
       ClipboardService.instance.copyWithAutoClear(
@@ -540,8 +568,9 @@ void main() {
       expect(clipboardText, 'user-external-copy');
     });
 
-    testWidgets('backgrounding waits for the timeout instead of wiping early',
-        (WidgetTester tester) async {
+    testWidgets('backgrounding waits for the timeout instead of wiping early', (
+      WidgetTester tester,
+    ) async {
       installClipboardMock();
       VaultService.instance = FakeVaultService(hasVault: true);
       AutofillPlatformService.instance = FakeAutofillPlatformService();
@@ -556,8 +585,9 @@ void main() {
           // A long auto-lock window so no lock (which clears the clipboard
           // immediately) fires while the test runs.
           overrides: [
-            autoLockTimeoutProvider
-                .overrideWith((ref) => PersistedNotifier(3600, (_) {})),
+            autoLockTimeoutProvider.overrideWith(
+              (ref) => PersistedNotifier(3600, (_) {}),
+            ),
           ],
           child: const NexxPassApp(),
         ),
@@ -575,22 +605,16 @@ void main() {
       // other app for the configured window (a background app cannot write the
       // clipboard on Android 10+, and cancelling the timer here would leave the
       // password there forever).
-      tester.binding
-          .handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      tester.binding
-          .handleAppLifecycleStateChanged(AppLifecycleState.hidden);
-      tester.binding
-          .handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       await tester.pump(Duration.zero);
       expect(clipboardText, 'secret-password');
 
       // Returning and letting the timer expire clears it.
-      tester.binding
-          .handleAppLifecycleStateChanged(AppLifecycleState.hidden);
-      tester.binding
-          .handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      tester.binding
-          .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump(const Duration(seconds: 11));
       expect(clipboardText, '');
 
@@ -600,8 +624,9 @@ void main() {
       await tester.pump();
     });
 
-    testWidgets('a clear that expired in the background lands on resume',
-        (WidgetTester tester) async {
+    testWidgets('a clear that expired in the background lands on resume', (
+      WidgetTester tester,
+    ) async {
       // Model Android 10+: a backgrounded app cannot read the clipboard.
       var backgrounded = false;
       clipboardText = null;
@@ -652,8 +677,9 @@ void main() {
       expect(clipboardText, '');
     });
 
-    testWidgets('a copy with no explicit duration honours the setting',
-        (WidgetTester tester) async {
+    testWidgets('a copy with no explicit duration honours the setting', (
+      WidgetTester tester,
+    ) async {
       installClipboardMock();
       // A real preferences instance, so the store is actually writable.
       SharedPreferences.setMockInitialValues({'clipboard_timeout': 120});
@@ -671,8 +697,9 @@ void main() {
   });
 
   group('Settings persistence', () {
-    testWidgets('persisted settings are loaded on init',
-        (WidgetTester tester) async {
+    testWidgets('persisted settings are loaded on init', (
+      WidgetTester tester,
+    ) async {
       SharedPreferences.setMockInitialValues({
         'clipboard_timeout': 90,
         'auto_lock_timeout': 300,
@@ -687,8 +714,9 @@ void main() {
       expect(SettingsStore.websiteIcons, isFalse);
     });
 
-    testWidgets('website favicons are off until the user opts in',
-        (WidgetTester tester) async {
+    testWidgets('website favicons are off until the user opts in', (
+      WidgetTester tester,
+    ) async {
       SharedPreferences.setMockInitialValues({});
       await SettingsStore.init();
 
@@ -702,12 +730,16 @@ void main() {
       expect(container.read(websiteIconsEnabledProvider), isFalse);
 
       container.read(websiteIconsEnabledProvider.notifier).state = true;
-      expect(container.read(websiteIconsEnabledProvider), isTrue,
-          reason: 'off by default must still mean the toggle works');
+      expect(
+        container.read(websiteIconsEnabledProvider),
+        isTrue,
+        reason: 'off by default must still mean the toggle works',
+      );
     });
 
-    testWidgets('store writes are persisted to SharedPreferences',
-        (WidgetTester tester) async {
+    testWidgets('store writes are persisted to SharedPreferences', (
+      WidgetTester tester,
+    ) async {
       SharedPreferences.setMockInitialValues({});
       await SettingsStore.init();
 
@@ -721,8 +753,9 @@ void main() {
       expect(prefs.getBool('flag_secure'), isFalse);
     });
 
-    testWidgets('settings providers write through to SharedPreferences',
-        (WidgetTester tester) async {
+    testWidgets('settings providers write through to SharedPreferences', (
+      WidgetTester tester,
+    ) async {
       SharedPreferences.setMockInitialValues({});
       await SettingsStore.init();
 

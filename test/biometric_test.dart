@@ -1,18 +1,27 @@
+import 'dart:io';
 import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexxpass/app/app.dart';
 import 'package:nexxpass/features/biometric/providers/biometric_providers.dart';
 import 'package:nexxpass/features/settings/screens/settings_screen.dart';
+import 'package:nexxpass/features/vault/screens/vault_home_screen.dart';
 import 'package:nexxpass/services/vault_service.dart';
 
 import 'package:nexxpass/features/autofill/autofill_platform_service.dart';
+
 import 'helpers/autofill_platform_service_fake.dart';
 import 'helpers/biometric_unlock_service_fake.dart';
 import 'helpers/vault_service_fake.dart';
 
 const _pw = 'testpassword123';
+
+/// The quick-unlock switch is named for Touch ID on macOS and for biometrics
+/// everywhere else (see SecuritySettingsScreen).
+String get _quickUnlockLabel =>
+    Platform.isMacOS ? 'Unlock with Touch ID' : 'Use biometrics to unlock';
 
 /// Populates the fake vault with an enrolled biometric slot + meta and a fresh
 /// master-password unlock timestamp, then locks it. `forceRequireMaster` can
@@ -38,9 +47,7 @@ Future<FakeVaultService> _prepEnrolledVault({
 
 ProviderScope _app(FakeBiometricUnlockService bio) {
   return ProviderScope(
-    overrides: [
-      biometricUnlockServiceProvider.overrideWithValue(bio),
-    ],
+    overrides: [biometricUnlockServiceProvider.overrideWithValue(bio)],
     child: const NexxPassApp(),
   );
 }
@@ -56,8 +63,9 @@ void main() {
   });
 
   group('Biometric unlock (unlock screen)', () {
-    testWidgets('auto-unlocks when enrolled and policy allows quick unlock',
-        (tester) async {
+    testWidgets('auto-unlocks when enrolled and policy allows quick unlock', (
+      tester,
+    ) async {
       final vault = await _prepEnrolledVault();
       VaultService.instance = vault;
 
@@ -76,11 +84,14 @@ void main() {
       // folder.
       expect(bio.unlockCalls, 1);
       expect(vault.isUnlocked(), isTrue);
-      expect(find.text('Add folder'), findsNWidgets(2));
+      // The vault home renders its dashboard in both the mobile dock layout
+      // and the desktop sidebar layout; assert the screen, not layout copy.
+      expect(find.byType(VaultHomeScreen), findsOneWidget);
     });
 
-    testWidgets('does not auto-unlock when re-verification is required',
-        (tester) async {
+    testWidgets('does not auto-unlock when re-verification is required', (
+      tester,
+    ) async {
       final vault = await _prepEnrolledVault(forceRequireMaster: true);
       VaultService.instance = vault;
 
@@ -91,17 +102,17 @@ void main() {
 
       expect(bio.unlockCalls, 0);
       expect(vault.isUnlocked(), isFalse);
-      expect(
-        find.text('Enter your master password to unlock your vault.'),
-        findsOneWidget,
-      );
+      // The unlock screen now labels the password field directly instead of
+      // showing a separate explanatory paragraph.
+      expect(find.text('Master password'), findsOneWidget);
       // A manual quick-unlock button is still available (it is the
       // fingerprint icon in the password field, so it carries a tooltip).
       expect(find.byTooltip('Unlock with biometrics'), findsOneWidget);
     });
 
-    testWidgets('handles Keystore invalidation by tearing enrolment down',
-        (tester) async {
+    testWidgets('handles Keystore invalidation by tearing enrolment down', (
+      tester,
+    ) async {
       final vault = await _prepEnrolledVault();
       VaultService.instance = vault;
 
@@ -121,16 +132,16 @@ void main() {
       expect(vault.storedBiometricMeta, isNull);
       expect(bio.enrolled, isFalse);
       expect(vault.isUnlocked(), isFalse);
-      expect(
-        find.text('Enter your master password to unlock your vault.'),
-        findsOneWidget,
-      );
+      // The unlock screen now labels the password field directly instead of
+      // showing a separate explanatory paragraph.
+      expect(find.text('Master password'), findsOneWidget);
     });
   });
 
   group('Quick unlock settings', () {
-    testWidgets('enabling quick unlock verifies master password and seals',
-        (tester) async {
+    testWidgets('enabling quick unlock verifies master password and seals', (
+      tester,
+    ) async {
       final vault = FakeVaultService(hasVault: true);
       await vault.unlockVault(Uint8List.fromList(_pw.codeUnits));
       VaultService.instance = vault;
@@ -149,14 +160,18 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.scrollUntilVisible(
-        find.text('Use biometrics to unlock'),
+        find.text(_quickUnlockLabel),
         100,
         scrollable: find.byType(Scrollable).first,
       );
-      // `scrollUntilVisible` leaves its final `ensureVisible` animation running;
-      // settle it or the tap below can land before the switch is on screen.
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Use biometrics to unlock'));
+      // The frosted app bar overlays the top of the scroll view, so drive the
+      // switch through its callback instead of tapping a label under it.
+      tester
+          .widget<SwitchListTile>(
+            find.widgetWithText(SwitchListTile, _quickUnlockLabel),
+          )
+          .onChanged!(true);
       await tester.pumpAndSettle();
 
       // Master-password re-entry dialog appears.
@@ -172,17 +187,19 @@ void main() {
       expect(vault.storedBiometricMeta, isNotNull);
       // Toggle now reflects enrolled state.
       final toggle = tester.widget<SwitchListTile>(
-        find.widgetWithText(SwitchListTile, 'Use biometrics to unlock'),
+        find.widgetWithText(SwitchListTile, _quickUnlockLabel),
       );
       expect(toggle.value, isTrue);
     });
 
-    testWidgets('disabling quick unlock destroys the key and clears state',
-        (tester) async {
+    testWidgets('disabling quick unlock destroys the key and clears state', (
+      tester,
+    ) async {
       final vault = FakeVaultService(hasVault: true);
       await vault.unlockVault(Uint8List.fromList(_pw.codeUnits));
-      final s =
-          await vault.enrollBiometricSlot(Uint8List.fromList(_pw.codeUnits));
+      final s = await vault.enrollBiometricSlot(
+        Uint8List.fromList(_pw.codeUnits),
+      );
       await vault.saveBiometricMeta(
         keyAlias: 'fake-key',
         gcmIv: Uint8List.fromList([1, 1, 1]),
@@ -206,13 +223,18 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.scrollUntilVisible(
-        find.text('Use biometrics to unlock'),
+        find.text(_quickUnlockLabel),
         100,
         scrollable: find.byType(Scrollable).first,
       );
-      // As above: settle the scroll before tapping.
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Use biometrics to unlock'));
+      // Same as above: invoke the switch callback rather than tapping through
+      // the floating frosted header.
+      tester
+          .widget<SwitchListTile>(
+            find.widgetWithText(SwitchListTile, _quickUnlockLabel),
+          )
+          .onChanged!(false);
       await tester.pumpAndSettle();
 
       expect(bio.destroyCalls, 1);
@@ -220,7 +242,9 @@ void main() {
       expect(vault.hasBiometricSlot, isFalse);
       expect(vault.storedBiometricMeta, isNull);
       // Toggle now reflects enrolled state.
-      final toggle = tester.widget<SwitchListTile>(find.byType(SwitchListTile).last);
+      final toggle = tester.widget<SwitchListTile>(
+        find.byType(SwitchListTile).last,
+      );
       expect(toggle.value, isFalse);
     });
   });

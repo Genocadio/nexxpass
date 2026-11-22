@@ -43,10 +43,14 @@ void main() {
     SettingsStore.syncAccountId = '';
     SettingsStore.syncIdentityPrivateKey = '';
     SettingsStore.syncEnabled = false;
+    SettingsStore.syncRegisteredOnServer = false;
     SettingsStore.syncServerUrl = 'https://pass.nexxserve.dev';
   });
 
-  tearDown(() {
+  tearDown(() async {
+    // Clear the seeded key while the write override is still installed.
+    await SettingsStore.setSyncVaultKeySecure('');
+    SettingsStore.syncRegisteredOnServer = false;
     SettingsStore.syncSecretsReadOverride = null;
     SettingsStore.syncSecretsWriteOverride = null;
     QrScanner.instance = const CameraQrScanner();
@@ -84,6 +88,12 @@ void main() {
 
         fakeQr.result =
             'nexxpass://pair?server=${Uri.encodeComponent("https://pass.nexxserve.dev")}&account=${Uri.encodeComponent(sampleData.accountId)}';
+        // A pairing QR carries the account id but not the sync vault key:
+        // an already-paired device has K_v in secure storage. Seed it here so
+        // the restore path can complete with the fake vault service.
+        await SettingsStore.setSyncVaultKeySecure(
+          SyncCrypto.base64UrlNoPad(List<int>.filled(32, 7)),
+        );
 
         await tester.pumpWidget(
           const ProviderScope(

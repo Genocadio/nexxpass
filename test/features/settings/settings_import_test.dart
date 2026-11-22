@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -80,7 +82,11 @@ void main() {
 
     // Pick state: single call-to-action, no import action until a file exists.
     expect(find.text('Choose Export File'), findsOneWidget);
-    expect(find.text('From Another App'), findsOneWidget);
+    if (!kIsWeb && Platform.isMacOS) {
+      expect(find.text('From Another App'), findsNothing);
+    } else {
+      expect(find.text('From Another App'), findsOneWidget);
+    }
     expect(find.text('Import Vault'), findsNothing);
     expect(find.text('Paste Content'), findsNothing);
     expect(find.text('File Upload'), findsNothing);
@@ -99,7 +105,11 @@ void main() {
     // platform picker behind the user's back — in this headless environment
     // that would have surfaced as the picker error banner or a spinner.
     expect(find.text('Choose Export File'), findsOneWidget);
-    expect(find.text('From Another App'), findsOneWidget);
+    if (!kIsWeb && Platform.isMacOS) {
+      expect(find.text('From Another App'), findsNothing);
+    } else {
+      expect(find.text('From Another App'), findsOneWidget);
+    }
     expect(find.text('Cancel'), findsOneWidget);
     expect(find.text('Opening picker…'), findsNothing);
     expect(find.textContaining('Could not open the file picker'), findsNothing);
@@ -130,6 +140,10 @@ void main() {
 
   testWidgets('"From Another App" feeds the system transfer result into the '
       'same scan pipeline as a file', (tester) async {
+    if (!kIsWeb && Platform.isMacOS) {
+      // macOS doesn't expose the system credential transfer option.
+      return;
+    }
     giveRoom(tester);
     await fakeVault.addFolder(name: 'Personal');
 

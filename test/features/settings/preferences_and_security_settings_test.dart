@@ -16,58 +16,56 @@ void main() {
   });
 
   group('PreferencesSettingsScreen - Theme & UI Settings', () {
-    testWidgets('renders theme options and updates themeModeProvider and store',
-        (tester) async {
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
+    testWidgets(
+      'renders theme options and updates themeModeProvider and store',
+      (tester) async {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
 
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: const MaterialApp(
-            home: PreferencesSettingsScreen(),
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: const MaterialApp(home: PreferencesSettingsScreen()),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.text('THEME & APPEARANCE'), findsOneWidget);
-      expect(find.text('System default'), findsOneWidget);
-      expect(find.text('Dark mode'), findsOneWidget);
-      expect(find.text('Light mode'), findsOneWidget);
-      expect(find.text('PREVIEW'), findsOneWidget);
+        expect(find.text('THEME & APPEARANCE'), findsOneWidget);
+        expect(find.text('System default'), findsOneWidget);
+        expect(find.text('Dark mode'), findsOneWidget);
+        expect(find.text('Light mode'), findsOneWidget);
 
-      // Default is system
-      expect(container.read(themeModeProvider), ThemeMode.system);
+        // Default is system
+        expect(container.read(themeModeProvider), ThemeMode.system);
 
-      // Tap Light mode
-      await tester.tap(find.text('Light mode'));
-      await tester.pumpAndSettle();
+        // Tap Light mode
+        await tester.tap(find.text('Light mode'));
+        await tester.pumpAndSettle();
 
-      expect(container.read(themeModeProvider), ThemeMode.light);
-      expect(SettingsStore.themeMode, 'light');
+        expect(container.read(themeModeProvider), ThemeMode.light);
+        expect(SettingsStore.themeMode, 'light');
 
-      // Tap Dark mode
-      await tester.tap(find.text('Dark mode'));
-      await tester.pumpAndSettle();
+        // Tap Dark mode
+        await tester.tap(find.text('Dark mode'));
+        await tester.pumpAndSettle();
 
-      expect(container.read(themeModeProvider), ThemeMode.dark);
-      expect(SettingsStore.themeMode, 'dark');
-    });
+        expect(container.read(themeModeProvider), ThemeMode.dark);
+        expect(SettingsStore.themeMode, 'dark');
+      },
+    );
   });
 
   group('SecuritySettingsScreen - Clipboard & Favicon Settings', () {
-    testWidgets('renders clipboard auto-clear and website favicon settings',
-        (tester) async {
+    testWidgets('renders clipboard auto-clear and website favicon settings', (
+      tester,
+    ) async {
       final container = ProviderContainer();
       addTearDown(container.dispose);
 
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: const MaterialApp(
-            home: SecuritySettingsScreen(),
-          ),
+          child: const MaterialApp(home: SecuritySettingsScreen()),
         ),
       );
       await tester.pumpAndSettle();
@@ -83,9 +81,18 @@ void main() {
       expect(iconFinder, findsOneWidget);
 
       // Toggle website icons switch
-      final switchFinder = find.byType(Switch);
-      await tester.scrollUntilVisible(switchFinder.last, 200);
-      await tester.tap(switchFinder.last);
+      final iconTile = find.ancestor(
+        of: find.text('Show website icons'),
+        matching: find.byType(SwitchListTile),
+      );
+      await tester.scrollUntilVisible(iconTile, 200);
+      await tester.ensureVisible(iconTile);
+      await tester.pumpAndSettle();
+      final iconSwitch = find.descendant(
+        of: iconTile,
+        matching: find.byType(Switch),
+      );
+      await tester.tap(iconSwitch);
       await tester.pumpAndSettle();
 
       expect(container.read(websiteIconsEnabledProvider), isTrue);

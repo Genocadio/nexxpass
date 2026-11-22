@@ -33,10 +33,7 @@ void main() {
         SystemThemeService.parseHexColor('007AFF'),
         const Color(0xFF007AFF),
       );
-      expect(
-        SystemThemeService.parseHexColor('invalid'),
-        isNull,
-      );
+      expect(SystemThemeService.parseHexColor('invalid'), isNull);
     });
 
     test('resolveAccentColor maps named tokens accurately', () {
@@ -50,9 +47,15 @@ void main() {
       expect(resolveAccentColor('graphite'), const Color(0xFF8E8E93));
       expect(resolveAccentColor('obsidian'), const Color(0xFF111114));
       // System default on macOS resolves to blue
-      expect(resolveAccentColor('system', isMac: true), const Color(0xFF007AFF));
+      expect(
+        resolveAccentColor('system', isMac: true),
+        const Color(0xFF007AFF),
+      );
       // System default on non-mac resolves to obsidian
-      expect(resolveAccentColor('system', isMac: false), const Color(0xFF111114));
+      expect(
+        resolveAccentColor('system', isMac: false),
+        const Color(0xFF111114),
+      );
     });
 
     test('AppTheme defaults to macOS system blue on macOS and applies button styling', () {
@@ -86,66 +89,72 @@ void main() {
       }
     });
 
-    test('AppTheme supports custom accent colors in both light and dark modes', () {
-      const purple = Color(0xFFAF52DE);
-      final lightTheme = AppTheme.build(
-        brightness: Brightness.light,
-        accentColor: purple,
-      );
-      final darkTheme = AppTheme.build(
-        brightness: Brightness.dark,
-        accentColor: purple,
-      );
+    test(
+      'AppTheme supports custom accent colors in both light and dark modes',
+      () {
+        const purple = Color(0xFFAF52DE);
+        final lightTheme = AppTheme.build(
+          brightness: Brightness.light,
+          accentColor: purple,
+        );
+        final darkTheme = AppTheme.build(
+          brightness: Brightness.dark,
+          accentColor: purple,
+        );
 
-      expect(lightTheme.colorScheme.primary, purple);
-      expect(darkTheme.colorScheme.primary, purple);
-      expect(lightTheme.textSelectionTheme.cursorColor, purple);
-      expect(darkTheme.textSelectionTheme.cursorColor, purple);
-    });
+        expect(lightTheme.colorScheme.primary, purple);
+        expect(darkTheme.colorScheme.primary, purple);
+        expect(lightTheme.textSelectionTheme.cursorColor, purple);
+        expect(darkTheme.textSelectionTheme.cursorColor, purple);
+      },
+    );
 
-    testWidgets('PreferencesSettingsScreen displays accent color section and updates provider',
-        (tester) async {
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
+    testWidgets(
+      'PreferencesSettingsScreen displays accent color section and updates provider',
+      (tester) async {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
 
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: const MaterialApp(
-            home: PreferencesSettingsScreen(),
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: const MaterialApp(home: PreferencesSettingsScreen()),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.text('ACCENT COLOR'), findsOneWidget);
-      expect(find.text('System accent color'), findsOneWidget);
-      expect(find.text('PALETTE SWATCHES'), findsOneWidget);
+        expect(find.text('ACCENT COLOR'), findsOneWidget);
+        expect(find.text('System accent color'), findsOneWidget);
+        expect(find.text('PALETTE SWATCHES'), findsOneWidget);
 
-      // Default setting is 'system'
-      expect(container.read(accentColorSettingProvider), 'system');
+        // Default setting is 'system'
+        expect(container.read(accentColorSettingProvider), 'system');
 
-      // Tap Purple swatch
-      final purpleChip = find.byTooltip('Purple');
-      await tester.ensureVisible(purpleChip);
-      await tester.pumpAndSettle();
-      expect(purpleChip, findsOneWidget);
-      await tester.tap(purpleChip);
-      await tester.pumpAndSettle();
+        // Tap Purple swatch
+        final purpleChip = find.byTooltip('Purple');
+        await tester.ensureVisible(purpleChip);
+        await tester.pumpAndSettle();
+        expect(purpleChip, findsOneWidget);
+        await tester.tap(purpleChip);
+        await tester.pumpAndSettle();
 
-      expect(container.read(accentColorSettingProvider), 'purple');
-      expect(SettingsStore.accentColorSetting, 'purple');
-      expect(container.read(accentColorProvider), const Color(0xFFAF52DE));
+        expect(container.read(accentColorSettingProvider), 'purple');
+        expect(SettingsStore.accentColorSetting, 'purple');
+        expect(container.read(accentColorProvider), const Color(0xFFAF52DE));
 
-      // Tap System accent color tile to switch back
-      await tester.ensureVisible(find.text('System accent color'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('System accent color'));
-      await tester.pumpAndSettle();
+        // Tap System accent color tile to switch back
+        final systemRadio = find.byWidgetPredicate(
+          (w) => w is Radio<String> && w.value == 'system',
+        );
+        await tester.ensureVisible(systemRadio);
+        await tester.pumpAndSettle();
+        await tester.tap(systemRadio);
+        await tester.pumpAndSettle();
 
-      expect(container.read(accentColorSettingProvider), 'system');
-      expect(SettingsStore.accentColorSetting, 'system');
-    });
+        expect(container.read(accentColorSettingProvider), 'system');
+        expect(SettingsStore.accentColorSetting, 'system');
+      },
+    );
 
     testWidgets(
       'PreferencesSettingsScreen renders macOS Startup & Background controls and syncs state',
@@ -165,9 +174,7 @@ void main() {
         await tester.pumpWidget(
           UncontrolledProviderScope(
             container: container,
-            child: const MaterialApp(
-              home: PreferencesSettingsScreen(),
-            ),
+            child: const MaterialApp(home: PreferencesSettingsScreen()),
           ),
         );
         await tester.pumpAndSettle();

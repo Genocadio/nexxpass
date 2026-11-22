@@ -80,7 +80,7 @@ void main() {
         findsOneWidget,
       );
 
-      final exportButton = find.widgetWithText(FilledButton, 'Export Backup');
+      final exportButton = find.byKey(const Key('recovery_export_submit_button'));
       expect(tester.widget<FilledButton>(exportButton).onPressed, isNull);
 
       // Enter wrong password
@@ -125,7 +125,7 @@ void main() {
       await tester.enterText(passField, masterPassword);
       await tester.pumpAndSettle();
 
-      final exportButton = find.widgetWithText(FilledButton, 'Export Backup');
+      final exportButton = find.byKey(const Key('recovery_export_submit_button'));
       await tester.runAsync(() async {
         await tester.tap(exportButton);
         // Wait briefly for crypto to finish on the real event loop

@@ -112,7 +112,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Save as new'));
+    // The conflict dialog's "keep both" action is labelled "New" now.
+    await tester.tap(find.widgetWithText(OutlinedButton, 'New'));
     await tester.pumpAndSettle();
 
     expect(find.text('Update saved login?'), findsNothing);

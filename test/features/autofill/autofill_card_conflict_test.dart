@@ -105,7 +105,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Save as new'));
+    await tester.tap(find.widgetWithText(OutlinedButton, 'New'));
     await tester.pumpAndSettle();
 
     final records = await fakeVault.listRecords();

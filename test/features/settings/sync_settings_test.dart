@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexxpass/core/constants/settings_store.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nexxpass/features/settings/screens/settings_screen.dart';
 import 'package:nexxpass/services/qr_scanner.dart';
 import 'package:nexxpass/services/sync/sync_client.dart';
@@ -49,6 +50,7 @@ void main() {
   Uint8List? persistedSyncSecrets;
 
   setUp(() async {
+    SharedPreferences.setMockInitialValues({});
     persistedSyncSecrets = null;
     SettingsStore.syncSecretsReadOverride = () async => persistedSyncSecrets;
     SettingsStore.syncSecretsWriteOverride = (bytes) async {
@@ -207,6 +209,13 @@ void main() {
       'SyncSettingsScreen exposes pairing, sync actions and turn-off toggle',
       (tester) async {
         SettingsStore.syncEnabled = true;
+        // Pairing actions call _ensureSyncReadyForPairing(), which triggers
+        // SyncEngine registration when the account is not yet registered.
+        // That background loop against the real server prevents pumpAndSettle
+        // from settling. Model an already-registered account instead.
+        SettingsStore.syncRegisteredOnServer = true;
+        SettingsStore.syncAccountId = 'dGVzdC1hY2NvdW50LWlk';
+        SettingsStore.syncVaultKey = 'test-vault-key';
         final fakeClient = FakeSyncClient();
 
         await tester.pumpWidget(
@@ -339,7 +348,7 @@ void main() {
         );
 
         // Confirm revoke
-        await tester.tap(find.widgetWithText(FilledButton, 'Revoke Session'));
+        await tester.tap(find.widgetWithText(FilledButton, 'Revoke'));
         await tester.pumpAndSettle();
 
         // Verify fake client was called

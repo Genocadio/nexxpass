@@ -33,7 +33,8 @@ void main() {
   setUp(() async {
     fakeVault = FakeVaultService(hasVault: true);
     await fakeVault.unlockVault(
-        Uint8List.fromList('testpassword123'.codeUnits));
+      Uint8List.fromList('testpassword123'.codeUnits),
+    );
     VaultService.instance = fakeVault;
     AutofillPlatformService.instance = FakeAutofillPlatformService();
   });
@@ -89,25 +90,26 @@ void main() {
   }
 
   testWidgets(
-      'opening the vault does not lock it before the timeout; idling does',
-      (tester) async {
-    await pumpApp(tester, 2);
+    'opening the vault does not lock it before the timeout; idling does',
+    (tester) async {
+      await pumpApp(tester, 2);
 
-    // No lock on open: a full window starts with the app.
-    await tester.pump(const Duration(seconds: 1));
-    expect(fakeVault.isUnlocked(), isTrue);
+      // No lock on open: a full window starts with the app.
+      await tester.pump(const Duration(seconds: 1));
+      expect(fakeVault.isUnlocked(), isTrue);
 
-    // The window runs out with no interaction at all.
-    await tester.pump(const Duration(seconds: 2));
-    expect(fakeVault.isUnlocked(), isFalse);
+      // The window runs out with no interaction at all.
+      await tester.pump(const Duration(seconds: 2));
+      expect(fakeVault.isUnlocked(), isFalse);
 
-    // Let the freshly-pushed unlock screen finish its own deferred work.
-    await tester.pumpAndSettle();
-  });
+      // Let the freshly-pushed unlock screen finish its own deferred work.
+      await tester.pumpAndSettle();
+    },
+  );
 
-  testWidgets(
-      'interaction keeps the vault unlocked; stopping lets it lock',
-      (tester) async {
+  testWidgets('interaction keeps the vault unlocked; stopping lets it lock', (
+    tester,
+  ) async {
     await pumpApp(tester, 2);
 
     // Keep touching across a span longer than the timeout: every interaction
@@ -127,8 +129,9 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('an expiring window never locks while a touch is held',
-      (tester) async {
+  testWidgets('an expiring window never locks while a touch is held', (
+    tester,
+  ) async {
     await pumpApp(tester, 2);
 
     final gesture = await tester.startGesture(const Offset(20, 300));
@@ -149,8 +152,9 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('backgrounding locks after the configured delay, not instantly',
-      (tester) async {
+  testWidgets('backgrounding locks after the configured delay, not instantly', (
+    tester,
+  ) async {
     await pumpApp(tester, 2);
 
     goBackground(tester);
@@ -163,139 +167,163 @@ void main() {
 
     goForeground(tester);
     await tester.pumpAndSettle();
-    expect(find.text('Enter your master password to unlock your vault.'),
-        findsOneWidget);
+    // The redesigned unlock screen labels the password field directly.
+    expect(find.text('Master password'), findsOneWidget);
     // Drain the window armed on resume so no timer outlives the test.
     await tester.pump(const Duration(seconds: 3));
   });
 
   testWidgets(
-      'returning within the window keeps the vault unlocked and restarts it',
-      (tester) async {
-    await pumpApp(tester, 2);
+    'returning within the window keeps the vault unlocked and restarts it',
+    (tester) async {
+      await pumpApp(tester, 2);
 
-    goBackground(tester);
-    await tester.pump(const Duration(seconds: 1));
-    expect(fakeVault.isUnlocked(), isTrue);
+      goBackground(tester);
+      await tester.pump(const Duration(seconds: 1));
+      expect(fakeVault.isUnlocked(), isTrue);
 
-    goForeground(tester);
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(fakeVault.isUnlocked(), isTrue);
+      goForeground(tester);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(fakeVault.isUnlocked(), isTrue);
 
-    // A fresh, full window from the moment of return — not the remainder
-    // of the pre-background one.
-    await tester.pump(const Duration(milliseconds: 1500));
-    expect(fakeVault.isUnlocked(), isTrue);
+      // A fresh, full window from the moment of return — not the remainder
+      // of the pre-background one.
+      await tester.pump(const Duration(milliseconds: 1500));
+      expect(fakeVault.isUnlocked(), isTrue);
 
-    await tester.pump(const Duration(seconds: 1));
-    expect(fakeVault.isUnlocked(), isFalse);
-    // Drain: nothing may be left pending after the lock.
-    await tester.pump(const Duration(seconds: 3));
-  });
-
-  testWidgets(
-      'a background longer than the window locks, and resume stays locked',
-      (tester) async {
-    await pumpApp(tester, 2);
-
-    goBackground(tester);
-    // The background timer keeps counting while the app is away…
-    await tester.pump(const Duration(seconds: 5));
-    expect(fakeVault.isUnlocked(), isFalse);
-
-    // …so by the time the user returns, the lock has already happened.
-    goForeground(tester);
-    await tester.pumpAndSettle();
-    expect(fakeVault.isUnlocked(), isFalse);
-    expect(find.text('Enter your master password to unlock your vault.'),
-        findsOneWidget);
-    // Drain the window armed on resume so no timer outlives the test.
-    await tester.pump(const Duration(seconds: 3));
-  });
+      await tester.pump(const Duration(seconds: 1));
+      expect(fakeVault.isUnlocked(), isFalse);
+      // Drain: nothing may be left pending after the lock.
+      await tester.pump(const Duration(seconds: 3));
+    },
+  );
 
   testWidgets(
-      'a lock suppressed by an autofill unlock session is retried, not dropped',
-      (tester) async {
-    final platform =
-        AutofillPlatformService.instance as FakeAutofillPlatformService;
-    await pumpApp(tester, 2);
+    'a background longer than the window locks, and resume stays locked',
+    (tester) async {
+      await pumpApp(tester, 2);
 
-    // An autofill unlock session is in flight, so the background window
-    // running out must NOT lock (and, crucially, must not be forgotten).
-    platform.autofillUnlock = true;
-    goBackground(tester);
-    await tester.pump(const Duration(seconds: 2));
-    expect(fakeVault.isUnlocked(), isTrue,
-        reason: 'the lock is suppressed while the autofill session is live');
+      goBackground(tester);
+      // The background timer keeps counting while the app is away…
+      await tester.pump(const Duration(seconds: 5));
+      expect(fakeVault.isUnlocked(), isFalse);
 
-    // Suppression used to disable auto-lock for the rest of the episode: the
-    // retry must land as soon as the session is gone.
-    platform.autofillUnlock = false;
-    await tester.pump(const Duration(seconds: 6));
-    expect(fakeVault.isUnlocked(), isFalse);
-
-    goForeground(tester);
-    await tester.pumpAndSettle();
-    // Drain the window armed on resume so no timer outlives the test.
-    await tester.pump(const Duration(seconds: 3));
-  });
+      // …so by the time the user returns, the lock has already happened.
+      goForeground(tester);
+      await tester.pumpAndSettle();
+      expect(fakeVault.isUnlocked(), isFalse);
+      // The redesigned unlock screen labels the password field directly.
+      expect(find.text('Master password'), findsOneWidget);
+      // Drain the window armed on resume so no timer outlives the test.
+      await tester.pump(const Duration(seconds: 3));
+    },
+  );
 
   testWidgets(
-      'an editor with unsaved work is never auto-locked out of its form',
-      (tester) async {
-    await pumpApp(tester, 2);
-    final container =
-        ProviderScope.containerOf(tester.element(find.byType(NexxPassApp)));
+    'a lock suppressed by an autofill unlock session is retried, not dropped',
+    (tester) async {
+      final platform =
+          AutofillPlatformService.instance as FakeAutofillPlatformService;
+      await pumpApp(tester, 2);
 
-    // Count what the soft keyboard reports to auto-lock. The IME runs in its
-    // own window, so a keystroke produces no pointer event in this process —
-    // without this hook, typing would leave the inactivity clock running.
-    expect(noteUserInteraction, isNotNull,
-        reason: 'the observer must publish its hook for keystrokes to reach it');
-    var keystrokes = 0;
-    final reportActivity = noteUserInteraction;
-    noteUserInteraction = () {
-      keystrokes++;
-      reportActivity?.call();
-    };
+      // An autofill unlock session is in flight, so the background window
+      // running out must NOT lock (and, crucially, must not be forgotten).
+      platform.autofillUnlock = true;
+      goBackground(tester);
+      await tester.pump(const Duration(seconds: 2));
+      expect(
+        fakeVault.isUnlocked(),
+        isTrue,
+        reason: 'the lock is suppressed while the autofill session is live',
+      );
 
-    container.read(appRouterProvider).go('/vault/new?type=login');
-    await tester.pumpAndSettle();
-    expect(find.byType(RecordEditScreen), findsOneWidget);
+      // Suppression used to disable auto-lock for the rest of the episode: the
+      // retry must land as soon as the session is gone.
+      platform.autofillUnlock = false;
+      await tester.pump(const Duration(seconds: 6));
+      expect(fakeVault.isUnlocked(), isFalse);
 
-    await tester.enterText(find.byType(TextField).first, 'half-written');
-    await tester.pump();
+      goForeground(tester);
+      await tester.pumpAndSettle();
+      // Drain the window armed on resume so no timer outlives the test.
+      await tester.pump(const Duration(seconds: 3));
+    },
+  );
 
-    expect(unsavedEditsQuery, isNotNull,
-        reason: 'a mounted editor must publish that it has something to lose');
-    expect(unsavedEditsQuery!(), isTrue);
-    expect(keystrokes, greaterThan(0),
-        reason: 'typing must count as user activity');
+  testWidgets(
+    'an editor with unsaved work is never auto-locked out of its form',
+    (tester) async {
+      await pumpApp(tester, 2);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(NexxPassApp)),
+      );
 
-    // Two full timeout windows on the go: the redirect this lock performs is
-    // precisely what used to discard the entry.
-    await tester.pump(const Duration(seconds: 3));
-    await tester.pump(const Duration(seconds: 3));
-    expect(fakeVault.isUnlocked(), isTrue);
-    expect(find.byType(RecordEditScreen), findsOneWidget);
-    expect(find.text('half-written'), findsOneWidget,
-        reason: 'the typed text must still be there');
+      // Count what the soft keyboard reports to auto-lock. The IME runs in its
+      // own window, so a keystroke produces no pointer event in this process —
+      // without this hook, typing would leave the inactivity clock running.
+      expect(
+        noteUserInteraction,
+        isNotNull,
+        reason: 'the observer must publish its hook for keystrokes to reach it',
+      );
+      var keystrokes = 0;
+      final reportActivity = noteUserInteraction;
+      noteUserInteraction = () {
+        keystrokes++;
+        reportActivity?.call();
+      };
 
-    // Leaving the editor gives the claim back…
-    container.read(appRouterProvider).go('/vault');
-    await tester.pumpAndSettle();
-    expect(unsavedEditsQuery, isNull,
-        reason: 'a screen that is gone may not keep suspending auto-lock');
+      container.read(appRouterProvider).go('/vault/new?type=login');
+      await tester.pumpAndSettle();
+      expect(find.byType(RecordEditScreen), findsOneWidget);
 
-    // …so an untouched window locks normally again.
-    await tester.pump(const Duration(seconds: 3));
-    expect(fakeVault.isUnlocked(), isFalse);
-    await tester.pumpAndSettle();
-    await tester.pump(const Duration(seconds: 3));
-  });
+      await tester.enterText(find.byType(TextField).first, 'half-written');
+      await tester.pump();
 
-  testWidgets('a reported keystroke restarts the inactivity window',
-      (tester) async {
+      expect(
+        unsavedEditsQuery,
+        isNotNull,
+        reason: 'a mounted editor must publish that it has something to lose',
+      );
+      expect(unsavedEditsQuery!(), isTrue);
+      expect(
+        keystrokes,
+        greaterThan(0),
+        reason: 'typing must count as user activity',
+      );
+
+      // Two full timeout windows on the go: the redirect this lock performs is
+      // precisely what used to discard the entry.
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(seconds: 3));
+      expect(fakeVault.isUnlocked(), isTrue);
+      expect(find.byType(RecordEditScreen), findsOneWidget);
+      expect(
+        find.text('half-written'),
+        findsOneWidget,
+        reason: 'the typed text must still be there',
+      );
+
+      // Leaving the editor gives the claim back…
+      container.read(appRouterProvider).go('/vault');
+      await tester.pumpAndSettle();
+      expect(
+        unsavedEditsQuery,
+        isNull,
+        reason: 'a screen that is gone may not keep suspending auto-lock',
+      );
+
+      // …so an untouched window locks normally again.
+      await tester.pump(const Duration(seconds: 3));
+      expect(fakeVault.isUnlocked(), isFalse);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 3));
+    },
+  );
+
+  testWidgets('a reported keystroke restarts the inactivity window', (
+    tester,
+  ) async {
     await pumpApp(tester, 2);
 
     // Halfway to the deadline…
@@ -318,17 +346,22 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
   });
 
-  testWidgets('the observer takes its keystroke hook back when it is torn down',
-      (tester) async {
-    await pumpApp(tester, 2);
-    expect(noteUserInteraction, isNotNull);
+  testWidgets(
+    'the observer takes its keystroke hook back when it is torn down',
+    (tester) async {
+      await pumpApp(tester, 2);
+      expect(noteUserInteraction, isNotNull);
 
-    // Unmount the whole app. The hook is a closure over the observer, which
-    // holds the app's `WidgetRef`: left registered it would keep every element
-    // the app ever built reachable and keep reporting keystrokes into an
-    // observer whose timers are already cancelled.
-    await tester.pumpWidget(const SizedBox());
-    expect(noteUserInteraction, isNull,
-        reason: 'a disposed observer must stop being reachable from screens');
-  });
+      // Unmount the whole app. The hook is a closure over the observer, which
+      // holds the app's `WidgetRef`: left registered it would keep every element
+      // the app ever built reachable and keep reporting keystrokes into an
+      // observer whose timers are already cancelled.
+      await tester.pumpWidget(const SizedBox());
+      expect(
+        noteUserInteraction,
+        isNull,
+        reason: 'a disposed observer must stop being reachable from screens',
+      );
+    },
+  );
 }

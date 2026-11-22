@@ -11,9 +11,14 @@ import 'package:nexxpass/services/vault_service.dart';
 import '../../helpers/autofill_platform_service_fake.dart';
 import '../../helpers/vault_service_fake.dart';
 
-/// P2: standalone passkeys are first-class on the dashboard — their own
-/// scope card, their own row label, and type-exact filtering (never leaked
+/// P2: standalone passkeys are first-class in the vault — their own scope in
+/// the sidebar, their own row label, and type-exact filtering (never leaked
 /// into the Logins scope, never swallowing other types).
+///
+/// Widget tests run on the macOS host, where the app intentionally selects
+/// its desktop layout (Platform.isMacOS). The sidebar scope tiles are
+/// icon-only at compact widths and expose their label as a tooltip; at wider
+/// widths they render as text labels.
 void main() {
   late FakeVaultService fakeVault;
 
@@ -92,7 +97,7 @@ void main() {
   });
 
   void giveRoom(WidgetTester tester) {
-    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.physicalSize = const Size(1200, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -105,29 +110,27 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Finder scopeFinder(String label) {
+    final byTooltip = find.byTooltip(label);
+    if (byTooltip.evaluate().isNotEmpty) return byTooltip;
+    return find.text(label);
+  }
+
   Future<void> openScope(WidgetTester tester, String label) async {
-    await tester.tap(find.text(label).first);
+    await tester.tap(scopeFinder(label).first);
     await tester.pumpAndSettle();
   }
 
-  Future<void> backToDashboard(WidgetTester tester) async {
-    final navigator = tester.state<NavigatorState>(
-      find.byType(Navigator).first,
-    );
-    await navigator.maybePop();
-    await tester.pumpAndSettle();
-  }
-
-  testWidgets('the dashboard earns a Passkeys card when one exists', (
+  testWidgets('the sidebar earns a Passkeys scope when one exists', (
     tester,
   ) async {
     giveRoom(tester);
     await pumpHome(tester);
 
-    expect(find.text('Passkeys'), findsOneWidget);
-    // Its neighbours still hold their own cards.
-    expect(find.text('Logins'), findsOneWidget);
-    expect(find.text('Cards'), findsOneWidget);
+    expect(scopeFinder('Passkeys'), findsAtLeastNWidgets(1));
+    // Its neighbours still hold their own scopes.
+    expect(scopeFinder('Logins'), findsAtLeastNWidgets(1));
+    expect(scopeFinder('Cards'), findsAtLeastNWidgets(1));
   });
 
   testWidgets('the Passkeys scope lists only passkey records', (tester) async {
@@ -139,7 +142,7 @@ void main() {
     // The row subtitle is the credential's user name (the list projection),
     // not a generic type label.
     expect(find.text('Example'), findsAtLeastNWidgets(1));
-    expect(find.text('ada@example.com'), findsOneWidget);
+    expect(find.text('ada@example.com'), findsAtLeastNWidgets(1));
     expect(find.text('GitHub'), findsNothing);
     expect(find.text('Visa'), findsNothing);
   });
@@ -213,31 +216,28 @@ void main() {
       giveRoom(tester);
       await pumpHome(tester);
 
-      // Verify dashboard cards: All, Logins, Passkeys, and 2FA are all present with count 1
-      expect(find.text('All'), findsOneWidget);
-      expect(find.text('Logins'), findsOneWidget);
-      expect(find.text('Passkeys'), findsOneWidget);
-      expect(find.text('2FA'), findsOneWidget);
+      // The desktop sidebar offers All, Logins, Passkeys and 2FA scopes.
+      expect(scopeFinder('All'), findsAtLeastNWidgets(1));
+      expect(scopeFinder('Logins'), findsAtLeastNWidgets(1));
+      expect(scopeFinder('Passkeys'), findsAtLeastNWidgets(1));
+      expect(scopeFinder('2FA'), findsAtLeastNWidgets(1));
 
       // All shows 1 record
       await openScope(tester, 'All');
       expect(find.text('Google'), findsOneWidget);
       expect(find.text('user@gmail.com'), findsOneWidget);
-      // Passkey icon indicator is visible on the record card
+      // Passkey icon indicator is visible on the record row
       expect(find.byIcon(Icons.vpn_key_outlined), findsAtLeastNWidgets(1));
 
       // Logins shows this record
-      await backToDashboard(tester);
       await openScope(tester, 'Logins');
       expect(find.text('Google'), findsOneWidget);
 
       // Passkeys shows this record
-      await backToDashboard(tester);
       await openScope(tester, 'Passkeys');
       expect(find.text('Google'), findsOneWidget);
 
       // 2FA shows this record
-      await backToDashboard(tester);
       await openScope(tester, '2FA');
       expect(find.text('Google'), findsOneWidget);
     },

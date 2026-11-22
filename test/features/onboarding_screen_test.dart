@@ -27,21 +27,26 @@ void main() {
 
     expect(tester.takeException(), isNull);
 
-    // Content too tall for the window is fine only if it is reachable: the
-    // CTA must still be scrollable to and tappable.
+    // The redesigned onboarding scales its content down to fit short windows,
+    // so the CTA stays on screen instead of sitting below the fold.
     final cta = find.text('New Account');
     expect(cta, findsOneWidget);
     expect(
       tester.getBottomRight(cta).dy,
-      greaterThan(430),
-      reason: 'expecting the CTA to sit below the fold in a 430-tall window',
+      lessThan(430),
+      reason: 'the CTA must remain within a 430-tall window',
     );
-    await tester.scrollUntilVisible(cta, 200);
+    // No scrollable is needed (or present): the whole card is scaled to fit.
+    expect(
+      tester.getBottomRight(find.text('Existing Account')).dy,
+      lessThan(430),
+    );
     expect(tester.takeException(), isNull);
-    expect(find.text('Existing Account'), findsOneWidget);
   });
 
-  testWidgets('onboarding does not overflow a landscape window', (tester) async {
+  testWidgets('onboarding does not overflow a landscape window', (
+    tester,
+  ) async {
     // Landscape is the everyday case for the same bug: plenty of width, very
     // little height.
     await tester.binding.setSurfaceSize(const Size(890, 380));
@@ -63,14 +68,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(tester.takeException(), isNull);
-    expect(find.text('NexxPass'), findsOneWidget);
+    // On macOS the in-UI title bar repeats the app name.
+    expect(find.text('NexxPass'), findsWidgets);
     expect(find.text('New Account'), findsOneWidget);
     expect(find.text('Existing Account'), findsOneWidget);
     // Room to spare means the button is held near the bottom, not floated up
     // against the copy it used to sit under.
-    expect(
-      tester.getCenter(find.text('New Account')).dy,
-      greaterThan(890 / 2),
-    );
+    expect(tester.getCenter(find.text('New Account')).dy, greaterThan(890 / 2));
   });
 }

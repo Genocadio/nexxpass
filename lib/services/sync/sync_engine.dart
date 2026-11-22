@@ -1423,32 +1423,35 @@ class SyncEngine {
     final crypto = SyncCrypto.instance;
     final accountId = crypto.accountId;
     final syncKey = crypto.getSyncKey(keyVersion: 1);
-    final prepared = <({String attachmentId, List<int> envelope})>[];
+    final uploadedIds = <String>[];
 
-    // Encryption stays sequential because it touches the local vault, but the
-    // network uploads are issued in small parallel batches to avoid one HTTPS
-    // round-trip per attachment.
-    for (final attachment in manifest) {
-      final attachmentId = attachment['attachment_id'] as String;
-      final envelope = await rust.syncEncryptAttachment(
-        recordId: recordId,
-        aid: (attachment['aid'] as num).toInt(),
-        attachmentId: attachmentId,
-        accountId: accountId,
-        keyVersion: 1,
-        syncKey: syncKey,
-      );
-      if (envelope.isEmpty ||
-          envelope.length > _maxSyncedAttachmentEnvelopeBytes) {
-        throw const FormatException('Attachment envelope size is invalid.');
+    // Encrypt sequentially (local SQLite access) and upload in bounded chunks
+    // of 2 attachments at a time so peak RAM stays bounded even for records
+    // with many large attachments.
+    const maxInFlightUploads = 2;
+    for (var i = 0; i < manifest.length; i += maxInFlightUploads) {
+      final chunkEnd = (i + maxInFlightUploads).clamp(0, manifest.length);
+      final preparedChunk = <({String attachmentId, List<int> envelope})>[];
+      for (var j = i; j < chunkEnd; j++) {
+        final attachment = manifest[j];
+        final attachmentId = attachment['attachment_id'] as String;
+        final envelope = await rust.syncEncryptAttachment(
+          recordId: recordId,
+          aid: (attachment['aid'] as num).toInt(),
+          attachmentId: attachmentId,
+          accountId: accountId,
+          keyVersion: 1,
+          syncKey: syncKey,
+        );
+        if (envelope.isEmpty ||
+            envelope.length > _maxSyncedAttachmentEnvelopeBytes) {
+          throw const FormatException('Attachment envelope size is invalid.');
+        }
+        preparedChunk.add((attachmentId: attachmentId, envelope: envelope));
       }
-      prepared.add((attachmentId: attachmentId, envelope: envelope));
-    }
 
-    for (var i = 0; i < prepared.length; i += 6) {
-      final chunk = prepared.skip(i).take(6);
       await Future.wait(
-        chunk.map(
+        preparedChunk.map(
           (item) => _client.putAttachment(
             recordId: recordId,
             attachmentId: item.attachmentId,
@@ -1457,8 +1460,9 @@ class SyncEngine {
           ),
         ),
       );
+      uploadedIds.addAll(preparedChunk.map((item) => item.attachmentId));
     }
-    return prepared.map((item) => item.attachmentId).toList();
+    return uploadedIds;
   }
 
   Future<void> _pullRecordAttachments(

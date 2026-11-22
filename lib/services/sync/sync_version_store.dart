@@ -81,6 +81,8 @@ class SyncVersionStore {
 
   Future<void> setVersion(String itemId, int version) async {
     await _ensureLoaded();
+    final existing = _versions[itemId] ?? 0;
+    if (version <= existing) return;
     _versions[itemId] = version;
     if (RustLib.instance.initialized) {
       try {
@@ -95,12 +97,20 @@ class SyncVersionStore {
 
   Future<void> setVersions(Map<String, int> versions) async {
     await _ensureLoaded();
-    _versions.addAll(versions);
+    final monotonic = <String, int>{};
+    for (final entry in versions.entries) {
+      final existing = _versions[entry.key] ?? 0;
+      if (entry.value > existing) {
+        monotonic[entry.key] = entry.value;
+      }
+    }
+    if (monotonic.isEmpty) return;
+    _versions.addAll(monotonic);
     if (RustLib.instance.initialized) {
       try {
         await rust.syncVersionSetBatch(
-          items: versions.keys.toList(),
-          versions: Int64List.fromList(versions.values.toList()),
+          items: monotonic.keys.toList(),
+          versions: Int64List.fromList(monotonic.values.toList()),
         );
       } catch (_) {
         await _persist();

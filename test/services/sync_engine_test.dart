@@ -624,6 +624,22 @@ void main() {
       expect(SettingsStore.syncWatermarkSeq, 11);
       expect(engine.currentState, SyncState.idle);
     });
+
+    test('SyncVersionStore enforces monotonic max-version guard', () async {
+      const id = '11111111-2222-4333-8444-555555555555';
+      await SyncVersionStore.instance.setVersion(id, 5);
+      expect(SyncVersionStore.instance.getVersion(id), 5);
+
+      // Lower version must never overwrite a higher stored version.
+      await SyncVersionStore.instance.setVersion(id, 3);
+      expect(SyncVersionStore.instance.getVersion(id), 5);
+
+      await SyncVersionStore.instance.setVersions({id: 2});
+      expect(SyncVersionStore.instance.getVersion(id), 5);
+
+      await SyncVersionStore.instance.setVersions({id: 7});
+      expect(SyncVersionStore.instance.getVersion(id), 7);
+    });
   });
 }
 

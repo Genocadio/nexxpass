@@ -880,10 +880,9 @@ mod tests {
 
         // Trashing another record must invalidate trash_cache immediately.
         trash_record(keep.clone()).expect("trash Keep");
-        let after_trash = crate::vault::state::with_session(|s| {
-            Ok(s.trash_cache.lock().unwrap().is_none())
-        })
-        .expect("session");
+        let after_trash =
+            crate::vault::state::with_session(|s| Ok(s.trash_cache.lock().unwrap().is_none()))
+                .expect("session");
         assert!(after_trash, "trash_record must invalidate trash_cache");
 
         // Next list_trashed_records repopulates the cache with both entries.
@@ -896,19 +895,17 @@ mod tests {
 
         // Restoring a record must invalidate trash_cache.
         restore_record(keep).expect("restore Keep");
-        let after_restore = crate::vault::state::with_session(|s| {
-            Ok(s.trash_cache.lock().unwrap().is_none())
-        })
-        .expect("session");
+        let after_restore =
+            crate::vault::state::with_session(|s| Ok(s.trash_cache.lock().unwrap().is_none()))
+                .expect("session");
         assert!(after_restore, "restore_record must invalidate trash_cache");
         assert_eq!(list_trashed_records().expect("list trashed 1").len(), 1);
 
         // Purging a record must invalidate trash_cache.
         purge_record(drop_id).expect("purge Drop");
-        let after_purge = crate::vault::state::with_session(|s| {
-            Ok(s.trash_cache.lock().unwrap().is_none())
-        })
-        .expect("session");
+        let after_purge =
+            crate::vault::state::with_session(|s| Ok(s.trash_cache.lock().unwrap().is_none()))
+                .expect("session");
         assert!(after_purge, "purge_record must invalidate trash_cache");
         assert!(list_trashed_records().expect("list trashed 0").is_empty());
 

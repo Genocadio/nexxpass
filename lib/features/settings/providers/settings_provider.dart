@@ -344,7 +344,7 @@ final browserExtensionEnabledProvider =
 class SettingsNotifier extends StateNotifier<SettingsState> {
   SettingsNotifier(this._ref) : super(SettingsState.initial());
 
-  final StateNotifierProviderRef _ref;
+  final Ref _ref;
 
   Future<void> setBrowserExtensionEnabled(bool enabled) async {
     state = state.copyWith(isBrowserExtensionEnabled: enabled);

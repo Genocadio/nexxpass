@@ -231,7 +231,7 @@ void main() {
         expect(find.text('SERVER CONNECTION'), findsNothing);
         expect(find.text('ACTIONS & PAIRING'), findsOneWidget);
         expect(find.text('Sync Now'), findsOneWidget);
-        expect(find.text('Last synced: Never'), findsOneWidget);
+        expect(find.text('Not synced yet'), findsOneWidget);
         expect(find.text('Scan QR to Pair Device'), findsOneWidget);
         expect(find.text('Show Pairing QR Code'), findsOneWidget);
         expect(find.text('Export Account Recovery'), findsOneWidget);

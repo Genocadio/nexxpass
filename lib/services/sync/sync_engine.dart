@@ -374,6 +374,8 @@ class SyncEngine {
   ///
   /// Safe to call frequently; debounces rapid triggers and ignores calls
   /// if sync is disabled or if a cycle is already actively in-flight.
+  /// [silent] keeps background checks unobtrusive: no syncing spinner unless
+  /// the user explicitly requested sync. Errors/offline are still surfaced.
   Future<void> triggerSync({bool silent = true}) async {
     if (!SettingsStore.syncEnabled) {
       stateNotifier.value = SyncState.idle;
@@ -392,10 +394,13 @@ class SyncEngine {
       return;
     }
 
-    if (_isBusy) return;
+    if (_isBusy) {
+      if (!silent) stateNotifier.value = SyncState.syncing;
+      return;
+    }
     _isBusy = true;
     lastErrorNotifier.value = null;
-    stateNotifier.value = SyncState.syncing;
+    if (!silent) stateNotifier.value = SyncState.syncing;
     var retriedAfterDeviceReEnrollment = false;
 
     try {
@@ -490,12 +495,19 @@ class SyncEngine {
             );
             return;
           }
+          if (!silent && pulledCount > 0) {
+            stateNotifier.value = SyncState.syncing;
+          }
           debugPrint(
             '[SyncEngine] PULL phase complete ($pulledCount items applied).',
           );
 
           // 3. PUSH PHASE: Flush local outbox mutations to server
           debugPrint('[SyncEngine] Starting PUSH phase...');
+          var hasPendingPush = (await _outbox.getPending()).isNotEmpty;
+          if (!silent && hasPendingPush) {
+            stateNotifier.value = SyncState.syncing;
+          }
           var pushCompleted = await _executePushPhase();
           if (!pushCompleted &&
               _needsPullReconcile &&
@@ -503,7 +515,7 @@ class SyncEngine {
             // An older server returned base_version_conflict without `version`;
             // run one immediate pull-from-0 + push pass to self-heal in place.
             _needsPullReconcile = false;
-            stateNotifier.value = SyncState.syncing;
+            if (!silent) stateNotifier.value = SyncState.syncing;
             perfLog(
               'sync.reconcile: running pull+push recovery after version conflict',
             );
@@ -534,6 +546,7 @@ class SyncEngine {
           SettingsStore.syncLastSyncedAt =
               DateTime.now().millisecondsSinceEpoch;
           stateNotifier.value = SyncState.idle;
+          lastErrorNotifier.value = null;
 
           if (pulledCount > 0) {
             syncRevisionNotifier.value++;
@@ -719,8 +732,16 @@ class SyncEngine {
     int totalImported = 0;
     int appliedTombstones = 0;
     String? continuationToken;
+    var pagesPulled = 0;
+    var lastPageCursor = -1;
+    String? lastContinuationToken;
 
     while (true) {
+      pagesPulled++;
+      if (pagesPulled > 500) {
+        _setSyncError('Pull exceeded page limit; will retry later');
+        break;
+      }
       final currentWatermark = continuationToken == null
           ? SettingsStore.syncWatermarkSeq
           : 0;
@@ -1104,6 +1125,13 @@ class SyncEngine {
         break;
       }
 
+      if (page.pageCursor == lastPageCursor &&
+          page.continuationToken == lastContinuationToken) {
+        _setSyncError('Pull page cursor did not advance; retrying later');
+        break;
+      }
+      lastPageCursor = page.pageCursor;
+      lastContinuationToken = page.continuationToken;
       continuationToken = page.continuationToken;
     }
 

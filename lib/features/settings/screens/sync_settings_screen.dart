@@ -707,7 +707,12 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                         );
                         break;
                       case SyncState.idle:
-                        subtitleText = 'Last synced: ${_formatLastSynced(lastSynced)}';
+                        final last = _formatLastSynced(lastSynced);
+                        subtitleText = last == 'Never'
+                            ? 'Not synced yet'
+                            : last == 'Just now'
+                            ? 'Up to date'
+                            : 'Up to date • Last synced $last';
                         badge = const SettingsIconBadge(icon: Icons.sync_rounded);
                         break;
                     }

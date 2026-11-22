@@ -177,18 +177,32 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
             ? SettingsStore.syncDeviceId
             : SyncCrypto.instance.deviceId;
         final isSelf = device.deviceId == currentDeviceId;
-        await _syncClient.revokeDevice(device.deviceId);
+        final resp = await _syncClient.revokeDevice(device.deviceId);
         if (isSelf) {
-          await SyncEngine.instance.handleDeviceRevoked();
-          if (mounted) {
-            ref.read(syncEnabledProvider.notifier).state = false;
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('Session "${device.deviceLabel}" revoked.'),
-                behavior: SnackBarBehavior.floating,
-              ),
-            );
-            Navigator.of(context).pop();
+          final activeCount = _devices.where((d) => !d.isRevoked).length;
+          final wasLastDevice =
+              (resp['was_last_device'] as bool?) ?? (activeCount <= 1);
+          final graceDays =
+              (resp['deletion_grace_days'] as num?)?.toInt() ?? 10;
+          if (wasLastDevice) {
+            await SyncEngine.instance.disableSyncKeepLocalVault();
+            if (mounted) {
+              ref.read(syncEnabledProvider.notifier).state = false;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    'Cloud Sync turned off. Your local vault is safe; server data is scheduled for permanent deletion in $graceDays days (recoverable via recovery file).',
+                  ),
+                  behavior: SnackBarBehavior.floating,
+                  duration: const Duration(seconds: 6),
+                ),
+              );
+              if (widget.showAppBar && Navigator.of(context).canPop()) {
+                Navigator.of(context).pop();
+              }
+            }
+          } else {
+            await SyncEngine.instance.handleDeviceRevoked(wipeLocalVault: true);
           }
           return;
         }
@@ -550,14 +564,32 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
   }
 
   Future<void> _confirmTurnOffSync() async {
+    var devices = _devices;
+    try {
+      devices = await _syncClient.listDevices();
+    } catch (_) {
+      // Fall back to last loaded devices list if offline or unreachable.
+    }
+    if (!mounted) return;
+
+    final activeDevices = devices.where((d) => !d.isRevoked).toList();
+    final isLastDevice = activeDevices.length <= 1;
+    final otherCount = activeDevices.length > 1 ? activeDevices.length - 1 : 0;
+
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         actionsAlignment: MainAxisAlignment.center,
-        title: const Text('Turn Off Cloud Sync?', textAlign: TextAlign.center),
-        content: const Text(
-          'Your vault will no longer synchronize with other devices. '
-          'Your local data remains completely safe on this device.',
+        title: Text(
+          isLastDevice
+              ? 'Turn Off Cloud Sync?'
+              : 'Leave Sync & Erase This Device?',
+          textAlign: TextAlign.center,
+        ),
+        content: Text(
+          isLastDevice
+              ? 'You are the only active device in this sync chain. Turning off sync will keep your local vault safe on this device and schedule all server sync data for permanent deletion in 10 days. You can still restore using your recovery file within 10 days.'
+              : '$otherCount other ${otherCount == 1 ? 'device is' : 'devices are'} still connected to this sync account. Turning off sync will disconnect this device from the server, permanently erase the local vault on this device, and reset NexxPass to the setup screen.',
           textAlign: TextAlign.center,
         ),
         actions: [
@@ -573,15 +605,54 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
               foregroundColor: Colors.white,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
-            label: const Text('Turn Off', maxLines: 1, softWrap: false),
+            label: Text(
+              isLastDevice ? 'Turn Off Sync' : 'Leave & Erase',
+              maxLines: 1,
+              softWrap: false,
+            ),
           ),
         ],
       ),
     );
 
-    if (confirm == true && mounted) {
-      ref.read(syncEnabledProvider.notifier).state = false;
-      Navigator.of(context).pop();
+    if (confirm != true || !mounted) return;
+
+    final currentDeviceId = SettingsStore.syncDeviceId.isNotEmpty
+        ? SettingsStore.syncDeviceId
+        : SyncCrypto.instance.deviceId;
+    Map<String, dynamic>? serverResp;
+    if (currentDeviceId.isNotEmpty && SettingsStore.syncRegisteredOnServer) {
+      try {
+        serverResp = await _syncClient.revokeDevice(currentDeviceId);
+      } catch (e) {
+        debugPrint('[SyncSettings] Failed to notify server on sync opt-out: $e');
+      }
+    }
+
+    final wasLastDevice =
+        (serverResp?['was_last_device'] as bool?) ?? isLastDevice;
+    final graceDays =
+        (serverResp?['deletion_grace_days'] as num?)?.toInt() ?? 10;
+
+    if (wasLastDevice) {
+      await SyncEngine.instance.disableSyncKeepLocalVault();
+      if (mounted) {
+        ref.read(syncEnabledProvider.notifier).state = false;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Cloud Sync turned off. Local vault kept. Server data is scheduled for permanent deletion in $graceDays days (you can still restore with your recovery file within $graceDays days).',
+            ),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 6),
+          ),
+        );
+        if (widget.showAppBar && Navigator.of(context).canPop()) {
+          Navigator.of(context).pop();
+        }
+      }
+    } else {
+      await SyncEngine.instance.handleDeviceRevoked(wipeLocalVault: true);
     }
   }
 
@@ -625,7 +696,10 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                         );
                         break;
                       case SyncState.error:
-                        subtitleText = 'Sync Error • Decryption or server issue';
+                        final reason = SyncEngine.instance.lastErrorNotifier.value;
+                        subtitleText = (reason != null && reason.isNotEmpty)
+                            ? 'Sync Error • $reason'
+                            : 'Sync Error • Decryption or server issue';
                         subtitleColor = theme.colorScheme.error;
                         badge = SettingsIconBadge(
                           icon: Icons.error_outline_rounded,
@@ -1080,11 +1154,14 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
         wrap: wrapB64u,
       );
 
+      final identityPrivateKey = SyncCrypto.instance.identityPrivateKeyBase64Url;
       final relayPayload = {
         'pairing_id': _pairingId!,
         'account_id': SyncCrypto.instance.accountIdBase64Url,
         'key_version': 1,
         'wrap': wrapB64u,
+        if (identityPrivateKey.isNotEmpty)
+          'identity_private_key': identityPrivateKey,
       };
 
       final encRelay = await SyncCrypto.encryptPairingPayloadWithPublicKey(

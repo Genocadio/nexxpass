@@ -63,7 +63,19 @@ class FakeSyncClient extends SyncClient {
   Future<List<SyncDeviceSession>> listDevices() async => [];
 
   @override
-  Future<void> revokeDevice(String deviceId) async {}
+  Future<Map<String, dynamic>> revokeDevice(String deviceId) async => {
+    'device_id': deviceId,
+    'active_key_version': 1,
+    'was_last_device': false,
+    'remaining_active_devices': 1,
+    'account_status': 'active',
+    'deletion_grace_days': 10,
+  };
+
+  @override
+  Future<Map<String, dynamic>> cancelAccountDeletion() async => {
+    'status': 'active',
+  };
 
   @override
   Future<void> registerDevice({

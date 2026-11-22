@@ -3296,6 +3296,11 @@ class MacOSBackgroundAndLoginManager {
   /// Automatically requests/registers Open at Login on first launch so macOS prompts/notifies
   /// the user that NexxPass can start at login and run in the Menu Bar.
   func requestLaunchAtLoginOnFirstRunIfNeeded() {
+    #if DEBUG
+    // Never register temporary Flutter/Xcode debug builds as a macOS Login Item
+    // or LaunchAgent, which would spawn a second background instance alongside `flutter run`.
+    return
+    #else
     let defaults = UserDefaults.standard
     if !defaults.bool(forKey: didRequestLoginItemKey) {
       defaults.set(true, forKey: didRequestLoginItemKey)
@@ -3304,6 +3309,7 @@ class MacOSBackgroundAndLoginManager {
       // Ensure login item registration remains intact across app updates/moves
       _ = setLaunchAtLogin(enabled: true)
     }
+    #endif
   }
 
   func isKeepInBackgroundEnabled() -> Bool {

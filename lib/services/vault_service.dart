@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
@@ -11,6 +12,7 @@ import '../core/rust/errors.dart' as frb;
 import '../core/utils/perf_log.dart';
 import '../features/autofill/autofill_platform_service.dart';
 import '../features/vault/providers/vault_provider.dart' show formatRecordTitle;
+import 'platform_service.dart';
 import 'secure_storage_service.dart';
 import 'sync/sync_crypto.dart';
 import 'sync/sync_engine.dart';
@@ -57,6 +59,10 @@ abstract class VaultService {
   Future<void> createVault(Uint8List password);
   Future<void> unlockVault(Uint8List password, {Uint8List? fallbackPassword});
   Future<void> lockVault();
+
+  /// Permanently locks and deletes the local vault database and WAL/SHM files
+  /// on this device (used when a non-last synced device opts out or is revoked).
+  Future<void> wipeLocalVault() async {}
   Future<List<rust.RecordListItem>> listRecords();
   Future<rust.Record> getRecord(String uuid);
   Future<String> addRecord(rust.NewRecord record);
@@ -516,6 +522,32 @@ class RustVaultService extends VaultService {
         unawaited(AutofillPlatformService.instance.syncCredentialIdentities(const []));
       }
     }
+  }
+
+  @override
+  Future<void> wipeLocalVault() async {
+    try {
+      await lockVault();
+    } catch (_) {
+      _isUnlocked = false;
+      SettingsStore.clearSensitiveCaches();
+      SyncCrypto.instance.clearMemoryCaches();
+      SecureStorageService.instance.clearMemoryCaches();
+    }
+    try {
+      final path = await _dbPath;
+      for (final suffix in ['', '-wal', '-shm']) {
+        final file = File('$path$suffix');
+        if (await file.exists()) {
+          await file.delete();
+        }
+      }
+    } catch (e) {
+      debugPrint('[VaultService] Failed to delete local vault files: $e');
+    }
+    _vaultExistsFuture = Future.value(false);
+    unawaited(PlatformService.setVaultUnlocked(false));
+    unawaited(PlatformService.setVaultExists(false));
   }
 
   /// Extracts a normalized hostname from a URL or domain string without scheme/port.

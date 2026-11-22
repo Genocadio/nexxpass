@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nexxpass/core/constants/settings_store.dart';
+import 'package:nexxpass/core/errors/vault_errors.dart';
+import 'package:nexxpass/core/rust/api/core.dart' as rust;
 import 'package:nexxpass/services/sync/sync_client.dart';
 import 'package:nexxpass/services/sync/sync_crypto.dart';
 import 'package:nexxpass/services/sync/sync_engine.dart';
@@ -12,6 +14,7 @@ import 'package:nexxpass/services/sync/sync_version_store.dart';
 import 'package:nexxpass/services/vault_service.dart';
 
 import '../helpers/sync_client_fake.dart';
+import '../helpers/vault_service_fake.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -321,28 +324,31 @@ void main() {
       expect(SyncOutbox.instance.pendingCount, 1);
     });
 
-    test('defers record pushes while locked without reporting success', () async {
-      expect(VaultService.instance.isUnlocked(), isFalse);
-      SettingsStore.syncEnabled = true;
-      SettingsStore.syncRegisteredOnServer = true;
-      SettingsStore.syncInitialSeeded = true;
-      SettingsStore.syncLastSyncedAt = 123;
-      final client = FakeSyncClient();
-      final engine = SyncEngine.forTesting(client);
+    test(
+      'defers record pushes while locked without reporting success',
+      () async {
+        expect(VaultService.instance.isUnlocked(), isFalse);
+        SettingsStore.syncEnabled = true;
+        SettingsStore.syncRegisteredOnServer = true;
+        SettingsStore.syncInitialSeeded = true;
+        SettingsStore.syncLastSyncedAt = 123;
+        final client = FakeSyncClient();
+        final engine = SyncEngine.forTesting(client);
 
-      await engine.recordMutation(
-        op: 'put',
-        itemId: 'record-locked',
-        baseVersion: 0,
-        blob: 'encrypted-record',
-      );
-      await engine.triggerSync();
+        await engine.recordMutation(
+          op: 'put',
+          itemId: 'record-locked',
+          baseVersion: 0,
+          blob: 'encrypted-record',
+        );
+        await engine.triggerSync();
 
-      expect(client.pushedMutations, isEmpty);
-      expect(SyncOutbox.instance.pendingCount, 1);
-      expect(engine.currentState, SyncState.idle);
-      expect(SettingsStore.syncLastSyncedAt, 123);
-    });
+        expect(client.pushedMutations, isEmpty);
+        expect(SyncOutbox.instance.pendingCount, 1);
+        expect(engine.currentState, SyncState.idle);
+        expect(SettingsStore.syncLastSyncedAt, 123);
+      },
+    );
 
     test('retains the last server version when a record is deleted', () async {
       const itemId = 'c6ea9a34-770d-4c62-9c33-9ffb5041f0a3';
@@ -411,46 +417,293 @@ void main() {
     );
 
     test(
-      'revoked device session (403 device_revoked / 401 invalid_signature) disables sync, wipes session keys, and prevents auto-reenrollment',
+      'retries a transient ACK failure and advances the watermark',
+      () async {
+        final client = _TransientAckFailureSyncClient();
+        SettingsStore.syncEnabled = true;
+        SettingsStore.syncRegisteredOnServer = true;
+        SettingsStore.syncInitialSeeded = true;
+        SettingsStore.syncWatermarkSeq = 0;
+
+        final engine = SyncEngine.forTesting(client);
+        await engine.triggerSync();
+
+        expect(client.ackCalls, 2);
+        expect(SettingsStore.syncWatermarkSeq, 4);
+        expect(engine.currentState, SyncState.idle);
+      },
+    );
+
+    test('does not advance the watermark when every ACK fails', () async {
+      final client = _AckFailureSyncClient();
+      SettingsStore.syncEnabled = true;
+      SettingsStore.syncRegisteredOnServer = true;
+      SettingsStore.syncInitialSeeded = true;
+      SettingsStore.syncWatermarkSeq = 0;
+
+      final engine = SyncEngine.forTesting(client);
+      await engine.triggerSync();
+
+      expect(client.ackCalls, 3);
+      expect(SettingsStore.syncWatermarkSeq, 0);
+      expect(engine.currentState, SyncState.error);
+      expect(engine.lastErrorNotifier.value, contains('Server error'));
+    });
+
+    test(
+      'recovers from a generic invalid_signature by re-enrolling the device',
       () async {
         List<int>? persistedEnvelope;
         SettingsStore.syncSecretsReadOverride = () async => persistedEnvelope;
         SettingsStore.syncSecretsWriteOverride = (bytes) async {
           persistedEnvelope = List<int>.from(bytes);
         };
-
         await SyncCrypto.instance.init();
+        final previousDeviceId = SettingsStore.syncDeviceId;
+
         SettingsStore.syncEnabled = true;
         SettingsStore.syncRegisteredOnServer = true;
         SettingsStore.syncInitialSeeded = true;
-        SettingsStore.syncWatermarkSeq = 10;
+        SettingsStore.syncWatermarkSeq = 12;
 
-        expect(SettingsStore.syncDevicePrivateKey, isNotEmpty);
-        expect(SettingsStore.syncVaultKey, isNotEmpty);
-
-        final client = _RevokedDeviceSyncClient();
+        final client = _InvalidSignatureOnceSyncClient();
         final engine = SyncEngine.forTesting(client);
-
-        // 1st sync hits 403 device_revoked
         await engine.triggerSync();
 
-        expect(engine.currentState, SyncState.error);
-        expect(SettingsStore.syncEnabled, isFalse);
-        expect(SettingsStore.syncRegisteredOnServer, isFalse);
-        expect(SettingsStore.syncDeviceId, isEmpty);
-        expect(SettingsStore.syncDevicePrivateKey, isEmpty);
-        expect(SettingsStore.syncVaultKey, isEmpty);
-        expect(SettingsStore.syncIdentityPrivateKey, isEmpty);
-        expect(SyncCrypto.instance.hasCachedKeys, isFalse);
-
-        // Subsequent triggerSync must NOT attempt to auto-register account or device
-        await engine.triggerSync();
-        expect(client.registerAccountCalled, isFalse);
-        expect(client.registerDeviceCalled, isFalse);
-        expect(client.pullCalls, 1);
+        expect(client.registerDeviceCalls, 1);
+        expect(client.pullCheckpoints, [12, 0]);
+        expect(SettingsStore.syncDeviceId, isNot(previousDeviceId));
+        expect(SettingsStore.syncWatermarkSeq, 0);
+        expect(engine.currentState, SyncState.idle);
+        SyncCrypto.instance.clearMemoryCaches();
       },
     );
+
+    test('reconciles a stale watermark from the server checkpoint', () async {
+      const deviceId = 'device-checkpoint-test';
+      SettingsStore.syncDeviceId = deviceId;
+      final client = _CheckpointMismatchSyncClient(deviceId: deviceId);
+      SettingsStore.syncEnabled = true;
+      SettingsStore.syncRegisteredOnServer = true;
+      SettingsStore.syncInitialSeeded = true;
+      SettingsStore.syncWatermarkSeq = 10;
+
+      final engine = SyncEngine.forTesting(client);
+      await engine.triggerSync();
+
+      expect(client.checkpoints, [10, 7]);
+      expect(client.ackCalls, 1);
+      expect(SettingsStore.syncWatermarkSeq, 9);
+      expect(engine.currentState, SyncState.idle);
+    });
+
+    test('applies an already-deleted tombstone idempotently and refreshes the dashboard', () async {
+      const itemId = 'e6f0a61c-3f4b-4b0d-9c0e-7c8d2b6e4a11';
+      await SyncCrypto.instance.init();
+      final proof = await SyncCrypto.instance.signDeleteProof(
+        itemId: itemId,
+        baseVersion: 1,
+      );
+      final client = _VerifiedTombstoneSyncClient(itemId: itemId, proof: proof);
+      final previousVault = VaultService.instance;
+      VaultService.instance = _AlreadyDeletedVaultService();
+      addTearDown(() => VaultService.instance = previousVault);
+
+      SettingsStore.syncEnabled = true;
+      SettingsStore.syncRegisteredOnServer = true;
+      SettingsStore.syncInitialSeeded = true;
+      SettingsStore.syncWatermarkSeq = 0;
+
+      final engine = SyncEngine.forTesting(client);
+      final initialRevision = engine.syncRevisionNotifier.value;
+      await engine.triggerSync();
+
+      expect(client.ackCalls, 1);
+      expect(SettingsStore.syncWatermarkSeq, 2);
+      expect(SyncVersionStore.instance.getVersion(itemId), 2);
+      expect(engine.syncRevisionNotifier.value, initialRevision + 1);
+      expect(engine.currentState, SyncState.idle);
+    });
+
+    test('revoked device session (403 device_revoked / 401 invalid_signature) disables sync, wipes session keys, and prevents auto-reenrollment', () async {
+      List<int>? persistedEnvelope;
+      SettingsStore.syncSecretsReadOverride = () async => persistedEnvelope;
+      SettingsStore.syncSecretsWriteOverride = (bytes) async {
+        persistedEnvelope = List<int>.from(bytes);
+      };
+
+      await SyncCrypto.instance.init();
+      SettingsStore.syncEnabled = true;
+      SettingsStore.syncRegisteredOnServer = true;
+      SettingsStore.syncInitialSeeded = true;
+      SettingsStore.syncWatermarkSeq = 10;
+
+      expect(SettingsStore.syncDevicePrivateKey, isNotEmpty);
+      expect(SettingsStore.syncVaultKey, isNotEmpty);
+
+      final client = _RevokedDeviceSyncClient();
+      final engine = SyncEngine.forTesting(client);
+
+      // 1st sync hits 403 device_revoked
+      await engine.triggerSync();
+
+      expect(engine.currentState, SyncState.error);
+      expect(SettingsStore.syncEnabled, isFalse);
+      expect(SettingsStore.syncRegisteredOnServer, isFalse);
+      expect(SettingsStore.syncDeviceId, isEmpty);
+      expect(SettingsStore.syncDevicePrivateKey, isEmpty);
+      expect(SettingsStore.syncVaultKey, isEmpty);
+      expect(SettingsStore.syncIdentityPrivateKey, isEmpty);
+      expect(SyncCrypto.instance.hasCachedKeys, isFalse);
+
+      // Subsequent triggerSync must NOT attempt to auto-register account or device
+      await engine.triggerSync();
+      expect(client.registerAccountCalled, isFalse);
+      expect(client.registerDeviceCalled, isFalse);
+      expect(client.pullCalls, 1);
+    });
+
+    test('re-enrollment revokes the replaced previous device session', () async {
+      List<int>? persistedEnvelope;
+      SettingsStore.syncSecretsReadOverride = () async => persistedEnvelope;
+      SettingsStore.syncSecretsWriteOverride = (bytes) async {
+        persistedEnvelope = List<int>.from(bytes);
+      };
+
+      await SyncCrypto.instance.init();
+      final oldDeviceId = SettingsStore.syncDeviceId;
+      expect(oldDeviceId, isNotEmpty);
+
+      SettingsStore.syncEnabled = true;
+      SettingsStore.syncRegisteredOnServer = true;
+      SettingsStore.syncInitialSeeded = true;
+      SettingsStore.syncWatermarkSeq = 12;
+
+      final client = _InvalidSignatureOnceSyncClient();
+      final engine = SyncEngine.forTesting(client);
+      await engine.triggerSync();
+
+      expect(client.registerDeviceCalls, 1);
+      expect(client.revokedDeviceIds, contains(oldDeviceId));
+      expect(SettingsStore.syncDeviceId, isNot(equals(oldDeviceId)));
+      expect(engine.currentState, SyncState.idle);
+    });
+
+    test('no-op incremental cursor check skips redundant ACK round-trip', () async {
+      SettingsStore.syncEnabled = true;
+      SettingsStore.syncRegisteredOnServer = true;
+      SettingsStore.syncInitialSeeded = true;
+      SettingsStore.syncWatermarkSeq = 42;
+
+      final client = _CountingAckSyncClient();
+      final engine = SyncEngine.forTesting(client);
+      await engine.triggerSync();
+
+      expect(client.pullCalls, 1);
+      expect(client.ackCalls, 0);
+      expect(SettingsStore.syncWatermarkSeq, 42);
+      expect(engine.currentState, SyncState.idle);
+    });
+
+    test('push batch new_watermark advances syncWatermarkSeq immediately', () async {
+      SettingsStore.syncEnabled = true;
+      SettingsStore.syncRegisteredOnServer = true;
+      SettingsStore.syncInitialSeeded = true;
+      SettingsStore.syncWatermarkSeq = 10;
+
+      await SyncOutbox.instance.enqueue(
+        op: 'delete',
+        itemId: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+        baseVersion: 1,
+      );
+
+      final client = _PushWatermarkSyncClient(returnedWatermark: 11);
+      final engine = SyncEngine.forTesting(client);
+      await engine.triggerSync();
+
+      expect(SettingsStore.syncWatermarkSeq, 11);
+      expect(engine.currentState, SyncState.idle);
+    });
   });
+}
+
+class _InvalidSignatureOnceSyncClient extends FakeSyncClient {
+  final List<int> pullCheckpoints = [];
+  final List<String> revokedDeviceIds = [];
+  int registerDeviceCalls = 0;
+
+  @override
+  Future<PullPageResponse> pullChanges({
+    int checkpoint = 0,
+    int pageSize = 100,
+    String? continuationToken,
+  }) async {
+    pullCheckpoints.add(checkpoint);
+    if (pullCheckpoints.length == 1) {
+      throw const HttpException('invalid_signature: device key mismatch');
+    }
+    return super.pullChanges(
+      checkpoint: checkpoint,
+      pageSize: pageSize,
+      continuationToken: continuationToken,
+    );
+  }
+
+  @override
+  Future<void> registerDevice({
+    required String deviceId,
+    required String deviceEd25519Pub,
+    required String deviceX25519Pub,
+    required String deviceLabel,
+    List<int>? deviceWrap,
+  }) async {
+    registerDeviceCalls++;
+  }
+
+  @override
+  Future<Map<String, dynamic>> revokeDevice(String deviceId) async {
+    revokedDeviceIds.add(deviceId);
+    return super.revokeDevice(deviceId);
+  }
+}
+
+class _CountingAckSyncClient extends FakeSyncClient {
+  int pullCalls = 0;
+  int ackCalls = 0;
+
+  @override
+  Future<PullPageResponse> pullChanges({
+    int checkpoint = 0,
+    int pageSize = 100,
+    String? continuationToken,
+  }) async {
+    pullCalls++;
+    return super.pullChanges(
+      checkpoint: checkpoint,
+      pageSize: pageSize,
+      continuationToken: continuationToken,
+    );
+  }
+
+  @override
+  Future<void> ackChanges({
+    required String syncSessionId,
+    required int terminalSeq,
+    required String pageReceipt,
+  }) async {
+    ackCalls++;
+  }
+}
+
+class _PushWatermarkSyncClient extends FakeSyncClient {
+  final int returnedWatermark;
+  _PushWatermarkSyncClient({required this.returnedWatermark});
+
+  @override
+  Future<Map<String, dynamic>> pushBatch(List<SyncMutation> mutations) async {
+    final base = await super.pushBatch(mutations);
+    return {...base, 'new_watermark': returnedWatermark};
+  }
 }
 
 class _RevokedDeviceSyncClient extends FakeSyncClient {
@@ -575,6 +828,171 @@ class _StaleLiveRecordSyncClient extends FakeSyncClient {
     pageReceipt: 'receipt',
     syncSessionId: 'session',
   );
+
+  @override
+  Future<void> ackChanges({
+    required String syncSessionId,
+    required int terminalSeq,
+    required String pageReceipt,
+  }) async {
+    ackCalls++;
+  }
+}
+
+class _TransientAckFailureSyncClient extends FakeSyncClient {
+  int ackCalls = 0;
+
+  @override
+  Future<PullPageResponse> pullChanges({
+    int checkpoint = 0,
+    int pageSize = 100,
+    String? continuationToken,
+  }) async => PullPageResponse(
+    items: [],
+    highWatermark: 4,
+    pageCursor: 4,
+    done: true,
+    pageReceipt: 'receipt',
+    syncSessionId: 'session',
+  );
+
+  @override
+  Future<void> ackChanges({
+    required String syncSessionId,
+    required int terminalSeq,
+    required String pageReceipt,
+  }) async {
+    ackCalls++;
+    if (ackCalls == 1) {
+      throw const HttpException('temporary gateway failure');
+    }
+  }
+}
+
+class _AckFailureSyncClient extends FakeSyncClient {
+  int ackCalls = 0;
+
+  @override
+  Future<PullPageResponse> pullChanges({
+    int checkpoint = 0,
+    int pageSize = 100,
+    String? continuationToken,
+  }) async => PullPageResponse(
+    items: [],
+    highWatermark: 3,
+    pageCursor: 3,
+    done: true,
+    pageReceipt: 'receipt',
+    syncSessionId: 'session',
+  );
+
+  @override
+  Future<void> ackChanges({
+    required String syncSessionId,
+    required int terminalSeq,
+    required String pageReceipt,
+  }) async {
+    ackCalls++;
+    throw const HttpException('persistent gateway failure');
+  }
+}
+
+class _VerifiedTombstoneSyncClient extends FakeSyncClient {
+  _VerifiedTombstoneSyncClient({required this.itemId, required this.proof});
+
+  final String itemId;
+  final String proof;
+  int ackCalls = 0;
+
+  @override
+  Future<PullPageResponse> pullChanges({
+    int checkpoint = 0,
+    int pageSize = 100,
+    String? continuationToken,
+  }) async => PullPageResponse(
+    items: [
+      PulledSyncItem(
+        itemId: itemId,
+        version: 2,
+        seq: 2,
+        deleted: true,
+        deleteProof: proof,
+        updatedAt: '2026-11-22T00:00:00Z',
+      ),
+    ],
+    highWatermark: 2,
+    pageCursor: 2,
+    done: true,
+    pageReceipt: 'receipt',
+    syncSessionId: 'session',
+  );
+
+  @override
+  Future<void> ackChanges({
+    required String syncSessionId,
+    required int terminalSeq,
+    required String pageReceipt,
+  }) async {
+    ackCalls++;
+  }
+}
+
+class _AlreadyDeletedVaultService extends FakeVaultService {
+  _AlreadyDeletedVaultService() : super(hasVault: true);
+
+  @override
+  bool isUnlocked() => true;
+
+  @override
+  Future<List<rust.Folder>> listFolders() async => [];
+
+  @override
+  Future<void> deleteRecord(String uuid) async {
+    throw const RecordNotFoundError();
+  }
+
+  @override
+  Future<void> deleteFolder(String uuid) async {
+    throw const FolderNotFoundError();
+  }
+}
+
+class _CheckpointMismatchSyncClient extends FakeSyncClient {
+  _CheckpointMismatchSyncClient({required this.deviceId});
+
+  final String deviceId;
+  final List<int> checkpoints = [];
+  int ackCalls = 0;
+
+  @override
+  Future<PullPageResponse> pullChanges({
+    int checkpoint = 0,
+    int pageSize = 100,
+    String? continuationToken,
+  }) async {
+    checkpoints.add(checkpoint);
+    if (checkpoints.length == 1) {
+      throw const HttpException('invalid_input: checkpoint mismatch');
+    }
+    return PullPageResponse(
+      items: [],
+      highWatermark: 9,
+      pageCursor: 9,
+      done: true,
+      pageReceipt: 'receipt',
+      syncSessionId: 'session',
+    );
+  }
+
+  @override
+  Future<List<SyncDeviceSession>> listDevices() async => [
+    SyncDeviceSession(
+      deviceId: deviceId,
+      deviceLabel: 'Test device',
+      createdAt: '2026-11-22T00:00:00Z',
+      lastSeenSeq: 7,
+    ),
+  ];
 
   @override
   Future<void> ackChanges({

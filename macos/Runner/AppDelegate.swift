@@ -3,12 +3,78 @@ import FlutterMacOS
 
 @main
 class AppDelegate: FlutterAppDelegate {
+  private static let showMainWindowNotification = Notification.Name("com.nexxserve.nexxpass.showMainWindow")
+  private static let terminateOtherInstancesNotification = Notification.Name("com.nexxserve.nexxpass.terminateOtherInstances")
   private var launchAtLoginMenuItem: NSMenuItem?
   private var keepInBackgroundMenuItem: NSMenuItem?
 
   override func applicationWillFinishLaunching(_ notification: Notification) {
     MacOSBackgroundAndLoginManager.shared.recordLaunchNotification(notification)
+    enforceSingleInstanceIfNeeded()
+    registerSingleInstanceObservers()
     super.applicationWillFinishLaunching(notification)
+  }
+
+  private func registerSingleInstanceObservers() {
+    let myPid = ProcessInfo.processInfo.processIdentifier
+    DistributedNotificationCenter.default().addObserver(
+      forName: Self.showMainWindowNotification,
+      object: nil,
+      queue: .main
+    ) { _ in
+      MainFlutterWindow.shared?.showAndActivate()
+    }
+    #if DEBUG
+    DistributedNotificationCenter.default().addObserver(
+      forName: Self.terminateOtherInstancesNotification,
+      object: nil,
+      queue: .main
+    ) { notification in
+      if let senderPidStr = notification.object as? String,
+         let senderPid = Int32(senderPidStr),
+         senderPid != myPid {
+        NSApp.terminate(nil)
+      }
+    }
+    #endif
+  }
+
+  private func enforceSingleInstanceIfNeeded() {
+    guard let bundleId = Bundle.main.bundleIdentifier else { return }
+    let currentPid = ProcessInfo.processInfo.processIdentifier
+    let otherInstances = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)
+      .filter { $0.processIdentifier != currentPid && !$0.isTerminated }
+    guard !otherInstances.isEmpty else { return }
+
+    if MacOSBackgroundAndLoginManager.shared.wasLaunchedAtLogin {
+      // Background/login/native-host auto-launch while NexxPass is already running: exit quietly.
+      exit(0)
+    }
+
+    #if DEBUG
+    // In `flutter run` / Xcode debug sessions, ask any stale background instance to
+    // self-terminate via DistributedNotificationCenter. Note: macOS App Sandbox only
+    // permits `userInfo: nil` on distributed notifications, so pass the sender PID in `object`.
+    DistributedNotificationCenter.default().postNotificationName(
+      Self.terminateOtherInstancesNotification,
+      object: "\(currentPid)",
+      userInfo: nil,
+      deliverImmediately: true
+    )
+    for app in otherInstances {
+      app.terminate()
+    }
+    #else
+    // In release builds, hand focus to the existing instance and exit the duplicate.
+    DistributedNotificationCenter.default().postNotificationName(
+      Self.showMainWindowNotification,
+      object: nil,
+      userInfo: nil,
+      deliverImmediately: true
+    )
+    otherInstances.first?.activate(options: [.activateIgnoringOtherApps])
+    exit(0)
+    #endif
   }
 
   override func applicationDidFinishLaunching(_ notification: Notification) {

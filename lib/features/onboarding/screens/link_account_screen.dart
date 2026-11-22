@@ -224,6 +224,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
 
       final wrapStr = payload['wrap'] as String?;
       final keyVer = (payload['key_version'] as num?)?.toInt() ?? 1;
+      final identityPrivateKey = payload['identity_private_key'] as String?;
       if (wrapStr == null) return;
 
       _pollTimer?.cancel();
@@ -239,6 +240,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
           accountId: accountId,
           wrapBytes: wrapBytes,
           keyVersion: keyVer,
+          identityPrivateKey: identityPrivateKey,
         );
       }
     } catch (e) {
@@ -250,9 +252,28 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     required String accountId,
     required List<int> vaultKey,
     required String masterPassword,
+    String? identityPrivateKey,
   }) async {
     await _initializeLocalVault(masterPassword);
     await SyncCrypto.instance.persistPairingKeysToVault();
+
+    if (identityPrivateKey != null && identityPrivateKey.isNotEmpty) {
+      final decodedIdentity = SyncCrypto.decodeBase64Url(identityPrivateKey);
+      if (decodedIdentity.length != 32) {
+        throw StateError(
+          'Invalid account identity key length received during pairing: ${decodedIdentity.length}',
+        );
+      }
+      final idOk = await SettingsStore.setSyncIdentityPrivateKeySecure(
+        identityPrivateKey,
+      );
+      if (!idOk) {
+        throw StateError(
+          'Failed to persist account identity key to secure storage during pairing',
+        );
+      }
+      SyncCrypto.instance.clearMemoryCaches();
+    }
 
     SettingsStore.syncAccountId = accountId;
     final ok = await SettingsStore.setSyncVaultKeySecure(SyncCrypto.base64UrlNoPad(vaultKey));
@@ -486,6 +507,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     required String accountId,
     required List<int> wrapBytes,
     required int keyVersion,
+    String? identityPrivateKey,
   }) async {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
@@ -695,6 +717,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                             accountId: accountId,
                             vaultKey: unwrappedKv,
                             masterPassword: pwd,
+                            identityPrivateKey: identityPrivateKey,
                           );
                           if (ctx.mounted) {
                             Navigator.of(ctx).pop();

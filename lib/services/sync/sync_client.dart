@@ -536,8 +536,21 @@ class SyncClient {
   }
 
   /// Revoke a device / active session from the account via DELETE /v1/devices/{device_id}.
-  Future<void> revokeDevice(String deviceId) async {
-    await _sendSignedRequest(method: 'DELETE', path: '/v1/devices/$deviceId');
+  ///
+  /// Returns the server payload including `was_last_device`, `remaining_active_devices`,
+  /// `account_status`, `deletion_grace_days`, and `deletion_scheduled_at`.
+  Future<Map<String, dynamic>> revokeDevice(String deviceId) async {
+    return _sendSignedRequest(method: 'DELETE', path: '/v1/devices/$deviceId');
+  }
+
+  /// Cancels a scheduled 10-day account deletion via POST /v1/accounts/deletion/cancel
+  /// (signed with the account identity key during recovery).
+  Future<Map<String, dynamic>> cancelAccountDeletion() async {
+    return _sendSignedRequest(
+      method: 'POST',
+      path: '/v1/accounts/deletion/cancel',
+      isIdentity: true,
+    );
   }
 
   /// Registers a newly paired device session on the sync server via POST /v1/devices.

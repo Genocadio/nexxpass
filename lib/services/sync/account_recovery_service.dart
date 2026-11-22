@@ -539,7 +539,9 @@ class AccountRecoveryService {
       SettingsStore.syncServerUrl = data.serverUrl;
     }
 
-    // Always generate a fresh device session so this device has its own unique session
+    // Clear any previously cached identity/device keys before generating the fresh
+    // device session and reloading the recovered account identity key.
+    SyncCrypto.instance.clearMemoryCaches();
     await SyncCrypto.instance.generateNewDeviceSession();
     await SyncCrypto.instance.init();
 
@@ -588,12 +590,29 @@ class AccountRecoveryService {
           : Platform.isIOS
           ? 'iPhone'
           : 'NexxPass Device';
-      await client.registerDevice(
-        deviceId: SyncCrypto.instance.deviceId,
-        deviceEd25519Pub: devEdPub,
-        deviceX25519Pub: devXPub,
-        deviceLabel: label,
-      );
+      try {
+        await client.registerDevice(
+          deviceId: SyncCrypto.instance.deviceId,
+          deviceEd25519Pub: devEdPub,
+          deviceX25519Pub: devXPub,
+          deviceLabel: label,
+        );
+      } catch (e) {
+        if (e.toString().contains('account_deletion_pending')) {
+          debugPrint(
+            '[Recovery] Account is pending deletion within grace period; cancelling deletion and retrying enrollment.',
+          );
+          await client.cancelAccountDeletion();
+          await client.registerDevice(
+            deviceId: SyncCrypto.instance.deviceId,
+            deviceEd25519Pub: devEdPub,
+            deviceX25519Pub: devXPub,
+            deviceLabel: label,
+          );
+        } else {
+          rethrow;
+        }
+      }
       SettingsStore.syncRegisteredOnServer = true;
       enrolled = true;
       debugPrint('[Recovery] Device enrolled successfully on sync server.');

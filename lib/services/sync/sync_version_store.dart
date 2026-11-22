@@ -124,6 +124,23 @@ class SyncVersionStore {
     }
   }
 
+  Future<void> clear() async {
+    final existingKeys = _versions.keys.toList();
+    _versions.clear();
+    _loaded = false;
+    if (RustLib.instance.initialized) {
+      for (final itemId in existingKeys) {
+        try {
+          await rust.syncVersionRemove(itemId: itemId);
+        } catch (_) {}
+      }
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_storageKey);
+    } catch (_) {}
+  }
+
   Future<void> _persist() async {
     try {
       final prefs = await SharedPreferences.getInstance();

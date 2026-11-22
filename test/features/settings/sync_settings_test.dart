@@ -23,9 +23,18 @@ class FakeSyncClient extends SyncClient {
   }
 
   @override
-  Future<void> revokeDevice(String deviceId) async {
+  Future<Map<String, dynamic>> revokeDevice(String deviceId) async {
     revokedDeviceIds.add(deviceId);
     devices.removeWhere((d) => d.deviceId == deviceId);
+    final remaining = devices.where((d) => !d.isRevoked).length;
+    return {
+      'device_id': deviceId,
+      'active_key_version': 1,
+      'was_last_device': remaining == 0,
+      'remaining_active_devices': remaining,
+      'account_status': remaining == 0 ? 'deletion_pending' : 'active',
+      'deletion_grace_days': 10,
+    };
   }
 
   @override
@@ -348,7 +357,7 @@ void main() {
     );
 
     test(
-      'handleDeviceRevoked clears only device signing key and preserves master sync vault key',
+      'handleDeviceRevoked wipes sync keys and disables sync on revocation',
       () async {
         expect(
           SyncEngine.isDeviceRevokedOrUnauthorized(
@@ -383,16 +392,15 @@ void main() {
         await SettingsStore.setSyncVaultKeySecure('master-vault-key-kv');
         await SettingsStore.setSyncIdentityPrivateKeySecure('identity-priv-key');
 
-        await SyncEngine.instance.handleDeviceRevoked();
+        await SyncEngine.instance.handleDeviceRevoked(wipeLocalVault: false);
 
         expect(SettingsStore.syncEnabled, isFalse);
         expect(SettingsStore.syncRegisteredOnServer, isFalse);
         expect(SettingsStore.syncDeviceId, isEmpty);
         await SettingsStore.loadSecureKeys();
         expect(SettingsStore.syncDevicePrivateKey, isEmpty);
-        // Master sync vault key (K_v) and identity key are preserved!
-        expect(SettingsStore.syncVaultKey, 'master-vault-key-kv');
-        expect(SettingsStore.syncIdentityPrivateKey, 'identity-priv-key');
+        expect(SettingsStore.syncVaultKey, isEmpty);
+        expect(SettingsStore.syncIdentityPrivateKey, isEmpty);
       },
     );
   });

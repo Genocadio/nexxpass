@@ -279,6 +279,14 @@ final class NativeMessagingHost {
             return false
         }
 
+        // Never auto-launch temporary Flutter/Xcode build-tree bundles: while `flutter run`
+        // is rebuilding/starting, auto-launching `build/macos/Build/Products/.../NexxPass.app`
+        // spawns a duplicate `--launched-at-login` session alongside the debugger session.
+        if appBundleURL.path.contains("/build/macos/Build/Products/") ||
+           appBundleURL.path.contains("/DerivedData/") {
+            return false
+        }
+
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         proc.arguments = ["-g", "-j", "-a", appBundleURL.path, "--args", "--launched-at-login"]

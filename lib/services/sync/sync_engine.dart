@@ -8,7 +8,9 @@ import 'package:flutter/widgets.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/constants/settings_store.dart';
+import '../../core/errors/vault_errors.dart';
 import '../../core/rust/api/core.dart' as rust;
+import '../../core/utils/perf_log.dart';
 import '../../services/vault_service.dart';
 import 'sync_client.dart';
 import 'sync_conflict_service.dart';
@@ -46,6 +48,9 @@ String _canonicalConflictPayload(Map<String, dynamic> record) {
   return jsonEncode(normalize(record));
 }
 
+/// Server accepts up to 1000 changes per pull page. Large pages keep the
+/// ~500-item vault to a handful of round trips instead of dozens.
+const int _pullPageSize = 1000;
 const int _maxSyncedAttachmentBytes = 10 * 1024 * 1024;
 const int _maxSyncedAttachmentEnvelopeBytes =
     _maxSyncedAttachmentBytes + 64 * 1024;
@@ -70,11 +75,64 @@ class SyncEngine {
     SyncState.idle,
   );
 
+  /// Short, secret-free diagnostic reason for the latest [SyncState.error].
+  final ValueNotifier<String?> lastErrorNotifier = ValueNotifier<String?>(null);
+
+  /// Fires `true` when this device has wiped its local vault (e.g. after being
+  /// revoked/rejected by the server or opting out as a non-last synced device)
+  /// so the root app resets cleanly to the onboarding/setup screen.
+  final ValueNotifier<bool> localVaultWipedNotifier = ValueNotifier<bool>(false);
+
+  void _setSyncError(String reason) {
+    lastErrorNotifier.value = reason;
+    perfLog('sync.error: $reason');
+    stateNotifier.value = SyncState.error;
+  }
+
+  /// Acknowledges a pulled page before its watermark is allowed to advance.
+  ///
+  /// A failed ACK must never be swallowed: otherwise the client advances past a
+  /// page the server still considers unacknowledged, and the next pull is
+  /// rejected as an `invalid_input` checkpoint mismatch. Transient failures are
+  /// retried in place so no manual "Sync Now" or re-pairing is required.
+  Future<void> _acknowledgePullPage(PullPageResponse page) async {
+    const maxAttempts = 3;
+    Object? lastError;
+
+    for (var attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        await _client.ackChanges(
+          syncSessionId: page.syncSessionId,
+          terminalSeq: page.pageCursor,
+          pageReceipt: page.pageReceipt,
+        );
+        return;
+      } catch (e) {
+        lastError = e;
+        if (isDeviceRevokedOrUnauthorized(e)) rethrow;
+        if (e is HttpException &&
+            (e.message.contains('invalid_input') ||
+                e.message.contains('resync_required'))) {
+          rethrow;
+        }
+        if (attempt == maxAttempts) break;
+        debugPrint(
+          '[SyncEngine] ACK attempt $attempt/$maxAttempts failed ($e); retrying before advancing watermark.',
+        );
+        perfLog('sync.ack: retry $attempt/$maxAttempts (${e.runtimeType})');
+        await Future<void>.delayed(Duration(milliseconds: 150 * attempt));
+      }
+    }
+
+    throw lastError ?? StateError('Pull page ACK failed without an error');
+  }
+
   /// Notifier incremented whenever remote mutations are pulled and merged into local vault.
   final ValueNotifier<int> syncRevisionNotifier = ValueNotifier<int>(0);
 
   bool _isBusy = false;
   bool _isExecutingPull = false;
+  bool _needsPullReconcile = false;
   Timer? _debounceTimer;
   Timer? _periodicTimer;
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
@@ -169,21 +227,147 @@ class SyncEngine {
 
   /// Disables cloud sync and clears only the per-device session signing key
   /// when the server reports `device_revoked`.
-  ///
-  /// Deliberately preserves `sync_vault_key` (K_v) and
-  /// `sync_identity_private_key` so the account's master sync encryption key
-  /// and recovery material are never destroyed on this device.
-  Future<void> handleDeviceRevoked() async {
+  /// Handles a revoked/rejected device session or a non-last device opting out
+  /// of sync: clears all sync credentials, optionally wipes the local vault
+  /// database, and notifies the root app to reset to the setup screen.
+  Future<void> handleDeviceRevoked({bool wipeLocalVault = true}) async {
     _debounceTimer?.cancel();
     SettingsStore.syncEnabled = false;
     SettingsStore.syncRegisteredOnServer = false;
+    SettingsStore.syncInitialSeeded = false;
+    SettingsStore.syncWatermarkSeq = 0;
     SettingsStore.syncDeviceId = '';
+    SettingsStore.syncAccountId = '';
     try {
       await SettingsStore.setSyncDevicePrivateKeySecure('');
+    } catch (_) {}
+    try {
+      await SettingsStore.setSyncVaultKeySecure('');
+    } catch (_) {}
+    try {
+      await SettingsStore.setSyncIdentityPrivateKeySecure('');
+    } catch (_) {}
+    try {
+      await _outbox.clear();
+    } catch (_) {}
+    try {
+      await SyncVersionStore.instance.clear();
     } catch (_) {}
     SettingsStore.clearSensitiveCaches();
     SyncCrypto.instance.clearMemoryCaches();
     stateNotifier.value = SyncState.error;
+    if (wipeLocalVault) {
+      try {
+        await VaultService.instance.wipeLocalVault();
+      } catch (e) {
+        debugPrint('[SyncEngine] Failed to wipe local vault on revocation: $e');
+      }
+      localVaultWipedNotifier.value = true;
+    }
+  }
+
+  /// Turns off cloud sync on the last/only remaining device in the sync chain
+  /// while keeping the local vault and records completely intact.
+  Future<void> disableSyncKeepLocalVault() async {
+    _debounceTimer?.cancel();
+    SettingsStore.syncEnabled = false;
+    SettingsStore.syncRegisteredOnServer = false;
+    SettingsStore.syncInitialSeeded = false;
+    SettingsStore.syncWatermarkSeq = 0;
+    SettingsStore.syncDeviceId = '';
+    try {
+      await SettingsStore.setSyncDevicePrivateKeySecure('');
+    } catch (_) {}
+    try {
+      await _outbox.clear();
+    } catch (_) {}
+    try {
+      await SyncVersionStore.instance.clear();
+    } catch (_) {}
+    SyncCrypto.instance.clearMemoryCaches();
+    lastErrorNotifier.value = null;
+    stateNotifier.value = SyncState.idle;
+  }
+
+  /// True for auth failures that can be repaired by rotating the per-device
+  /// session key with the account identity key. The sync server returns
+  /// `invalid_signature` (HTTP 401) when it no longer recognizes this device
+  /// key. Explicit revocations and `sync_disabled` are deliberately excluded:
+  /// those are permanent remote wipe signals and must never be silently undone.
+  /// Generic gateway 401s are also excluded so a proxy blip cannot create
+  /// unnecessary device registrations.
+  static bool _isRecoverableAuthError(Object error) {
+    if (isDeviceRevokedOrUnauthorized(error)) return false;
+    return error.toString().contains('invalid_signature');
+  }
+
+  String _localDeviceLabel() {
+    if (Platform.isAndroid) return 'Android Phone';
+    if (Platform.isIOS) return 'iPhone';
+    if (Platform.isMacOS) return 'NexxPass macOS';
+    return 'NexxPass Device';
+  }
+
+  DateTime? _lastDeviceReEnrollmentAttempt;
+
+  /// Repairs a device-session key mismatch in place using the account identity
+  /// key, without touching the vault key, recovery material, or local data.
+  ///
+  /// The server rejects requests signed by a stale/unknown device key with a
+  /// generic 401/invalid_signature. Rotating only the device session and
+  /// re-enrolling it lets paired devices continue syncing automatically.
+  Future<bool> _attemptDeviceReEnrollment() async {
+    if (!SettingsStore.syncRegisteredOnServer ||
+        SettingsStore.syncIdentityPrivateKey.isEmpty) {
+      return false;
+    }
+    final now = DateTime.now();
+    final previousAttempt = _lastDeviceReEnrollmentAttempt;
+    if (previousAttempt != null &&
+        now.difference(previousAttempt) < const Duration(seconds: 30)) {
+      return false;
+    }
+    _lastDeviceReEnrollmentAttempt = now;
+
+    final previousDeviceId = SettingsStore.syncDeviceId;
+    final previousDeviceKey = SettingsStore.syncDevicePrivateKey;
+    try {
+      await SyncCrypto.instance.generateNewDeviceSession();
+      await _client.registerDevice(
+        deviceId: SyncCrypto.instance.deviceId,
+        deviceEd25519Pub: await SyncCrypto.instance.devicePublicKeyBase64Url,
+        deviceX25519Pub:
+            await SyncCrypto.instance.deviceX25519PublicKeyBase64Url,
+        deviceLabel: _localDeviceLabel(),
+      );
+      // Best-effort revoke the replaced device session so it doesn't linger
+      // in the active device quota or pin the server's replication floor.
+      if (previousDeviceId.isNotEmpty &&
+          previousDeviceId != SyncCrypto.instance.deviceId) {
+        try {
+          await _client.revokeDevice(previousDeviceId);
+        } catch (revokeErr) {
+          debugPrint(
+            '[SyncEngine] Could not revoke replaced device $previousDeviceId: $revokeErr',
+          );
+        }
+      }
+      // A freshly enrolled device starts at checkpoint 0 on the server.
+      SettingsStore.syncWatermarkSeq = 0;
+      debugPrint(
+        '[SyncEngine] Device session refreshed automatically; resyncing from server snapshot.',
+      );
+      perfLog('sync.recovery: device session re-enrolled');
+      return true;
+    } catch (e) {
+      debugPrint('[SyncEngine] Automatic device re-enrollment failed: $e');
+      if (previousDeviceId.isNotEmpty && previousDeviceKey.isNotEmpty) {
+        SettingsStore.syncDeviceId = previousDeviceId;
+        await SettingsStore.setSyncDevicePrivateKeySecure(previousDeviceKey);
+      }
+      SyncCrypto.instance.clearMemoryCaches();
+      return false;
+    }
   }
 
   /// Trigger a background sync cycle.
@@ -210,149 +394,194 @@ class SyncEngine {
 
     if (_isBusy) return;
     _isBusy = true;
+    lastErrorNotifier.value = null;
     stateNotifier.value = SyncState.syncing;
+    var retriedAfterDeviceReEnrollment = false;
 
     try {
-      debugPrint(
-        '[SyncEngine] Sync starting (registered: ${SettingsStore.syncRegisteredOnServer}, account: ${SettingsStore.syncAccountId})',
-      );
-
-      // 0. Ensure account & primary device are registered on server
-      if (!SettingsStore.syncRegisteredOnServer) {
-        debugPrint('[SyncEngine] Registering account on server...');
+      while (true) {
         try {
-          await _client.registerAccount();
-          debugPrint('[SyncEngine] Registration successful.');
-        } on HttpException catch (e) {
-          if (e.message.contains('409') || e.message.contains('exists')) {
-            SettingsStore.syncRegisteredOnServer = true;
-            debugPrint(
-              '[SyncEngine] Account already registered (409). Enrolling device...',
-            );
+          debugPrint(
+            '[SyncEngine] Sync starting (registered: ${SettingsStore.syncRegisteredOnServer}, account: ${SettingsStore.syncAccountId})',
+          );
+
+          // 0. Ensure account & primary device are registered on server
+          if (!SettingsStore.syncRegisteredOnServer) {
+            debugPrint('[SyncEngine] Registering account on server...');
             try {
-              final devEdPub =
-                  await SyncCrypto.instance.devicePublicKeyBase64Url;
-              final devXPub =
-                  await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;
-              final label = Platform.isAndroid
-                  ? 'Android Phone'
-                  : Platform.isIOS
-                  ? 'iPhone'
-                  : 'NexxPass Device';
-              await _client.registerDevice(
-                deviceId: SyncCrypto.instance.deviceId,
-                deviceEd25519Pub: devEdPub,
-                deviceX25519Pub: devXPub,
-                deviceLabel: label,
-              );
-              debugPrint(
-                '[SyncEngine] Device enrolled successfully via identity key.',
-              );
-            } on HttpException catch (devErr) {
-              if (devErr.message.contains('409') ||
-                  devErr.message.contains('exists')) {
-                debugPrint('[SyncEngine] Device already enrolled on server.');
+              await _client.registerAccount();
+              debugPrint('[SyncEngine] Registration successful.');
+            } on HttpException catch (e) {
+              if (e.message.contains('409') || e.message.contains('exists')) {
+                SettingsStore.syncRegisteredOnServer = true;
+                debugPrint(
+                  '[SyncEngine] Account already registered (409). Enrolling device...',
+                );
+                try {
+                  final devEdPub =
+                      await SyncCrypto.instance.devicePublicKeyBase64Url;
+                  final devXPub =
+                      await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;
+                  await _client.registerDevice(
+                    deviceId: SyncCrypto.instance.deviceId,
+                    deviceEd25519Pub: devEdPub,
+                    deviceX25519Pub: devXPub,
+                    deviceLabel: _localDeviceLabel(),
+                  );
+                  debugPrint(
+                    '[SyncEngine] Device enrolled successfully via identity key.',
+                  );
+                } on HttpException catch (devErr) {
+                  if (devErr.message.contains('409') ||
+                      devErr.message.contains('exists')) {
+                    debugPrint(
+                      '[SyncEngine] Device already enrolled on server.',
+                    );
+                  } else {
+                    debugPrint(
+                      '[SyncEngine] Device registration error: $devErr',
+                    );
+                    rethrow;
+                  }
+                }
               } else {
-                debugPrint('[SyncEngine] Device registration error: $devErr');
+                debugPrint('[SyncEngine] Registration error: $e');
                 rethrow;
               }
             }
-          } else {
-            debugPrint('[SyncEngine] Registration error: $e');
-            rethrow;
           }
-        }
-      }
 
-      // 1. Initial vault seeding if local records exist and haven't been pushed yet
-      if (!SettingsStore.syncInitialSeeded &&
-          SettingsStore.syncWatermarkSeq == 0 &&
-          VaultService.instance.isUnlocked()) {
-        try {
-          final localRecords = await VaultService.instance.listRecords();
-          if (localRecords.isNotEmpty) {
+          // 1. Initial vault seeding if local records exist and haven't been pushed yet
+          if (!SettingsStore.syncInitialSeeded &&
+              SettingsStore.syncWatermarkSeq == 0 &&
+              VaultService.instance.isUnlocked()) {
+            try {
+              final localRecords = await VaultService.instance.listRecords();
+              if (localRecords.isNotEmpty) {
+                debugPrint(
+                  '[SyncEngine] Local records exist (${localRecords.length}) and not yet seeded. Seeding outbox...',
+                );
+                await seedOutboxFromVault();
+                SettingsStore.syncInitialSeeded = true;
+              }
+            } catch (e) {
+              debugPrint(
+                '[SyncEngine] Check local records for seeding error: $e',
+              );
+            }
+          }
+
+          // Ensure local sync state and version store are loaded from SQLite
+          // before checking incoming versions, eliminating the cold-start rollback hole (§13).
+          await SyncVersionStore.instance.init();
+          await _outbox.init();
+          await SyncConflictStore.instance.init();
+
+          // 2. PULL PHASE: Retrieve remote changes from server
+          debugPrint(
+            '[SyncEngine] Starting PULL phase (checkpoint: ${SettingsStore.syncWatermarkSeq})...',
+          );
+          final pullResult = await _executePullPhase();
+          var pulledCount = pullResult.imported + pullResult.tombstones;
+          if (stateNotifier.value == SyncState.error ||
+              stateNotifier.value == SyncState.offline) {
             debugPrint(
-              '[SyncEngine] Local records exist (${localRecords.length}) and not yet seeded. Seeding outbox...',
+              '[SyncEngine] Pull phase aborted or failed (state: ${stateNotifier.value}). Halting sync cycle without clobbering error.',
             );
-            await seedOutboxFromVault();
-            SettingsStore.syncInitialSeeded = true;
+            return;
           }
-        } catch (e) {
-          debugPrint('[SyncEngine] Check local records for seeding error: $e');
+          debugPrint(
+            '[SyncEngine] PULL phase complete ($pulledCount items applied).',
+          );
+
+          // 3. PUSH PHASE: Flush local outbox mutations to server
+          debugPrint('[SyncEngine] Starting PUSH phase...');
+          var pushCompleted = await _executePushPhase();
+          if (!pushCompleted &&
+              _needsPullReconcile &&
+              stateNotifier.value != SyncState.offline) {
+            // An older server returned base_version_conflict without `version`;
+            // run one immediate pull-from-0 + push pass to self-heal in place.
+            _needsPullReconcile = false;
+            stateNotifier.value = SyncState.syncing;
+            perfLog(
+              'sync.reconcile: running pull+push recovery after version conflict',
+            );
+            final recoveryPull = await _executePullPhase();
+            pulledCount += recoveryPull.imported + recoveryPull.tombstones;
+            if (stateNotifier.value == SyncState.error ||
+                stateNotifier.value == SyncState.offline) {
+              return;
+            }
+            pushCompleted = await _executePushPhase();
+          }
+          if (stateNotifier.value == SyncState.error ||
+              stateNotifier.value == SyncState.offline) {
+            debugPrint(
+              '[SyncEngine] Push phase failed (state: ${stateNotifier.value}). Halting sync cycle without clobbering error.',
+            );
+            return;
+          }
+          if (!pushCompleted) {
+            debugPrint(
+              '[SyncEngine] Push phase deferred until the vault is unlocked; local mutations remain queued.',
+            );
+            stateNotifier.value = SyncState.idle;
+            return;
+          }
+          debugPrint('[SyncEngine] PUSH phase complete.');
+
+          SettingsStore.syncLastSyncedAt =
+              DateTime.now().millisecondsSinceEpoch;
+          stateNotifier.value = SyncState.idle;
+
+          if (pulledCount > 0) {
+            syncRevisionNotifier.value++;
+          }
+
+          debugPrint('[SyncEngine] Sync cycle completed successfully.');
+          return;
+        } on SocketException catch (e) {
+          debugPrint('[SyncEngine] Offline / network unreachable: $e');
+          stateNotifier.value = SyncState.offline;
+          return;
+        } on TimeoutException catch (e) {
+          debugPrint('[SyncEngine] Network request timed out: $e');
+          stateNotifier.value = SyncState.offline;
+          return;
+        } on HandshakeException catch (e) {
+          debugPrint('[SyncEngine] TLS/SSL handshake dropped: $e');
+          stateNotifier.value = SyncState.offline;
+          return;
+        } on TlsException catch (e) {
+          debugPrint('[SyncEngine] TLS connection interrupted: $e');
+          stateNotifier.value = SyncState.offline;
+          return;
+        } on HttpException catch (e) {
+          debugPrint('[SyncEngine] HTTP error: $e');
+          if (isDeviceRevokedOrUnauthorized(e)) {
+            await handleDeviceRevoked();
+            lastErrorNotifier.value = 'Device session revoked';
+            return;
+          }
+          if (!retriedAfterDeviceReEnrollment &&
+              _isRecoverableAuthError(e) &&
+              await _attemptDeviceReEnrollment()) {
+            retriedAfterDeviceReEnrollment = true;
+            stateNotifier.value = SyncState.syncing;
+            debugPrint(
+              '[SyncEngine] Retrying sync with refreshed device session.',
+            );
+            continue;
+          }
+          _setSyncError('Server error (${e.message})');
+          return;
+        } catch (e, st) {
+          debugPrint('[SyncEngine] Unexpected error: $e\n$st');
+          _setSyncError('${e.runtimeType}: $e');
+          return;
         }
       }
-
-      // Ensure local sync state and version store are loaded from SQLite
-      // before checking incoming versions, eliminating the cold-start rollback hole (§13).
-      await SyncVersionStore.instance.init();
-      await _outbox.init();
-      await SyncConflictStore.instance.init();
-
-      // 2. PULL PHASE: Retrieve remote changes from server
-      debugPrint(
-        '[SyncEngine] Starting PULL phase (checkpoint: ${SettingsStore.syncWatermarkSeq})...',
-      );
-      final pulledCount = await _executePullPhase();
-      if (stateNotifier.value == SyncState.error ||
-          stateNotifier.value == SyncState.offline) {
-        debugPrint(
-          '[SyncEngine] Pull phase aborted or failed (state: ${stateNotifier.value}). Halting sync cycle without clobbering error.',
-        );
-        return;
-      }
-      debugPrint(
-        '[SyncEngine] PULL phase complete ($pulledCount items imported).',
-      );
-
-      // 3. PUSH PHASE: Flush local outbox mutations to server
-      debugPrint('[SyncEngine] Starting PUSH phase...');
-      final pushCompleted = await _executePushPhase();
-      if (stateNotifier.value == SyncState.error ||
-          stateNotifier.value == SyncState.offline) {
-        debugPrint(
-          '[SyncEngine] Push phase failed (state: ${stateNotifier.value}). Halting sync cycle without clobbering error.',
-        );
-        return;
-      }
-      if (!pushCompleted) {
-        debugPrint(
-          '[SyncEngine] Push phase deferred until the vault is unlocked; local mutations remain queued.',
-        );
-        stateNotifier.value = SyncState.idle;
-        return;
-      }
-      debugPrint('[SyncEngine] PUSH phase complete.');
-
-      SettingsStore.syncLastSyncedAt = DateTime.now().millisecondsSinceEpoch;
-      stateNotifier.value = SyncState.idle;
-
-      if (pulledCount > 0) {
-        syncRevisionNotifier.value++;
-      }
-
-      debugPrint('[SyncEngine] Sync cycle completed successfully.');
-    } on SocketException catch (e) {
-      debugPrint('[SyncEngine] Offline / network unreachable: $e');
-      stateNotifier.value = SyncState.offline;
-    } on TimeoutException catch (e) {
-      debugPrint('[SyncEngine] Network request timed out: $e');
-      stateNotifier.value = SyncState.offline;
-    } on HandshakeException catch (e) {
-      debugPrint('[SyncEngine] TLS/SSL handshake dropped: $e');
-      stateNotifier.value = SyncState.offline;
-    } on TlsException catch (e) {
-      debugPrint('[SyncEngine] TLS connection interrupted: $e');
-      stateNotifier.value = SyncState.offline;
-    } on HttpException catch (e) {
-      debugPrint('[SyncEngine] HTTP error: $e');
-      if (isDeviceRevokedOrUnauthorized(e)) {
-        await handleDeviceRevoked();
-      } else {
-        stateNotifier.value = SyncState.error;
-      }
-    } catch (e, st) {
-      debugPrint('[SyncEngine] Unexpected error: $e\n$st');
-      stateNotifier.value = SyncState.error;
     } finally {
       _isBusy = false;
       if (stateNotifier.value != SyncState.offline &&
@@ -457,10 +686,9 @@ class SyncEngine {
       }
 
       await _outbox.enqueueBatch(mutations);
-      await SyncVersionStore.instance.setVersions(initialVersions);
 
       debugPrint(
-        '[SyncEngine] Enqueued ${mutations.length} local records into sync outbox.',
+        '[SyncEngine] Enqueued ${mutations.length} local records/folders into sync outbox.',
       );
       return mutations.length;
     } catch (e, st) {
@@ -469,8 +697,27 @@ class SyncEngine {
     }
   }
 
-  Future<int> _executePullPhase() async {
+  /// Reads the server's authoritative checkpoint for this device so a stale
+  /// local watermark can be reconciled without forcing a full resnapshot.
+  Future<int?> _serverAcknowledgedCheckpoint() async {
+    try {
+      final deviceId = SettingsStore.syncDeviceId;
+      for (final device in await _client.listDevices()) {
+        if (device.deviceId == deviceId && !device.isRevoked) {
+          return device.lastSeenSeq;
+        }
+      }
+    } catch (e) {
+      debugPrint(
+        '[SyncEngine] Could not read authoritative sync checkpoint: $e',
+      );
+    }
+    return null;
+  }
+
+  Future<({int imported, int tombstones})> _executePullPhase() async {
     int totalImported = 0;
+    int appliedTombstones = 0;
     String? continuationToken;
 
     while (true) {
@@ -481,25 +728,56 @@ class SyncEngine {
       try {
         page = await _client.pullChanges(
           checkpoint: currentWatermark,
-          pageSize: 250,
+          pageSize: _pullPageSize,
           continuationToken: continuationToken,
         );
       } on HttpException catch (e) {
         if (isDeviceRevokedOrUnauthorized(e)) {
-          debugPrint(
-            '[SyncEngine] Received revocation/auth rejection ($e) on pull. Disabling sync and clearing session keys.',
-          );
-          await handleDeviceRevoked();
-          return 0;
+          // Handled once by triggerSync so revocation cannot be silently
+          // re-enrolled and so the error state is set consistently.
+          rethrow;
         } else if (continuationToken == null &&
             SettingsStore.syncWatermarkSeq != 0 &&
             (e.message.contains('invalid_input') ||
                 e.message.contains('resync_required'))) {
-          debugPrint(
-            '[SyncEngine] Watermark mismatch ($currentWatermark). Resetting checkpoint to 0 for full reconciliation.',
-          );
-          SettingsStore.syncWatermarkSeq = 0;
-          page = await _client.pullChanges(checkpoint: 0, pageSize: 250);
+          final authoritative = await _serverAcknowledgedCheckpoint();
+          if (authoritative != null &&
+              authoritative > 0 &&
+              authoritative != currentWatermark) {
+            debugPrint(
+              '[SyncEngine] Watermark mismatch ($currentWatermark). Reconciling to server checkpoint $authoritative.',
+            );
+            SettingsStore.syncWatermarkSeq = authoritative;
+            try {
+              page = await _client.pullChanges(
+                checkpoint: authoritative,
+                pageSize: _pullPageSize,
+              );
+            } on HttpException catch (retryError) {
+              if (isDeviceRevokedOrUnauthorized(retryError)) rethrow;
+              if (!retryError.message.contains('invalid_input') &&
+                  !retryError.message.contains('resync_required')) {
+                rethrow;
+              }
+              debugPrint(
+                '[SyncEngine] Server checkpoint $authoritative is also stale. Falling back to a full snapshot.',
+              );
+              SettingsStore.syncWatermarkSeq = 0;
+              page = await _client.pullChanges(
+                checkpoint: 0,
+                pageSize: _pullPageSize,
+              );
+            }
+          } else {
+            debugPrint(
+              '[SyncEngine] Watermark mismatch ($currentWatermark). Resetting checkpoint to 0 for full reconciliation.',
+            );
+            SettingsStore.syncWatermarkSeq = 0;
+            page = await _client.pullChanges(
+              checkpoint: 0,
+              pageSize: _pullPageSize,
+            );
+          }
         } else {
           rethrow;
         }
@@ -510,7 +788,9 @@ class SyncEngine {
         debugPrint(
           '[SyncEngine] Server high_watermark rollback detected: ${page.highWatermark} < ${SettingsStore.syncWatermarkSeq}. Halting pull.',
         );
-        stateNotifier.value = SyncState.error;
+        _setSyncError(
+          'Watermark rollback (${page.highWatermark} < ${SettingsStore.syncWatermarkSeq})',
+        );
         break;
       }
 
@@ -523,9 +803,17 @@ class SyncEngine {
         Set<String>? cachedFolderUuids;
         for (final item in page.items) {
           final storedVer = SyncVersionStore.instance.getVersion(item.itemId);
-          if (item.version < storedVer) {
+          final hasPendingPut = pendingLocalMutations.any(
+            (m) => m.itemId == item.itemId && m.op == 'put',
+          );
+          if (item.version < storedVer && !hasPendingPut) {
             debugPrint(
               '[SyncEngine] Per-item rollback detected for ${item.itemId}: incoming ${item.version} < stored $storedVer. Rejecting page.',
+            );
+            lastErrorNotifier.value =
+                'Version rollback (${item.version} < $storedVer)';
+            perfLog(
+              'sync.error: per-item rollback (incoming=${item.version} < stored=$storedVer)',
             );
             pageErrorOccurred = true;
             break;
@@ -533,9 +821,10 @@ class SyncEngine {
 
           // Skip items whose exact version we already hold locally (e.g. our
           // own just-pushed items echoed back before the pull watermark catches
-          // up). Without this check, the source device re-imports all of its
-          // own records and triggers false conflicts against pending local edits.
-          if (storedVer > 0 && item.version == storedVer && !item.deleted) {
+          // up, or a tombstone that was applied before an ACK retry). Without
+          // this check, the source device re-imports all of its own records and
+          // triggers false conflicts against pending local edits.
+          if (storedVer > 0 && item.version == storedVer) {
             continue;
           }
 
@@ -549,8 +838,15 @@ class SyncEngine {
                   proof: proof,
                 );
             if (!isVerified) {
+              final reason = proof == null
+                  ? 'Unverified tombstone (missing proof from server)'
+                  : 'Unverified tombstone (identity key mismatch — re-pair device)';
               debugPrint(
-                '[SyncEngine] Unverified tombstone for ${item.itemId}; preserving local data and halting sync without acknowledging this page. Update the server to provide a valid proof or resolve the legacy deletion.',
+                '[SyncEngine] $reason for ${item.itemId} (v${item.version}); preserving local data and halting sync without acknowledging this page.',
+              );
+              lastErrorNotifier.value = reason;
+              perfLog(
+                'sync.error: unverified tombstone (${proof == null ? "missing_proof" : "invalid_signature"})',
               );
               pageErrorOccurred = true;
               break;
@@ -560,18 +856,46 @@ class SyncEngine {
                   .map((f) => f.uuid)
                   .toSet();
               if (cachedFolderUuids.remove(item.itemId)) {
-                await VaultService.instance.deleteFolder(item.itemId);
+                try {
+                  await VaultService.instance.deleteFolder(item.itemId);
+                } on FolderNotFoundError catch (_) {
+                  // Double-check the record store before treating as already absent.
+                  try {
+                    await VaultService.instance.deleteRecord(item.itemId);
+                  } on RecordNotFoundError catch (_) {
+                    debugPrint(
+                      '[SyncEngine] Tombstone ${item.itemId} already applied; absent from both folder and record stores.',
+                    );
+                  }
+                }
               } else {
-                await VaultService.instance.deleteRecord(item.itemId);
+                try {
+                  await VaultService.instance.deleteRecord(item.itemId);
+                } on RecordNotFoundError catch (_) {
+                  // Double-check the folder store in case the folder was created
+                  // after cachedFolderUuids was populated.
+                  try {
+                    await VaultService.instance.deleteFolder(item.itemId);
+                    cachedFolderUuids.remove(item.itemId);
+                  } on FolderNotFoundError catch (_) {
+                    debugPrint(
+                      '[SyncEngine] Tombstone ${item.itemId} already applied; absent from both record and folder stores.',
+                    );
+                  }
+                }
               }
-              versionUpdates[item.itemId] = item.version;
             } catch (e) {
+              lastErrorNotifier.value =
+                  'Delete apply failed (${e.runtimeType})';
               debugPrint(
                 '[SyncEngine] Error deleting record/folder ${item.itemId}: $e',
               );
+              perfLog('sync.error: delete apply failed (${e.runtimeType})');
               pageErrorOccurred = true;
               break;
             }
+            versionUpdates[item.itemId] = item.version;
+            appliedTombstones++;
           } else if (item.blob != null && item.blob!.isNotEmpty) {
             try {
               final conflictingMutation = pendingLocalMutations
@@ -587,7 +911,8 @@ class SyncEngine {
                 // duplicate "(Conflicted Copy)" forks.
                 try {
                   final remoteUpdatedMs =
-                      DateTime.tryParse(item.updatedAt)?.millisecondsSinceEpoch ??
+                      DateTime.tryParse(item.updatedAt)
+                          ?.millisecondsSinceEpoch ??
                       0;
                   int localUpdatedMs = 0;
                   try {
@@ -633,9 +958,7 @@ class SyncEngine {
                   debugPrint(
                     '[SyncEngine] LWW resolution fallback to remote for ${item.itemId}: $lwwErr',
                   );
-                  await _outbox.acknowledge([
-                    conflictingMutation.operationId,
-                  ]);
+                  await _outbox.acknowledge([conflictingMutation.operationId]);
                 }
               }
 
@@ -701,7 +1024,9 @@ class SyncEngine {
               '[SyncEngine] Successfully imported ${importedRecords.length} records into local vault.',
             );
             Map<String, int>? localAttachmentCounts;
-            final recordsNeedingAttachmentWork = importedRecords.where((record) {
+            final recordsNeedingAttachmentWork = importedRecords.where((
+              record,
+            ) {
               if (record.attachments.isNotEmpty) return true;
               return false;
             }).toList();
@@ -725,6 +1050,8 @@ class SyncEngine {
             debugPrint(
               '[SyncEngine] Failed to import synced records or attachments: $e',
             );
+            lastErrorNotifier.value = 'Import failed (${e.runtimeType})';
+            perfLog('sync.error: pull import failed (${e.runtimeType})');
             pageErrorOccurred = true;
           }
           // Cooperative yield after SQLite transaction commits
@@ -743,17 +1070,24 @@ class SyncEngine {
         _isExecutingPull = false;
       }
 
-      // Acknowledge receipt to server
-      if (page.pageReceipt.isNotEmpty && page.syncSessionId.isNotEmpty) {
-        try {
-          await _client.ackChanges(
-            syncSessionId: page.syncSessionId,
-            terminalSeq: page.pageCursor,
-            pageReceipt: page.pageReceipt,
-          );
-        } catch (e) {
-          debugPrint('[SyncEngine] Ack error (non-fatal): $e');
+      // Fast-path: an incremental cursor check with zero new items and an
+      // unchanged watermark needs no second round-trip ACK.
+      final isNoOpCursorCheck =
+          page.done &&
+          page.items.isEmpty &&
+          continuationToken == null &&
+          SettingsStore.syncWatermarkSeq > 0 &&
+          page.highWatermark == SettingsStore.syncWatermarkSeq;
+
+      if (!isNoOpCursorCheck) {
+        // A page is only committed after the server confirms receipt. Never
+        // swallow an ACK failure: the local watermark must stay at the last
+        // server-acknowledged checkpoint so the next pull can replay safely.
+        if (page.pageReceipt.isEmpty || page.syncSessionId.isEmpty) {
+          _setSyncError('Pull response missing ACK receipt');
+          break;
         }
+        await _acknowledgePullPage(page);
       }
 
       // Advance committed watermark once page or full snapshot is completed
@@ -773,11 +1107,11 @@ class SyncEngine {
       continuationToken = page.continuationToken;
     }
 
-    if (totalImported > 0) {
+    if (totalImported > 0 || appliedTombstones > 0) {
       SettingsStore.syncInitialSeeded = true;
     }
 
-    return totalImported;
+    return (imported: totalImported, tombstones: appliedTombstones);
   }
 
   Future<bool> _executePushPhase() async {
@@ -814,8 +1148,9 @@ class SyncEngine {
         await _outbox.acknowledge(supersededOpIds);
       }
 
-      // Push batch in chunks of 50 unique items
-      final batch = latestByItemId.values.take(50).toList();
+      // Push batch in chunks of up to 100 unique items (matching server MAX_BATCH_OPERATIONS;
+      // SyncClient.pushBatch further splits if JSON byte size nears the request limit).
+      final batch = latestByItemId.values.take(100).toList();
       final attachmentIdsByRecord = <String, List<String>>{};
       final mutationBaseVersionByRecord = <String, int>{};
       for (final mutation in batch) {
@@ -836,23 +1171,14 @@ class SyncEngine {
         response = await _client.pushBatch(batch);
       } on HttpException catch (e) {
         if (isDeviceRevokedOrUnauthorized(e)) {
-          debugPrint(
-            '[SyncEngine] Received device_revoked on push. Disabling sync and clearing device session key.',
-          );
-          await handleDeviceRevoked();
-          return false;
-        } else if (e.message.contains('invalid_signature') ||
-            e.message.contains('401') ||
-            e.message.contains('http_401')) {
-          debugPrint(
-            '[SyncEngine] Received invalid_signature or 401 on push. Halting push without auto-re-enrolling.',
-          );
-          stateNotifier.value = SyncState.error;
-          return false;
+          // Handled once by triggerSync so revocation cannot be silently
+          // re-enrolled and so the error state is set consistently.
+          rethrow;
         } else if (e.message.contains('delete_proof_required')) {
           debugPrint(
             '[SyncEngine] Sync server requires tombstone-proof support. Update this app before syncing deletions.',
           );
+          perfLog('sync.error: push delete_proof_required');
           stateNotifier.value = SyncState.error;
           return false;
         } else {
@@ -904,14 +1230,24 @@ class SyncEngine {
         }
       }
 
+      // If the server confirmed our pushed batch was contiguous with our
+      // checkpoint (no other device wrote in between), advance our local
+      // watermark immediately so the next pull doesn't echo our own pushes back.
+      final newWatermark = (response['new_watermark'] as num?)?.toInt();
+      if (newWatermark != null &&
+          versionConflicts.isEmpty &&
+          newWatermark > SettingsStore.syncWatermarkSeq) {
+        SettingsStore.syncWatermarkSeq = newWatermark;
+      }
+
       // Resolve base_version_conflict with Last-Write-Wins auto-rebase so
       // stale baseVersions never permanently wedge the outbox.
       var needsFullPullReconcile = false;
+      var rebaseDeferred = false;
       for (final (mut, serverVersion) in versionConflicts) {
         final knownServerVer =
             serverVersion ?? SyncVersionStore.instance.getVersion(mut.itemId);
         if (knownServerVer > mut.baseVersion) {
-          batchVersionUpdates[mut.itemId] = knownServerVer;
           try {
             if (mut.op == 'put') {
               String? rebasedBlob;
@@ -957,6 +1293,7 @@ class SyncEngine {
                   blob: rebasedBlob,
                 );
               }
+              batchVersionUpdates[mut.itemId] = knownServerVer;
               appliedIds.add(mut.operationId);
             } else if (mut.op == 'delete') {
               await _outbox.enqueue(
@@ -964,21 +1301,30 @@ class SyncEngine {
                 itemId: mut.itemId,
                 baseVersion: knownServerVer,
               );
+              batchVersionUpdates[mut.itemId] = knownServerVer;
               appliedIds.add(mut.operationId);
             }
           } catch (e) {
+            // Keep the mutation queued and defer to the next automatic cycle
+            // instead of surfacing a manual-handling error.
+            rebaseDeferred = true;
             debugPrint(
               '[SyncEngine] Failed to rebase conflicted item ${mut.itemId}: $e',
             );
           }
         } else {
-          // Older server didn't return `version` on conflict: reset watermark
-          // to 0 so the next pull fetches the authoritative server version.
+          // Older server didn't return `version` on conflict: reconcile from
+          // the server's authoritative checkpoint instead of forcing a full
+          // snapshot resync.
           needsFullPullReconcile = true;
         }
       }
       if (needsFullPullReconcile) {
-        SettingsStore.syncWatermarkSeq = 0;
+        final authoritative = await _serverAcknowledgedCheckpoint();
+        if (authoritative != null && authoritative > 0) {
+          SettingsStore.syncWatermarkSeq = authoritative;
+        }
+        _needsPullReconcile = true;
       }
 
       // Only reconcile attachments on the server when the record either has
@@ -1011,13 +1357,22 @@ class SyncEngine {
 
       if (appliedIds.isNotEmpty) {
         await _outbox.acknowledge(appliedIds);
+      } else if (rebaseDeferred) {
+        // The local rebase failed transiently. Leave mutations queued for the
+        // next automatic cycle; never require the user to press Sync Now.
+        debugPrint(
+          '[SyncEngine] Deferring ${batch.length} conflicted mutation(s) to the next sync cycle after a transient rebase failure.',
+        );
+        return false;
       } else {
         // Unacknowledged mutations remain in the outbox — surface an error
         // instead of silently marking the sync cycle "complete".
         debugPrint(
           '[SyncEngine] Push batch returned 0 acknowledged items (${batch.length} still pending); marking sync error.',
         );
-        stateNotifier.value = SyncState.error;
+        _setSyncError(
+          'Push stalled (0/${batch.length} acked, conflicts=${versionConflicts.length})',
+        );
         return false;
       }
 
@@ -1065,10 +1420,14 @@ class SyncEngine {
 
   Future<List<String>> _uploadRecordAttachments(String recordId) async {
     final manifest = await _readAttachmentManifest(recordId);
-    final keepIds = <String>[];
     final crypto = SyncCrypto.instance;
     final accountId = crypto.accountId;
     final syncKey = crypto.getSyncKey(keyVersion: 1);
+    final prepared = <({String attachmentId, List<int> envelope})>[];
+
+    // Encryption stays sequential because it touches the local vault, but the
+    // network uploads are issued in small parallel batches to avoid one HTTPS
+    // round-trip per attachment.
     for (final attachment in manifest) {
       final attachmentId = attachment['attachment_id'] as String;
       final envelope = await rust.syncEncryptAttachment(
@@ -1083,15 +1442,23 @@ class SyncEngine {
           envelope.length > _maxSyncedAttachmentEnvelopeBytes) {
         throw const FormatException('Attachment envelope size is invalid.');
       }
-      await _client.putAttachment(
-        recordId: recordId,
-        attachmentId: attachmentId,
-        keyVersion: 1,
-        envelope: envelope,
-      );
-      keepIds.add(attachmentId);
+      prepared.add((attachmentId: attachmentId, envelope: envelope));
     }
-    return keepIds;
+
+    for (var i = 0; i < prepared.length; i += 6) {
+      final chunk = prepared.skip(i).take(6);
+      await Future.wait(
+        chunk.map(
+          (item) => _client.putAttachment(
+            recordId: recordId,
+            attachmentId: item.attachmentId,
+            keyVersion: 1,
+            envelope: item.envelope,
+          ),
+        ),
+      );
+    }
+    return prepared.map((item) => item.attachmentId).toList();
   }
 
   Future<void> _pullRecordAttachments(
@@ -1108,57 +1475,93 @@ class SyncEngine {
     final crypto = SyncCrypto.instance;
     final keepIds = <String>[];
     var hasLegacyAttachmentIds = false;
+    final validated =
+        <
+          ({
+            String attachmentId,
+            String filename,
+            String mime,
+            int size,
+            int createdAt,
+          })
+        >[];
+    final seen = <String>{};
+
     for (final value in rawAttachments) {
       final attachmentId = value.attachmentId;
       if (attachmentId.isEmpty) {
         hasLegacyAttachmentIds = true;
         continue;
       }
-      final filename = value.filename;
-      final mime = value.mime;
       final size = value.size.toInt();
       final createdAt = value.createdAt.toInt();
       if (!_canonicalUuid.hasMatch(attachmentId) ||
-          keepIds.contains(attachmentId) ||
+          !seen.add(attachmentId) ||
           size <= 0 ||
           size > _maxSyncedAttachmentBytes) {
         throw const FormatException('Synced attachment metadata is invalid.');
       }
-
-      final response = await _client.getAttachment(
-        recordId: recordId,
+      validated.add((
         attachmentId: attachmentId,
-      );
-      if (response['record_id'] != recordId ||
-          response['attachment_id'] != attachmentId ||
-          response['key_version'] is! num ||
-          response['blob'] is! String) {
-        throw const FormatException('Attachment download response is invalid.');
-      }
-      final keyVersion = (response['key_version'] as num).toInt();
-      final encodedEnvelope = response['blob'] as String;
-      final envelope = SyncCrypto.decodeBase64Url(encodedEnvelope);
-      if (keyVersion <= 0 ||
-          SyncCrypto.base64UrlNoPad(envelope) != encodedEnvelope ||
-          envelope.length < 41 ||
-          envelope.length > _maxSyncedAttachmentEnvelopeBytes) {
-        throw const FormatException(
-          'Downloaded attachment envelope is invalid.',
-        );
-      }
-      await rust.syncImportAttachment(
-        recordId: recordId,
-        attachmentId: attachmentId,
-        accountId: crypto.accountId,
-        keyVersion: keyVersion,
-        syncKey: crypto.getSyncKey(keyVersion: keyVersion),
-        filename: filename,
-        mime: mime,
+        filename: value.filename,
+        mime: value.mime,
         size: size,
         createdAt: createdAt,
-        envelope: envelope,
+      ));
+    }
+
+    // Download and import in small bounded chunks (2 attachments at a time)
+    // so peak memory stays bounded even for records with many large attachments
+    // while local SQLite writes remain serialized.
+    const maxInFlightAttachments = 2;
+    for (var i = 0; i < validated.length; i += maxInFlightAttachments) {
+      final chunkEnd = (i + maxInFlightAttachments).clamp(0, validated.length);
+      final chunk = validated.sublist(i, chunkEnd);
+      final chunkResponses = await Future.wait(
+        chunk.map(
+          (value) => _client.getAttachment(
+            recordId: recordId,
+            attachmentId: value.attachmentId,
+          ),
+        ),
       );
-      keepIds.add(attachmentId);
+
+      for (var j = 0; j < chunk.length; j++) {
+        final value = chunk[j];
+        final response = chunkResponses[j];
+        if (response['record_id'] != recordId ||
+            response['attachment_id'] != value.attachmentId ||
+            response['key_version'] is! num ||
+            response['blob'] is! String) {
+          throw const FormatException(
+            'Attachment download response is invalid.',
+          );
+        }
+        final keyVersion = (response['key_version'] as num).toInt();
+        final encodedEnvelope = response['blob'] as String;
+        final envelope = SyncCrypto.decodeBase64Url(encodedEnvelope);
+        if (keyVersion <= 0 ||
+            SyncCrypto.base64UrlNoPad(envelope) != encodedEnvelope ||
+            envelope.length < 41 ||
+            envelope.length > _maxSyncedAttachmentEnvelopeBytes) {
+          throw const FormatException(
+            'Downloaded attachment envelope is invalid.',
+          );
+        }
+        await rust.syncImportAttachment(
+          recordId: recordId,
+          attachmentId: value.attachmentId,
+          accountId: crypto.accountId,
+          keyVersion: keyVersion,
+          syncKey: crypto.getSyncKey(keyVersion: keyVersion),
+          filename: value.filename,
+          mime: value.mime,
+          size: value.size,
+          createdAt: value.createdAt,
+          envelope: envelope,
+        );
+        keepIds.add(value.attachmentId);
+      }
     }
 
     if (!hasLegacyAttachmentIds) {
@@ -1219,7 +1622,6 @@ class SyncEngine {
           keyVersion: 1,
           blob: blob,
         );
-        await SyncVersionStore.instance.setVersion(uuid, nextVersion);
       }
     } catch (e) {
       debugPrint('[SyncEngine] Error enqueuing local mutation for $uuid: $e');
@@ -1274,7 +1676,6 @@ class SyncEngine {
           keyVersion: 1,
           blob: blob,
         );
-        await SyncVersionStore.instance.setVersion(uuid, nextVersion);
       }
     } catch (e) {
       debugPrint('[SyncEngine] Error enqueuing folder mutation for $uuid: $e');

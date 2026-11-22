@@ -14,6 +14,7 @@ import '../features/settings/providers/settings_provider.dart';
 import '../features/vault/providers/vault_provider.dart';
 import '../services/browser_extension_bridge.dart';
 import '../services/platform_service.dart';
+import '../services/sync/sync_engine.dart';
 import '../services/system_theme_service.dart';
 import '../services/vault_service.dart';
 import 'lifecycle_observer.dart';
@@ -54,6 +55,9 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
     PasskeyCeremonyController.instance.onUnlocked = () {
       ref.read(isUnlockedProvider.notifier).state = true;
     };
+    SyncEngine.instance.localVaultWipedNotifier.addListener(
+      _handleLocalVaultWiped,
+    );
     if (kIsWeb || !Platform.isMacOS) {
       // Apply the persisted FLAG_SECURE setting on launch (Android only).
       unawaited(
@@ -80,11 +84,25 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
 
   @override
   void dispose() {
+    SyncEngine.instance.localVaultWipedNotifier.removeListener(
+      _handleLocalVaultWiped,
+    );
     if (SystemThemeService.onLockVaultCommand == _handleGlobalLockVault) {
       SystemThemeService.onLockVaultCommand = null;
     }
     _lifecycleObserver.dispose();
     super.dispose();
+  }
+
+  void _handleLocalVaultWiped() {
+    if (!SyncEngine.instance.localVaultWipedNotifier.value) return;
+    SyncEngine.instance.localVaultWipedNotifier.value = false;
+    if (!mounted) return;
+    ref.read(recordsProvider.notifier).state = const [];
+    ref.read(isUnlockedProvider.notifier).state = false;
+    ref.read(vaultExistsProvider.notifier).state = false;
+    ref.read(syncEnabledProvider.notifier).state = false;
+    ref.read(appRouterProvider).go('/onboarding');
   }
 
   void _handleGlobalLockVault() {

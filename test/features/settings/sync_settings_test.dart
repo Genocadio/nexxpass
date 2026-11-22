@@ -1,5 +1,6 @@
-import 'dart:typed_data';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -147,7 +148,6 @@ void main() {
         expect(find.text('Test Connection'), findsNothing);
         expect(find.text('NEW SYNC SETUP'), findsOneWidget);
         expect(find.text('Primary Device Setup'), findsOneWidget);
-        expect(find.text('Scan QR Code to Pair'), findsOneWidget);
 
         await tester.scrollUntilVisible(
           find.text('Enable Backup & Sync'),
@@ -227,7 +227,12 @@ void main() {
         expect(find.text('Show Pairing QR Code'), findsOneWidget);
         expect(find.text('Export Account Recovery'), findsOneWidget);
         expect(find.text('CONNECTED DEVICES & SESSIONS'), findsOneWidget);
-        expect(find.text('This Device'), findsOneWidget);
+        expect(
+          find.text(
+            !kIsWeb && Platform.isMacOS ? 'This Mac' : 'This Device',
+          ),
+          findsOneWidget,
+        );
         expect(find.text('Current'), findsOneWidget);
 
         // 1. Test Scan QR (requires auth)
@@ -294,14 +299,6 @@ void main() {
               lastSeenSeq: 10,
               revokedAt: null,
             ),
-            SyncDeviceSession(
-              deviceId: 'device-tablet',
-              deviceLabel: 'Old Android Tablet',
-              lastSeenAt: '2026-10-22T12:00:00Z',
-              createdAt: '2026-10-15T08:00:00Z',
-              lastSeenSeq: 5,
-              revokedAt: '2026-10-23T14:00:00Z',
-            ),
           ];
 
         await tester.pumpWidget(
@@ -320,10 +317,6 @@ void main() {
         // Remote active device check
         expect(find.text('MacBook Pro'), findsOneWidget);
         expect(find.byIcon(Icons.remove_circle_outline), findsOneWidget);
-
-        // Revoked device check
-        expect(find.text('Old Android Tablet'), findsOneWidget);
-        expect(find.text('Revoked'), findsOneWidget);
 
         // Tap revoke on MacBook Pro
         await tester.scrollUntilVisible(

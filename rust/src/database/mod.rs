@@ -989,6 +989,7 @@ pub fn sync_secrets_set(
     Ok(())
 }
 
+#[allow(clippy::type_complexity)]
 pub fn sync_secrets_get(conn: &Connection) -> Result<Option<(Vec<u8>, Vec<u8>)>, NexxError> {
     let mut stmt = conn.prepare("SELECT nonce, ciphertext FROM sync_secrets WHERE id = 1")?;
     let mut rows = stmt.query([])?;

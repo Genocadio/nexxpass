@@ -3914,6 +3914,7 @@ fn sync_attachment_padding_valid(plaintext: &[u8], logical_size: usize) -> bool 
     plaintext.len() == padded_size
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sync_attachment_aad(
     account_id: &[u8],
     record_uuid: &uuid::Uuid,
@@ -4131,6 +4132,7 @@ pub fn sync_encrypt_attachment(
 }
 
 /// Decrypt a sync attachment in Rust and store it under the local vault DEK.
+#[allow(clippy::too_many_arguments)]
 pub fn sync_import_attachment(
     record_id: String,
     attachment_id: String,

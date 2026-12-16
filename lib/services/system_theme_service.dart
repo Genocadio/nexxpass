@@ -11,6 +11,8 @@ class SystemThemeService {
 
   static const MethodChannel _channel =
       MethodChannel('com.nexxserve.nexxpass/macos_window');
+  static const MethodChannel _androidDeviceLockChannel =
+      MethodChannel('com.nexxserve.nexxpass/device_lock');
 
   /// Fallback macOS system blue accent color (#007AFF).
   static const Color defaultMacOsAccentColor = Color(0xFF007AFF);
@@ -66,9 +68,19 @@ class SystemThemeService {
     }
   }
 
-  /// Initializes the native channel listeners on macOS.
+  /// Initializes the native channel listeners on macOS and Android.
   static void init() {
-    if (_initialized || kIsWeb || !Platform.isMacOS) return;
+    if (_initialized || kIsWeb) return;
+    if (Platform.isAndroid) {
+      _initialized = true;
+      _androidDeviceLockChannel.setMethodCallHandler((call) async {
+        if (call.method == 'onDeviceLocked') {
+          onScreenLocked?.call();
+        }
+      });
+      return;
+    }
+    if (!Platform.isMacOS) return;
     _initialized = true;
 
     _channel.setMethodCallHandler((call) async {

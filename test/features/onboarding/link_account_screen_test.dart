@@ -11,10 +11,28 @@ import 'package:nexxpass/services/sync/sync_crypto.dart';
 import 'package:nexxpass/services/vault_service.dart';
 
 import '../../helpers/qr_scanner_fake.dart';
+import '../../helpers/recovery_rust_api_fake.dart';
 import '../../helpers/vault_service_fake.dart';
+
+class _SyncKeyLoadingFakeVaultService extends FakeVaultService {
+  final String _syncVaultKey = SyncCrypto.base64UrlNoPad(
+    List<int>.filled(32, 7),
+  );
+
+  @override
+  Future<void> unlockVault(
+    Uint8List password, {
+    Uint8List? fallbackPassword,
+  }) async {
+    await super.unlockVault(password, fallbackPassword: fallbackPassword);
+    await SettingsStore.setSyncVaultKeySecure(_syncVaultKey);
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUpAll(initializeRecoveryRustApiFake);
 
   late FakeQrScanner fakeQr;
   late FakeVaultService fakeVault;
@@ -88,12 +106,10 @@ void main() {
 
         fakeQr.result =
             'nexxpass://pair?server=${Uri.encodeComponent("https://pass.nexxserve.dev")}&account=${Uri.encodeComponent(sampleData.accountId)}';
-        // A pairing QR carries the account id but not the sync vault key:
-        // an already-paired device has K_v in secure storage. Seed it here so
-        // the restore path can complete with the fake vault service.
-        await SettingsStore.setSyncVaultKeySecure(
-          SyncCrypto.base64UrlNoPad(List<int>.filled(32, 7)),
-        );
+        // The QR contains only the account id. Model the existing vault's
+        // sealed K_v becoming available when unlock loads its secure secrets.
+        fakeVault = _SyncKeyLoadingFakeVaultService();
+        VaultService.instance = fakeVault;
 
         await tester.pumpWidget(
           const ProviderScope(
@@ -123,6 +139,63 @@ void main() {
         // Verify local vault initialized and sync account configured
         expect(fakeVault.isUnlocked(), isTrue);
         expect(SettingsStore.syncAccountId, sampleData.accountId);
+        expect(SettingsStore.syncEnabled, isTrue);
+      },
+    );
+
+    testWidgets(
+      'Scanning encrypted recovery QR opens recovery decryption and restores credentials',
+      (tester) async {
+        final recoveryData = AccountRecoveryData(
+          accountId: sampleData.accountId,
+          identityPrivateKey: sampleData.identityPrivateKey,
+          serverUrl: sampleData.serverUrl,
+          vaultKey: SyncCrypto.base64UrlNoPad(List<int>.filled(32, 9)),
+          createdAt: sampleData.createdAt,
+        );
+        late Uint8List recoveryBytes;
+        await tester.runAsync(() async {
+          recoveryBytes = await AccountRecoveryService.instance
+              .exportEncryptedRecovery(
+                masterPassword: testPassword,
+                customData: recoveryData,
+              );
+        });
+        final recoveryQr = AccountRecoveryService.toRecoveryQrUri(
+          recoveryBytes,
+        );
+        expect(
+          recoveryQr.length,
+          lessThanOrEqualTo(AccountRecoveryService.maxRecoveryQrUriLength),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              home: LinkAccountScreen(
+                initialScannedUri: recoveryQr,
+                enablePolling: false,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Decrypt Recovery QR'), findsOneWidget);
+        await tester.enterText(find.byType(TextField), testPassword);
+        await tester.pumpAndSettle();
+        await tester.runAsync(() async {
+          await tester.tap(find.text('Decrypt & Restore'));
+          await Future.delayed(const Duration(milliseconds: 750));
+        });
+        await tester.pumpAndSettle();
+
+        expect(fakeVault.isUnlocked(), isTrue);
+        expect(SettingsStore.syncAccountId, sampleData.accountId);
+        expect(
+          SettingsStore.syncVaultKey,
+          SyncCrypto.base64UrlNoPad(List<int>.filled(32, 9)),
+        );
         expect(SettingsStore.syncEnabled, isTrue);
       },
     );

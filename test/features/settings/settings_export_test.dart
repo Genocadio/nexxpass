@@ -32,6 +32,23 @@ void main() {
     return ProviderScope(child: MaterialApp(home: child));
   }
 
+  testWidgets(
+    'Import & Export settings show actions without static format cards',
+    (tester) async {
+      await tester.pumpWidget(
+        buildTestApp(const ImportExportSettingsScreen(showAppBar: false)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Import data'), findsOneWidget);
+      expect(find.text('Export vault'), findsOneWidget);
+      expect(find.text('Data Portability'), findsNothing);
+      expect(find.text('BACKUP FORMATS & SECURITY'), findsNothing);
+      expect(find.text('Encrypted Backup (.nxp)'), findsNothing);
+      expect(find.text('Plaintext JSON (.json)'), findsNothing);
+    },
+  );
+
   testWidgets('Settings screen contains Export vault option and opens dialog', (
     tester,
   ) async {
@@ -64,72 +81,77 @@ void main() {
     expect(find.text('Export Vault'), findsOneWidget);
   });
 
-  testWidgets('ExportVaultDialog defaults to Encrypted .nxp with password fields', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      buildTestApp(const Scaffold(body: ExportVaultDialog())),
-    );
-    await tester.pumpAndSettle();
+  testWidgets(
+    'ExportVaultDialog defaults to Encrypted .nxp with password fields',
+    (tester) async {
+      await tester.pumpWidget(
+        buildTestApp(const Scaffold(body: ExportVaultDialog())),
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.text('Encrypted (.nxp)'), findsOneWidget);
-    expect(find.text('JSON (.json)'), findsOneWidget);
-    expect(find.byKey(const Key('export_password_field')), findsOneWidget);
-    expect(
-      find.byKey(const Key('export_confirm_password_field')),
-      findsOneWidget,
-    );
-    expect(find.byKey(const Key('export_master_password_field')), findsOneWidget);
+      expect(find.text('Encrypted (.nxp)'), findsOneWidget);
+      expect(find.text('JSON (.json)'), findsOneWidget);
+      expect(find.byKey(const Key('export_password_field')), findsOneWidget);
+      expect(
+        find.byKey(const Key('export_confirm_password_field')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('export_master_password_field')),
+        findsOneWidget,
+      );
 
-    // Export button should be disabled initially
-    final exportBtn = tester.widget<FilledButton>(
-      find.byKey(const Key('export_submit_button')),
-    );
-    expect(exportBtn.onPressed, isNull);
-  });
+      // Export button should be disabled initially
+      final exportBtn = tester.widget<FilledButton>(
+        find.byKey(const Key('export_submit_button')),
+      );
+      expect(exportBtn.onPressed, isNull);
+    },
+  );
 
-  testWidgets('Switching to JSON shows security warning and requires checkbox', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      buildTestApp(const Scaffold(body: ExportVaultDialog())),
-    );
-    await tester.pumpAndSettle();
+  testWidgets(
+    'Switching to JSON shows security warning and requires checkbox',
+    (tester) async {
+      await tester.pumpWidget(
+        buildTestApp(const Scaffold(body: ExportVaultDialog())),
+      );
+      await tester.pumpAndSettle();
 
-    // Switch to JSON
-    await tester.tap(find.text('JSON (.json)'));
-    await tester.pumpAndSettle();
+      // Switch to JSON
+      await tester.tap(find.text('JSON (.json)'));
+      await tester.pumpAndSettle();
 
-    // Warning should appear
-    expect(find.text('Security Warning'), findsOneWidget);
-    expect(
-      find.byKey(const Key('export_acknowledge_checkbox')),
-      findsOneWidget,
-    );
+      // Warning should appear
+      expect(find.text('Security Warning'), findsOneWidget);
+      expect(
+        find.byKey(const Key('export_acknowledge_checkbox')),
+        findsOneWidget,
+      );
 
-    // Enter master password
-    await tester.enterText(
-      find.byKey(const Key('export_master_password_field')),
-      'masterpassword123',
-    );
-    await tester.pumpAndSettle();
+      // Enter master password
+      await tester.enterText(
+        find.byKey(const Key('export_master_password_field')),
+        'masterpassword123',
+      );
+      await tester.pumpAndSettle();
 
-    // Export button should still be disabled because checkbox is not checked
-    var exportBtn = tester.widget<FilledButton>(
-      find.byKey(const Key('export_submit_button')),
-    );
-    expect(exportBtn.onPressed, isNull);
+      // Export button should still be disabled because checkbox is not checked
+      var exportBtn = tester.widget<FilledButton>(
+        find.byKey(const Key('export_submit_button')),
+      );
+      expect(exportBtn.onPressed, isNull);
 
-    // Check the acknowledgement checkbox
-    await tester.tap(find.byKey(const Key('export_acknowledge_checkbox')));
-    await tester.pumpAndSettle();
+      // Check the acknowledgement checkbox
+      await tester.tap(find.byKey(const Key('export_acknowledge_checkbox')));
+      await tester.pumpAndSettle();
 
-    // Now export button should be enabled
-    exportBtn = tester.widget<FilledButton>(
-      find.byKey(const Key('export_submit_button')),
-    );
-    expect(exportBtn.onPressed, isNotNull);
-  });
+      // Now export button should be enabled
+      exportBtn = tester.widget<FilledButton>(
+        find.byKey(const Key('export_submit_button')),
+      );
+      expect(exportBtn.onPressed, isNotNull);
+    },
+  );
 
   testWidgets('Exporting with incorrect master password shows error message', (
     tester,
@@ -161,63 +183,64 @@ void main() {
     expect(find.text('Incorrect password. Please try again.'), findsOneWidget);
   });
 
-  testWidgets('Encrypted export saves .nxp file with correct extension and magic', (
-    tester,
-  ) async {
-    String? savedFileName;
-    Uint8List? savedBytes;
+  testWidgets(
+    'Encrypted export saves .nxp file with correct extension and magic',
+    (tester) async {
+      String? savedFileName;
+      Uint8List? savedBytes;
 
-    await fakeVault.addFolder(name: 'Personal');
-    await fakeVault.addRecord(
-      rust.NewRecord(
-        title: 'GitHub',
-        username: 'alice',
-        password: 'password123',
-        uris: const [],
-        recordType: rust.RecordType.login,
-        folderUuid: fakeVault.storedFolders.first.uuid,
-      ),
-    );
+      await fakeVault.addFolder(name: 'Personal');
+      await fakeVault.addRecord(
+        rust.NewRecord(
+          title: 'GitHub',
+          username: 'alice',
+          password: 'password123',
+          uris: const [],
+          recordType: rust.RecordType.login,
+          folderUuid: fakeVault.storedFolders.first.uuid,
+        ),
+      );
 
-    await tester.pumpWidget(
-      buildTestApp(
-        Scaffold(
-          body: ExportVaultDialog(
-            onSaveFile: (fileName, bytes) async {
-              savedFileName = fileName;
-              savedBytes = bytes;
-              return '/tmp/$fileName';
-            },
+      await tester.pumpWidget(
+        buildTestApp(
+          Scaffold(
+            body: ExportVaultDialog(
+              onSaveFile: (fileName, bytes) async {
+                savedFileName = fileName;
+                savedBytes = bytes;
+                return '/tmp/$fileName';
+              },
+            ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    await tester.enterText(
-      find.byKey(const Key('export_password_field')),
-      'exportPass123',
-    );
-    await tester.enterText(
-      find.byKey(const Key('export_confirm_password_field')),
-      'exportPass123',
-    );
-    await tester.enterText(
-      find.byKey(const Key('export_master_password_field')),
-      'masterpassword123',
-    );
-    await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('export_password_field')),
+        'exportPass123',
+      );
+      await tester.enterText(
+        find.byKey(const Key('export_confirm_password_field')),
+        'exportPass123',
+      );
+      await tester.enterText(
+        find.byKey(const Key('export_master_password_field')),
+        'masterpassword123',
+      );
+      await tester.pumpAndSettle();
 
-    // Tap export
-    await tester.tap(find.byKey(const Key('export_submit_button')));
-    await tester.pumpAndSettle();
+      // Tap export
+      await tester.tap(find.byKey(const Key('export_submit_button')));
+      await tester.pumpAndSettle();
 
-    expect(savedFileName, isNotNull);
-    expect(savedFileName!.endsWith('.nxp'), isTrue);
-    expect(savedBytes, isNotNull);
-    // In our fake implementation, encrypted exports prepend b"NEXP"
-    expect(savedBytes!.sublist(0, 4), equals(utf8.encode('NEXP')));
-  });
+      expect(savedFileName, isNotNull);
+      expect(savedFileName!.endsWith('.nxp'), isTrue);
+      expect(savedBytes, isNotNull);
+      // In our fake implementation, encrypted exports prepend b"NEXP"
+      expect(savedBytes!.sublist(0, 4), equals(utf8.encode('NEXP')));
+    },
+  );
 
   testWidgets('Plaintext JSON export saves .json file', (tester) async {
     String? savedFileName;
@@ -302,7 +325,7 @@ void main() {
           'password': 'SuperPassword999',
           'created_at': 1700000000,
           'updated_at': 1700000000,
-        }
+        },
       ],
     });
 

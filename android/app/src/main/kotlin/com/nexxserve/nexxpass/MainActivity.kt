@@ -2,11 +2,13 @@ package com.nexxserve.nexxpass
 
 import android.app.AlarmManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.graphics.BitmapFactory
 import android.hardware.biometrics.BiometricManager
@@ -92,6 +94,8 @@ class MainActivity : FlutterFragmentActivity() {
      */
     private var passkeyChannel: MethodChannel? = null
     private var activePasskeyRequest: PendingPasskeyRequest? = null
+    private var deviceLockChannel: MethodChannel? = null
+    private var screenOffReceiver: BroadcastReceiver? = null
 
     /**
      * Single background thread for Keystore and encrypted-storage work.
@@ -127,6 +131,13 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
+        screenOffReceiver?.let { receiver ->
+            try {
+                unregisterReceiver(receiver)
+            } catch (_: IllegalArgumentException) {}
+        }
+        screenOffReceiver = null
+        deviceLockChannel = null
         cryptoExecutor.shutdownNow()
         super.onDestroy()
     }
@@ -433,6 +444,30 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        deviceLockChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.nexxserve.nexxpass/device_lock"
+        )
+        if (screenOffReceiver == null) {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                        mainHandler.post {
+                            try {
+                                deviceLockChannel?.invokeMethod("onDeviceLocked", null)
+                            } catch (_: Exception) {}
+                        }
+                    }
+                }
+            }
+            screenOffReceiver = receiver
+            ContextCompat.registerReceiver(
+                this,
+                receiver,
+                IntentFilter(Intent.ACTION_SCREEN_OFF),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "com.nexxserve.nexxpass/platform"

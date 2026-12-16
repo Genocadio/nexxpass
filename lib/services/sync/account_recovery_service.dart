@@ -2,13 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:math';
 
 import 'package:crypto/crypto.dart' hide Hmac;
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../core/constants/settings_store.dart';
+import '../../core/rust/api/core.dart' as rust_api;
+import '../../core/rust/errors.dart';
 import '../../services/vault_service.dart';
 import '../secure_storage_service.dart';
 import 'sync_client.dart';
@@ -130,6 +131,7 @@ class AccountRecoveryService {
   static const int nonceLength = 12; // 96-bit standard AES-GCM nonce
   static const int macLength = 16; // 128-bit authentication tag
   static const int maxRecoveryFileSizeBytes = 10 * 1024 * 1024; // 10 MiB limit
+  static const int maxRecoveryQrUriLength = 1500;
   @visibleForTesting
   static int pbkdf2Iterations = 600000; // OWASP current recommended standard
   static const int legacyPbkdf2Iterations = 100000;
@@ -139,6 +141,14 @@ class AccountRecoveryService {
   static int argon2Iterations = 3;
   @visibleForTesting
   static int argon2Parallelism = 1;
+
+  static String toRecoveryQrUri(List<int> encryptedRecoveryBytes) => Uri(
+    scheme: 'nexxpass',
+    host: 'recovery',
+    queryParameters: {
+      'data': SyncCrypto.base64UrlNoPad(encryptedRecoveryBytes),
+    },
+  ).toString();
 
   static Uint8List _aadForVersion(int version) =>
       Uint8List.fromList(utf8.encode('NexxPass/AccountRecovery/v$version'));
@@ -202,11 +212,6 @@ class AccountRecoveryService {
     }
   }
 
-  static List<int> _generateRandomBytes(int length) {
-    final rnd = Random.secure();
-    return List<int>.generate(length, (_) => rnd.nextInt(256));
-  }
-
   /// Exports the current account recovery credentials encrypted with [masterPassword].
   ///
   /// Strictly requires master password verification. Biometrics must not be used.
@@ -268,95 +273,18 @@ class AccountRecoveryService {
     dataBytes.fillRange(0, dataBytes.length, 0);
     dataHash.fillRange(0, dataHash.length, 0);
 
-    // 4. Derive an Argon2id key and encrypt with AES-256-GCM + version-bound AAD
-    // on a background isolate so 64 MiB Argon2id never blocks the UI thread.
-    final salt = _generateRandomBytes(saltLength);
-    final nonce = _generateRandomBytes(nonceLength);
-    final passwordBytes = encodeMasterPassword(masterPassword);
-    final innerCopy = Uint8List.fromList(innerBytes);
-    innerBytes.fillRange(0, innerBytes.length, 0);
-    final memKiB = argon2MemoryKiB;
-    final iters = argon2Iterations;
-    final lanes = argon2Parallelism;
-    final version = currentFormatVersion;
-
-    late final Uint8List encryptedWithMac;
+    // Rust keeps the memory-hard KDF and derived key out of Dart isolates.
     try {
-      encryptedWithMac = await Isolate.run(() async {
-        final secretKey = SecretKey(passwordBytes);
-        late final SecretKey derivedSecretKey;
-        try {
-          derivedSecretKey = await Argon2id(
-            parallelism: lanes,
-            memory: memKiB,
-            iterations: iters,
-            hashLength: 32,
-          ).deriveKey(
-            secretKey: secretKey,
-            nonce: salt,
-          );
-        } finally {
-          passwordBytes.fillRange(0, passwordBytes.length, 0);
-          secretKey.destroy();
-        }
-
-        try {
-          final secretBox = await AesGcm.with256bits().encrypt(
-            innerCopy,
-            secretKey: derivedSecretKey,
-            nonce: nonce,
-            aad: _aadForVersion(version),
-          );
-          final out = Uint8List(
-            secretBox.cipherText.length + secretBox.mac.bytes.length,
-          );
-          out.setRange(0, secretBox.cipherText.length, secretBox.cipherText);
-          out.setRange(
-            secretBox.cipherText.length,
-            out.length,
-            secretBox.mac.bytes,
-          );
-          return out;
-        } finally {
-          derivedSecretKey.destroy();
-          innerCopy.fillRange(0, innerCopy.length, 0);
-        }
-      });
+      return await rust_api.encryptAccountRecoveryV3(
+        payload: innerBytes,
+        masterPassword: masterPassword,
+        memoryKib: argon2MemoryKiB,
+        iterations: argon2Iterations,
+        parallelism: argon2Parallelism,
+      );
     } finally {
-      passwordBytes.fillRange(0, passwordBytes.length, 0);
-      innerCopy.fillRange(0, innerCopy.length, 0);
+      innerBytes.fillRange(0, innerBytes.length, 0);
     }
-
-    // 5. Assemble complete file:
-    // [8B MAGIC] || [1B VERSION] || [16B SALT] || [12B NONCE] || [CIPHERTEXT + 16B MAC]
-    final totalLen =
-        magicBytes.length +
-        1 +
-        saltLength +
-        nonceLength +
-        encryptedWithMac.length;
-    final fileBytes = Uint8List(totalLen);
-    var offset = 0;
-
-    fileBytes.setRange(offset, offset + magicBytes.length, magicBytes);
-    offset += magicBytes.length;
-
-    fileBytes[offset] = currentFormatVersion;
-    offset += 1;
-
-    fileBytes.setRange(offset, offset + saltLength, salt);
-    offset += saltLength;
-
-    fileBytes.setRange(offset, offset + nonceLength, nonce);
-    offset += nonceLength;
-
-    fileBytes.setRange(
-      offset,
-      offset + encryptedWithMac.length,
-      encryptedWithMac,
-    );
-
-    return fileBytes;
   }
 
   /// Decrypts and authenticates an encrypted account recovery backup file.
@@ -422,75 +350,74 @@ class AccountRecoveryService {
     final cipherText = encryptedPayload.sublist(0, cipherTextLen);
     final macBytes = encryptedPayload.sublist(cipherTextLen);
 
-    // 3. Derive the versioned key and decrypt on a background isolate so
-    // memory-hard Argon2id / 600k-round PBKDF2 never blocks the UI isolate.
-    final passwordBytes = encodeMasterPassword(masterPassword);
-    final memKiB = argon2MemoryKiB;
-    final iters = argon2Iterations;
-    final lanes = argon2Parallelism;
-    final v3 = currentFormatVersion;
-    final v1 = legacyFormatVersion;
-    final pbkdf2Iters = formatVersion == v1
-        ? legacyPbkdf2Iterations
-        : pbkdf2Iterations;
-
+    // Version 3 performs Argon2id and AES-GCM in Rust; legacy PBKDF2 files
+    // continue through the existing Dart implementation.
     final Uint8List innerBytes;
-    try {
-      innerBytes = await Isolate.run(() async {
-        final secretKey = SecretKey(passwordBytes);
-        late final SecretKey derivedSecretKey;
-        try {
-          if (formatVersion == v3) {
-            derivedSecretKey = await Argon2id(
-              parallelism: lanes,
-              memory: memKiB,
-              iterations: iters,
-              hashLength: 32,
-            ).deriveKey(
-              secretKey: secretKey,
-              nonce: salt,
-            );
-          } else {
+    if (formatVersion == currentFormatVersion) {
+      try {
+        innerBytes = await rust_api.decryptAccountRecoveryV3(
+          payload: fileBytes,
+          masterPassword: masterPassword,
+          memoryKib: argon2MemoryKiB,
+          iterations: argon2Iterations,
+          parallelism: argon2Parallelism,
+        );
+      } on NexxError_InvalidMasterPassword {
+        throw const RecoveryInvalidPasswordException(
+          'Incorrect master password or corrupted recovery backup',
+        );
+      }
+    } else {
+      final passwordBytes = encodeMasterPassword(masterPassword);
+      final v1 = legacyFormatVersion;
+      final pbkdf2Iters = formatVersion == v1
+          ? legacyPbkdf2Iterations
+          : pbkdf2Iterations;
+      try {
+        innerBytes = await Isolate.run(() async {
+          final secretKey = SecretKey(passwordBytes);
+          late final SecretKey derivedSecretKey;
+          try {
             derivedSecretKey = await Pbkdf2(
               macAlgorithm: Hmac.sha256(),
               iterations: pbkdf2Iters,
               bits: 256,
             ).deriveKey(secretKey: secretKey, nonce: salt);
+          } finally {
+            passwordBytes.fillRange(0, passwordBytes.length, 0);
+            secretKey.destroy();
           }
-        } finally {
-          passwordBytes.fillRange(0, passwordBytes.length, 0);
-          secretKey.destroy();
-        }
 
-        final secretBox = SecretBox(
-          cipherText,
-          nonce: nonce,
-          mac: Mac(macBytes),
-        );
-        try {
-          final decrypted = await AesGcm.with256bits().decrypt(
-            secretBox,
-            secretKey: derivedSecretKey,
-            aad: _aadForVersion(formatVersion),
+          final secretBox = SecretBox(
+            cipherText,
+            nonce: nonce,
+            mac: Mac(macBytes),
           );
           try {
-            return Uint8List.fromList(decrypted);
-          } finally {
-            if (decrypted is Uint8List) {
-              decrypted.fillRange(0, decrypted.length, 0);
+            final decrypted = await AesGcm.with256bits().decrypt(
+              secretBox,
+              secretKey: derivedSecretKey,
+              aad: _aadForVersion(formatVersion),
+            );
+            try {
+              return Uint8List.fromList(decrypted);
+            } finally {
+              if (decrypted is Uint8List) {
+                decrypted.fillRange(0, decrypted.length, 0);
+              }
             }
+          } finally {
+            derivedSecretKey.destroy();
           }
-        } finally {
-          derivedSecretKey.destroy();
-        }
-      });
-    } catch (_) {
-      passwordBytes.fillRange(0, passwordBytes.length, 0);
-      throw const RecoveryInvalidPasswordException(
-        'Incorrect master password or corrupted recovery backup',
-      );
-    } finally {
-      passwordBytes.fillRange(0, passwordBytes.length, 0);
+        });
+      } catch (_) {
+        passwordBytes.fillRange(0, passwordBytes.length, 0);
+        throw const RecoveryInvalidPasswordException(
+          'Incorrect master password or corrupted recovery backup',
+        );
+      } finally {
+        passwordBytes.fillRange(0, passwordBytes.length, 0);
+      }
     }
 
     return _decodeInnerPayload(innerBytes);
@@ -636,7 +563,12 @@ class AccountRecoveryService {
       }
     }
 
-    SettingsStore.syncInitialSeeded = true;
+    SettingsStore.syncSeedState = SyncSeedState.needed;
+    SettingsStore.syncSeedProgress = 0;
+    SettingsStore.syncSeedTotal = 0;
+    SettingsStore.syncPullProgress = 0;
+    SettingsStore.syncPullTotal = 0;
+    SettingsStore.syncPullContinuationToken = '';
     SettingsStore.syncWatermarkSeq = 0;
     SettingsStore.syncEnabled = true;
 

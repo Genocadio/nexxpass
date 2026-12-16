@@ -9,6 +9,13 @@ import '../../services/sync/sync_engine.dart';
 import '../rust/api/core.dart' as rust;
 import '../rust/frb_generated.dart';
 
+/// Explicit state for the one-time local-vault-to-outbox seeding step.
+///
+/// Counters alone cannot distinguish "fresh device" (`0/0`) from
+/// "done with no local items" or "interrupted midway", so the decision to
+/// consult server metadata and seed must use this state instead.
+enum SyncSeedState { needed, inProgress, done }
+
 /// Pre-loaded, synchronous settings store.
 ///
 /// Initialized via [init] in [main] before [runApp].
@@ -23,6 +30,9 @@ class SettingsStore {
   static Future<void> Function(List<int>)? syncSecretsWriteOverride;
 
   static int get clipboardTimeout => _prefs?.getInt('clipboard_timeout') ?? 30;
+  /// Sentinel for [autoLockTimeout]: stay unlocked until the OS/device locks.
+  static const int autoLockOnDeviceLock = -2;
+
   static int get autoLockTimeout => _prefs?.getInt('auto_lock_timeout') ?? 120;
   static bool get flagSecure => _prefs?.getBool('flag_secure') ?? true;
   static bool get lockOnScreenLock =>
@@ -38,12 +48,10 @@ class SettingsStore {
   static String get themeMode => _prefs?.getString('theme_mode') ?? 'system';
   static String get accentColorSetting =>
       _prefs?.getString('accent_color_setting') ?? 'system';
-  static bool get launchAtLogin =>
-      _prefs?.getBool('launch_at_login') ?? true;
+  static bool get launchAtLogin => _prefs?.getBool('launch_at_login') ?? true;
   static bool get keepInBackground =>
       _prefs?.getBool('keep_in_background') ?? true;
-  static bool get menuBarEnabled =>
-      _prefs?.getBool('menu_bar_enabled') ?? true;
+  static bool get menuBarEnabled => _prefs?.getBool('menu_bar_enabled') ?? true;
   static bool? _inMemoryDesktopSidebarCollapsed;
   static bool get desktopSidebarCollapsed =>
       _prefs?.getBool('desktop_sidebar_collapsed') ??
@@ -77,12 +85,13 @@ class SettingsStore {
         const <String>[],
   );
   static set captureBlacklist(List<String> entries) {
-    final cleaned = entries
-        .map(normalizeBlacklistEntry)
-        .where((e) => e.isNotEmpty)
-        .toSet()
-        .toList()
-      ..sort();
+    final cleaned =
+        entries
+            .map(normalizeBlacklistEntry)
+            .where((e) => e.isNotEmpty)
+            .toSet()
+            .toList()
+          ..sort();
     _inMemoryCaptureBlacklist = cleaned;
     _prefs?.setStringList('capture_blacklist', cleaned);
   }
@@ -141,6 +150,15 @@ class SettingsStore {
   static int? _inMemorySyncLastSyncedAt;
   static int? _inMemorySyncWatermarkSeq;
   static bool? _inMemorySyncInitialSeeded;
+  static SyncSeedState? _inMemorySyncSeedState;
+  static int? _inMemorySyncSeedProgress;
+  static int? _inMemorySyncSeedTotal;
+  static int? _inMemorySyncPullProgress;
+  static int? _inMemorySyncPullTotal;
+  static String? _inMemorySyncPullContinuationToken;
+  static String? _inMemorySyncProgressStage;
+  static String? _inMemorySyncAccountCreatedAt;
+  static String? _inMemorySyncDeviceCreatedAt;
 
   static const String defaultSyncServerUrl = 'https://pass.nexxserve.dev';
 
@@ -194,10 +212,56 @@ class SettingsStore {
       _inMemorySyncLastSyncedAt ?? _prefs?.getInt('sync_last_synced_at');
   static int get syncWatermarkSeq =>
       _inMemorySyncWatermarkSeq ?? _prefs?.getInt('sync_watermark_seq') ?? 0;
+  static String get syncAccountCreatedAt =>
+      _prefs?.getString('sync_account_created_at') ??
+      _inMemorySyncAccountCreatedAt ??
+      '';
+  static String get syncDeviceCreatedAt =>
+      _prefs?.getString('sync_device_created_at') ??
+      _inMemorySyncDeviceCreatedAt ??
+      '';
   static bool get syncInitialSeeded =>
       _prefs?.getBool('sync_initial_seeded') ??
       _inMemorySyncInitialSeeded ??
       false;
+  static SyncSeedState get syncSeedState {
+    // Legacy callers/tests may set `syncInitialSeeded` directly; that remains
+    // authoritative so an existing installation never re-seeds.
+    if (syncInitialSeeded) return SyncSeedState.done;
+
+    final cached = _inMemorySyncSeedState;
+    if (cached != null) return cached;
+    final stored = _prefs?.getString('sync_seed_state');
+    if (stored != null) {
+      return SyncSeedState.values.firstWhere(
+        (state) => state.name == stored,
+        orElse: () => SyncSeedState.needed,
+      );
+    }
+    if (syncSeedProgress > 0 && syncSeedProgress < syncSeedTotal) {
+      return SyncSeedState.inProgress;
+    }
+    return SyncSeedState.needed;
+  }
+
+  static int get syncSeedProgress =>
+      _prefs?.getInt('sync_seed_progress') ?? _inMemorySyncSeedProgress ?? 0;
+  static int get syncSeedTotal =>
+      _prefs?.getInt('sync_seed_total') ?? _inMemorySyncSeedTotal ?? 0;
+  static int get syncPullProgress =>
+      _inMemorySyncPullProgress ??
+      _prefs?.getInt('sync_pull_progress') ??
+      0;
+  static int get syncPullTotal =>
+      _prefs?.getInt('sync_pull_total') ?? _inMemorySyncPullTotal ?? 0;
+  static String get syncPullContinuationToken =>
+      _inMemorySyncPullContinuationToken ??
+      _prefs?.getString('sync_pull_continuation_token') ??
+      '';
+  static String get syncProgressStage =>
+      _prefs?.getString('sync_progress_stage') ??
+      _inMemorySyncProgressStage ??
+      'idle';
 
   static set clipboardTimeout(int v) => _prefs?.setInt('clipboard_timeout', v);
   static set autoLockTimeout(int v) => _prefs?.setInt('auto_lock_timeout', v);
@@ -215,8 +279,7 @@ class SettingsStore {
   static set launchAtLogin(bool v) => _prefs?.setBool('launch_at_login', v);
   static set keepInBackground(bool v) =>
       _prefs?.setBool('keep_in_background', v);
-  static set menuBarEnabled(bool v) =>
-      _prefs?.setBool('menu_bar_enabled', v);
+  static set menuBarEnabled(bool v) => _prefs?.setBool('menu_bar_enabled', v);
   static set desktopSidebarCollapsed(bool v) {
     _inMemoryDesktopSidebarCollapsed = v;
     _prefs?.setBool('desktop_sidebar_collapsed', v);
@@ -370,9 +433,71 @@ class SettingsStore {
     }
   }
 
+  static set syncAccountCreatedAt(String value) {
+    _inMemorySyncAccountCreatedAt = value;
+    _prefs?.setString('sync_account_created_at', value);
+  }
+
+  static set syncDeviceCreatedAt(String value) {
+    _inMemorySyncDeviceCreatedAt = value;
+    _prefs?.setString('sync_device_created_at', value);
+  }
+
   static set syncInitialSeeded(bool v) {
     _inMemorySyncInitialSeeded = v;
     _prefs?.setBool('sync_initial_seeded', v);
+  }
+
+  static set syncSeedState(SyncSeedState value) {
+    _inMemorySyncSeedState = value;
+    _prefs?.setString('sync_seed_state', value.name);
+    // Keep the legacy flag in sync for older code paths and installs.
+    syncInitialSeeded = value == SyncSeedState.done;
+    if (RustLib.instance.initialized) {
+      unawaited(
+        rust
+            .syncMetaSetSeedState(seedState: value.name)
+            .catchError((Object e) {
+              debugPrint(
+                '[SettingsStore] Failed to persist sync seed state to SQLite: $e',
+              );
+            }),
+      );
+    }
+  }
+
+  static set syncSeedProgress(int value) {
+    _inMemorySyncSeedProgress = value;
+    _prefs?.setInt('sync_seed_progress', value);
+  }
+
+  static set syncSeedTotal(int value) {
+    _inMemorySyncSeedTotal = value;
+    _prefs?.setInt('sync_seed_total', value);
+  }
+
+  static set syncPullProgress(int value) {
+    _inMemorySyncPullProgress = value;
+    _prefs?.setInt('sync_pull_progress', value);
+  }
+
+  static set syncPullTotal(int value) {
+    _inMemorySyncPullTotal = value;
+    _prefs?.setInt('sync_pull_total', value);
+  }
+
+  static set syncPullContinuationToken(String value) {
+    _inMemorySyncPullContinuationToken = value;
+    if (value.isEmpty) {
+      _prefs?.remove('sync_pull_continuation_token');
+    } else {
+      _prefs?.setString('sync_pull_continuation_token', value);
+    }
+  }
+
+  static set syncProgressStage(String value) {
+    _inMemorySyncProgressStage = value;
+    _prefs?.setString('sync_progress_stage', value);
   }
 
   static set syncLastSyncedAt(int? v) {
@@ -394,24 +519,60 @@ class SettingsStore {
     final prefsWatermark = _prefs?.getInt('sync_watermark_seq');
     _inMemorySyncWatermarkSeq = prefsWatermark;
 
-    // Reconcile SQLite and SharedPreferences watermarks using SQLite as
-    // the authoritative store when initialized, while preserving monotonic
-    // advancement if SharedPreferences is ahead.
+    // P0-6: migrate legacy SharedPreferences sync state into SQLite once and
+    // treat SQLite as authoritative afterwards. SharedPreferences stays as a
+    // read-through cache for fast synchronous UI reads, never as the source of
+    // truth after a crash.
     if (RustLib.instance.initialized) {
       try {
-        final dbWatermark = (await rust.syncMetaGetWatermark()).toInt();
-        final resolved =
-            prefsWatermark != null && prefsWatermark > dbWatermark
-            ? prefsWatermark
-            : dbWatermark;
-        _inMemorySyncWatermarkSeq = resolved;
-        await _prefs?.setInt('sync_watermark_seq', resolved);
-        if (dbWatermark != resolved) {
-          await rust.syncMetaSetWatermark(watermarkSeq: resolved);
+        final prefsProgress = _prefs?.getInt('sync_pull_progress') ?? 0;
+        final prefsToken =
+            _prefs?.getString('sync_pull_continuation_token') ?? '';
+        final prefsSeed =
+            _prefs?.getString('sync_seed_state') ??
+            ((_prefs?.getBool('sync_initial_seeded') ?? false)
+                ? SyncSeedState.done.name
+                : SyncSeedState.needed.name);
+        await rust.syncStateMigrateFromPrefs(
+          watermarkSeq: prefsWatermark ?? 0,
+          pullCheckpointSeq: 0,
+          pullContinuationToken: prefsToken,
+          pullProgress: prefsProgress,
+          syncSeedState: prefsSeed,
+        );
+        final snapshot = await rust.syncStateGet();
+        final watermark = snapshot.watermarkSeq.toInt();
+        _inMemorySyncWatermarkSeq = watermark;
+        await _prefs?.setInt('sync_watermark_seq', watermark);
+        _inMemorySyncPullProgress = snapshot.pullProgress.toInt();
+        await _prefs?.setInt('sync_pull_progress', snapshot.pullProgress.toInt());
+        final token = snapshot.pullContinuationToken;
+        _inMemorySyncPullContinuationToken = token.isEmpty ? null : token;
+        if (token.isEmpty) {
+          await _prefs?.remove('sync_pull_continuation_token');
+        } else {
+          await _prefs?.setString('sync_pull_continuation_token', token);
+        }
+        final seed = SyncSeedState.values.firstWhere(
+          (state) => state.name == snapshot.syncSeedState,
+          orElse: () => SyncSeedState.needed,
+        );
+        _inMemorySyncSeedState = seed;
+        await _prefs?.setString('sync_seed_state', seed.name);
+        if (seed == SyncSeedState.done) {
+          _inMemorySyncInitialSeeded = true;
+          await _prefs?.setBool('sync_initial_seeded', true);
+        }
+        if (snapshot.lastSyncedAt.toInt() > 0) {
+          _inMemorySyncLastSyncedAt = snapshot.lastSyncedAt.toInt();
+          await _prefs?.setInt(
+            'sync_last_synced_at',
+            snapshot.lastSyncedAt.toInt(),
+          );
         }
       } catch (e) {
         debugPrint(
-          '[SettingsStore] Could not read SQLite watermark during init: $e',
+          '[SettingsStore] Could not migrate sync state into SQLite: $e',
         );
       }
     }
@@ -479,6 +640,15 @@ class SettingsStore {
     _inMemorySyncRegisteredOnServer = null;
     _inMemorySyncWatermarkSeq = null;
     _inMemorySyncInitialSeeded = null;
+    _inMemorySyncSeedState = null;
+    _inMemorySyncSeedProgress = null;
+    _inMemorySyncSeedTotal = null;
+    _inMemorySyncPullProgress = null;
+    _inMemorySyncPullTotal = null;
+    _inMemorySyncPullContinuationToken = null;
+    _inMemorySyncProgressStage = null;
+    _inMemorySyncAccountCreatedAt = null;
+    _inMemorySyncDeviceCreatedAt = null;
     _inMemorySyncLastSyncedAt = null;
   }
 }

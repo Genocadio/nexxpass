@@ -1,12 +1,15 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nexxpass/core/constants/settings_store.dart';
 import 'package:nexxpass/core/errors/vault_errors.dart';
 import 'package:nexxpass/core/rust/api/core.dart' as rust;
+import 'package:nexxpass/core/rust/errors.dart' as rust_errors;
 import 'package:nexxpass/services/sync/sync_client.dart';
+import 'package:nexxpass/services/sync/sync_conflict_service.dart';
 import 'package:nexxpass/services/sync/sync_crypto.dart';
 import 'package:nexxpass/services/sync/sync_engine.dart';
 import 'package:nexxpass/services/sync/sync_outbox.dart';
@@ -31,6 +34,15 @@ void main() {
   tearDown(() {
     SettingsStore.syncSecretsReadOverride = null;
     SettingsStore.syncSecretsWriteOverride = null;
+  });
+
+  test('sync import reports the safe Rust crypto error detail', () {
+    expect(
+      syncImportFailureMessage(
+        const rust_errors.NexxError_CryptoError('Decryption failed'),
+      ),
+      'Import failed: Decryption failed',
+    );
   });
 
   group('SyncCrypto - Protocol Headers & Signing', () {
@@ -311,6 +323,29 @@ void main() {
       expect(SyncEngine.instance.currentState, SyncState.idle);
     });
 
+    test('Pull page size stays within the Rust import batch limit', () async {
+      final previousIdentityKey = SettingsStore.syncIdentityPrivateKey;
+      final previousRegistered = SettingsStore.syncRegisteredOnServer;
+      final previousSeeded = SettingsStore.syncInitialSeeded;
+      SettingsStore.syncEnabled = true;
+      SettingsStore.syncRegisteredOnServer = true;
+      SettingsStore.syncInitialSeeded = true;
+      SettingsStore.syncIdentityPrivateKey = SyncCrypto.base64UrlNoPad(
+        List<int>.filled(32, 7),
+      );
+      final client = _PullPageSizeCaptureSyncClient();
+
+      try {
+        await SyncEngine.forTesting(client).triggerSync();
+      } finally {
+        SettingsStore.syncIdentityPrivateKey = previousIdentityKey;
+        SettingsStore.syncRegisteredOnServer = previousRegistered;
+        SettingsStore.syncInitialSeeded = previousSeeded;
+      }
+
+      expect(client.requestedPageSize, lessThanOrEqualTo(250));
+    });
+
     test('Queuing mutation records locally without blocking', () async {
       SettingsStore.syncEnabled = true;
 
@@ -563,49 +598,55 @@ void main() {
       expect(client.pullCalls, 1);
     });
 
-    test('re-enrollment revokes the replaced previous device session', () async {
-      List<int>? persistedEnvelope;
-      SettingsStore.syncSecretsReadOverride = () async => persistedEnvelope;
-      SettingsStore.syncSecretsWriteOverride = (bytes) async {
-        persistedEnvelope = List<int>.from(bytes);
-      };
+    test(
+      're-enrollment revokes the replaced previous device session',
+      () async {
+        List<int>? persistedEnvelope;
+        SettingsStore.syncSecretsReadOverride = () async => persistedEnvelope;
+        SettingsStore.syncSecretsWriteOverride = (bytes) async {
+          persistedEnvelope = List<int>.from(bytes);
+        };
 
-      await SyncCrypto.instance.init();
-      final oldDeviceId = SettingsStore.syncDeviceId;
-      expect(oldDeviceId, isNotEmpty);
+        await SyncCrypto.instance.init();
+        final oldDeviceId = SettingsStore.syncDeviceId;
+        expect(oldDeviceId, isNotEmpty);
 
-      SettingsStore.syncEnabled = true;
-      SettingsStore.syncRegisteredOnServer = true;
-      SettingsStore.syncInitialSeeded = true;
-      SettingsStore.syncWatermarkSeq = 12;
+        SettingsStore.syncEnabled = true;
+        SettingsStore.syncRegisteredOnServer = true;
+        SettingsStore.syncInitialSeeded = true;
+        SettingsStore.syncWatermarkSeq = 12;
 
-      final client = _InvalidSignatureOnceSyncClient();
-      final engine = SyncEngine.forTesting(client);
-      await engine.triggerSync();
+        final client = _InvalidSignatureOnceSyncClient();
+        final engine = SyncEngine.forTesting(client);
+        await engine.triggerSync();
 
-      expect(client.registerDeviceCalls, 1);
-      expect(client.revokedDeviceIds, contains(oldDeviceId));
-      expect(SettingsStore.syncDeviceId, isNot(equals(oldDeviceId)));
-      expect(engine.currentState, SyncState.idle);
-    });
+        expect(client.registerDeviceCalls, 1);
+        expect(client.revokedDeviceIds, contains(oldDeviceId));
+        expect(SettingsStore.syncDeviceId, isNot(equals(oldDeviceId)));
+        expect(engine.currentState, SyncState.idle);
+      },
+    );
 
-    test('no-op incremental cursor check skips redundant ACK round-trip', () async {
-      SettingsStore.syncEnabled = true;
-      SettingsStore.syncRegisteredOnServer = true;
-      SettingsStore.syncInitialSeeded = true;
-      SettingsStore.syncWatermarkSeq = 42;
+    test(
+      'no-op incremental cursor check skips redundant ACK round-trip',
+      () async {
+        SettingsStore.syncEnabled = true;
+        SettingsStore.syncRegisteredOnServer = true;
+        SettingsStore.syncInitialSeeded = true;
+        SettingsStore.syncWatermarkSeq = 42;
 
-      final client = _CountingAckSyncClient();
-      final engine = SyncEngine.forTesting(client);
-      await engine.triggerSync();
+        final client = _CountingAckSyncClient();
+        final engine = SyncEngine.forTesting(client);
+        await engine.triggerSync();
 
-      expect(client.pullCalls, 1);
-      expect(client.ackCalls, 0);
-      expect(SettingsStore.syncWatermarkSeq, 42);
-      expect(engine.currentState, SyncState.idle);
-    });
+        expect(client.pullCalls, 1);
+        expect(client.ackCalls, 0);
+        expect(SettingsStore.syncWatermarkSeq, 42);
+        expect(engine.currentState, SyncState.idle);
+      },
+    );
 
-    test('push batch new_watermark advances syncWatermarkSeq immediately', () async {
+    test('push batch new_watermark never advances syncWatermarkSeq', () async {
       SettingsStore.syncEnabled = true;
       SettingsStore.syncRegisteredOnServer = true;
       SettingsStore.syncInitialSeeded = true;
@@ -621,9 +662,58 @@ void main() {
       final engine = SyncEngine.forTesting(client);
       await engine.triggerSync();
 
-      expect(SettingsStore.syncWatermarkSeq, 11);
+      // The returned seq is a contiguity signal only. Advancing here would
+      // jump over a write another device landed between pull and push.
+      expect(SettingsStore.syncWatermarkSeq, 10);
       expect(engine.currentState, SyncState.idle);
     });
+
+    test(
+      'push conflict keeps the local record, acks the outbox, and records a conflict',
+      () async {
+        final previousVault = VaultService.instance;
+        final vault = _ConflictTestVaultService();
+        final password = Uint8List.fromList(utf8.encode('testpassword123'));
+        await vault.createVault(password);
+        await vault.unlockVault(password);
+        final recordId = await vault.addRecord(
+          rust.NewRecord(
+            title: 'Local title',
+            username: '',
+            password: '',
+            uris: const [],
+            recordType: rust.RecordType.login,
+          ),
+        );
+        VaultService.instance = vault;
+        addTearDown(() async {
+          VaultService.instance = previousVault;
+          await SyncConflictStore.instance.dismissConflict(recordId);
+        });
+
+        SettingsStore.syncEnabled = true;
+        SettingsStore.syncRegisteredOnServer = true;
+        SettingsStore.syncInitialSeeded = true;
+        SettingsStore.syncWatermarkSeq = 10;
+        await SyncOutbox.instance.enqueue(
+          op: 'put',
+          itemId: recordId,
+          baseVersion: 1,
+          keyVersion: 1,
+          blob: 'local-blob',
+        );
+
+        final client = _PushConflictSyncClient();
+        final engine = SyncEngine.forTesting(client);
+        await engine.triggerSync();
+
+        expect(engine.currentState, SyncState.idle);
+        expect((await vault.getRecord(recordId)).title, 'Local title');
+        expect(SyncConflictStore.instance.hasConflict(recordId), isTrue);
+        expect(SyncConflictStore.instance.getConflict(recordId)?.remoteVersion, 2);
+        expect(await SyncOutbox.instance.getPending(), isEmpty);
+      },
+    );
 
     test('SyncVersionStore enforces monotonic max-version guard', () async {
       const id = '11111111-2222-4333-8444-555555555555';
@@ -641,6 +731,24 @@ void main() {
       expect(SyncVersionStore.instance.getVersion(id), 7);
     });
   });
+}
+
+class _PullPageSizeCaptureSyncClient extends FakeSyncClient {
+  int? requestedPageSize;
+
+  @override
+  Future<PullPageResponse> pullChanges({
+    int checkpoint = 0,
+    int pageSize = 100,
+    String? continuationToken,
+  }) async {
+    requestedPageSize = pageSize;
+    return super.pullChanges(
+      checkpoint: checkpoint,
+      pageSize: pageSize,
+      continuationToken: continuationToken,
+    );
+  }
 }
 
 class _InvalidSignatureOnceSyncClient extends FakeSyncClient {
@@ -706,6 +814,7 @@ class _CountingAckSyncClient extends FakeSyncClient {
     required String syncSessionId,
     required int terminalSeq,
     required String pageReceipt,
+    String? checkpointMac,
   }) async {
     ackCalls++;
   }
@@ -775,6 +884,7 @@ class _EmptyFirstPageSyncClient extends FakeSyncClient {
     required String syncSessionId,
     required int terminalSeq,
     required String pageReceipt,
+    String? checkpointMac,
   }) async {
     ackCalls++;
   }
@@ -810,6 +920,7 @@ class _UnverifiedTombstoneSyncClient extends FakeSyncClient {
     required String syncSessionId,
     required int terminalSeq,
     required String pageReceipt,
+    String? checkpointMac,
   }) async {
     ackCalls++;
   }
@@ -850,6 +961,7 @@ class _StaleLiveRecordSyncClient extends FakeSyncClient {
     required String syncSessionId,
     required int terminalSeq,
     required String pageReceipt,
+    String? checkpointMac,
   }) async {
     ackCalls++;
   }
@@ -877,6 +989,7 @@ class _TransientAckFailureSyncClient extends FakeSyncClient {
     required String syncSessionId,
     required int terminalSeq,
     required String pageReceipt,
+    String? checkpointMac,
   }) async {
     ackCalls++;
     if (ackCalls == 1) {
@@ -907,6 +1020,7 @@ class _AckFailureSyncClient extends FakeSyncClient {
     required String syncSessionId,
     required int terminalSeq,
     required String pageReceipt,
+    String? checkpointMac,
   }) async {
     ackCalls++;
     throw const HttpException('persistent gateway failure');
@@ -948,8 +1062,45 @@ class _VerifiedTombstoneSyncClient extends FakeSyncClient {
     required String syncSessionId,
     required int terminalSeq,
     required String pageReceipt,
+    String? checkpointMac,
   }) async {
     ackCalls++;
+  }
+}
+
+class _ConflictTestVaultService extends FakeVaultService {
+  _ConflictTestVaultService() : super(hasVault: true);
+
+  // Avoid Rust-backed attachment-manifest projection in the hermetic test.
+  @override
+  Future<List<rust.RecordListItem>> listRecords() async => const [];
+}
+
+class _PushConflictSyncClient extends FakeSyncClient {
+  _PushConflictSyncClient() {
+    serverMetadata = const SyncServerMetadata(
+      highWatermark: 10,
+      deviceCheckpoint: 0,
+      hasSyncedItems: true,
+      isAccountCreator: false,
+    );
+  }
+
+  @override
+  Future<Map<String, dynamic>> pushBatch(List<SyncMutation> mutations) async {
+    pushedMutations.addAll(mutations);
+    return {
+      'new_watermark': 10,
+      'results': mutations
+          .map(
+            (m) => {
+              'operation_id': m.operationId,
+              'status': 'item_deleted',
+              'version': 2,
+            },
+          )
+          .toList(),
+    };
   }
 }
 
@@ -1015,6 +1166,7 @@ class _CheckpointMismatchSyncClient extends FakeSyncClient {
     required String syncSessionId,
     required int terminalSeq,
     required String pageReceipt,
+    String? checkpointMac,
   }) async {
     ackCalls++;
   }

@@ -20,8 +20,9 @@ void main() {
       );
     }
 
-    testWidgets('shows NexxPass as the active provider when enabled',
-        (WidgetTester tester) async {
+    testWidgets('shows NexxPass as the active provider when enabled', (
+      WidgetTester tester,
+    ) async {
       await tester.pumpWidget(wrap(FakeAutofillPlatformService(active: true)));
       await tester.pumpAndSettle();
 
@@ -33,11 +34,10 @@ void main() {
       expect(find.text('Suggest credentials in other apps'), findsOneWidget);
     });
 
-    testWidgets('prompts to enable in Android Settings when not active',
-        (WidgetTester tester) async {
-      await tester.pumpWidget(
-        wrap(FakeAutofillPlatformService(active: false)),
-      );
+    testWidgets('prompts to enable in Android Settings when not active', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(wrap(FakeAutofillPlatformService(active: false)));
       await tester.pumpAndSettle();
 
       expect(
@@ -47,8 +47,9 @@ void main() {
       expect(find.text('Enable in Android Settings'), findsOneWidget);
     });
 
-    testWidgets('open settings button opens Android autofill settings',
-        (WidgetTester tester) async {
+    testWidgets('open settings button opens Android autofill settings', (
+      WidgetTester tester,
+    ) async {
       final fake = FakeAutofillPlatformService(active: true);
       await tester.pumpWidget(wrap(fake));
       await tester.pumpAndSettle();
@@ -59,8 +60,32 @@ void main() {
       expect(fake.openSettingsCalls, 1);
     });
 
-    testWidgets('fill toggle persists through the service',
-        (WidgetTester tester) async {
+    testWidgets('macOS settings omit browser and shortcut information', (
+      WidgetTester tester,
+    ) async {
+      AutofillPlatformService.instance = FakeAutofillPlatformService();
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: ThemeData(platform: TargetPlatform.macOS),
+            home: AutofillSettingsScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Auto-fill Passwords & Credentials'), findsOneWidget);
+      expect(find.text('Passkeys & FIDO2 WebAuthn Requests'), findsOneWidget);
+      expect(find.text('BROWSER EXTENSION & INTEGRATION'), findsNothing);
+      expect(find.text('Browser Extension & Native Messaging'), findsNothing);
+      expect(find.text('SECURITY & SHORTCUTS'), findsNothing);
+      expect(find.text('Phishing Protection & Domain Matching'), findsNothing);
+      expect(find.textContaining('Quick Search & Copy'), findsNothing);
+    });
+
+    testWidgets('fill toggle persists through the service', (
+      WidgetTester tester,
+    ) async {
       final fake = FakeAutofillPlatformService(fillEnabled: true);
       await tester.pumpWidget(wrap(fake));
       await tester.pumpAndSettle();
@@ -75,8 +100,9 @@ void main() {
       expect(fake.openSettingsCalls, 0);
     });
 
-    testWidgets('suggestion style switches between keyboard and below field',
-        (WidgetTester tester) async {
+    testWidgets('suggestion style switches between keyboard and below field', (
+      WidgetTester tester,
+    ) async {
       final fake = FakeAutofillPlatformService(inlineSuggestions: true);
       await tester.pumpWidget(wrap(fake));
       await tester.pumpAndSettle();

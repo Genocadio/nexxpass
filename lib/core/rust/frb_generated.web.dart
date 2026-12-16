@@ -97,6 +97,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SshKeyData dco_decode_box_autoadd_ssh_key_data(dynamic raw);
 
   @protected
+  SyncPullPageCommit dco_decode_box_autoadd_sync_pull_page_commit(dynamic raw);
+
+  @protected
   UnlockPolicyConfig dco_decode_box_autoadd_unlock_policy_config(dynamic raw);
 
   @protected
@@ -245,6 +248,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SyncPullRecord> dco_decode_list_sync_pull_record(dynamic raw);
 
   @protected
+  List<SyncPullVersionUpdate> dco_decode_list_sync_pull_version_update(
+    dynamic raw,
+  );
+
+  @protected
+  List<SyncRecordFingerprint> dco_decode_list_sync_record_fingerprint(
+    dynamic raw,
+  );
+
+  @protected
   List<SyncVersionItem> dco_decode_list_sync_version_item(dynamic raw);
 
   @protected
@@ -382,7 +395,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SyncPullItem dco_decode_sync_pull_item(dynamic raw);
 
   @protected
+  SyncPullPageCommit dco_decode_sync_pull_page_commit(dynamic raw);
+
+  @protected
   SyncPullRecord dco_decode_sync_pull_record(dynamic raw);
+
+  @protected
+  SyncPullVersionUpdate dco_decode_sync_pull_version_update(dynamic raw);
+
+  @protected
+  SyncRecordFingerprint dco_decode_sync_record_fingerprint(dynamic raw);
+
+  @protected
+  SyncStateSnapshot dco_decode_sync_state_snapshot(dynamic raw);
 
   @protected
   SyncVersionItem dco_decode_sync_version_item(dynamic raw);
@@ -503,6 +528,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SshKeyData sse_decode_box_autoadd_ssh_key_data(SseDeserializer deserializer);
+
+  @protected
+  SyncPullPageCommit sse_decode_box_autoadd_sync_pull_page_commit(
+    SseDeserializer deserializer,
+  );
 
   @protected
   UnlockPolicyConfig sse_decode_box_autoadd_unlock_policy_config(
@@ -693,6 +723,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<SyncPullVersionUpdate> sse_decode_list_sync_pull_version_update(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SyncRecordFingerprint> sse_decode_list_sync_record_fingerprint(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<SyncVersionItem> sse_decode_list_sync_version_item(
     SseDeserializer deserializer,
   );
@@ -868,7 +908,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SyncPullItem sse_decode_sync_pull_item(SseDeserializer deserializer);
 
   @protected
+  SyncPullPageCommit sse_decode_sync_pull_page_commit(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SyncPullRecord sse_decode_sync_pull_record(SseDeserializer deserializer);
+
+  @protected
+  SyncPullVersionUpdate sse_decode_sync_pull_version_update(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SyncRecordFingerprint sse_decode_sync_record_fingerprint(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SyncStateSnapshot sse_decode_sync_state_snapshot(
+    SseDeserializer deserializer,
+  );
 
   @protected
   SyncVersionItem sse_decode_sync_version_item(SseDeserializer deserializer);
@@ -1024,6 +1084,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_ssh_key_data(
     SshKeyData self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_sync_pull_page_commit(
+    SyncPullPageCommit self,
     SseSerializer serializer,
   );
 
@@ -1265,6 +1331,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_sync_pull_version_update(
+    List<SyncPullVersionUpdate> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_sync_record_fingerprint(
+    List<SyncRecordFingerprint> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_sync_version_item(
     List<SyncVersionItem> self,
     SseSerializer serializer,
@@ -1493,8 +1571,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_sync_pull_item(SyncPullItem self, SseSerializer serializer);
 
   @protected
+  void sse_encode_sync_pull_page_commit(
+    SyncPullPageCommit self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_sync_pull_record(
     SyncPullRecord self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_sync_pull_version_update(
+    SyncPullVersionUpdate self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_sync_record_fingerprint(
+    SyncRecordFingerprint self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_sync_state_snapshot(
+    SyncStateSnapshot self,
     SseSerializer serializer,
   );
 

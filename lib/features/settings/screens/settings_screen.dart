@@ -41,11 +41,7 @@ class SettingsScreen extends ConsumerStatefulWidget {
   final bool showAppBar;
   final EdgeInsets? padding;
 
-  const SettingsScreen({
-    super.key,
-    this.showAppBar = true,
-    this.padding,
-  });
+  const SettingsScreen({super.key, this.showAppBar = true, this.padding});
 
   @override
   ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
@@ -59,7 +55,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final syncEnabled = ref.watch(syncEnabledProvider);
 
     final content = ListView(
-      padding: widget.padding ??
+      padding:
+          widget.padding ??
           (widget.showAppBar
               ? EdgeInsets.fromLTRB(0, floatingHeaderTopOffset(context), 0, 48)
               : const EdgeInsets.fromLTRB(0, 8, 0, 96)),
@@ -70,9 +67,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         FrostedSettingsCard(
           child: ListTile(
             contentPadding: EdgeInsets.zero,
-            leading: const SettingsIconBadge(
-              icon: Icons.shield_outlined,
-            ),
+            leading: const SettingsIconBadge(icon: Icons.shield_outlined),
             title: const Text(
               'Security',
               style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
@@ -96,15 +91,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         FrostedSettingsCard(
           child: ListTile(
             contentPadding: EdgeInsets.zero,
-            leading: const SettingsIconBadge(
-              icon: Icons.swap_vert_rounded,
-            ),
+            leading: const SettingsIconBadge(icon: Icons.swap_vert_rounded),
             title: const Text(
               'Import & Export',
               style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
             ),
             subtitle: const Text(
-              'Bitwarden, Chrome/Browser CSV, 1Password (.1pux), NexxPass',
+              'Move vault data into or out of NexxPass',
               style: TextStyle(fontSize: 12.5),
             ),
             trailing: const Icon(Icons.chevron_right, size: 20),
@@ -122,9 +115,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         FrostedSettingsCard(
           child: ListTile(
             contentPadding: EdgeInsets.zero,
-            leading: const SettingsIconBadge(
-              icon: Icons.auto_mode_rounded,
-            ),
+            leading: const SettingsIconBadge(icon: Icons.auto_mode_rounded),
             title: const Text(
               'Autofill',
               style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
@@ -153,9 +144,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           FrostedSettingsCard(
             child: ListTile(
               contentPadding: EdgeInsets.zero,
-              leading: const SettingsIconBadge(
-                icon: Icons.extension_rounded,
-              ),
+              leading: const SettingsIconBadge(icon: Icons.extension_rounded),
               title: const Text(
                 'Browser Extension',
                 style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
@@ -183,9 +172,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         FrostedSettingsCard(
           child: ListTile(
             contentPadding: EdgeInsets.zero,
-            leading: const SettingsIconBadge(
-              icon: Icons.tune_rounded,
-            ),
+            leading: const SettingsIconBadge(icon: Icons.tune_rounded),
             title: const Text(
               'Preferences',
               style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
@@ -254,13 +241,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       leading: leadingIcon,
                       title: const Text(
                         'Sync Settings',
-                        style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 15,
+                        ),
                       ),
                       subtitle: Text(
                         subtitleText,
                         style: TextStyle(
                           fontSize: 12.5,
-                          color: subtitleColor ??
+                          color:
+                              subtitleColor ??
                               (isDark ? Colors.white : const Color(0xFF111114))
                                   .withValues(alpha: 0.65),
                           fontWeight: subtitleColor != null
@@ -319,15 +310,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         FrostedSettingsCard(
           child: ListTile(
             contentPadding: EdgeInsets.zero,
-            leading: const SettingsIconBadge(
-              icon: Icons.info_outline,
-            ),
+            leading: const SettingsIconBadge(icon: Icons.info_outline),
             title: const Text(
               'About',
               style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
             ),
             subtitle: const Text(
-              'NexxPass v0.1.0, Rust Core, encryption specs',
+              'App version and privacy information',
               style: TextStyle(fontSize: 12.5),
             ),
             trailing: const Icon(Icons.chevron_right, size: 20),
@@ -395,10 +384,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
     return Scaffold(
       extendBodyBehindAppBar: true,
-      appBar: buildFrostedAppBar(
-        context: context,
-        title: 'Settings',
-      ),
+      appBar: buildFrostedAppBar(context: context, title: 'Settings'),
       body: content,
     );
   }

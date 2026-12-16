@@ -3732,6 +3732,37 @@ pub struct SyncPullRecord {
     pub attachments: Vec<SyncPullAttachment>,
 }
 
+/// One item's authoritative server state after a pull or an applied push.
+#[derive(Debug, Clone)]
+pub struct SyncPullVersionUpdate {
+    pub item_id: String,
+    pub version: i64,
+    pub deleted: bool,
+}
+
+/// State committed atomically with each imported pull page.
+#[derive(Debug, Clone)]
+pub struct SyncPullPageCommit {
+    pub checkpoint_seq: i64,
+    pub continuation_token: String,
+    pub pull_progress: i64,
+    pub version_updates: Vec<SyncPullVersionUpdate>,
+    /// Computed from the committed accumulator by Rust; callers leave empty.
+    pub checkpoint_digest: String,
+}
+
+/// Durable sync state mirrored through the bridge for migration and debugging.
+#[derive(Debug, Clone)]
+pub struct SyncStateSnapshot {
+    pub watermark_seq: i64,
+    pub last_synced_at: i64,
+    pub pull_checkpoint_seq: i64,
+    pub pull_continuation_token: String,
+    pub pull_progress: i64,
+    pub checkpoint_digest: String,
+    pub sync_seed_state: String,
+}
+
 pub fn sync_outbox_enqueue(
     op: String,
     item_id: String,
@@ -3879,6 +3910,110 @@ pub fn sync_meta_get_watermark() -> Result<i64, NexxError> {
     let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
     let (watermark, _) = database::sync_meta_get(&conn)?;
     Ok(watermark)
+}
+
+pub fn sync_state_get() -> Result<SyncStateSnapshot, NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    let state = database::sync_state_get(&conn)?;
+    Ok(SyncStateSnapshot {
+        watermark_seq: state.watermark_seq,
+        last_synced_at: state.last_synced_at,
+        pull_checkpoint_seq: state.pull_checkpoint_seq,
+        pull_continuation_token: state.pull_continuation_token,
+        pull_progress: state.pull_progress,
+        checkpoint_digest: state.checkpoint_digest,
+        sync_seed_state: state.sync_seed_state,
+    })
+}
+
+/// Applies authoritative item states from a push batch to the local version
+/// store and digest accumulator in one transaction. Returns the new digest.
+pub fn sync_digest_apply_updates(updates: Vec<SyncPullVersionUpdate>) -> Result<String, NexxError> {
+    let path = db_path()?;
+    let mut conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    let tx = conn.transaction()?;
+    let now = now_unix();
+    let digest_updates: Vec<(String, i64, bool)> = updates
+        .iter()
+        .map(|update| (update.item_id.clone(), update.version, !update.deleted))
+        .collect();
+    let digest = database::sync_digest_apply(&tx, &digest_updates)?;
+    for update in &updates {
+        if update.version > 0 {
+            let current = database::sync_version_get(&tx, &update.item_id)?;
+            if update.version > current {
+                database::sync_version_set(&tx, &update.item_id, update.version, now)?;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(digest)
+}
+
+/// Clears the local digest baseline so the next full snapshot rebuilds it.
+pub fn sync_digest_reset() -> Result<(), NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    database::sync_digest_reset(&conn)
+}
+
+/// Mirrors the durable seed state into SQLite.
+pub fn sync_meta_set_seed_state(seed_state: String) -> Result<(), NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    let state = database::sync_state_get(&conn)?;
+    conn.execute(
+        "INSERT INTO sync_meta
+            (id, watermark_seq, last_synced_at, pull_checkpoint_seq,
+             pull_continuation_token, pull_progress, checkpoint_digest,
+             checkpoint_mac, sync_seed_state)
+         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT(id) DO UPDATE SET sync_seed_state = excluded.sync_seed_state",
+        rusqlite::params![
+            state.watermark_seq,
+            state.last_synced_at,
+            state.pull_checkpoint_seq,
+            state.pull_continuation_token,
+            state.pull_progress,
+            state.checkpoint_digest,
+            state.checkpoint_mac,
+            seed_state
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn sync_state_migrate_from_prefs(
+    watermark_seq: i64,
+    pull_checkpoint_seq: i64,
+    pull_continuation_token: String,
+    pull_progress: i64,
+    sync_seed_state: String,
+) -> Result<(), NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    database::sync_state_migrate_from_prefs(
+        &conn,
+        watermark_seq,
+        pull_checkpoint_seq,
+        &pull_continuation_token,
+        pull_progress,
+        &sync_seed_state,
+    )
+}
+
+/// Advances the verified watermark only after a contiguous pull range was
+/// committed, and only when the optional digest matches.
+pub fn sync_pull_finalize(target_seq: i64, expected_digest: String) -> Result<bool, NexxError> {
+    let path = db_path()?;
+    let mut conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    let tx = conn.transaction()?;
+    let finalized = database::sync_state_finalize(&tx, target_seq, &expected_digest)?;
+    if finalized {
+        tx.commit()?;
+    }
+    Ok(finalized)
 }
 
 pub fn sync_meta_set_watermark(watermark_seq: i64) -> Result<(), NexxError> {
@@ -4679,7 +4814,7 @@ struct SyncItemKind {
     item_type: Option<String>,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 struct SyncFolderPayload {
     uuid: String,
     name: String,
@@ -4687,6 +4822,10 @@ struct SyncFolderPayload {
     parent_uuid: Option<String>,
     #[serde(default)]
     favorite: bool,
+    #[serde(default)]
+    created_at: Option<i64>,
+    #[serde(default)]
+    updated_at: Option<i64>,
 }
 
 /// Compare an authenticated remote item to its local record without returning
@@ -4737,17 +4876,219 @@ pub fn sync_record_conflicts(
         for attachment in &mut remote.attachments {
             attachment.aid = 0;
         }
+        // Timestamps and device-local folder placement are metadata, not
+        // credential data. A stale re-import or root-folder filing commonly
+        // differs only in created_at/updated_at/folder_uuid; treating that as
+        // a conflict would manufacture duplicate "(Conflicted Copy)" records.
+        local.created_at = 0;
+        local.updated_at = 0;
+        local.folder_uuid = None;
+        remote.created_at = 0;
+        remote.updated_at = 0;
+        remote.folder_uuid = None;
         Ok(serde_json::to_vec(&local)? != serde_json::to_vec(&remote)?)
     })
 }
 
-/// Decrypt and import a pull page in Rust. Item plaintext and record fields
-/// never cross the Flutter bridge; only IDs and attachment metadata return.
-pub fn sync_decrypt_and_import_batch(
-    items: Vec<SyncPullItem>,
+/// Canonical identity of a conflict copy, with all volatile metadata removed.
+///
+/// A repeated conflict for the same item must reuse an existing copy instead of
+/// inserting another one. The copy drops attachments and rewrites timestamps,
+/// so both sides are normalized before comparison.
+fn conflict_copy_payload(pt: &RecordPlaintext, suffix: &str) -> Result<String, NexxError> {
+    fn strip_volatile(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(map) => {
+                map.remove("aid");
+                for child in map.values_mut() {
+                    strip_volatile(child);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for child in items {
+                    strip_volatile(child);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut value = serde_json::to_value(pt)?;
+    if let Some(map) = value.as_object_mut() {
+        for key in [
+            "uuid",
+            "created_at",
+            "updated_at",
+            "trashed_at",
+            "folder_uuid",
+        ] {
+            map.remove(key);
+        }
+        if let Some(title) = map.get_mut("title").and_then(|title| title.as_str()) {
+            let mut title = title.trim().to_string();
+            let suffix = suffix.trim();
+            while !suffix.is_empty() {
+                match title.strip_suffix(suffix) {
+                    Some(stripped) => title = stripped.trim().to_string(),
+                    None => break,
+                }
+            }
+            map.insert("title".to_string(), serde_json::Value::String(title));
+        }
+        // Conflict copies deliberately carry no attachments. Ignore them on
+        // both sides so attachment metadata cannot manufacture a new copy.
+        map.insert(
+            "attachments".to_string(),
+            serde_json::Value::Array(Vec::new()),
+        );
+    }
+    strip_volatile(&mut value);
+    Ok(serde_json::to_string(&value)?)
+}
+
+/// Non-secret duplicate-detection fingerprint for one unlocked vault record.
+#[derive(Debug, Clone)]
+pub struct SyncRecordFingerprint {
+    pub uuid: String,
+    pub title: String,
+    pub fingerprint: String,
+}
+
+/// Computes canonical content fingerprints for every non-trashed record in a
+/// single SQLite read and single FFI call. Plaintext never crosses the bridge:
+/// only `(uuid, title, blake3_hex)` is returned.
+pub fn sync_record_duplicate_fingerprints(
+    title_suffix: String,
+) -> Result<Vec<SyncRecordFingerprint>, NexxError> {
+    let suffix = title_suffix.trim().to_string();
+    state::with_session(|session| {
+        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        let stored = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
+        let mut out = Vec::with_capacity(stored.len());
+        for item in stored {
+            if item.plaintext.trashed_at.is_some() {
+                continue;
+            }
+            let canonical = conflict_copy_payload(&item.plaintext, &suffix)?;
+            let fingerprint = blake3::hash(canonical.as_bytes()).to_hex().to_string();
+            out.push(SyncRecordFingerprint {
+                uuid: item.plaintext.uuid.clone(),
+                title: item.plaintext.title.clone(),
+                fingerprint,
+            });
+        }
+        Ok(out)
+    })
+}
+
+/// Materialize an authoritative remote record as a local-only conflict copy
+/// with a fresh UUID. Plaintext never leaves Rust. Returns `None` for folders.
+///
+/// If an identical conflict copy already exists, its UUID is returned instead
+/// of inserting another duplicate. This closes the loop where a stale
+/// re-import produced one new `(Conflicted Copy)` per sync cycle while the
+/// conflict store only remembered the newest copy.
+pub fn sync_materialize_conflict_copy(
+    item_id: String,
+    version: i64,
+    key_version: i64,
+    blob: String,
+    account_id: Vec<u8>,
+    sync_key: Vec<u8>,
+    title_suffix: String,
+) -> Result<Option<String>, NexxError> {
+    let account_id = Zeroizing::new(account_id);
+    let sync_key = Zeroizing::new(sync_key);
+    let sync_key: Zeroizing<[u8; 32]> = Zeroizing::new(
+        sync_key
+            .as_slice()
+            .try_into()
+            .map_err(|_| NexxError::CryptoError("Invalid sync key length".into()))?,
+    );
+    let json = decrypt_sync_item_json(
+        &item_id,
+        version,
+        key_version,
+        &blob,
+        &account_id,
+        &sync_key,
+    )?;
+    let kind: SyncItemKind = serde_json::from_slice(&json)?;
+    if kind.item_type.as_deref() == Some("folder") {
+        return Ok(None);
+    }
+    let mut remote: RecordPlaintext = serde_json::from_slice(&json)?;
+    if remote.uuid != item_id {
+        return Err(NexxError::CryptoError(
+            "Sync record UUID does not match its envelope".into(),
+        ));
+    }
+    let suffix = title_suffix.trim().to_string();
+    let canonical_remote = conflict_copy_payload(&remote, &suffix)?;
+    state::with_session(|session| {
+        let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        require_v2(&header)?;
+        if !suffix.is_empty() {
+            for stored in load_all_decrypted(&conn, &header, &header_bytes, &session.dek)? {
+                let pt = &stored.plaintext;
+                if !pt.title.contains(&suffix) {
+                    continue;
+                }
+                if conflict_copy_payload(pt, &suffix)? == canonical_remote {
+                    session.invalidate_projection_cache();
+                    return Ok(Some(pt.uuid.clone()));
+                }
+            }
+        }
+        let now = now_unix();
+        let new_uuid = uuid::Uuid::new_v4().to_string();
+        remote.uuid = new_uuid.clone();
+        remote.created_at = now;
+        remote.updated_at = now;
+        remote.trashed_at = None;
+        remote.attachments.clear();
+        if !suffix.is_empty() {
+            let mut base_title = remote.title.trim().to_string();
+            while let Some(stripped) = base_title.strip_suffix(suffix.as_str()) {
+                base_title = stripped.trim().to_string();
+            }
+            remote.title = format!("{} {}", base_title, suffix);
+        }
+        if let Some(folder_uuid) = remote.folder_uuid.clone() {
+            let folders = load_folders_decrypted(&conn, &header_bytes, &session.dek)?;
+            if !folders.iter().any(|(_, f)| f.uuid == folder_uuid) {
+                remote.folder_uuid = None;
+            }
+        }
+        validate_record_payload(&remote)?;
+        let tx = conn.transaction()?;
+        let rid = database::insert_envelope(&tx, &[])?;
+        rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &remote)?;
+        tx.commit()?;
+        if let Ok(mut index) = session.record_index.lock() {
+            index.insert(new_uuid.clone(), rid);
+        }
+        session.invalidate_projection_cache();
+        Ok(Some(new_uuid))
+    })
+}
+
+type DecryptedSyncItems = (
+    Vec<RecordPlaintext>,
+    Vec<SyncFolderPayload>,
+    Vec<SyncPullRecord>,
+);
+
+/// Decrypts a pull page without touching SQLite. Plaintext stays inside Rust.
+fn decrypt_sync_items(
+    items: &[SyncPullItem],
     account_id: Vec<u8>,
     sync_keys: Vec<Vec<u8>>,
-) -> Result<Vec<SyncPullRecord>, NexxError> {
+) -> Result<DecryptedSyncItems, NexxError> {
     let account_id = Zeroizing::new(account_id);
     let sync_key_bytes: Vec<Zeroizing<Vec<u8>>> =
         sync_keys.into_iter().map(Zeroizing::new).collect();
@@ -4766,8 +5107,9 @@ pub fn sync_decrypt_and_import_batch(
         .collect::<Result<_, NexxError>>()?;
 
     let mut records = Vec::new();
+    let mut folders = Vec::new();
     let mut record_results = Vec::new();
-    for (item, sync_key) in items.iter().zip(&sync_keys) {
+    for (index, (item, sync_key)) in items.iter().zip(&sync_keys).enumerate() {
         let json = decrypt_sync_item_json(
             &item.item_id,
             item.version,
@@ -4775,7 +5117,15 @@ pub fn sync_decrypt_and_import_batch(
             &item.blob,
             &account_id,
             sync_key,
-        )?;
+        )
+        .map_err(|error| {
+            NexxError::CryptoError(format!(
+                "Sync batch item {} (version {}, key version {}): {error}",
+                index + 1,
+                item.version,
+                item.key_version
+            ))
+        })?;
         let kind: SyncItemKind = serde_json::from_slice(&json)?;
         if kind.item_type.as_deref() == Some("folder") {
             let folder: SyncFolderPayload = serde_json::from_slice(&json)?;
@@ -4784,12 +5134,7 @@ pub fn sync_decrypt_and_import_batch(
                     "Sync folder UUID does not match its envelope".into(),
                 ));
             }
-            upsert_folder(
-                folder.uuid,
-                folder.name,
-                folder.parent_uuid,
-                folder.favorite,
-            )?;
+            folders.push(folder);
             continue;
         }
 
@@ -4820,22 +5165,110 @@ pub fn sync_decrypt_and_import_batch(
         });
         records.push(record);
     }
+    Ok((records, folders, record_results))
+}
 
-    if !records.is_empty() {
-        #[derive(serde::Serialize)]
-        struct SyncImportPayload<'a> {
-            format: &'static str,
-            version: u8,
-            records: &'a [RecordPlaintext],
-        }
-        let payload = Zeroizing::new(serde_json::to_vec(&SyncImportPayload {
-            format: "nexxpass",
-            version: 1,
-            records: &records,
-        })?);
-        import_vault_records(payload.to_vec(), ImportFormat::NexxPassJson)?;
+#[derive(serde::Serialize)]
+struct SyncImportPayload<'a> {
+    format: &'static str,
+    version: u8,
+    folders: &'a [SyncFolderPayload],
+    records: &'a [RecordPlaintext],
+}
+
+/// Decrypt and import a pull page in Rust. Item plaintext and record fields
+/// never cross the Flutter bridge; only IDs and attachment metadata return.
+pub fn sync_decrypt_and_import_batch(
+    items: Vec<SyncPullItem>,
+    account_id: Vec<u8>,
+    sync_keys: Vec<Vec<u8>>,
+) -> Result<Vec<SyncPullRecord>, NexxError> {
+    let (records, folders, record_results) = decrypt_sync_items(&items, account_id, sync_keys)?;
+    if records.is_empty() && folders.is_empty() {
+        return Ok(record_results);
     }
+    let payload = Zeroizing::new(serde_json::to_vec(&SyncImportPayload {
+        format: "nexxpass",
+        version: 1,
+        folders: &folders,
+        records: &records,
+    })?);
+    apply_import_inner(
+        payload.to_vec(),
+        ImportFormat::NexxPassJson,
+        Vec::new(),
+        None,
+        true,
+        &folders,
+        None,
+        true,
+    )?;
     Ok(record_results)
+}
+
+/// Decrypt, import and durably commit one pull page in a single SQLite
+/// transaction. Imported records/folders, item versions, the pull checkpoint,
+/// continuation token and digest state all commit together; the caller may ACK
+/// the page only after this function returns.
+pub fn sync_commit_pull_page(
+    items: Vec<SyncPullItem>,
+    account_id: Vec<u8>,
+    sync_keys: Vec<Vec<u8>>,
+    commit: SyncPullPageCommit,
+) -> Result<Vec<SyncPullRecord>, NexxError> {
+    let (records, folders, record_results) = decrypt_sync_items(&items, account_id, sync_keys)?;
+    if records.is_empty() && folders.is_empty() {
+        // No vault rows to import, but the cursor still has to advance before
+        // the page is ACKed. Use the same transaction as a normal import.
+        let path = db_path()?;
+        let mut conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+        let tx = conn.transaction()?;
+        commit_pull_page_state(&tx, &commit)?;
+        tx.commit()?;
+        return Ok(record_results);
+    }
+    let payload = Zeroizing::new(serde_json::to_vec(&SyncImportPayload {
+        format: "nexxpass",
+        version: 1,
+        folders: &folders,
+        records: &records,
+    })?);
+    apply_import_inner(
+        payload.to_vec(),
+        ImportFormat::NexxPassJson,
+        Vec::new(),
+        None,
+        true,
+        &folders,
+        Some(&commit),
+        true,
+    )?;
+    Ok(record_results)
+}
+
+fn commit_pull_page_state(
+    conn: &rusqlite::Connection,
+    commit: &SyncPullPageCommit,
+) -> Result<(), NexxError> {
+    let mut digest_updates = Vec::with_capacity(commit.version_updates.len());
+    for version in &commit.version_updates {
+        if version.version <= 0 {
+            continue;
+        }
+        let current = database::sync_version_get(conn, &version.item_id)?;
+        if version.version > current {
+            database::sync_version_set(conn, &version.item_id, version.version, now_unix())?;
+        }
+        digest_updates.push((version.item_id.clone(), version.version, !version.deleted));
+    }
+    let digest = database::sync_digest_apply(conn, &digest_updates)?;
+    database::sync_state_commit_pull(
+        conn,
+        commit.checkpoint_seq,
+        &commit.continuation_token,
+        commit.pull_progress,
+        &digest,
+    )
 }
 
 /// The configured master-password re-verification interval in days (7/14/30).
@@ -7483,6 +7916,29 @@ pub fn apply_import(
     folder_uuid: Option<String>,
     group_by_export_folder: bool,
 ) -> Result<ImportResult, NexxError> {
+    apply_import_inner(
+        payload,
+        format,
+        plan,
+        folder_uuid,
+        group_by_export_folder,
+        &[],
+        None,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_import_inner(
+    payload: Vec<u8>,
+    format: ImportFormat,
+    plan: Vec<ImportPlanEntry>,
+    folder_uuid: Option<String>,
+    group_by_export_folder: bool,
+    sync_folders: &[SyncFolderPayload],
+    commit: Option<&SyncPullPageCommit>,
+    authoritative_sync: bool,
+) -> Result<ImportResult, NexxError> {
     let payload = Zeroizing::new(payload);
     let (imported_records, _detected) = parse_imported_records(&payload, format)?;
 
@@ -7511,7 +7967,7 @@ pub fn apply_import(
     if imported_records.len() > 5 {
         debug_eprintln!("[import] … {} more records", imported_records.len() - 5);
     }
-    if imported_records.is_empty() {
+    if imported_records.is_empty() && sync_folders.is_empty() {
         return Ok(ImportResult {
             total_found: 0,
             imported_count: 0,
@@ -7533,6 +7989,9 @@ pub fn apply_import(
         // names are simply dropped there.
         let mut folder_map: std::collections::HashMap<String, String> =
             std::collections::HashMap::new();
+        // Sync folders are upserted with the records in this import's single
+        // transaction. `Option<i64>` is the existing folder row id, if any.
+        let mut synced_folders_to_upsert: Vec<(Option<i64>, stored::FolderPlaintext)> = Vec::new();
         let mut folders_to_create: Vec<String> = Vec::new();
         // `destination` holds every record when the export's grouping is not
         // used; `fallback` holds only the ones the export did not file when
@@ -7543,13 +8002,59 @@ pub fn apply_import(
         if header_is_v2(&header) {
             let existing = load_folders_decrypted(&conn, &header_bytes, &session.dek)?;
             // Only a folder the vault actually holds can take the batch.
+            // Synced folders are applied below in the same transaction, so a
+            // folder arriving in this page counts as held too.
             let merge_requested = folder_uuid.is_some();
-            let asked = folder_uuid.filter(|uuid| existing.iter().any(|(_, f)| f.uuid == *uuid));
+            let asked = folder_uuid.filter(|uuid| {
+                existing.iter().any(|(_, f)| f.uuid == *uuid)
+                    || sync_folders.iter().any(|f| f.uuid == *uuid)
+            });
             for (_, f) in &existing {
                 folder_map.insert(f.name.clone(), f.uuid.clone());
             }
+            for folder in sync_folders {
+                if folder.parent_uuid.as_deref() == Some(folder.uuid.as_str()) {
+                    return Err(NexxError::FolderCycle);
+                }
+                let name = clean_folder_name(&folder.name)?;
+                let (fid, existing_created_at) = existing
+                    .iter()
+                    .find(|(_, f)| f.uuid == folder.uuid)
+                    .map(|(fid, f)| (Some(*fid), Some(f.created_at)))
+                    .unwrap_or((None, None));
+                let created_at = folder
+                    .created_at
+                    .or(existing_created_at)
+                    .unwrap_or(now);
+                let updated_at = folder.updated_at.unwrap_or(now);
+                if let Some(old_name) = existing
+                    .iter()
+                    .find(|(_, f)| f.uuid == folder.uuid)
+                    .map(|(_, f)| f.name.clone())
+                {
+                    folder_map.remove(&old_name);
+                }
+                if let Some(index) = synced_folders_to_upsert
+                    .iter()
+                    .position(|(_, f)| f.uuid == folder.uuid)
+                {
+                    synced_folders_to_upsert.remove(index);
+                }
+                folder_map.insert(name.clone(), folder.uuid.clone());
+                synced_folders_to_upsert.push((
+                    fid,
+                    stored::FolderPlaintext {
+                        uuid: folder.uuid.clone(),
+                        name,
+                        favorite: folder.favorite,
+                        parent_uuid: folder.parent_uuid.clone(),
+                        created_at,
+                        updated_at,
+                    },
+                ));
+            }
 
-            if existing.is_empty() {
+            if folder_map.is_empty() {
                 // A v2 vault must never strand a new import at the root.
                 // Create the stable default destination inside this same
                 // transaction before inserting any records.
@@ -7642,6 +8147,29 @@ pub fn apply_import(
             // otherwise re-read silently discards the first merge's fields.
             let mut merged_working: HashMap<String, (Option<i64>, RecordPlaintext)> =
                 HashMap::new();
+
+            // Apply folders from this sync page in the same transaction as the
+            // records and cursor state. This replaces the old separate
+            // `upsert_folder` call, which could commit without the page.
+            for (existing_fid, folder) in &synced_folders_to_upsert {
+                let (fid, envelope) = if let Some(fid) = existing_fid {
+                    let envelope =
+                        blobs::encrypt_folder(&session.dek, &header_bytes, *fid as u64, folder)?;
+                    database::update_folder(&tx, *fid, &envelope)?;
+                    (*fid, envelope)
+                } else {
+                    let fid = database::insert_folder(&tx, &[])?;
+                    let envelope =
+                        blobs::encrypt_folder(&session.dek, &header_bytes, fid as u64, folder)?;
+                    database::update_folder(&tx, fid, &envelope)?;
+                    (fid, envelope)
+                };
+                let hash = blake3::hash(&envelope).to_hex().to_string();
+                new_folder_manifest.push(ManifestBlobEntry {
+                    id: fid as u64,
+                    envelope_hash: hash,
+                });
+            }
 
             // Create the missing folders first so records can reference them.
             for name in &folders_to_create {
@@ -7779,7 +8307,7 @@ pub fn apply_import(
 
                 if let Some((Some(existing_rid), existing_pt)) = existing_by_uuid.get(&uuid) {
                     let rid = *existing_rid;
-                    if pt.updated_at >= existing_pt.updated_at {
+                    if authoritative_sync || pt.updated_at >= existing_pt.updated_at {
                         if let Err(e) = validate_record_payload(&pt) {
                             debug_eprintln!(
                                 "[import] skipping v2 record update {:?}: {e}",
@@ -7836,8 +8364,12 @@ pub fn apply_import(
                 }
             })?;
 
+            if let Some(commit) = commit {
+                commit_pull_page_state(&tx, commit)?;
+            }
             tx.commit()?;
         } else {
+            let tx = conn.transaction()?;
             let mut new_manifest_entries = Vec::new();
             let mut merged_manifest_entries: Vec<ManifestEntry> = Vec::new();
             // v1 identifies rows by uuid, and merging must bump the version of
@@ -7846,7 +8378,7 @@ pub fn apply_import(
                 if plan.iter().any(|p| p.action == ImportAction::Merge)
                     || imported_records.iter().any(|r| r.uuid.is_some())
                 {
-                    database::load_all_records(&conn)?
+                    database::load_all_records(&tx)?
                         .into_iter()
                         .map(|r| (r.uuid.clone(), r))
                         .collect()
@@ -7954,7 +8486,7 @@ pub fn apply_import(
                         record_version: record_version as i64,
                         updated_at: now,
                     };
-                    database::upsert_record(&conn, &raw)?;
+                    database::upsert_record(&tx, &raw)?;
                     merged_manifest_entries.push(ManifestEntry {
                         uuid: target.clone(),
                         record_version,
@@ -7981,7 +8513,7 @@ pub fn apply_import(
                         record_version: record_version as i64,
                         updated_at: now,
                     };
-                    database::upsert_record(&conn, &raw)?;
+                    database::upsert_record(&tx, &raw)?;
                     merged_manifest_entries.push(ManifestEntry {
                         uuid: uuid.clone(),
                         record_version,
@@ -8009,7 +8541,7 @@ pub fn apply_import(
                     record_version: record_version as i64,
                     updated_at: now,
                 };
-                database::upsert_record(&conn, &raw)?;
+                database::upsert_record(&tx, &raw)?;
                 new_manifest_entries.push(ManifestEntry {
                     uuid: uuid.clone(),
                     record_version,
@@ -8018,13 +8550,18 @@ pub fn apply_import(
                 raw_by_uuid.insert(uuid.clone(), raw);
             }
 
-            update_manifest_after_write(&conn, &session.dek, &header_bytes, |manifest| {
+            update_manifest_after_write(&tx, &session.dek, &header_bytes, |manifest| {
                 manifest.entries.extend(new_manifest_entries);
                 for e in merged_manifest_entries {
                     manifest.entries.retain(|x| x.uuid != e.uuid);
                     manifest.entries.push(e);
                 }
             })?;
+
+            if let Some(commit) = commit {
+                commit_pull_page_state(&tx, commit)?;
+            }
+            tx.commit()?;
         }
 
         let skipped_count = total_found - imported_count - merged_count;
@@ -8117,6 +8654,134 @@ fn export_record_json_for_session(session: &VaultSession, uuid: &str) -> Result<
     let pt = load_plaintext_by_uuid(&conn, &header, &header_bytes, session, uuid)?;
     serde_json::to_string(&pt)
         .map_err(|e| NexxError::CryptoError(format!("Record serialization error: {e}")))
+}
+
+const ACCOUNT_RECOVERY_MAGIC: &[u8; 8] = b"NXPREC01";
+const ACCOUNT_RECOVERY_VERSION: u8 = 3;
+const ACCOUNT_RECOVERY_SALT_LEN: usize = 16;
+const ACCOUNT_RECOVERY_NONCE_LEN: usize = 12;
+const ACCOUNT_RECOVERY_TAG_LEN: usize = 16;
+const ACCOUNT_RECOVERY_AAD: &[u8] = b"NexxPass/AccountRecovery/v3";
+
+fn derive_account_recovery_key(
+    password: &[u8],
+    salt: &[u8],
+    memory_kib: u32,
+    iterations: u32,
+    parallelism: u32,
+) -> Result<Zeroizing<[u8; 32]>, NexxError> {
+    if memory_kib > 262_144 || iterations > 10 || parallelism > 8 {
+        return Err(NexxError::CryptoError(
+            "Account recovery KDF parameters exceed limits".to_string(),
+        ));
+    }
+
+    let params = argon2::Params::new(memory_kib, iterations, parallelism, Some(32))
+        .map_err(|e| NexxError::CryptoError(format!("Argon2 param error: {e}")))?;
+    let argon2 = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
+    let mut key = Zeroizing::new([0u8; 32]);
+    argon2
+        .hash_password_into(password, salt, key.as_mut())
+        .map_err(|e| NexxError::CryptoError(format!("Argon2 error: {e}")))?;
+    Ok(key)
+}
+
+/// Encrypts an account recovery payload using the version-3 recovery envelope.
+/// The Argon2id-derived key stays inside Rust and is zeroized after use.
+pub fn encrypt_account_recovery_v3(
+    payload: Vec<u8>,
+    master_password: String,
+    memory_kib: u32,
+    iterations: u32,
+    parallelism: u32,
+) -> Result<Vec<u8>, NexxError> {
+    use aes_gcm::aead::{Aead, KeyInit, Payload as AeadPayload};
+    use aes_gcm::{Aes256Gcm, Nonce};
+
+    if master_password.is_empty() {
+        return Err(NexxError::CryptoError(
+            "Master password cannot be empty".to_string(),
+        ));
+    }
+
+    let password = Zeroizing::new(master_password.into_bytes());
+    let plaintext = Zeroizing::new(payload);
+    let mut salt = [0u8; ACCOUNT_RECOVERY_SALT_LEN];
+    let mut nonce = [0u8; ACCOUNT_RECOVERY_NONCE_LEN];
+    OsRng.fill_bytes(&mut salt);
+    OsRng.fill_bytes(&mut nonce);
+
+    let key = derive_account_recovery_key(&password, &salt, memory_kib, iterations, parallelism)?;
+    let cipher = Aes256Gcm::new_from_slice(key.as_ref())
+        .map_err(|_| NexxError::CryptoError("Recovery cipher initialization failed".to_string()))?;
+    let ciphertext = cipher
+        .encrypt(
+            Nonce::from_slice(&nonce),
+            AeadPayload {
+                msg: plaintext.as_slice(),
+                aad: ACCOUNT_RECOVERY_AAD,
+            },
+        )
+        .map_err(|_| NexxError::CryptoError("Recovery encryption failed".to_string()))?;
+
+    let mut output = Vec::with_capacity(
+        ACCOUNT_RECOVERY_MAGIC.len()
+            + 1
+            + ACCOUNT_RECOVERY_SALT_LEN
+            + ACCOUNT_RECOVERY_NONCE_LEN
+            + ciphertext.len(),
+    );
+    output.extend_from_slice(ACCOUNT_RECOVERY_MAGIC);
+    output.push(ACCOUNT_RECOVERY_VERSION);
+    output.extend_from_slice(&salt);
+    output.extend_from_slice(&nonce);
+    output.extend_from_slice(&ciphertext);
+    Ok(output)
+}
+
+/// Decrypts a version-3 account recovery envelope.
+/// Authentication failures map to the same error as an incorrect password.
+pub fn decrypt_account_recovery_v3(
+    payload: Vec<u8>,
+    master_password: String,
+    memory_kib: u32,
+    iterations: u32,
+    parallelism: u32,
+) -> Result<Vec<u8>, NexxError> {
+    use aes_gcm::aead::{Aead, KeyInit, Payload as AeadPayload};
+    use aes_gcm::{Aes256Gcm, Nonce};
+
+    let header_len =
+        ACCOUNT_RECOVERY_MAGIC.len() + 1 + ACCOUNT_RECOVERY_SALT_LEN + ACCOUNT_RECOVERY_NONCE_LEN;
+    if payload.len() < header_len + ACCOUNT_RECOVERY_TAG_LEN
+        || !payload.starts_with(ACCOUNT_RECOVERY_MAGIC)
+        || payload[ACCOUNT_RECOVERY_MAGIC.len()] != ACCOUNT_RECOVERY_VERSION
+    {
+        return Err(NexxError::CryptoError(
+            "Invalid version-3 account recovery envelope".to_string(),
+        ));
+    }
+
+    let salt_start = ACCOUNT_RECOVERY_MAGIC.len() + 1;
+    let nonce_start = salt_start + ACCOUNT_RECOVERY_SALT_LEN;
+    let ciphertext_start = nonce_start + ACCOUNT_RECOVERY_NONCE_LEN;
+    let salt = &payload[salt_start..nonce_start];
+    let nonce = &payload[nonce_start..ciphertext_start];
+    let ciphertext = &payload[ciphertext_start..];
+
+    let password = Zeroizing::new(master_password.into_bytes());
+    let key = derive_account_recovery_key(&password, salt, memory_kib, iterations, parallelism)?;
+    let cipher = Aes256Gcm::new_from_slice(key.as_ref())
+        .map_err(|_| NexxError::CryptoError("Recovery cipher initialization failed".to_string()))?;
+    cipher
+        .decrypt(
+            Nonce::from_slice(nonce),
+            AeadPayload {
+                msg: ciphertext,
+                aad: ACCOUNT_RECOVERY_AAD,
+            },
+        )
+        .map_err(|_| NexxError::InvalidMasterPassword)
 }
 
 /// Serializes the unlocked vault as a FIDO Credential Exchange Format (CXF
@@ -8288,6 +8953,37 @@ pub fn decrypt_nxp_export(payload: Vec<u8>, export_password: String) -> Result<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn account_recovery_v3_round_trip_and_wrong_password() {
+        let payload = br#"{"accountId":"test","secret":"sensitive"}"#.to_vec();
+        let encrypted = encrypt_account_recovery_v3(
+            payload.clone(),
+            "correct-password".to_string(),
+            8192,
+            1,
+            1,
+        )
+        .unwrap();
+
+        assert_eq!(&encrypted[..8], ACCOUNT_RECOVERY_MAGIC);
+        assert_eq!(encrypted[8], ACCOUNT_RECOVERY_VERSION);
+        assert_eq!(
+            decrypt_account_recovery_v3(
+                encrypted.clone(),
+                "correct-password".to_string(),
+                8192,
+                1,
+                1,
+            )
+            .unwrap(),
+            payload
+        );
+        assert!(matches!(
+            decrypt_account_recovery_v3(encrypted, "wrong-password".to_string(), 8192, 1, 1,),
+            Err(NexxError::InvalidMasterPassword)
+        ));
+    }
 
     #[test]
     fn test_core_version() {

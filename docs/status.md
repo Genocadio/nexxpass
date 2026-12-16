@@ -703,8 +703,8 @@ These features are designed but not yet built.
 
 ### Account Recovery & Encrypted Backup (Implemented)
 - Master-password-gated encrypted backup (`AccountRecoveryService`, Format Version 3)
-- New exports use Argon2id (64 MiB, 3 iterations, parallelism 1) with a version-bound AES-GCM envelope
-- Backwards compatibility supports Format Versions 1 and 2 (PBKDF2-HMAC-SHA256) imports
+- Version 3 Argon2id (64 MiB, 3 iterations, parallelism 1) and AES-GCM run in Rust; the derived key never crosses the Flutter bridge
+- Legacy Format Versions 1 and 2 use PBKDF2-HMAC-SHA256 and remain importable
 - Size-bounded import guard (10 MiB limit)
 
 ### Autofill Browser Integration

@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:nexxpass/services/sync/sync_client.dart';
 
 /// Hermetic fake of [SyncClient] for unit and widget tests.
@@ -8,6 +9,8 @@ class FakeSyncClient extends SyncClient {
   final List<SyncMutation> pushedMutations = [];
   bool registerAccountCalled = false;
   bool registerDeviceCalled = false;
+  SyncServerMetadata? serverMetadata;
+  int metadataCalls = 0;
 
   @override
   Future<Map<String, dynamic>> registerAccount({
@@ -57,7 +60,22 @@ class FakeSyncClient extends SyncClient {
     required String syncSessionId,
     required int terminalSeq,
     required String pageReceipt,
+    String? checkpointMac,
   }) async {}
+
+  @override
+  Future<Map<String, dynamic>> getSyncItem(String itemId) async => {
+    'item_id': itemId,
+    'version': 1,
+    'seq': 1,
+    'deleted': true,
+  };
+
+  @override
+  Future<SyncServerMetadata?> getSyncServerMetadata() async {
+    metadataCalls++;
+    return serverMetadata;
+  }
 
   @override
   Future<List<SyncDeviceSession>> listDevices() async => [];
@@ -117,10 +135,7 @@ class FakeSyncClient extends SyncClient {
     String? targetWrap,
     bool isIdentity = false,
   }) async {
-    return {
-      'device_id': deviceId,
-      'active_key_version': activeKeyVersion,
-    };
+    return {'device_id': deviceId, 'active_key_version': activeKeyVersion};
   }
 
   @override
@@ -134,10 +149,7 @@ class FakeSyncClient extends SyncClient {
   @override
   Future<Map<String, dynamic>> getPairingRelay(String deviceId) async {
     if (_relays.containsKey(deviceId)) {
-      return {
-        'status': 'ready',
-        'encrypted_payload': _relays[deviceId],
-      };
+      return {'status': 'ready', 'encrypted_payload': _relays[deviceId]};
     }
     return {'status': 'pending'};
   }

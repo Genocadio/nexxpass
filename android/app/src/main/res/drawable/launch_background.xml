@@ -1,12 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Launch splash, light mode.
-
-     The background is the app's own light surface color (lib/app/theme.dart,
-     ColorScheme.fromSeed(0xFF1E3A8A).light.surface), so the cold-start window
-     no longer flashes white before the first Flutter frame. The shield mark
-     matches the onboarding icon. -->
+<!-- Launch splash, light mode: warm alabaster gradient + soft cool-blue top halo
+     matching AmbientAuthBackdrop so cold launch lands seamlessly on UnlockScreen. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="@color/nexxpass_surface_light" />
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:startColor="#F7F8FC"
+                android:endColor="#EEF1F7"
+                android:type="linear" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:centerX="0.5"
+                android:centerY="0.15"
+                android:gradientRadius="420dp"
+                android:startColor="#3D93C5FD"
+                android:endColor="#0093C5FD"
+                android:type="radial" />
+        </shape>
+    </item>
     <item android:gravity="center">
         <bitmap
             android:gravity="center"

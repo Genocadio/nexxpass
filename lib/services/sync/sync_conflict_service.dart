@@ -3,6 +3,9 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/rust/api/core.dart' as rust;
 import '../vault_service.dart';
+import 'sync_duplicate_cleanup.dart';
+import 'sync_engine.dart';
+import 'sync_version_store.dart';
 
 /// Represents an active synchronization conflict between the cloud version of a record
 /// and a concurrently modified local version.
@@ -21,9 +24,10 @@ class SyncConflict {
     required this.detectedAt,
   });
 
+  // Omit `original_title` from unencrypted SharedPreferences so vault titles
+  // and URLs never leak in cleartext outside the encrypted SQLite database.
   Map<String, dynamic> toJson() => {
         'original_uuid': originalUuid,
-        'original_title': originalTitle,
         'conflicted_copy_uuid': conflictedCopyUuid,
         'remote_version': remoteVersion,
         'detected_at': detectedAt.millisecondsSinceEpoch,
@@ -98,15 +102,32 @@ class SyncConflictStore {
     return null;
   }
 
+  /// True when [uuid] is a local-only conflicted copy that must never sync.
+  bool isConflictCopy(String uuid) {
+    return _conflicts.any((c) => c.conflictedCopyUuid == uuid);
+  }
+
   Future<void> recordConflict({
     required String originalUuid,
     required String originalTitle,
     required String conflictedCopyUuid,
     required int remoteVersion,
   }) async {
+    // Delete any superseded local-only conflict copy for this original so
+    // repeated conflicts never orphan extra "(Conflicted Copy)" rows.
+    final supersededCopies = _conflicts
+        .where(
+          (c) =>
+              c.originalUuid == originalUuid &&
+              c.conflictedCopyUuid.isNotEmpty &&
+              c.conflictedCopyUuid != conflictedCopyUuid,
+        )
+        .map((c) => c.conflictedCopyUuid)
+        .toList(growable: false);
     _conflicts.removeWhere((c) =>
         c.originalUuid == originalUuid ||
-        c.conflictedCopyUuid == conflictedCopyUuid);
+        (conflictedCopyUuid.isNotEmpty &&
+            c.conflictedCopyUuid == conflictedCopyUuid));
     _conflicts.add(
       SyncConflict(
         originalUuid: originalUuid,
@@ -117,6 +138,15 @@ class SyncConflictStore {
       ),
     );
     await _persist();
+    if (supersededCopies.isNotEmpty) {
+      await SyncEngine.instance.runWithoutLocalEnqueue(() async {
+        for (final staleCopyUuid in supersededCopies) {
+          try {
+            await VaultService.instance.deleteRecord(staleCopyUuid);
+          } catch (_) {}
+        }
+      });
+    }
   }
 
   Future<void> dismissConflict(String originalUuid) async {
@@ -124,13 +154,53 @@ class SyncConflictStore {
     await _persist();
   }
 
-  /// Resolution 1: Keep Current (Cloud) version.
-  /// Deletes the local conflicted copy and clears the conflict.
+  Future<void> dismissConflictByCopyUuid(String copyUuid) async {
+    if (copyUuid.isEmpty) return;
+    final before = _conflicts.length;
+    _conflicts.removeWhere((c) => c.conflictedCopyUuid == copyUuid);
+    if (_conflicts.length != before) {
+      await _persist();
+    }
+  }
+
+  /// Removes conflict entries whose original or materialized copy no longer
+  /// exists in the local vault so stale badges self-heal automatically.
+  Future<int> pruneStaleConflicts(Set<String> existingRecordUuids) async {
+    final before = _conflicts.length;
+    _conflicts.removeWhere((c) {
+      final originalMissing = !existingRecordUuids.contains(c.originalUuid);
+      final copyMissing =
+          c.conflictedCopyUuid.isNotEmpty &&
+          !existingRecordUuids.contains(c.conflictedCopyUuid);
+      return originalMissing || copyMissing;
+    });
+    final removed = before - _conflicts.length;
+    if (removed > 0) {
+      await _persist();
+    }
+    return removed;
+  }
+
+  /// Resolution 1: Keep Current (local) version.
+  /// Deletes the local-only remote copy and re-publishes the kept local value
+  /// on top of the version the server reported for the conflict.
   Future<void> resolveKeepCurrent(SyncConflict conflict) async {
     try {
       await VaultService.instance.deleteRecord(conflict.conflictedCopyUuid);
     } catch (e) {
       debugPrint('[SyncConflictStore] Error deleting conflicted copy: $e');
+    }
+    try {
+      await SyncVersionStore.instance.setVersion(
+        conflict.originalUuid,
+        conflict.remoteVersion,
+      );
+      await SyncEngine.instance.enqueueLocalMutation(
+        uuid: conflict.originalUuid,
+        isDeleted: false,
+      );
+    } catch (e) {
+      debugPrint('[SyncConflictStore] Error republishing kept record: $e');
     }
     await dismissConflict(conflict.originalUuid);
   }
@@ -145,7 +215,7 @@ class SyncConflictStore {
 
       final updated = rust.Record(
         uuid: orig.uuid,
-        title: conflict.originalTitle,
+        title: normalizeConflictCopyTitle(orig.title),
         username: copy.username,
         password: copy.password,
         url: copy.url,
@@ -175,8 +245,14 @@ class SyncConflictStore {
         attachments: orig.attachments,
         trashedAt: orig.trashedAt,
       );
-      await VaultService.instance.updateRecord(updated);
-      await VaultService.instance.deleteRecord(conflict.conflictedCopyUuid);
+      await SyncVersionStore.instance.setVersion(
+        conflict.originalUuid,
+        conflict.remoteVersion,
+      );
+      await SyncEngine.instance.runWithoutLocalEnqueue(() async {
+        await VaultService.instance.updateRecord(updated);
+        await VaultService.instance.deleteRecord(conflict.conflictedCopyUuid);
+      });
     } catch (e) {
       debugPrint('[SyncConflictStore] Error applying conflicted copy: $e');
     }
@@ -184,8 +260,20 @@ class SyncConflictStore {
   }
 
   /// Resolution 3: Keep Both.
-  /// Simply dismisses the conflict banner while leaving both records in the vault.
+  /// Leaves both records in the vault and re-publishes the kept local value.
   Future<void> resolveKeepBoth(SyncConflict conflict) async {
+    try {
+      await SyncVersionStore.instance.setVersion(
+        conflict.originalUuid,
+        conflict.remoteVersion,
+      );
+      await SyncEngine.instance.enqueueLocalMutation(
+        uuid: conflict.originalUuid,
+        isDeleted: false,
+      );
+    } catch (e) {
+      debugPrint('[SyncConflictStore] Error republishing local record: $e');
+    }
     await dismissConflict(conflict.originalUuid);
   }
 }

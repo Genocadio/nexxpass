@@ -15,6 +15,8 @@ import '../services/browser_extension_bridge.dart';
 import '../services/platform_service.dart';
 import '../services/sync/sync_engine.dart';
 import '../services/vault_service.dart';
+import '../widgets/ambient_auth_backdrop.dart';
+import '../widgets/app_logo.dart';
 import 'app.dart';
 import 'theme.dart';
 
@@ -144,34 +146,126 @@ class _NexxPassBootstrapState extends State<NexxPassBootstrap> {
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
       themeMode: ThemeMode.system,
-      home: Scaffold(
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(32),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+      home: Builder(
+        builder: (context) {
+          final theme = Theme.of(context);
+          final isDark = theme.brightness == Brightness.dark;
+          final accent = isDark
+              ? const Color(0xFF818CF8)
+              : theme.colorScheme.primary;
+          return Scaffold(
+            backgroundColor: isDark
+                ? const Color(0xFF0B0C12)
+                : const Color(0xFFF7F8FC),
+            body: Stack(
+              fit: StackFit.expand,
               children: [
-                if (_booting) ...[
-                  const CircularProgressIndicator(),
-                  const SizedBox(height: 24),
-                  const Text('Starting NexxPass…'),
-                ] else if (_failed) ...[
-                  const Icon(Icons.error_outline, size: 48),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'NexxPass could not finish starting up.',
-                    textAlign: TextAlign.center,
+                AmbientAuthBackdrop(isDark: isDark),
+                SafeArea(
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 28),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 108,
+                            height: 108,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: RadialGradient(
+                                colors: [
+                                  accent.withValues(alpha: isDark ? 0.22 : 0.14),
+                                  accent.withValues(alpha: 0.0),
+                                ],
+                              ),
+                              border: Border.all(
+                                color: accent.withValues(
+                                  alpha: isDark ? 0.30 : 0.22,
+                                ),
+                                width: 1.2,
+                              ),
+                            ),
+                            child: const Center(child: AppLogo(size: 68)),
+                          ),
+                          const SizedBox(height: 18),
+                          Text(
+                            'NexxPass',
+                            style: theme.textTheme.headlineMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.4,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          if (_booting) ...[
+                            Text(
+                              'Preparing encrypted vault…',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant
+                                    .withValues(alpha: 0.85),
+                              ),
+                            ),
+                            const SizedBox(height: 22),
+                            SizedBox(
+                              width: 120,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(999),
+                                child: LinearProgressIndicator(
+                                  minHeight: 3,
+                                  color: accent,
+                                  backgroundColor: isDark
+                                      ? Colors.white.withValues(alpha: 0.10)
+                                      : Colors.black.withValues(alpha: 0.08),
+                                ),
+                              ),
+                            ),
+                          ] else if (_failed) ...[
+                            const SizedBox(height: 12),
+                            Container(
+                              constraints: const BoxConstraints(maxWidth: 360),
+                              padding: const EdgeInsets.all(20),
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? const Color(0xFF141622)
+                                        .withValues(alpha: 0.90)
+                                    : Colors.white.withValues(alpha: 0.94),
+                                borderRadius: BorderRadius.circular(24),
+                                border: Border.all(
+                                  color: theme.colorScheme.error
+                                      .withValues(alpha: 0.35),
+                                ),
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.error_outline_rounded,
+                                    size: 36,
+                                    color: theme.colorScheme.error,
+                                  ),
+                                  const SizedBox(height: 12),
+                                  const Text(
+                                    'NexxPass could not finish starting up.',
+                                    textAlign: TextAlign.center,
+                                  ),
+                                  const SizedBox(height: 18),
+                                  FilledButton(
+                                    onPressed: _boot,
+                                    child: const Text('Try again'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
                   ),
-                  const SizedBox(height: 24),
-                  FilledButton(
-                    onPressed: _boot,
-                    child: const Text('Try again'),
-                  ),
-                ],
+                ),
               ],
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }

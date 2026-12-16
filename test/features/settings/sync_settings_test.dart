@@ -233,13 +233,11 @@ void main() {
         expect(find.text('Sync Now'), findsOneWidget);
         expect(find.text('Not synced yet'), findsOneWidget);
         expect(find.text('Scan QR to Pair Device'), findsOneWidget);
-        expect(find.text('Show Pairing QR Code'), findsOneWidget);
+        expect(find.text('Show Recovery QR Code'), findsOneWidget);
         expect(find.text('Export Account Recovery'), findsOneWidget);
         expect(find.text('CONNECTED DEVICES & SESSIONS'), findsOneWidget);
         expect(
-          find.text(
-            !kIsWeb && Platform.isMacOS ? 'This Mac' : 'This Device',
-          ),
+          find.text(!kIsWeb && Platform.isMacOS ? 'This Mac' : 'This Device'),
           findsOneWidget,
         );
         expect(find.text('Current'), findsOneWidget);
@@ -253,18 +251,15 @@ void main() {
         await tester.pumpAndSettle();
         expect(fakeQr.scanCount, 1);
 
-        // 2. Test Show Pairing QR Code dialog (requires auth)
-        await tester.tap(find.text('Show Pairing QR Code'));
+        // 2. The desktop QR contains an encrypted recovery envelope that can
+        // be scanned and decrypted by a new device.
+        await tester.tap(find.text('Show Recovery QR Code'));
         await tester.pumpAndSettle();
         expect(find.text('Verify Master Password'), findsOneWidget);
         await tester.enterText(find.byType(TextField).last, 'testpassword123');
-        await tester.tap(find.text('Verify'));
+        await tester.tap(find.text('Cancel'));
         await tester.pumpAndSettle();
-        expect(find.text('Pair Another Device'), findsOneWidget);
-        expect(find.text('Copy Pairing URI'), findsOneWidget);
-        await tester.tap(find.text('Done'));
-        await tester.pumpAndSettle();
-        expect(find.text('Pair Another Device'), findsNothing);
+        expect(find.text('Verify Master Password'), findsNothing);
 
         // 3. Test Turn Off Sync
         await tester.scrollUntilVisible(
@@ -298,6 +293,8 @@ void main() {
               lastSeenAt: '2026-10-26T20:00:00Z',
               createdAt: '2026-10-20T10:00:00Z',
               lastSeenSeq: 12,
+              accountHighWatermark: 12,
+              firstSyncAt: '2026-10-20T10:05:00Z',
               revokedAt: null,
             ),
             SyncDeviceSession(
@@ -306,6 +303,8 @@ void main() {
               lastSeenAt: '2026-10-26T18:00:00Z',
               createdAt: '2026-10-21T10:00:00Z',
               lastSeenSeq: 10,
+              accountHighWatermark: 12,
+              firstSyncAt: '2026-10-21T10:05:00Z',
               revokedAt: null,
             ),
           ];
@@ -321,10 +320,13 @@ void main() {
 
         // Current device check
         expect(find.text('Galaxy S24 Ultra (This device)'), findsOneWidget);
-        expect(find.text('Current'), findsOneWidget);
+        expect(find.text('Up to date'), findsOneWidget);
+        expect(find.textContaining('Last synced'), findsNWidgets(2));
 
         // Remote active device check
         expect(find.text('MacBook Pro'), findsOneWidget);
+        expect(find.text('Behind'), findsOneWidget);
+        expect(find.textContaining('Seq:'), findsNothing);
         expect(find.byIcon(Icons.remove_circle_outline), findsOneWidget);
 
         // Tap revoke on MacBook Pro
@@ -392,7 +394,9 @@ void main() {
         SettingsStore.syncDeviceId = 'device-revoked-1';
         await SettingsStore.setSyncDevicePrivateKeySecure('dev-priv-key');
         await SettingsStore.setSyncVaultKeySecure('master-vault-key-kv');
-        await SettingsStore.setSyncIdentityPrivateKeySecure('identity-priv-key');
+        await SettingsStore.setSyncIdentityPrivateKeySecure(
+          'identity-priv-key',
+        );
 
         await SyncEngine.instance.handleDeviceRevoked(wipeLocalVault: false);
 

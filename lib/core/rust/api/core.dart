@@ -8,9 +8,9 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `as_bytes`, `attachment_info`, `attachment_manifest_entries`, `authenticator_subtitle`, `boot_time_ms`, `build_import_login`, `canonical_username`, `civil_from_days`, `clean_folder_name`, `compute_password_health`, `contains_word`, `days_from_civil`, `days_until`, `db_path`, `decrypt_sync_item_json`, `delete_record_attachments`, `display_username`, `domain_match_score`, `effective_login_from_record`, `effective_login`, `encrypt_sync_blob_payload`, `enforce_unlock_throttle`, `ensure_attachment_sync_ids_for_session`, `existing_key`, `expiry_month_end_days`, `export_record_json_for_session`, `extract_domain_label`, `extract_package_label`, `folder_from_plaintext`, `from_stored_api_credential`, `from_stored_attachments`, `from_stored_card`, `from_stored_custom_fields`, `from_stored_database`, `from_stored_identity`, `from_stored_linked_records`, `from_stored_login`, `from_stored_passkey`, `from_stored_password_history`, `from_stored_secure_note`, `from_stored_security_questions`, `from_stored_ssh_key`, `from_stored_uris`, `from_stored_wifi`, `generate`, `header_is_v2`, `import_dedupe_key`, `incoming_key`, `incoming_url`, `incoming_username`, `insert_plaintext_record`, `is_android_uri`, `is_generic_package_label`, `iso_date`, `join_address`, `json_is_empty`, `load_all_decrypted`, `load_folders_decrypted`, `load_passkey_projections`, `load_plaintext_by_uuid`, `load_record_by_uuid`, `load_record_v2_with_rid`, `looks_like_package`, `merge_fields`, `merge_plaintext`, `non_empty`, `normalise_domain`, `normalize_url`, `notes_match_score`, `now_unix`, `package_match_score_fields`, `package_match_score`, `parse_imported_records`, `parse_iso_date`, `parse_uri_match_mode`, `persist_record_plaintext`, `primary_uri`, `project_autofill_item`, `project_record_list_item`, `record_expiry_candidates`, `record_from_plaintext`, `record_type_name`, `record_unlock_failure`, `record_url`, `registrable_domain`, `require_v2`, `rewrite_plaintext_record`, `rewrite_record_v2`, `sanitize_filename`, `set_record_trashed`, `slot_aad`, `stored_record_type`, `strip_scheme`, `sync_attachment_aad`, `sync_attachment_padding_valid`, `title_match_score`, `title_user_key`, `to_stored_api_credential`, `to_stored_attachments`, `to_stored_card`, `to_stored_custom_fields`, `to_stored_database`, `to_stored_format`, `to_stored_identity`, `to_stored_linked_records`, `to_stored_login`, `to_stored_passkey`, `to_stored_password_history`, `to_stored_secure_note`, `to_stored_security_questions`, `to_stored_ssh_key`, `to_stored_uris`, `to_stored_wifi`, `union_json_lists`, `unlock_policy_for`, `update_folder_inner`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `update_passkey_cache_for_record`, `uri_entry_score`, `uri_match_mode_name`, `user_url_key`, `validate_record_payload`, `vault_db_path`, `verify_master_password_throttled`, `verify_schema_consistency`, `verify_vault_integrity`, `warm_caches_after_unlock`, `warm_session_caches`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BiometricSecret`, `NexxPassExportPayload`, `StoredRecord`, `SyncFolderPayload`, `SyncItemKind`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `apply_import_inner`, `as_bytes`, `attachment_info`, `attachment_manifest_entries`, `authenticator_subtitle`, `boot_time_ms`, `build_import_login`, `canonical_username`, `civil_from_days`, `clean_folder_name`, `commit_pull_page_state`, `compute_password_health`, `conflict_copy_payload`, `contains_word`, `days_from_civil`, `days_until`, `db_path`, `decrypt_sync_item_json`, `decrypt_sync_items`, `decrypt_v2_envelopes`, `delete_record_attachments`, `derive_account_recovery_key`, `display_username`, `domain_match_score`, `effective_login_from_record`, `effective_login`, `encrypt_sync_blob_payload`, `enforce_unlock_throttle`, `ensure_attachment_sync_ids_for_session`, `existing_key`, `expiry_month_end_days`, `export_record_json_for_session`, `extract_domain_label`, `extract_package_label`, `folder_from_plaintext`, `from_stored_api_credential`, `from_stored_attachments`, `from_stored_card`, `from_stored_custom_fields`, `from_stored_database`, `from_stored_identity`, `from_stored_linked_records`, `from_stored_login`, `from_stored_passkey`, `from_stored_password_history`, `from_stored_secure_note`, `from_stored_security_questions`, `from_stored_ssh_key`, `from_stored_uris`, `from_stored_wifi`, `generate`, `header_is_v2`, `import_dedupe_key`, `incoming_key`, `incoming_url`, `incoming_username`, `insert_plaintext_record`, `is_android_uri`, `is_generic_package_label`, `iso_date`, `join_address`, `json_is_empty`, `load_all_decrypted`, `load_folders_decrypted`, `load_passkey_projections`, `load_plaintext_by_uuid`, `load_record_by_uuid`, `load_record_v2_with_rid`, `looks_like_package`, `merge_fields`, `merge_plaintext`, `non_empty`, `normalise_domain`, `normalize_url`, `notes_match_score`, `now_unix`, `package_match_score_fields`, `package_match_score`, `parse_imported_records`, `parse_iso_date`, `parse_uri_match_mode`, `persist_record_plaintext`, `primary_uri`, `project_autofill_item`, `project_record_list_item`, `purge_expired_trash_with_envelopes`, `record_expiry_candidates`, `record_from_plaintext`, `record_type_name`, `record_unlock_failure`, `record_url`, `registrable_domain`, `require_v2`, `rewrite_plaintext_record`, `rewrite_record_v2`, `sanitize_filename`, `set_record_trashed`, `slot_aad`, `stored_record_type`, `strip_scheme`, `sync_attachment_aad`, `sync_attachment_padding_valid`, `title_match_score`, `title_user_key`, `to_stored_api_credential`, `to_stored_attachments`, `to_stored_card`, `to_stored_custom_fields`, `to_stored_database`, `to_stored_format`, `to_stored_identity`, `to_stored_linked_records`, `to_stored_login`, `to_stored_passkey`, `to_stored_password_history`, `to_stored_secure_note`, `to_stored_security_questions`, `to_stored_ssh_key`, `to_stored_uris`, `to_stored_wifi`, `union_json_lists`, `unlock_policy_for`, `update_folder_inner`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `update_passkey_cache_for_record`, `uri_entry_score`, `uri_match_mode_name`, `user_url_key`, `validate_record_payload`, `vault_db_path`, `verify_master_password_throttled`, `verify_schema_consistency`, `verify_vault_integrity`, `warm_caches_after_unlock`, `warm_session_caches`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BiometricSecret`, `NexxPassExportPayload`, `StoredRecord`, `SyncFolderPayload`, `SyncImportPayload`, `SyncItemKind`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// Register (or update) the vault database path.
 Future<void> setDbPath({required String path}) =>
@@ -454,6 +454,47 @@ Future<List<SyncVersionItem>> syncVersionGetAll() =>
 Future<PlatformInt64> syncMetaGetWatermark() =>
     RustLib.instance.api.crateApiCoreSyncMetaGetWatermark();
 
+Future<SyncStateSnapshot> syncStateGet() =>
+    RustLib.instance.api.crateApiCoreSyncStateGet();
+
+/// Applies authoritative item states from a push batch to the local version
+/// store and digest accumulator in one transaction. Returns the new digest.
+Future<String> syncDigestApplyUpdates({
+  required List<SyncPullVersionUpdate> updates,
+}) => RustLib.instance.api.crateApiCoreSyncDigestApplyUpdates(updates: updates);
+
+/// Clears the local digest baseline so the next full snapshot rebuilds it.
+Future<void> syncDigestReset() =>
+    RustLib.instance.api.crateApiCoreSyncDigestReset();
+
+/// Mirrors the durable seed state into SQLite.
+Future<void> syncMetaSetSeedState({required String seedState}) =>
+    RustLib.instance.api.crateApiCoreSyncMetaSetSeedState(seedState: seedState);
+
+Future<void> syncStateMigrateFromPrefs({
+  required PlatformInt64 watermarkSeq,
+  required PlatformInt64 pullCheckpointSeq,
+  required String pullContinuationToken,
+  required PlatformInt64 pullProgress,
+  required String syncSeedState,
+}) => RustLib.instance.api.crateApiCoreSyncStateMigrateFromPrefs(
+  watermarkSeq: watermarkSeq,
+  pullCheckpointSeq: pullCheckpointSeq,
+  pullContinuationToken: pullContinuationToken,
+  pullProgress: pullProgress,
+  syncSeedState: syncSeedState,
+);
+
+/// Advances the verified watermark only after a contiguous pull range was
+/// committed, and only when the optional digest matches.
+Future<bool> syncPullFinalize({
+  required PlatformInt64 targetSeq,
+  required String expectedDigest,
+}) => RustLib.instance.api.crateApiCoreSyncPullFinalize(
+  targetSeq: targetSeq,
+  expectedDigest: expectedDigest,
+);
+
 Future<void> syncMetaSetWatermark({required PlatformInt64 watermarkSeq}) =>
     RustLib.instance.api.crateApiCoreSyncMetaSetWatermark(
       watermarkSeq: watermarkSeq,
@@ -577,6 +618,40 @@ Future<bool> syncRecordConflicts({
   syncKey: syncKey,
 );
 
+/// Computes canonical content fingerprints for every non-trashed record in a
+/// single SQLite read and single FFI call. Plaintext never crosses the bridge:
+/// only `(uuid, title, blake3_hex)` is returned.
+Future<List<SyncRecordFingerprint>> syncRecordDuplicateFingerprints({
+  required String titleSuffix,
+}) => RustLib.instance.api.crateApiCoreSyncRecordDuplicateFingerprints(
+  titleSuffix: titleSuffix,
+);
+
+/// Materialize an authoritative remote record as a local-only conflict copy
+/// with a fresh UUID. Plaintext never leaves Rust. Returns `None` for folders.
+///
+/// If an identical conflict copy already exists, its UUID is returned instead
+/// of inserting another duplicate. This closes the loop where a stale
+/// re-import produced one new `(Conflicted Copy)` per sync cycle while the
+/// conflict store only remembered the newest copy.
+Future<String?> syncMaterializeConflictCopy({
+  required String itemId,
+  required PlatformInt64 version,
+  required PlatformInt64 keyVersion,
+  required String blob,
+  required List<int> accountId,
+  required List<int> syncKey,
+  required String titleSuffix,
+}) => RustLib.instance.api.crateApiCoreSyncMaterializeConflictCopy(
+  itemId: itemId,
+  version: version,
+  keyVersion: keyVersion,
+  blob: blob,
+  accountId: accountId,
+  syncKey: syncKey,
+  titleSuffix: titleSuffix,
+);
+
 /// Decrypt and import a pull page in Rust. Item plaintext and record fields
 /// never cross the Flutter bridge; only IDs and attachment metadata return.
 Future<List<SyncPullRecord>> syncDecryptAndImportBatch({
@@ -587,6 +662,22 @@ Future<List<SyncPullRecord>> syncDecryptAndImportBatch({
   items: items,
   accountId: accountId,
   syncKeys: syncKeys,
+);
+
+/// Decrypt, import and durably commit one pull page in a single SQLite
+/// transaction. Imported records/folders, item versions, the pull checkpoint,
+/// continuation token and digest state all commit together; the caller may ACK
+/// the page only after this function returns.
+Future<List<SyncPullRecord>> syncCommitPullPage({
+  required List<SyncPullItem> items,
+  required List<int> accountId,
+  required List<Uint8List> syncKeys,
+  required SyncPullPageCommit commit,
+}) => RustLib.instance.api.crateApiCoreSyncCommitPullPage(
+  items: items,
+  accountId: accountId,
+  syncKeys: syncKeys,
+  commit: commit,
 );
 
 /// The configured master-password re-verification interval in days (7/14/30).
@@ -882,6 +973,38 @@ Future<String> exportVaultJson() =>
 /// Serializes a single record as JSON for incremental sync encryption.
 Future<String> exportRecordJson({required String uuid}) =>
     RustLib.instance.api.crateApiCoreExportRecordJson(uuid: uuid);
+
+/// Encrypts an account recovery payload using the version-3 recovery envelope.
+/// The Argon2id-derived key stays inside Rust and is zeroized after use.
+Future<Uint8List> encryptAccountRecoveryV3({
+  required List<int> payload,
+  required String masterPassword,
+  required int memoryKib,
+  required int iterations,
+  required int parallelism,
+}) => RustLib.instance.api.crateApiCoreEncryptAccountRecoveryV3(
+  payload: payload,
+  masterPassword: masterPassword,
+  memoryKib: memoryKib,
+  iterations: iterations,
+  parallelism: parallelism,
+);
+
+/// Decrypts a version-3 account recovery envelope.
+/// Authentication failures map to the same error as an incorrect password.
+Future<Uint8List> decryptAccountRecoveryV3({
+  required List<int> payload,
+  required String masterPassword,
+  required int memoryKib,
+  required int iterations,
+  required int parallelism,
+}) => RustLib.instance.api.crateApiCoreDecryptAccountRecoveryV3(
+  payload: payload,
+  masterPassword: masterPassword,
+  memoryKib: memoryKib,
+  iterations: iterations,
+  parallelism: parallelism,
+);
 
 /// Serializes the unlocked vault as a FIDO Credential Exchange Format (CXF
 /// 1.0) document — the payload Android's Credentials Transfer API hands a
@@ -3143,6 +3266,44 @@ class SyncPullItem {
           blob == other.blob;
 }
 
+/// State committed atomically with each imported pull page.
+class SyncPullPageCommit {
+  final PlatformInt64 checkpointSeq;
+  final String continuationToken;
+  final PlatformInt64 pullProgress;
+  final List<SyncPullVersionUpdate> versionUpdates;
+
+  /// Computed from the committed accumulator by Rust; callers leave empty.
+  final String checkpointDigest;
+
+  const SyncPullPageCommit({
+    required this.checkpointSeq,
+    required this.continuationToken,
+    required this.pullProgress,
+    required this.versionUpdates,
+    required this.checkpointDigest,
+  });
+
+  @override
+  int get hashCode =>
+      checkpointSeq.hashCode ^
+      continuationToken.hashCode ^
+      pullProgress.hashCode ^
+      versionUpdates.hashCode ^
+      checkpointDigest.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SyncPullPageCommit &&
+          runtimeType == other.runtimeType &&
+          checkpointSeq == other.checkpointSeq &&
+          continuationToken == other.continuationToken &&
+          pullProgress == other.pullProgress &&
+          versionUpdates == other.versionUpdates &&
+          checkpointDigest == other.checkpointDigest;
+}
+
 class SyncPullRecord {
   final String recordId;
   final List<SyncPullAttachment> attachments;
@@ -3159,6 +3320,100 @@ class SyncPullRecord {
           runtimeType == other.runtimeType &&
           recordId == other.recordId &&
           attachments == other.attachments;
+}
+
+/// One item's authoritative server state after a pull or an applied push.
+class SyncPullVersionUpdate {
+  final String itemId;
+  final PlatformInt64 version;
+  final bool deleted;
+
+  const SyncPullVersionUpdate({
+    required this.itemId,
+    required this.version,
+    required this.deleted,
+  });
+
+  @override
+  int get hashCode => itemId.hashCode ^ version.hashCode ^ deleted.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SyncPullVersionUpdate &&
+          runtimeType == other.runtimeType &&
+          itemId == other.itemId &&
+          version == other.version &&
+          deleted == other.deleted;
+}
+
+/// Non-secret duplicate-detection fingerprint for one unlocked vault record.
+class SyncRecordFingerprint {
+  final String uuid;
+  final String title;
+  final String fingerprint;
+
+  const SyncRecordFingerprint({
+    required this.uuid,
+    required this.title,
+    required this.fingerprint,
+  });
+
+  @override
+  int get hashCode => uuid.hashCode ^ title.hashCode ^ fingerprint.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SyncRecordFingerprint &&
+          runtimeType == other.runtimeType &&
+          uuid == other.uuid &&
+          title == other.title &&
+          fingerprint == other.fingerprint;
+}
+
+/// Durable sync state mirrored through the bridge for migration and debugging.
+class SyncStateSnapshot {
+  final PlatformInt64 watermarkSeq;
+  final PlatformInt64 lastSyncedAt;
+  final PlatformInt64 pullCheckpointSeq;
+  final String pullContinuationToken;
+  final PlatformInt64 pullProgress;
+  final String checkpointDigest;
+  final String syncSeedState;
+
+  const SyncStateSnapshot({
+    required this.watermarkSeq,
+    required this.lastSyncedAt,
+    required this.pullCheckpointSeq,
+    required this.pullContinuationToken,
+    required this.pullProgress,
+    required this.checkpointDigest,
+    required this.syncSeedState,
+  });
+
+  @override
+  int get hashCode =>
+      watermarkSeq.hashCode ^
+      lastSyncedAt.hashCode ^
+      pullCheckpointSeq.hashCode ^
+      pullContinuationToken.hashCode ^
+      pullProgress.hashCode ^
+      checkpointDigest.hashCode ^
+      syncSeedState.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SyncStateSnapshot &&
+          runtimeType == other.runtimeType &&
+          watermarkSeq == other.watermarkSeq &&
+          lastSyncedAt == other.lastSyncedAt &&
+          pullCheckpointSeq == other.pullCheckpointSeq &&
+          pullContinuationToken == other.pullContinuationToken &&
+          pullProgress == other.pullProgress &&
+          checkpointDigest == other.checkpointDigest &&
+          syncSeedState == other.syncSeedState;
 }
 
 class SyncVersionItem {

@@ -66,73 +66,68 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  test('CameraQrScanner fails closed on macOS instead of opening a camera',
-      () async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-    expect(await const CameraQrScanner().scan(_FakeBuildContext()), isNull);
-    expect(await const CameraQrScanner().scanSync(_FakeBuildContext()), isNull);
-    debugDefaultTargetPlatformOverride = null;
-  });
-
-  testWidgets(
-    'sync settings keeps the code display but hides the scan row',
-    (tester) async {
-      await tester.pumpWidget(
-        ProviderScope(
-          child: MaterialApp(
-            home: SyncSettingsScreen(syncClient: FakeSyncClient()),
-          ),
-        ),
+  test(
+    'CameraQrScanner fails closed on macOS instead of opening a camera',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      expect(await const CameraQrScanner().scan(_FakeBuildContext()), isNull);
+      expect(
+        await const CameraQrScanner().scanSync(_FakeBuildContext()),
+        isNull,
       );
-      await tester.pumpAndSettle();
-
-      expect(find.text('Show Pairing QR Code'), findsOneWidget);
-      expect(find.text('Scan QR to Pair Device'), findsNothing);
-
-      // Nothing tappable means no scan can be triggered.
-      await tester.tap(find.text('Show Pairing QR Code'), warnIfMissed: false);
-      await tester.pumpAndSettle();
-      expect(fakeQr.scanCount, 0);
+      debugDefaultTargetPlatformOverride = null;
     },
-    variant: macOs,
   );
 
-  testWidgets(
-    'sync setup wizard hides the scan row',
-    (tester) async {
-      await tester.pumpWidget(
-        const ProviderScope(
-          child: MaterialApp(home: SyncSetupWizardScreen()),
+  testWidgets('sync settings shows recovery QR but hides the scan row', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: SyncSettingsScreen(syncClient: FakeSyncClient()),
         ),
-      );
-      await tester.pumpAndSettle();
+      ),
+    );
+    await tester.pumpAndSettle();
 
-      expect(find.text('Primary Device Setup'), findsOneWidget);
-      expect(find.text('Scan QR Code to Pair'), findsNothing);
-      expect(fakeQr.scanCount, 0);
-    },
-    variant: macOs,
-  );
+    expect(find.text('Show Recovery QR Code'), findsOneWidget);
+    expect(find.text('Scan QR to Pair Device'), findsNothing);
 
-  testWidgets(
-    'link account keeps pairing code display, hides scan option',
-    (tester) async {
-      tester.view.physicalSize = const Size(1200, 2400);
-      addTearDown(() => tester.view.resetPhysicalSize());
+    // Nothing tappable means no scan can be triggered.
+    await tester.tap(find.text('Show Recovery QR Code'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(fakeQr.scanCount, 0);
+  }, variant: macOs);
 
-      await tester.pumpWidget(
-        const ProviderScope(
-          child: MaterialApp(home: LinkAccountScreen(enablePolling: false)),
-        ),
-      );
-      await tester.pumpAndSettle();
+  testWidgets('sync setup wizard hides the scan row', (tester) async {
+    await tester.pumpWidget(
+      const ProviderScope(child: MaterialApp(home: SyncSetupWizardScreen())),
+    );
+    await tester.pumpAndSettle();
 
-      expect(find.text('Import Recovery File'), findsOneWidget);
-      expect(find.text('Scan QR Code'), findsNothing);
-      expect(fakeQr.scanCount, 0);
-    },
-    variant: macOs,
-  );
+    expect(find.text('Primary Device Setup'), findsOneWidget);
+    expect(find.text('Scan QR Code to Pair'), findsNothing);
+    expect(fakeQr.scanCount, 0);
+  }, variant: macOs);
+
+  testWidgets('link account keeps pairing code display, hides scan option', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 2400);
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: LinkAccountScreen(enablePolling: false)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Import Recovery File'), findsOneWidget);
+    expect(find.text('Scan QR Code'), findsNothing);
+    expect(fakeQr.scanCount, 0);
+  }, variant: macOs);
 
   testWidgets(
     'record editor hides every scan affordance and never auto-scans',

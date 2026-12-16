@@ -4,13 +4,25 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 
+import '../../core/utils/perf_log.dart';
+
 import '../../core/constants/settings_store.dart';
 import 'sync_crypto.dart';
+import 'sync_protocol_error.dart';
 
 const int _maxSyncBatchRequestBytes = 900 * 1024;
 const int _maxSyncBatchOperations = 100;
 const int _maxAttachmentEnvelopeBytes = 10 * 1024 * 1024 + 64 * 1024;
 const int _maxAttachmentHttpResponseBytes = 16 * 1024 * 1024;
+
+/// Test seam for exercising client parsing without a live HTTP server.
+typedef SyncRequestSender = Future<Map<String, dynamic>> Function({
+  required String method,
+  required String path,
+  Map<String, dynamic>? bodyJson,
+  bool isIdentity,
+  int maxResponseBytes,
+});
 
 /// Mutation operation representation for NPSSv1 batch synchronization.
 class SyncMutation {
@@ -102,6 +114,12 @@ class PullPageResponse {
   final String pageReceipt;
   final String? continuationToken;
 
+  /// Server checkpoint digest at [highWatermark], when advertised.
+  final String? checkpointDigest;
+
+  /// Opaque server-stored client MAC for [highWatermark], when present.
+  final String? checkpointMac;
+
   bool get hasMore => !done;
 
   PullPageResponse({
@@ -112,6 +130,8 @@ class PullPageResponse {
     required this.done,
     required this.pageReceipt,
     this.continuationToken,
+    this.checkpointDigest,
+    this.checkpointMac,
   });
 
   factory PullPageResponse.fromJson(Map<String, dynamic> json) {
@@ -126,11 +146,43 @@ class PullPageResponse {
       done: json['done'] as bool? ?? true,
       pageReceipt: json['page_receipt'] as String? ?? '',
       continuationToken: json['continuation_token'] as String?,
+      checkpointDigest: json['checkpoint_digest'] as String?,
+      checkpointMac: json['checkpoint_mac'] as String?,
     );
   }
 }
 
-/// Represents an active device or session connected to the sync server.
+/// Capabilities advertised by `/v1/accounts/me`.
+abstract class SyncCapabilities {
+  static const String checkpointDigestV1 = 'sync.checkpoint_digest.v1';
+}
+
+/// Authoritative server metadata used to distinguish an empty account from a
+/// newly enrolled device that should only pull existing account data.
+class SyncServerMetadata {
+  final int highWatermark;
+  final int deviceCheckpoint;
+  final bool hasSyncedItems;
+  final bool isAccountCreator;
+
+  /// Wire protocol version. Absent on legacy servers, which are treated as v1.
+  final int protocolVersion;
+
+  /// Optional features enabled by the server. Legacy servers advertise none.
+  final Set<String> capabilities;
+
+  const SyncServerMetadata({
+    required this.highWatermark,
+    required this.deviceCheckpoint,
+    required this.hasSyncedItems,
+    required this.isAccountCreator,
+    this.protocolVersion = 1,
+    this.capabilities = const <String>{},
+  });
+
+  bool supports(String capability) => capabilities.contains(capability);
+}
+
 class SyncDeviceSession {
   final String deviceId;
   final String deviceLabel;
@@ -138,6 +190,7 @@ class SyncDeviceSession {
   final String? lastSeenAt;
   final String? firstSyncAt;
   final int lastSeenSeq;
+  final int? accountHighWatermark;
   final int? ackedKeyVersion;
   final String? revokedAt;
 
@@ -148,13 +201,17 @@ class SyncDeviceSession {
     this.lastSeenAt,
     this.firstSyncAt,
     required this.lastSeenSeq,
+    this.accountHighWatermark,
     this.ackedKeyVersion,
     this.revokedAt,
   });
 
   bool get isRevoked => revokedAt != null && revokedAt!.isNotEmpty;
 
-  factory SyncDeviceSession.fromJson(Map<String, dynamic> json) {
+  factory SyncDeviceSession.fromJson(
+    Map<String, dynamic> json, {
+    int? accountHighWatermark,
+  }) {
     return SyncDeviceSession(
       deviceId: json['device_id'] as String? ?? '',
       deviceLabel: json['device_label'] as String? ?? 'Device',
@@ -162,6 +219,7 @@ class SyncDeviceSession {
       lastSeenAt: json['last_seen_at'] as String?,
       firstSyncAt: json['first_sync_at'] as String?,
       lastSeenSeq: (json['last_seen_seq'] as num?)?.toInt() ?? 0,
+      accountHighWatermark: accountHighWatermark,
       ackedKeyVersion: (json['acked_key_version'] as num?)?.toInt(),
       revokedAt: json['revoked_at'] as String?,
     );
@@ -187,7 +245,14 @@ class SyncClient {
   final SyncCrypto crypto;
   final HttpClient _httpClient;
 
-  SyncClient({SyncCrypto? crypto, HttpClient? httpClient})
+  @visibleForTesting
+  final SyncRequestSender? requestSender;
+  int bytesSentThisCycle = 0;
+  int bytesReceivedThisCycle = 0;
+  int lastRequestBytes = 0;
+  int lastResponseBytes = 0;
+
+  SyncClient({SyncCrypto? crypto, HttpClient? httpClient, this.requestSender})
     : crypto = crypto ?? SyncCrypto.instance,
       _httpClient =
           httpClient ??
@@ -250,6 +315,22 @@ class SyncClient {
     final bodyBytes = bodyJson != null
         ? utf8.encode(jsonEncode(bodyJson))
         : const <int>[];
+    final sender = requestSender;
+    if (sender != null) {
+      lastRequestBytes = bodyBytes.length;
+      bytesSentThisCycle += bodyBytes.length;
+      return sender(
+        method: method,
+        path: path,
+        bodyJson: bodyJson,
+        isIdentity: isIdentity,
+        maxResponseBytes: maxResponseBytes,
+      );
+    }
+    final requestWatch = Stopwatch()..start();
+    final safePath = path.split('?').first;
+    lastRequestBytes = bodyBytes.length;
+    bytesSentThisCycle += bodyBytes.length;
     final headers = await crypto.signHeaders(
       method: method,
       path: path,
@@ -280,6 +361,13 @@ class SyncClient {
       resp,
       maxBytes: maxResponseBytes,
     );
+    final responseBytes = utf8.encode(respText).length;
+    lastResponseBytes = responseBytes;
+    bytesReceivedThisCycle += responseBytes;
+    requestWatch.stop();
+    perfLog(
+      'sync.http method=$method path=$safePath request_bytes=${bodyBytes.length} response_bytes=$responseBytes elapsed_ms=${requestWatch.elapsedMilliseconds} status=${resp.statusCode}',
+    );
     Map<String, dynamic> json = {};
     if (respText.isNotEmpty) {
       try {
@@ -296,13 +384,20 @@ class SyncClient {
       return json;
     }
 
-    final errCode = json['error']?['code'] ?? 'http_${resp.statusCode}';
-    final errMsg =
-        json['error']?['message'] ??
-        (respText.isNotEmpty && respText.length < 200
-            ? respText
-            : 'HTTP ${resp.statusCode}');
-    throw HttpException('$errCode: $errMsg', uri: uri);
+    final errorBody = json['error'];
+    final fallbackMessage = respText.isNotEmpty && respText.length < 200
+        ? respText
+        : 'HTTP ${resp.statusCode}';
+    // New servers advertise a stable canonical code; old servers only send the
+    // legacy lowercase code. Accept both and keep the legacy shape readable.
+    throw SyncProtocolError.fromErrorBody(
+      body: errorBody is Map<String, dynamic>
+          ? errorBody
+          : <String, dynamic>{'code': 'http_${resp.statusCode}'},
+      statusCode: resp.statusCode,
+      uri: uri,
+      fallbackMessage: fallbackMessage,
+    );
   }
 
   /// Register a new account and primary device on the sync server.
@@ -423,7 +518,13 @@ class SyncClient {
     }
 
     final results = <dynamic>[];
-    for (final chunk in chunkBatchOperations(operations)) {
+    int? newWatermark;
+    final chunks = chunkBatchOperations(operations);
+    var chunkNumber = 0;
+    for (final chunk in chunks) {
+      chunkNumber++;
+      final chunkBytes = utf8.encode(jsonEncode({'operations': chunk})).length;
+      final chunkWatch = Stopwatch()..start();
       final response = await _sendSignedRequest(
         method: 'POST',
         path: '/v1/sync/batch',
@@ -435,10 +536,32 @@ class SyncClient {
           'Sync batch response is missing its results list.',
         );
       }
+      final responseWatermark = (response['new_watermark'] as num?)?.toInt();
+      if (responseWatermark != null) {
+        newWatermark = responseWatermark;
+      }
       results.addAll(chunkResults);
+      chunkWatch.stop();
+      final statusCounts = <String, int>{};
+      for (final result in chunkResults) {
+        if (result is Map<String, dynamic>) {
+          final status = result['status'] as String? ?? 'missing';
+          statusCounts[status] = (statusCounts[status] ?? 0) + 1;
+        }
+      }
+      perfLog(
+        'sync.push.batch batch=$chunkNumber/${chunks.length} items=${chunk.length} request_bytes=$chunkBytes elapsed_ms=${chunkWatch.elapsedMilliseconds} statuses=$statusCounts',
+      );
     }
-    return {'results': results};
+    return {
+      'results': results,
+      'new_watermark': ?newWatermark,
+    };
   }
+
+  /// Fetch the authoritative state of one item (used for conflict copies).
+  Future<Map<String, dynamic>> getSyncItem(String itemId) =>
+      _sendSignedRequest(method: 'GET', path: '/v1/sync/items/$itemId');
 
   /// Upload an opaque, end-to-end encrypted attachment envelope.
   Future<void> putAttachment({
@@ -512,12 +635,16 @@ class SyncClient {
     required String syncSessionId,
     required int terminalSeq,
     required String pageReceipt,
+    String? checkpointMac,
   }) async {
-    final body = {
+    final body = <String, dynamic>{
       'sync_session_id': syncSessionId,
       'terminal_seq': terminalSeq,
       'page_receipt': pageReceipt,
     };
+    if (checkpointMac != null && checkpointMac.isNotEmpty) {
+      body['checkpoint_mac'] = checkpointMac;
+    }
 
     await _sendSignedRequest(
       method: 'POST',
@@ -527,11 +654,56 @@ class SyncClient {
   }
 
   /// List all active devices and sessions associated with the sync account via GET /v1/devices.
+  Future<SyncServerMetadata?> getSyncServerMetadata() async {
+    final json = await _sendSignedRequest(
+      method: 'GET',
+      path: '/v1/accounts/me',
+    );
+    final checkpoint = json['checkpoint'];
+    final device = json['device'];
+    if (checkpoint is! Map<String, dynamic> ||
+        device is! Map<String, dynamic>) {
+      return null;
+    }
+    int? readInt(Object? value) => value is num ? value.toInt() : null;
+    final highWatermark = readInt(json['high_watermark']);
+    final deviceCheckpoint = readInt(checkpoint['last_seen_seq']);
+    final hasSyncedItems = json['has_synced_items'];
+    final isAccountCreator = device['is_account_creator'];
+    if (highWatermark == null ||
+        deviceCheckpoint == null ||
+        hasSyncedItems is! bool ||
+        isAccountCreator is! bool) {
+      return null;
+    }
+    final protocolVersion = json['protocol_version'] is num
+        ? (json['protocol_version'] as num).toInt()
+        : 1;
+    final rawCapabilities = json['capabilities'];
+    final capabilities = rawCapabilities is List
+        ? rawCapabilities.whereType<String>().toSet()
+        : const <String>{};
+    return SyncServerMetadata(
+      highWatermark: highWatermark,
+      deviceCheckpoint: deviceCheckpoint,
+      hasSyncedItems: hasSyncedItems,
+      isAccountCreator: isAccountCreator,
+      protocolVersion: protocolVersion,
+      capabilities: capabilities,
+    );
+  }
+
   Future<List<SyncDeviceSession>> listDevices() async {
     final json = await _sendSignedRequest(method: 'GET', path: '/v1/devices');
     final list = json['devices'] as List<dynamic>? ?? [];
+    final accountHighWatermark = (json['high_watermark'] as num?)?.toInt();
     return list
-        .map((item) => SyncDeviceSession.fromJson(item as Map<String, dynamic>))
+        .map(
+          (item) => SyncDeviceSession.fromJson(
+            item as Map<String, dynamic>,
+            accountHighWatermark: accountHighWatermark,
+          ),
+        )
         .toList();
   }
 

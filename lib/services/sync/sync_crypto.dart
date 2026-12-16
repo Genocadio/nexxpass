@@ -80,6 +80,33 @@ class SyncCrypto {
     return crypto_pkg.sha256.convert(bytes).toString();
   }
 
+  /// Client-generated MAC over `(seq, checkpoint digest)` used as optional
+  /// adversarial protection for checkpoint verification.
+  static String checkpointMac({
+    required int seq,
+    required String digestHex,
+    required List<int> syncKey,
+  }) {
+    if (digestHex.length != 32) {
+      throw const FormatException('Checkpoint digest must be 32 hex chars.');
+    }
+    final digestBytes = <int>[];
+    for (var i = 0; i < digestHex.length; i += 2) {
+      digestBytes.add(int.parse(digestHex.substring(i, i + 2), radix: 16));
+    }
+    final seqBytes = ByteData(8);
+    seqBytes.setUint64(0, seq, Endian.big);
+    final builder = BytesBuilder(copy: false)
+      ..add(utf8.encode('NexxPass/CheckpointMac/v1'))
+      ..add(seqBytes.buffer.asUint8List())
+      ..add(digestBytes);
+    final hmac = crypto_pkg.Hmac(
+      crypto_pkg.sha256,
+      syncKey,
+    ).convert(builder.toBytes());
+    return base64UrlNoPad(hmac.bytes);
+  }
+
   /// Generates a valid 105-byte wrap payload (version 1 byte + 104 payload bytes).
   List<int> generateMockWrap() {
     final wrap = List<int>.filled(105, 0);

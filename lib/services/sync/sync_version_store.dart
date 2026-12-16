@@ -1,6 +1,8 @@
 import 'dart:convert';
+
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import '../../core/rust/api/core.dart' as rust;
 import '../../core/rust/frb_generated.dart';
 
@@ -14,7 +16,9 @@ class SyncVersionStore {
 
   static const String _storageKey = 'nexxpass_sync_item_versions';
   final Map<String, int> _versions = {};
+  final Map<String, String> _attachmentManifestFingerprints = {};
   bool _loaded = false;
+  bool _loadedFromRust = false;
 
   /// Initializes and preloads the version map into memory.
   Future<void> init() async {
@@ -22,22 +26,40 @@ class SyncVersionStore {
   }
 
   Future<void> _ensureLoaded() async {
-    if (_loaded) return;
+    if (_loaded && (!RustLib.instance.initialized || _loadedFromRust)) return;
     if (RustLib.instance.initialized) {
       try {
         final entries = await rust.syncVersionGetAll();
         for (final e in entries) {
-          _versions[e.itemId] = e.version.toInt();
+          final v = e.version.toInt();
+          final existing = _versions[e.itemId] ?? 0;
+          if (v > existing) {
+            _versions[e.itemId] = v;
+          }
         }
         _loaded = true;
+        _loadedFromRust = true;
 
         // Migrate legacy SharedPreferences versions to SQLite
         final prefs = await SharedPreferences.getInstance();
         final raw = prefs.getString(_storageKey);
         if (raw != null && raw.isNotEmpty) {
           final decoded = jsonDecode(raw) as Map<String, dynamic>;
+          final rawVersions = decoded['versions'];
+          final versions = rawVersions is Map<String, dynamic>
+              ? rawVersions
+              : decoded;
+          final rawManifests = decoded['attachment_manifests'];
+          if (rawManifests is Map<String, dynamic>) {
+            for (final entry in rawManifests.entries) {
+              if (entry.value is String) {
+                _attachmentManifestFingerprints[entry.key] =
+                    entry.value as String;
+              }
+            }
+          }
           final toMigrate = <String, int>{};
-          for (final entry in decoded.entries) {
+          for (final entry in versions.entries) {
             if (entry.value is num) {
               final v = (entry.value as num).toInt();
               if (!_versions.containsKey(entry.key)) {
@@ -54,6 +76,9 @@ class SyncVersionStore {
           }
           await prefs.remove(_storageKey);
         }
+        if (_attachmentManifestFingerprints.isNotEmpty) {
+          await _persist();
+        }
         return;
       } catch (_) {
         // Fallback for environments where the Rust bridge is uninitialized (e.g. unit tests)
@@ -65,7 +90,20 @@ class SyncVersionStore {
       final raw = prefs.getString(_storageKey);
       if (raw != null && raw.isNotEmpty) {
         final decoded = jsonDecode(raw) as Map<String, dynamic>;
-        for (final entry in decoded.entries) {
+        final rawVersions = decoded['versions'];
+        final versions = rawVersions is Map<String, dynamic>
+            ? rawVersions
+            : decoded;
+        final rawManifests = decoded['attachment_manifests'];
+        if (rawManifests is Map<String, dynamic>) {
+          for (final entry in rawManifests.entries) {
+            if (entry.value is String) {
+              _attachmentManifestFingerprints[entry.key] =
+                  entry.value as String;
+            }
+          }
+        }
+        for (final entry in versions.entries) {
           if (entry.value is num) {
             _versions[entry.key] = (entry.value as num).toInt();
           }
@@ -75,8 +113,65 @@ class SyncVersionStore {
     _loaded = true;
   }
 
+  Future<List<Map<String, dynamic>>?> getAttachmentManifest(
+    String itemId,
+  ) async {
+    await _ensureLoaded();
+    final fingerprint = _attachmentManifestFingerprints[itemId];
+    if (fingerprint == null) return null;
+    try {
+      final decoded = jsonDecode(fingerprint);
+      if (decoded is! List) return null;
+      return decoded
+          .whereType<Map<String, dynamic>>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> setAttachmentManifest(
+    String itemId,
+    List<Map<String, dynamic>> manifest,
+  ) async {
+    await _ensureLoaded();
+    _attachmentManifestFingerprints[itemId] = jsonEncode(
+      manifest
+          .map(
+            (item) => {
+              'attachment_id': item['attachment_id'],
+              'size': item['size'],
+            },
+          )
+          .toList(),
+    );
+    await _persist();
+  }
+
   int getVersion(String itemId) {
     return _versions[itemId] ?? 0;
+  }
+
+  /// Synchronizes the in-memory version map after Rust commits a pull page
+  /// directly to SQLite `sync_version_store`. Without this, subsequent edits,
+  /// deletes, or reconciliations in the same session read stale versions and
+  /// send wrong `base_version` values to the server.
+  void applyInMemoryVersions(Map<String, int> versions) {
+    for (final entry in versions.entries) {
+      final existing = _versions[entry.key] ?? 0;
+      if (entry.value > existing) {
+        _versions[entry.key] = entry.value;
+      }
+    }
+  }
+
+  /// Reloads the in-memory version map from SQLite.
+  Future<void> reload() async {
+    _loaded = false;
+    _loadedFromRust = false;
+    _versions.clear();
+    await _ensureLoaded();
   }
 
   Future<void> setVersion(String itemId, int version) async {
@@ -137,7 +232,9 @@ class SyncVersionStore {
   Future<void> clear() async {
     final existingKeys = _versions.keys.toList();
     _versions.clear();
+    _attachmentManifestFingerprints.clear();
     _loaded = false;
+    _loadedFromRust = false;
     if (RustLib.instance.initialized) {
       for (final itemId in existingKeys) {
         try {
@@ -154,7 +251,28 @@ class SyncVersionStore {
   Future<void> _persist() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_storageKey, jsonEncode(_versions));
+      if (RustLib.instance.initialized) {
+        // Versions live durably in SQLite; never re-write the entire version
+        // map into SharedPreferences when only attachment manifests need prefs.
+        if (_attachmentManifestFingerprints.isEmpty) {
+          await prefs.remove(_storageKey);
+        } else {
+          await prefs.setString(
+            _storageKey,
+            jsonEncode({
+              'attachment_manifests': _attachmentManifestFingerprints,
+            }),
+          );
+        }
+        return;
+      }
+      await prefs.setString(
+        _storageKey,
+        jsonEncode({
+          'versions': _versions,
+          'attachment_manifests': _attachmentManifestFingerprints,
+        }),
+      );
     } catch (_) {}
   }
 }

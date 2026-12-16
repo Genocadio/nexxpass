@@ -76,22 +76,23 @@ class BrowserExtensionBridge {
                     item.recordType == 'passkey' ||
                     item.recordType == 'card'),
           )
-          .map((item) => {
-                'uuid': item.uuid,
-                'title': formatRecordTitle(item.title),
-                'username': item.recordType == 'card'
-                    ? (item.cardBrand ?? 'Payment card')
-                    : item.username,
-                'domain':
-                    _extractHost(item.primaryUri ?? item.url) ?? item.title,
-                'favorite': item.favorite,
-                'hasTotp': item.hasTotp || item.recordType == 'authenticator',
-                'isPasskey': item.recordType == 'passkey',
-                'hasPasskey': item.recordType == 'passkey' ||
-                    item.tags.contains('passkey'),
-                'recordType': item.recordType,
-                'cardBrand': item.cardBrand ?? '',
-              })
+          .map(
+            (item) => {
+              'uuid': item.uuid,
+              'title': formatRecordTitle(item.title),
+              'username': item.recordType == 'card'
+                  ? (item.cardBrand ?? 'Payment card')
+                  : item.username,
+              'domain': _extractHost(item.primaryUri ?? item.url) ?? item.title,
+              'favorite': item.favorite,
+              'hasTotp': item.hasTotp || item.recordType == 'authenticator',
+              'isPasskey': item.recordType == 'passkey',
+              'hasPasskey':
+                  item.recordType == 'passkey' || item.tags.contains('passkey'),
+              'recordType': item.recordType,
+              'cardBrand': item.cardBrand ?? '',
+            },
+          )
           .toList();
       await _autofillHostChannel.invokeMethod<bool>(
         'syncCredentialIdentities',
@@ -167,7 +168,8 @@ class BrowserExtensionBridge {
   ) async {
     final id = (request['id'] as String?) ?? '';
     final action = (request['action'] as String?) ?? '';
-    final params = (request['params'] as Map?)?.cast<String, dynamic>() ??
+    final params =
+        (request['params'] as Map?)?.cast<String, dynamic>() ??
         const <String, dynamic>{};
 
     try {
@@ -176,7 +178,8 @@ class BrowserExtensionBridge {
         _seenNonces.clear();
       }
 
-      final requiresAuth = !_publicActions.contains(action) &&
+      final requiresAuth =
+          !_publicActions.contains(action) &&
           !(action == 'generatePassword' && _sessionKey == null);
       if (requiresAuth) {
         final authError = _verifyRequest(id, request);
@@ -195,9 +198,7 @@ class BrowserExtensionBridge {
 
         case 'getVaultStatus':
           final unlocked = VaultService.instance.isUnlocked();
-          return _ok(id, {
-            'status': unlocked ? 'unlocked' : 'locked',
-          });
+          return _ok(id, {'status': unlocked ? 'unlocked' : 'locked'});
 
         case 'unlockVault':
           if (!VaultService.instance.isUnlocked()) {
@@ -257,8 +258,7 @@ class BrowserExtensionBridge {
             );
           }
           final keyHash = sha256.convert(keyBytes).toString();
-          if (_pairedClientKeyHash != null &&
-              _pairedClientKeyHash != keyHash) {
+          if (_pairedClientKeyHash != null && _pairedClientKeyHash != keyHash) {
             return _err(
               id,
               'PAIRING_MISMATCH',
@@ -267,9 +267,10 @@ class BrowserExtensionBridge {
           }
           _pairedClientKeyHash = keyHash;
           final sessionBytes = base64Decode(_sessionKey!);
-          final mask = sha256
-              .convert(<int>[...keyBytes, ...utf8.encode(pairingNonce)])
-              .bytes;
+          final mask = sha256.convert(<int>[
+            ...keyBytes,
+            ...utf8.encode(pairingNonce),
+          ]).bytes;
           final wrapped = Uint8List(sessionBytes.length);
           for (var i = 0; i < sessionBytes.length; i++) {
             wrapped[i] = sessionBytes[i] ^ mask[i % mask.length];
@@ -334,8 +335,9 @@ class BrowserExtensionBridge {
 
     final domain = (params['domain'] as String?)?.trim().toLowerCase();
     final query = (params['query'] as String?)?.trim().toLowerCase();
-    final formKind =
-        ((params['formKind'] as String?) ?? 'login').trim().toLowerCase();
+    final formKind = ((params['formKind'] as String?) ?? 'login')
+        .trim()
+        .toLowerCase();
     final limit = (params['limit'] as num?)?.toInt() ?? 10;
 
     if (SettingsStore.isDomainBlacklisted(domain)) {
@@ -353,8 +355,12 @@ class BrowserExtensionBridge {
       } else if (formKind == 'totp') {
         if (!item.hasTotp) return false;
       } else if (formKind == 'any') {
-        if (!const {'login', 'authenticator', 'card', 'identity'}
-            .contains(item.recordType)) {
+        if (!const {
+          'login',
+          'authenticator',
+          'card',
+          'identity',
+        }.contains(item.recordType)) {
           return false;
         }
       } else {
@@ -368,11 +374,7 @@ class BrowserExtensionBridge {
           formKind != 'card' &&
           formKind != 'identity') {
         final itemHost = _extractHost(item.primaryUri ?? item.url);
-        final titleMatchesDomain = item.recordType == 'authenticator' &&
-            domain.contains(item.title.trim().toLowerCase()) &&
-            item.title.trim().length >= 3;
-        if ((itemHost == null || !_hostsMatch(domain, itemHost)) &&
-            !titleMatchesDomain) {
+        if (itemHost == null || !_hostsMatch(domain, itemHost)) {
           return false;
         }
       }
@@ -408,8 +410,10 @@ class BrowserExtensionBridge {
           final full = await VaultService.instance.getRecord(item.uuid);
           final secret = full.totpSecret ?? full.login?.totp;
           if (secret != null && secret.isNotEmpty) {
-            final generated =
-                await TotpService.instance.generate(secret, nowSeconds);
+            final generated = await TotpService.instance.generate(
+              secret,
+              nowSeconds,
+            );
             if (generated.valid && generated.code.isNotEmpty) {
               entry['totpCode'] = generated.code;
               entry['totpRemaining'] = generated.remaining;
@@ -440,12 +444,18 @@ class BrowserExtensionBridge {
     final record = await VaultService.instance.getRecord(credentialId);
     final totpSecret = record.totpSecret ?? record.login?.totp;
     if (totpSecret == null || totpSecret.isEmpty) {
-      return _err(id, 'NO_TOTP', 'No authenticator key configured for this item.');
+      return _err(
+        id,
+        'NO_TOTP',
+        'No authenticator key configured for this item.',
+      );
     }
 
     final nowSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    final generated =
-        await TotpService.instance.generate(totpSecret, nowSeconds);
+    final generated = await TotpService.instance.generate(
+      totpSecret,
+      nowSeconds,
+    );
     if (!generated.valid || generated.code.isEmpty) {
       return _err(
         id,
@@ -482,7 +492,8 @@ class BrowserExtensionBridge {
     final record = await VaultService.instance.getRecord(credentialId);
     final isCard =
         record.recordType == rust.RecordType.card || record.card != null;
-    final isIdentity = record.recordType == rust.RecordType.identity ||
+    final isIdentity =
+        record.recordType == rust.RecordType.identity ||
         record.identity != null;
 
     if (!isCard && !isIdentity && domain != null && domain.isNotEmpty) {
@@ -491,18 +502,16 @@ class BrowserExtensionBridge {
         ...record.uris.map((u) => u.uri),
         if (record.login != null) ...record.login!.uris.map((u) => u.uri),
       ];
-      if (candidateUris.isNotEmpty) {
-        final allowed = candidateUris.any((raw) {
-          final host = _extractHost(raw);
-          return host != null && _hostsMatch(domain, host);
-        });
-        if (!allowed) {
-          return _err(
-            id,
-            'DOMAIN_MISMATCH',
-            'Credential does not match domain $domain.',
-          );
-        }
+      final allowed = candidateUris.any((raw) {
+        final host = _extractHost(raw);
+        return host != null && _hostsMatch(domain, host);
+      });
+      if (!allowed) {
+        return _err(
+          id,
+          'DOMAIN_MISMATCH',
+          'Credential does not match domain $domain.',
+        );
       }
     }
 
@@ -601,8 +610,9 @@ class BrowserExtensionBridge {
     }
 
     final existingId = (params['existingId'] as String?)?.trim();
-    final recordTypeStr =
-        ((params['recordType'] as String?) ?? 'login').trim().toLowerCase();
+    final recordTypeStr = ((params['recordType'] as String?) ?? 'login')
+        .trim()
+        .toLowerCase();
     final title = (params['title'] as String?)?.trim();
     final username = (params['username'] as String?) ?? '';
     final password = (params['password'] as String?) ?? '';
@@ -665,16 +675,17 @@ class BrowserExtensionBridge {
 
     final isCard = recordTypeStr == 'card';
     final isIdentity = recordTypeStr == 'identity';
-    final isAuthenticator = recordTypeStr == 'authenticator' &&
+    final isAuthenticator =
+        recordTypeStr == 'authenticator' &&
         username.isEmpty &&
         password.isEmpty;
     final recordType = isCard
         ? rust.RecordType.card
         : (isIdentity
-            ? rust.RecordType.identity
-            : (isAuthenticator
-                ? rust.RecordType.authenticator
-                : rust.RecordType.login));
+              ? rust.RecordType.identity
+              : (isAuthenticator
+                    ? rust.RecordType.authenticator
+                    : rust.RecordType.login));
 
     final cardNumber = (params['cardNumber'] as String?)?.trim() ?? '';
     final cardData = isCard
@@ -700,8 +711,9 @@ class BrowserExtensionBridge {
             middleName: _trimmedOrEmpty(params['middleName'] as String?),
             familyName: _trimmedOrEmpty(params['familyName'] as String?),
             streetAddress: _trimmedOrEmpty(params['streetAddress'] as String?),
-            extendedAddress:
-                _trimmedOrEmpty(params['extendedAddress'] as String?),
+            extendedAddress: _trimmedOrEmpty(
+              params['extendedAddress'] as String?,
+            ),
             fullAddress: _trimmedOrEmpty(params['fullAddress'] as String?),
             locality: _trimmedOrEmpty(params['locality'] as String?),
             region: _trimmedOrEmpty(params['region'] as String?),
@@ -820,13 +832,13 @@ class BrowserExtensionBridge {
         : (totpAccount ?? '');
     final defaultTitle = isCard
         ? (cardNumber.length >= 4
-            ? 'Card •••• ${cardNumber.substring(cardNumber.length - 4)}'
-            : 'Saved Card')
+              ? 'Card •••• ${cardNumber.substring(cardNumber.length - 4)}'
+              : 'Saved Card')
         : (isIdentity
-            ? (_nonEmptyOrNull(params['fullName'] as String?) ??
-                (identityEmail.isNotEmpty ? identityEmail : null) ??
-                'Saved Identity')
-            : (totpIssuer ?? domain ?? effectiveUrl ?? 'Saved Login'));
+              ? (_nonEmptyOrNull(params['fullName'] as String?) ??
+                    (identityEmail.isNotEmpty ? identityEmail : null) ??
+                    'Saved Identity')
+              : (totpIssuer ?? domain ?? effectiveUrl ?? 'Saved Login'));
 
     final loginData = (!isCard && !isIdentity)
         ? rust.LoginData(
@@ -893,8 +905,12 @@ class BrowserExtensionBridge {
     final filtered = items
         .where(
           (item) =>
-              const {'login', 'authenticator', 'card', 'identity'}
-                  .contains(item.recordType) &&
+              const {
+                'login',
+                'authenticator',
+                'card',
+                'identity',
+              }.contains(item.recordType) &&
               (includeArchived || !item.archived),
         )
         .map(_projectItem)
@@ -918,15 +934,24 @@ class BrowserExtensionBridge {
       try {
         final decoded = jsonDecode(requestJson);
         if (decoded is Map) {
-          final pk = decoded['publicKey'] is Map ? decoded['publicKey'] as Map : decoded;
+          final pk = decoded['publicKey'] is Map
+              ? decoded['publicKey'] as Map
+              : decoded;
           final rp = pk['rp'];
           final jsonRpId = (rp is Map ? rp['id'] : null) ?? pk['rpId'];
           if (jsonRpId is String && jsonRpId.trim().isNotEmpty) {
-            final cleanJsonRp = jsonRpId.trim().toLowerCase().replaceAll(RegExp(r'\.+$'), '');
+            final cleanJsonRp = jsonRpId.trim().toLowerCase().replaceAll(
+              RegExp(r'\.+$'),
+              '',
+            );
             if (effectiveRpId != null &&
                 effectiveRpId.isNotEmpty &&
                 effectiveRpId != cleanJsonRp) {
-              return _err(id, 'RPID_MISMATCH', 'Mismatched RP ID in passkey request.');
+              return _err(
+                id,
+                'RPID_MISMATCH',
+                'Mismatched RP ID in passkey request.',
+              );
             }
             effectiveRpId = cleanJsonRp;
           }
@@ -946,8 +971,12 @@ class BrowserExtensionBridge {
 
     if (origin != null && origin.trim().isNotEmpty) {
       final parsed = Uri.tryParse(origin.trim());
-      final host = (parsed?.host ?? '').toLowerCase().replaceAll(RegExp(r'\.+$'), '');
-      final isLocal = host == 'localhost' || host == '127.0.0.1' || host == '::1';
+      final host = (parsed?.host ?? '').toLowerCase().replaceAll(
+        RegExp(r'\.+$'),
+        '',
+      );
+      final isLocal =
+          host == 'localhost' || host == '127.0.0.1' || host == '::1';
       if (parsed == null ||
           host.isEmpty ||
           (parsed.scheme != 'https' && !(parsed.scheme == 'http' && isLocal))) {
@@ -958,7 +987,8 @@ class BrowserExtensionBridge {
         );
       }
       if (effectiveRpId != null && effectiveRpId.isNotEmpty) {
-        final matches = host == effectiveRpId || host.endsWith('.$effectiveRpId');
+        final matches =
+            host == effectiveRpId || host.endsWith('.$effectiveRpId');
         if (!matches) {
           return _err(
             id,
@@ -1088,7 +1118,11 @@ class BrowserExtensionBridge {
     final requestJson = (params['requestJson'] as String?) ?? '';
     final credentialId = (params['credentialId'] as String?)?.trim() ?? '';
     if (origin.isEmpty || requestJson.isEmpty || credentialId.isEmpty) {
-      return _err(id, 'INVALID_PARAMS', 'Missing passkey assertion parameters.');
+      return _err(
+        id,
+        'INVALID_PARAMS',
+        'Missing passkey assertion parameters.',
+      );
     }
     final validationErr = _validatePasskeyOriginAndRpId(
       id,
@@ -1134,27 +1168,69 @@ class BrowserExtensionBridge {
   }
 
   static const Set<String> _multiPartPublicSuffixes = {
-    'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'net.uk',
-    'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
-    'co.jp', 'ne.jp', 'or.jp', 'ac.jp', 'go.jp',
-    'co.nz', 'org.nz', 'net.nz', 'govt.nz',
-    'co.za', 'org.za', 'gov.za',
-    'com.br', 'org.br', 'gov.br',
-    'com.sg', 'edu.sg', 'gov.sg',
-    'co.rw', 'gov.rw', 'ac.rw', 'org.rw',
-    'co.ke', 'or.ke', 'go.ke',
-    'co.in', 'net.in', 'org.in', 'gov.in',
-    'com.mx', 'org.mx', 'gob.mx',
-    'com.cn', 'net.cn', 'org.cn', 'gov.cn',
-    'com.hk', 'org.hk', 'edu.hk', 'gov.hk',
-    'com.tw', 'org.tw', 'edu.tw', 'gov.tw',
+    'co.uk',
+    'org.uk',
+    'ac.uk',
+    'gov.uk',
+    'me.uk',
+    'net.uk',
+    'com.au',
+    'net.au',
+    'org.au',
+    'edu.au',
+    'gov.au',
+    'co.jp',
+    'ne.jp',
+    'or.jp',
+    'ac.jp',
+    'go.jp',
+    'co.nz',
+    'org.nz',
+    'net.nz',
+    'govt.nz',
+    'co.za',
+    'org.za',
+    'gov.za',
+    'com.br',
+    'org.br',
+    'gov.br',
+    'com.sg',
+    'edu.sg',
+    'gov.sg',
+    'co.rw',
+    'gov.rw',
+    'ac.rw',
+    'org.rw',
+    'co.ke',
+    'or.ke',
+    'go.ke',
+    'co.in',
+    'net.in',
+    'org.in',
+    'gov.in',
+    'com.mx',
+    'org.mx',
+    'gob.mx',
+    'com.cn',
+    'net.cn',
+    'org.cn',
+    'gov.cn',
+    'com.hk',
+    'org.hk',
+    'edu.hk',
+    'gov.hk',
+    'com.tw',
+    'org.tw',
+    'edu.tw',
+    'gov.tw',
   };
 
   static String? _extractHost(String? raw) {
     if (raw == null || raw.trim().isEmpty) return null;
     final trimmed = raw.trim().toLowerCase();
-    final parsed =
-        Uri.tryParse(trimmed.contains('://') ? trimmed : 'https://$trimmed');
+    final parsed = Uri.tryParse(
+      trimmed.contains('://') ? trimmed : 'https://$trimmed',
+    );
     var host = parsed?.host ?? '';
     while (host.endsWith('.')) {
       host = host.substring(0, host.length - 1);
@@ -1223,7 +1299,11 @@ class BrowserExtensionBridge {
     final timestamp = (request['timestamp'] as num?)?.toInt();
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     if (timestamp == null || (nowMs - timestamp).abs() > _replayWindowMs) {
-      return _err(id, 'TIMESTAMP_EXPIRED', 'Request timestamp outside 5-minute window.');
+      return _err(
+        id,
+        'TIMESTAMP_EXPIRED',
+        'Request timestamp outside 5-minute window.',
+      );
     }
 
     final nonce = (request['nonce'] as String?) ?? '';
@@ -1243,7 +1323,10 @@ class BrowserExtensionBridge {
     final body = Map<String, dynamic>.from(request)..remove('signature');
     final canonical = _canonicalJson(body);
     final hmac = Hmac(sha256, base64Decode(keyB64));
-    final expected = hmac.convert(utf8.encode(canonical)).toString().toLowerCase();
+    final expected = hmac
+        .convert(utf8.encode(canonical))
+        .toString()
+        .toLowerCase();
 
     if (!_constantTimeEquals(signature, expected)) {
       return _err(id, 'INVALID_SIGNATURE', 'Invalid HMAC-SHA256 signature.');
@@ -1283,21 +1366,18 @@ class BrowserExtensionBridge {
   }
 
   static Map<String, dynamic> _ok(String id, Map<String, dynamic> data) => {
-        'version': '1.0',
-        'id': id,
-        'success': true,
-        'data': data,
-        'timestamp': DateTime.now().millisecondsSinceEpoch,
-      };
+    'version': '1.0',
+    'id': id,
+    'success': true,
+    'data': data,
+    'timestamp': DateTime.now().millisecondsSinceEpoch,
+  };
 
   static Map<String, dynamic> _err(String id, String code, String message) => {
-        'version': '1.0',
-        'id': id,
-        'success': false,
-        'error': {
-          'code': code,
-          'message': message,
-        },
-        'timestamp': DateTime.now().millisecondsSinceEpoch,
-      };
+    'version': '1.0',
+    'id': id,
+    'success': false,
+    'error': {'code': code, 'message': message},
+    'timestamp': DateTime.now().millisecondsSinceEpoch,
+  };
 }

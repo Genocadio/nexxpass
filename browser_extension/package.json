@@ -13,7 +13,7 @@
     "pack:chrome": "./build_packages.sh",
     "pack:firefox": "./build_packages.sh",
     "pack:all": "./build_packages.sh",
-    "test": "echo 'Add tests later'",
+    "test": "node test/field-eligibility.test.js",
     "validate": "npm run lint && npm run test"
   },
   "devDependencies": {

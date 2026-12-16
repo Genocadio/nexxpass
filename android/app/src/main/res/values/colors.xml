@@ -6,8 +6,8 @@
          splash to the first Flutter frame is invisible instead of flashing
          white on every cold start (the surface the bootstrap gate renders is
          a full-screen Scaffold of theme.colorScheme.surface). -->
-    <color name="nexxpass_surface_light">#FAF8FF</color>
-    <color name="nexxpass_surface_dark">#121318</color>
+    <color name="nexxpass_surface_light">#F7F8FC</color>
+    <color name="nexxpass_surface_dark">#0B0C12</color>
     <!-- Seed color from lib/app/theme.dart (secure indigo/slate). -->
     <color name="nexxpass_seed">#1E3A8A</color>
 

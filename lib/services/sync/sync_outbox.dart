@@ -24,6 +24,11 @@ class SyncOutbox {
 
   Future<void> _ensureLoaded() async {
     if (_loaded) return;
+    await _reloadFromDurableStore();
+    _loaded = true;
+  }
+
+  Future<void> _reloadFromDurableStore() async {
     if (RustLib.instance.initialized) {
       try {
         final rows = await rust.syncOutboxGetPending();
@@ -39,7 +44,6 @@ class SyncOutbox {
               ),
             )
             .toList();
-        _loaded = true;
 
         // Migrate any legacy queue from SharedPreferences into SQLite
         final prefs = await SharedPreferences.getInstance();
@@ -59,6 +63,20 @@ class SyncOutbox {
             }
           }
           await prefs.remove(_storageKey);
+          // Reload after migration so in-memory matches durable IDs/state.
+          final migrated = await rust.syncOutboxGetPending();
+          _inMemoryQueue = migrated
+              .map(
+                (r) => SyncMutation(
+                  op: r.op,
+                  operationId: r.operationId,
+                  itemId: r.itemId,
+                  baseVersion: r.baseVersion.toInt(),
+                  keyVersion: r.keyVersion.toInt(),
+                  blob: r.blob,
+                ),
+              )
+              .toList();
         }
         return;
       } catch (_) {
@@ -74,16 +92,26 @@ class SyncOutbox {
         _inMemoryQueue = list
             .map((item) => SyncMutation.fromJson(item as Map<String, dynamic>))
             .toList();
+      } else {
+        _inMemoryQueue = [];
       }
     } catch (_) {
       _inMemoryQueue = [];
     }
-    _loaded = true;
   }
 
   /// Initializes and preloads the in-memory mutation queue.
   Future<void> init() async {
     await _ensureLoaded();
+  }
+
+  /// Reload pending mutations from the durable store.
+  ///
+  /// This self-heals cases where in-memory state is stale/empty but SQLite
+  /// still contains pending outbox rows (e.g. after restart/migration).
+  Future<void> reload() async {
+    _loaded = true;
+    await _reloadFromDurableStore();
   }
 
   Future<void> _save() async {
@@ -224,6 +252,27 @@ class SyncOutbox {
   /// Retrieve all pending mutations.
   Future<List<SyncMutation>> getPending() async {
     await _ensureLoaded();
+    // Source of truth is durable SQLite when available. Refresh to self-heal
+    // stale in-memory state (seen on mobile restarts / bridge init races).
+    if (RustLib.instance.initialized) {
+      try {
+        final rows = await rust.syncOutboxGetPending();
+        _inMemoryQueue = rows
+            .map(
+              (r) => SyncMutation(
+                op: r.op,
+                operationId: r.operationId,
+                itemId: r.itemId,
+                baseVersion: r.baseVersion.toInt(),
+                keyVersion: r.keyVersion.toInt(),
+                blob: r.blob,
+              ),
+            )
+            .toList();
+      } catch (_) {
+        // Keep in-memory fallback.
+      }
+    }
     return List.unmodifiable(_inMemoryQueue);
   }
 

@@ -12,6 +12,10 @@
 
 const SPLIT_LOGIN_STORAGE_KEY = '__nexxpass_split_login_v1';
 const RECENT_TOTP_STORAGE_KEY = '__nexxpass_recent_totp_v1';
+const OBSERVED_FORM_ATTRIBUTES = [
+  'action', 'autocomplete', 'aria-label', 'class', 'disabled', 'hidden', 'id',
+  'name', 'placeholder', 'readonly', 'style', 'type'
+];
 
 class FormDetector {
   constructor() {
@@ -96,7 +100,12 @@ class FormDetector {
     this.observedShadowRoots.add(shadowRoot);
     if (this.mutationObserver) {
       try {
-        this.mutationObserver.observe(shadowRoot, { childList: true, subtree: true });
+        this.mutationObserver.observe(shadowRoot, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: OBSERVED_FORM_ATTRIBUTES
+        });
       } catch (_) {}
     }
   }
@@ -208,8 +217,7 @@ class FormDetector {
     const isLocked = this.vaultStatus !== 'unlocked';
     for (const [input, meta] of this.overlays.entries()) {
       if (!input.isConnected) {
-        meta.overlay.remove();
-        this.overlays.delete(input);
+        this._removeOverlay(input, meta);
         continue;
       }
       if (meta.lockDot) {
@@ -263,6 +271,8 @@ class FormDetector {
    * Scan page (and open Shadow DOM trees) for login forms, 2FA/OTP inputs, payment card forms, and identity/address forms
    */
   scanForForms() {
+    this._cleanupStaleOverlays();
+
     const forms = this._querySelectorAllDeep('form');
     forms.forEach(form => {
       this._analyzeForm(form);
@@ -277,9 +287,21 @@ class FormDetector {
     });
 
     // Standalone / email-first login inputs (e.g. multi-step sign-in)
-    const emailOrUserInputs = this._querySelectorAllDeep(
-      'input[type="email"], input[autocomplete="username"], input[autocomplete="email"], input[autocomplete*="webauthn"]'
-    );
+    const emailOrUserInputs = this._querySelectorAllDeep('input').filter(input => {
+      const form = input.form || this._closestDeep(input, 'form');
+      const scope = form || this._closestDeep(input, 'fieldset, [role="form"], section, main');
+      const isAccountCreationForm = this._isAccountCreationForm(scope);
+      const hasPasswordField = Boolean(scope && this._querySelectorAllDeep(
+        'input[type="password"]',
+        scope
+      ).some(el => this._isInputVisible(el) &&
+        this._isLoginPasswordCandidate(el, isAccountCreationForm)));
+      return this._isUsernameCandidate(input, {
+        hasPasswordField,
+        loginContext: this._hasLoginFormContext(form),
+        isAccountCreationForm
+      });
+    });
     emailOrUserInputs.forEach(input => {
       if (!input._nexxpassOverlay && this._isInputVisible(input) && !this._isOtpInput(input)) {
         const existing = Array.from(this.detectedForms.values()).find(
@@ -310,14 +332,53 @@ class FormDetector {
     this._scanForCardAndIdentityFields();
   }
 
-  _isUsernameCandidate(input) {
-    if (!input || input.disabled || input.readOnly) return false;
+  _isUsernameCandidate(input, options = {}) {
     if (this._isOtpInput(input) || this._isCardInput(input)) return false;
-    const type = (input.getAttribute('type') || 'text').toLowerCase();
-    if (!['text', 'email', 'tel'].includes(type)) return false;
-    const hint = `${input.name || ''} ${input.id || ''} ${input.placeholder || ''} ${input.getAttribute('aria-label') || ''}`.toLowerCase();
-    if (/search|query|filter|coupon|promo|discount/.test(hint)) return false;
-    return true;
+    return NexxPassFieldEligibility.isUsernameCandidate(input, options);
+  }
+
+  _isLoginPasswordCandidate(input, isAccountCreationForm = false) {
+    return !this._isOtpInput(input) &&
+      NexxPassFieldEligibility.isLoginPasswordCandidate(input, { isAccountCreationForm });
+  }
+
+  _isAccountCreationForm(form) {
+    if (!form) return false;
+    if (this._querySelectorAllDeep('input[type="password"]', form).some(input =>
+      (input.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/).includes('new-password')
+    )) {
+      return true;
+    }
+    const formHint = [
+      form.getAttribute?.('action') || '',
+      form.id || '',
+      form.getAttribute?.('name') || '',
+      typeof form.className === 'string' ? form.className : ''
+    ].join(' ').toLowerCase();
+    if (/\b(register|sign[\s_-]?up|create[-\s]?account|reset[-\s]?password|forgot[-\s]?password)\b/.test(formHint)) {
+      return true;
+    }
+    const submitLabels = this._querySelectorAllDeep(
+      'button[type="submit"], input[type="submit"]',
+      form
+    ).map(button => `${button.textContent || ''} ${button.value || ''}`).join(' ').toLowerCase();
+    return /\b(create account|sign up|register|reset password|forgot password)\b/.test(submitLabels);
+  }
+
+  _hasLoginFormContext(form) {
+    if (!form || this._isAccountCreationForm(form)) return false;
+    const formHint = [
+      form.getAttribute?.('action') || '',
+      form.id || '',
+      form.getAttribute?.('name') || '',
+      typeof form.className === 'string' ? form.className : ''
+    ].join(' ').toLowerCase();
+    if (/\b(login|logon|sign[\s_-]?in|auth|session)\b/.test(formHint)) return true;
+    const submitLabels = this._querySelectorAllDeep(
+      'button[type="submit"], input[type="submit"]',
+      form
+    ).map(button => `${button.textContent || ''} ${button.value || ''}`).join(' ').toLowerCase();
+    return /\b(sign in|log in|continue to sign in)\b/.test(submitLabels);
   }
 
   _isOtpInput(input) {
@@ -423,7 +484,9 @@ class FormDetector {
     const cardNumberInput = findInput(allInputs, ['cc-number'], /card[-_\s]?num|cc[-_\s]?num|cardnumber/);
     if (cardNumberInput && !cardNumberInput._nexxpassOverlay) {
       const scope = cardNumberInput.form || this._closestDeep(cardNumberInput, 'form, section, fieldset, div') || document.body;
-      const scopedInputs = this._querySelectorAllDeep('input', scope).filter(el => !el.disabled && el.type !== 'hidden');
+      const scopedInputs = this._querySelectorAllDeep('input', scope).filter(
+        el => this._isInputVisible(el)
+      );
       const holderInput = findInput(scopedInputs, ['cc-name'], /card[-_\s]?holder|name[-_\s]?on[-_\s]?card|cc[-_\s]?name/);
       const expInput = findInput(scopedInputs, ['cc-exp'], /exp(ir|iry)?|mm\s*\/\s*yy/);
       const expMonthInput = findInput(scopedInputs, ['cc-exp-month'], /exp[-_\s]?month/);
@@ -453,29 +516,37 @@ class FormDetector {
     const streetInput = findInput(allInputs, ['street-address', 'address-line1'], /street|address[-_\s]?1|address[-_\s]?line/);
     const fullNameInput = findInput(allInputs, ['name'], /full[-_\s]?name/);
     const givenNameInput = findInput(allInputs, ['given-name'], /first[-_\s]?name|given[-_\s]?name/);
-    const familyNameInput = findInput(allInputs, ['family-name'], /last[-_\s]?name|family[-_\s]?name|surname/);
-    const postalInput = findInput(allInputs, ['postal-code'], /zip|postal/);
 
     const anchorIdentity = streetInput || givenNameInput || fullNameInput;
-    if (anchorIdentity && !anchorIdentity._nexxpassOverlay && (streetInput || postalInput || (givenNameInput && familyNameInput))) {
+    if (anchorIdentity && !anchorIdentity._nexxpassOverlay) {
       const scope = anchorIdentity.form || this._closestDeep(anchorIdentity, 'form, section, fieldset, main, div') || document.body;
-      const scopedInputs = this._querySelectorAllDeep('input', scope).filter(el => !el.disabled && el.type !== 'hidden');
+      const scopedInputs = this._querySelectorAllDeep('input', scope).filter(
+        el => this._isInputVisible(el)
+      );
+      const scopedStreetInput = findInput(scopedInputs, ['street-address', 'address-line1'], /street|address[-_\s]?1|address[-_\s]?line/);
+      const scopedFullNameInput = findInput(scopedInputs, ['name'], /full[-_\s]?name/);
+      const scopedGivenNameInput = findInput(scopedInputs, ['given-name'], /first[-_\s]?name|given[-_\s]?name/);
+      const scopedFamilyNameInput = findInput(scopedInputs, ['family-name'], /last[-_\s]?name|family[-_\s]?name|surname/);
+      const scopedPostalInput = findInput(scopedInputs, ['postal-code'], /zip|postal/);
+      if (!scopedStreetInput && !scopedPostalInput &&
+          !(scopedGivenNameInput && scopedFamilyNameInput)) return;
+
       const fields = {
         formKind: 'identity',
         usernameInputs: [],
         passwordInputs: [],
         otpInputs: [],
         identityInputs: {
-          fullName: findInput(scopedInputs, ['name'], /full[-_\s]?name/) || null,
-          givenName: findInput(scopedInputs, ['given-name'], /first[-_\s]?name|given[-_\s]?name/) || null,
-          familyName: findInput(scopedInputs, ['family-name'], /last[-_\s]?name|family[-_\s]?name|surname/) || null,
+          fullName: scopedFullNameInput || null,
+          givenName: scopedGivenNameInput || null,
+          familyName: scopedFamilyNameInput || null,
           email: findInput(scopedInputs, ['email'], /e-?mail/) || null,
           phone: findInput(scopedInputs, ['tel'], /phone|mobile|tel/) || null,
-          streetAddress: findInput(scopedInputs, ['street-address', 'address-line1'], /street|address[-_\s]?1|addr/) || null,
+          streetAddress: scopedStreetInput || null,
           extendedAddress: findInput(scopedInputs, ['address-line2'], /address[-_\s]?2|apt|suite|unit/) || null,
           locality: findInput(scopedInputs, ['address-level2'], /city|town|locality/) || null,
           region: findInput(scopedInputs, ['address-level1'], /state|province|region/) || null,
-          postalCode: findInput(scopedInputs, ['postal-code'], /zip|postal/) || null,
+          postalCode: scopedPostalInput || null,
           country: findInput(scopedInputs, ['country', 'country-name'], /country/) || null,
           company: findInput(scopedInputs, ['organization'], /company|org/) || null
         },
@@ -499,10 +570,12 @@ class FormDetector {
       form: form
     };
 
+    const isAccountCreationForm = this._isAccountCreationForm(form);
     const passwordInputs = this._querySelectorAllDeep('input[type="password"]', form).filter(
-      el => !this._isOtpInput(el)
+      el => this._isInputVisible(el) && this._isLoginPasswordCandidate(el, isAccountCreationForm)
     );
     if (passwordInputs.length === 0) {
+      this.detectedForms.delete(form);
       return;
     }
 
@@ -513,7 +586,11 @@ class FormDetector {
     if (passwordIndex > 0) {
       const candidates = allInputs
         .slice(0, passwordIndex)
-        .filter(el => this._isUsernameCandidate(el) && this._isInputVisible(el));
+        .filter(el => this._isUsernameCandidate(el, {
+          hasPasswordField: true,
+          loginContext: this._hasLoginFormContext(form),
+          isAccountCreationForm
+        }) && this._isInputVisible(el));
       if (candidates.length > 0) {
         fields.usernameInputs = [candidates[candidates.length - 1]];
       }
@@ -534,21 +611,29 @@ class FormDetector {
    * Analyze a standalone password field (for SPAs and Web Components without <form>)
    */
   _analyzeStandalonePasswordField(passwordInput) {
-    if (this._isOtpInput(passwordInput)) return;
+    const form = passwordInput.form || this._closestDeep(passwordInput, 'form');
+    const scope = form || this._closestDeep(passwordInput, 'fieldset, [role="form"], section, main');
+    const isAccountCreationForm = this._isAccountCreationForm(scope);
+    if (!this._isInputVisible(passwordInput) ||
+        !this._isLoginPasswordCandidate(passwordInput, isAccountCreationForm)) return;
     const fields = {
       formKind: 'login',
       usernameInputs: [],
       passwordInputs: [passwordInput],
       otpInputs: [],
       submitButton: null,
-      form: this._closestDeep(passwordInput, 'form, div, section, main') || null
+      form: scope || null
     };
 
-    const allInputs = this._querySelectorAllDeep('input');
+    const allInputs = scope ? this._querySelectorAllDeep('input', scope) : [];
     const idx = allInputs.indexOf(passwordInput);
     for (let i = idx - 1; i >= 0; i--) {
       const el = allInputs[i];
-      if (this._isUsernameCandidate(el) && this._isInputVisible(el)) {
+      if (this._isUsernameCandidate(el, {
+        hasPasswordField: true,
+        loginContext: this._hasLoginFormContext(form),
+        isAccountCreationForm
+      }) && this._isInputVisible(el)) {
         fields.usernameInputs.push(el);
         break;
       }
@@ -665,13 +750,61 @@ class FormDetector {
   }
 
   _isInputVisible(input) {
-    if (!input || !input.isConnected || input.disabled || input.readOnly) return false;
+    if (!input || !input.isConnected || input.disabled || input.readOnly ||
+        (input.getAttribute('type') || '').toLowerCase() === 'hidden') return false;
     const style = window.getComputedStyle(input);
     if (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity) === 0) {
       return false;
     }
     const rect = input.getBoundingClientRect();
     return rect.width >= 32 && rect.height >= 16;
+  }
+
+  _removeOverlay(input, meta) {
+    meta.overlay.remove();
+    this.overlays.delete(input);
+    if (input._nexxpassOverlay === meta.overlay) {
+      delete input._nexxpassOverlay;
+    }
+  }
+
+  _cleanupStaleOverlays() {
+    for (const [input, meta] of this.overlays.entries()) {
+      const fields = meta.fields;
+      const form = input.form || this._closestDeep(input, 'form');
+      const isAccountCreationForm = this._isAccountCreationForm(form);
+      let eligible = input.isConnected && this._isInputVisible(input);
+
+      if (eligible && fields.formKind === 'login') {
+        eligible = fields.passwordInputs?.includes(input)
+          ? this._isLoginPasswordCandidate(input, isAccountCreationForm)
+          : fields.usernameInputs?.includes(input) &&
+            this._isUsernameCandidate(input, {
+              hasPasswordField: Boolean(fields.passwordInputs?.length),
+              loginContext: this._hasLoginFormContext(form),
+              isAccountCreationForm
+            });
+      } else if (eligible && fields.formKind === 'totp') {
+        eligible = this._isOtpInput(input);
+      } else if (eligible && fields.formKind === 'card') {
+        eligible = this._isCardInput(input);
+      } else if (eligible && fields.formKind === 'identity') {
+        const ac = (input.getAttribute('autocomplete') || '').toLowerCase();
+        const hint = `${input.name || ''} ${input.id || ''} ${input.placeholder || ''} ${input.getAttribute('aria-label') || ''}`.toLowerCase();
+        eligible = ['street-address', 'address-line1', 'given-name', 'name'].includes(ac) ||
+          /street|address[-_\s]?1|address[-_\s]?line|first[-_\s]?name|given[-_\s]?name|full[-_\s]?name/.test(hint);
+      }
+
+      if (!eligible) {
+        this._removeOverlay(input, meta);
+        if (this.detectedForms.get(input) === fields) {
+          this.detectedForms.delete(input);
+        }
+      }
+    }
+    for (const [key] of this.detectedForms.entries()) {
+      if (!key?.isConnected) this.detectedForms.delete(key);
+    }
   }
 
   _positionOverlay(input, overlay) {
@@ -692,8 +825,7 @@ class FormDetector {
       this._repositionRaf = null;
       for (const [input, meta] of this.overlays.entries()) {
         if (!input.isConnected) {
-          meta.overlay.remove();
-          this.overlays.delete(input);
+          this._removeOverlay(input, meta);
           continue;
         }
         this._positionOverlay(input, meta.overlay);
@@ -2110,7 +2242,31 @@ class FormDetector {
       let shouldRescan = false;
 
       for (const mutation of mutations) {
+        if (mutation.type === 'attributes') {
+          const target = mutation.target;
+          const affectsTrackedInput = Array.from(this.overlays.keys()).some(
+            input => this._containsDeep(target, input)
+          );
+          if (target.matches?.('input, form') ||
+              target.querySelector?.('input, form') ||
+              affectsTrackedInput) {
+            this._cleanupStaleOverlays();
+            shouldRescan = true;
+          }
+          continue;
+        }
+
         if (mutation.type === 'childList') {
+          if (mutation.removedNodes.length > 0) {
+            this._cleanupStaleOverlays();
+            for (const node of mutation.removedNodes) {
+              if (node.nodeType === 1 &&
+                  (node.matches?.('form, input') ||
+                   node.querySelector?.('form, input'))) {
+                shouldRescan = true;
+              }
+            }
+          }
           for (const node of mutation.addedNodes) {
             if (node.nodeType === 1) {
               if (node.shadowRoot) {
@@ -2138,7 +2294,9 @@ class FormDetector {
 
     this.mutationObserver.observe(document.documentElement, {
       childList: true,
-      subtree: true
+      subtree: true,
+      attributes: true,
+      attributeFilter: OBSERVED_FORM_ATTRIBUTES
     });
   }
 

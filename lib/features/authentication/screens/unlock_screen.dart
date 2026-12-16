@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,8 +18,8 @@ import '../../biometric/biometric_unlock_service.dart';
 import '../../biometric/providers/biometric_providers.dart';
 import '../../autofill/autofill_bridge.dart';
 import '../../autofill/autofill_platform_service.dart';
+import '../../../widgets/ambient_auth_backdrop.dart';
 import '../../../widgets/app_logo.dart';
-import '../../../widgets/desktop_auth_card.dart';
 import '../../../widgets/desktop_title_bar.dart';
 
 class UnlockScreen extends ConsumerStatefulWidget {
@@ -27,7 +29,8 @@ class UnlockScreen extends ConsumerStatefulWidget {
   ConsumerState<UnlockScreen> createState() => _UnlockScreenState();
 }
 
-class _UnlockScreenState extends ConsumerState<UnlockScreen> {
+class _UnlockScreenState extends ConsumerState<UnlockScreen>
+    with TickerProviderStateMixin {
   /// A hard ceiling on one biometric attempt. The native prompt is expected
   /// to answer well before this; if it does not (a wedged prompt, a keyguard
   /// transition that never resolved), the attempt fails cleanly and the master
@@ -38,6 +41,14 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
   bool _obscurePassword = true;
   String? _errorMessage;
   bool _biometricAttempted = false;
+  bool _unlockSucceeded = false;
+
+  late final AnimationController _breathController;
+  late final AnimationController _spinController;
+  late final AnimationController _shakeController;
+
+  bool get _isTestEnv =>
+      !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST');
 
   /// Guards against a second prompt being raised while one is in flight — two
   /// concurrent BiometricPrompts confuse each other and neither resolves.
@@ -51,10 +62,30 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
   @override
   void initState() {
     super.initState();
+    _breathController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 3400),
+    );
+    if (!_isTestEnv) {
+      _breathController.repeat(reverse: true);
+    }
+    _spinController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1200),
+    );
+    _shakeController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 380),
+    );
     _passwordController.addListener(_onPasswordChanged);
     // Biometric quick-unlock is offered when enrolled, available, and the
     // re-verification policy does not demand the master password.
     unawaited(_maybeAutoPromptBiometric());
+  }
+
+  void _triggerErrorShake() {
+    if (!mounted) return;
+    _shakeController.forward(from: 0);
   }
 
   void _onPasswordChanged() {
@@ -63,6 +94,9 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
 
   @override
   void dispose() {
+    _breathController.dispose();
+    _spinController.dispose();
+    _shakeController.dispose();
     _passwordController.removeListener(_onPasswordChanged);
     _passwordController.dispose();
     super.dispose();
@@ -178,6 +212,11 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
 
   Future<void> _onUnlocked() async {
     if (!mounted) return;
+    setState(() => _unlockSucceeded = true);
+    if (!_isTestEnv) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      if (!mounted) return;
+    }
     ref.read(isUnlockedProvider.notifier).state = true;
     final recordsStarted = Stopwatch()..start();
     try {
@@ -282,20 +321,31 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
       // Generic message — no hint about which check failed.
       if (mounted) {
         setState(() => _errorMessage = 'Incorrect password. Please try again.');
+        _triggerErrorShake();
       }
     } on UnlockThrottledError catch (e) {
       // Deliberately not merged with the wrong-password branch above: the
       // attempt was refused *before* any key derivation ran, so telling the
       // user to check their typing would be a lie. `userMessage` carries the
       // remaining wait.
-      if (mounted) setState(() => _errorMessage = e.userMessage);
+      if (mounted) {
+        setState(() => _errorMessage = e.userMessage);
+        _triggerErrorShake();
+      }
     } on VaultIntegrityError catch (e) {
-      if (mounted) setState(() => _errorMessage = e.userMessage);
+      if (mounted) {
+        setState(() => _errorMessage = e.userMessage);
+        _triggerErrorShake();
+      }
     } on VaultError catch (e) {
-      if (mounted) setState(() => _errorMessage = e.userMessage);
+      if (mounted) {
+        setState(() => _errorMessage = e.userMessage);
+        _triggerErrorShake();
+      }
     } catch (_) {
       if (mounted) {
         setState(() => _errorMessage = 'Could not unlock the vault.');
+        _triggerErrorShake();
       }
     } finally {
       _passwordInFlight = false;
@@ -308,11 +358,273 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final isMac = !kIsWeb && Platform.isMacOS;
+    final skipBlur = !kIsWeb && Platform.isAndroid;
     final isLoading = ref.watch(authLoadingProvider);
     final hasText = _passwordController.text.isNotEmpty;
     final canUseBiometrics =
         ref.watch(biometricAvailableProvider) &&
         ref.watch(biometricEnrolledProvider);
+
+    if (isLoading && !_spinController.isAnimating && !_isTestEnv) {
+      _spinController.repeat();
+    } else if (!isLoading && _spinController.isAnimating) {
+      _spinController.stop();
+      _spinController.reset();
+    }
+
+    final statusSubtitle = _unlockSucceeded
+        ? 'Vault unlocked'
+        : isLoading
+        ? 'Unlocking vault…'
+        : canUseBiometrics
+        ? 'Biometric ready · Encrypted locally'
+        : 'Vault locked · Encrypted locally';
+
+    final cardSurface = Container(
+      constraints: const BoxConstraints(maxWidth: 400),
+      padding: const EdgeInsets.fromLTRB(24, 30, 24, 26),
+      decoration: BoxDecoration(
+        color: isDark
+            ? const Color(0xFF141622).withValues(alpha: skipBlur ? 0.90 : 0.72)
+            : Colors.white.withValues(alpha: skipBlur ? 0.94 : 0.84),
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(
+          color: _unlockSucceeded
+              ? const Color(0xFF22C55E).withValues(alpha: 0.55)
+              : (isDark
+                    ? Colors.white.withValues(alpha: 0.12)
+                    : Colors.white.withValues(alpha: 0.85)),
+          width: 1.0,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.08),
+            blurRadius: skipBlur ? 18 : 34,
+            offset: const Offset(0, 14),
+          ),
+          if (!isDark)
+            BoxShadow(
+              color: const Color(0xFF64748B).withValues(alpha: 0.07),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+        ],
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _VaultSealHalo(
+            isDark: isDark,
+            isLoading: isLoading,
+            hasError: _errorMessage != null,
+            unlocked: _unlockSucceeded,
+            primaryColor: theme.colorScheme.primary,
+            errorColor: theme.colorScheme.error,
+            breathAnimation: _breathController,
+            spinAnimation: _spinController,
+            shakeAnimation: _shakeController,
+            child: const AppLogo(size: 68),
+          ),
+          const SizedBox(height: 18),
+          Text(
+            'NexxPass',
+            style: theme.textTheme.headlineMedium?.copyWith(
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.4,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            statusSubtitle,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w500,
+              color: _unlockSucceeded
+                  ? const Color(0xFF22C55E)
+                  : theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.85),
+            ),
+          ),
+          const SizedBox(height: 24),
+          TextField(
+            controller: _passwordController,
+            obscureText: _obscurePassword,
+            autofocus: true,
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) => _unlock(),
+            decoration: InputDecoration(
+              labelText: 'Master password',
+              hintText: isMac ? 'Enter master password' : null,
+              filled: true,
+              fillColor: isDark
+                  ? const Color(0xFF0E101A).withValues(alpha: 0.72)
+                  : const Color(0xFFF4F6FA).withValues(alpha: 0.90),
+              contentPadding: isMac
+                  ? const EdgeInsets.symmetric(horizontal: 14, vertical: 14)
+                  : const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(isMac ? 10 : 24),
+                borderSide: BorderSide(
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.14)
+                      : Colors.black.withValues(alpha: 0.10),
+                  width: 1.0,
+                ),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(isMac ? 10 : 24),
+                borderSide: BorderSide(
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.14)
+                      : Colors.black.withValues(alpha: 0.10),
+                  width: 1.0,
+                ),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(isMac ? 10 : 24),
+                borderSide: BorderSide(
+                  color: theme.colorScheme.primary,
+                  width: 2.0,
+                ),
+              ),
+              suffixIcon: Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: _obscurePassword
+                          ? 'Show password'
+                          : 'Hide password',
+                      icon: Icon(
+                        _obscurePassword
+                            ? Icons.visibility_off_outlined
+                            : Icons.visibility_outlined,
+                        size: 20,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                      onPressed: () => setState(
+                        () => _obscurePassword = !_obscurePassword,
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    if (isLoading)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: theme.colorScheme.primary,
+                          ),
+                        ),
+                      )
+                    else if (hasText)
+                      Material(
+                        color: theme.colorScheme.primary,
+                        elevation: 2,
+                        shadowColor: theme.colorScheme.primary.withValues(
+                          alpha: 0.4,
+                        ),
+                        shape: const CircleBorder(),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          key: const Key('unlock_submit_button'),
+                          onTap: _unlock,
+                          child: Tooltip(
+                            message: 'Unlock',
+                            child: SizedBox(
+                              width: 40,
+                              height: 40,
+                              child: Icon(
+                                Icons.arrow_forward_rounded,
+                                color: theme.colorScheme.onPrimary,
+                                size: 22,
+                              ),
+                            ),
+                          ),
+                        ),
+                      )
+                    else if (canUseBiometrics)
+                      Material(
+                        color: theme.colorScheme.primary,
+                        elevation: 2,
+                        shadowColor: theme.colorScheme.primary.withValues(
+                          alpha: 0.4,
+                        ),
+                        shape: const CircleBorder(),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          key: const Key('unlock_biometric_button'),
+                          onTap: _attemptBiometricUnlock,
+                          child: Tooltip(
+                            message: 'Unlock with biometrics',
+                            child: SizedBox(
+                              width: 40,
+                              height: 40,
+                              child: Icon(
+                                Icons.fingerprint_rounded,
+                                color: theme.colorScheme.onPrimary,
+                                size: 24,
+                              ),
+                            ),
+                          ),
+                        ),
+                      )
+                    else
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: SizedBox(
+                          width: 36,
+                          height: 36,
+                          child: Center(
+                            child: Icon(
+                              Icons.lock_outline_rounded,
+                              color: isDark
+                                  ? Colors.white70
+                                  : const Color(0xFF111114),
+                              size: 20,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (isLoading) ...[
+            const SizedBox(height: 12),
+            Text(
+              'Deriving key…',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+          if (_errorMessage != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              _errorMessage!,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: theme.colorScheme.error, fontSize: 13),
+            ),
+          ],
+        ],
+      ),
+    );
+
+    final frostedCard = ClipRRect(
+      borderRadius: BorderRadius.circular(28),
+      child: skipBlur
+          ? cardSurface
+          : BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+              child: cardSurface,
+            ),
+    );
 
     return CallbackShortcuts(
       bindings: {
@@ -324,196 +636,183 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
         },
       },
       child: Scaffold(
-      appBar: const DesktopTitleBar(title: 'NexxPass'),
-      body: SafeArea(
-        child: DesktopAuthCard(
-          maxWidth: 420,
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-              child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const AppLogo(
-                  size: 72,
+        backgroundColor: isDark
+            ? const Color(0xFF0B0C12)
+            : const Color(0xFFF7F8FC),
+        extendBodyBehindAppBar: true,
+        appBar: const DesktopTitleBar(
+          title: 'NexxPass',
+          transparent: true,
+        ),
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            AmbientAuthBackdrop(isDark: isDark),
+            SafeArea(
+              child: Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 24,
+                  ),
+                  child: frostedCard,
                 ),
-                const SizedBox(height: 24),
-                Text('NexxPass', style: theme.textTheme.headlineMedium),
-                const SizedBox(height: 28),
-                TextField(
-                  controller: _passwordController,
-                  obscureText: _obscurePassword,
-                  autofocus: true,
-                  onChanged: (_) => setState(() {}),
-                  onSubmitted: (_) => _unlock(),
-                  decoration: InputDecoration(
-                    labelText: 'Master password',
-                    hintText: isMac ? 'Enter master password' : null,
-                    filled: true,
-                    fillColor: isMac
-                        ? (isDark
-                            ? const Color(0xFF1E1E26).withValues(alpha: 0.75)
-                            : Colors.white.withValues(alpha: 0.90))
-                        : null,
-                    contentPadding: isMac
-                        ? const EdgeInsets.symmetric(horizontal: 14, vertical: 14)
-                        : const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(isMac ? 10 : 26),
-                      borderSide: BorderSide(
-                        color: isDark
-                            ? Colors.white.withValues(alpha: 0.16)
-                            : Colors.black.withValues(alpha: 0.14),
-                        width: 1.0,
-                      ),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(isMac ? 10 : 26),
-                      borderSide: BorderSide(
-                        color: isDark
-                            ? Colors.white.withValues(alpha: 0.16)
-                            : Colors.black.withValues(alpha: 0.14),
-                        width: 1.0,
-                      ),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(isMac ? 10 : 26),
-                      borderSide: BorderSide(
-                        color: theme.colorScheme.primary,
-                        width: 2.0,
-                      ),
-                    ),
-                    suffixIcon: Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: _obscurePassword
-                                ? 'Show password'
-                                : 'Hide password',
-                            icon: Icon(
-                              _obscurePassword
-                                  ? Icons.visibility_off_outlined
-                                  : Icons.visibility_outlined,
-                              size: 20,
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                            onPressed: () => setState(
-                              () => _obscurePassword = !_obscurePassword,
-                            ),
-                          ),
-                          const SizedBox(width: 2),
-                          if (isLoading)
-                            Padding(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 8),
-                              child: SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: theme.colorScheme.primary,
-                                ),
-                              ),
-                            )
-                          else if (hasText)
-                            Material(
-                              color: theme.colorScheme.primary,
-                              elevation: 2,
-                              shadowColor: theme.colorScheme.primary
-                                  .withValues(alpha: 0.4),
-                              shape: const CircleBorder(),
-                              clipBehavior: Clip.antiAlias,
-                              child: InkWell(
-                                key: const Key('unlock_submit_button'),
-                                onTap: _unlock,
-                                child: Tooltip(
-                                  message: 'Unlock',
-                                  child: SizedBox(
-                                    width: 40,
-                                    height: 40,
-                                    child: Icon(
-                                      Icons.arrow_forward_rounded,
-                                      color: theme.colorScheme.onPrimary,
-                                      size: 22,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            )
-                          else if (canUseBiometrics)
-                            Material(
-                              color: theme.colorScheme.primary,
-                              elevation: 2,
-                              shadowColor: theme.colorScheme.primary
-                                  .withValues(alpha: 0.4),
-                              shape: const CircleBorder(),
-                              clipBehavior: Clip.antiAlias,
-                              child: InkWell(
-                                key: const Key('unlock_biometric_button'),
-                                onTap: _attemptBiometricUnlock,
-                                child: Tooltip(
-                                  message: 'Unlock with biometrics',
-                                  child: SizedBox(
-                                    width: 40,
-                                    height: 40,
-                                    child: Icon(
-                                      Icons.fingerprint_rounded,
-                                      color: theme.colorScheme.onPrimary,
-                                      size: 24,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            )
-                          else
-                            Padding(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 6),
-                              child: SizedBox(
-                                width: 36,
-                                height: 36,
-                                child: Center(
-                                  child: Icon(
-                                    Icons.lock_outline_rounded,
-                                    color: isDark
-                                        ? Colors.white
-                                        : const Color(0xFF111114),
-                                    size: 20,
-                                  ),
-                                ),
-                              ),
-                            ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Interactive seal halo around [AppLogo]:
+/// - Idle: gentle breathing ring
+/// - Unlocking: smooth spinning arc + subtle contraction
+/// - Wrong password: damped horizontal shake + error ring tint
+/// - Unlocked: crisp green pulse
+class _VaultSealHalo extends StatelessWidget {
+  final bool isDark;
+  final bool isLoading;
+  final bool hasError;
+  final bool unlocked;
+  final Color primaryColor;
+  final Color errorColor;
+  final Animation<double> breathAnimation;
+  final Animation<double> spinAnimation;
+  final Animation<double> shakeAnimation;
+  final Widget child;
+
+  const _VaultSealHalo({
+    required this.isDark,
+    required this.isLoading,
+    required this.hasError,
+    required this.unlocked,
+    required this.primaryColor,
+    required this.errorColor,
+    required this.breathAnimation,
+    required this.spinAnimation,
+    required this.shakeAnimation,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final ringColor = unlocked
+        ? const Color(0xFF22C55E)
+        : hasError
+        ? errorColor
+        : (isDark
+              ? const Color(0xFF818CF8)
+              : primaryColor.withValues(alpha: 0.85));
+
+    return AnimatedBuilder(
+      animation: Listenable.merge([
+        breathAnimation,
+        spinAnimation,
+        shakeAnimation,
+      ]),
+      builder: (context, logoChild) {
+        // Damped horizontal shake on wrong password.
+        final shakeT = shakeAnimation.value;
+        final dx = shakeT > 0 && shakeT < 1
+            ? math.sin(shakeT * math.pi * 6) * (1.0 - shakeT) * 9.0
+            : 0.0;
+
+        final breath = breathAnimation.value;
+        final haloScale = unlocked
+            ? 1.08
+            : isLoading
+            ? 0.94
+            : 0.98 + (breath * 0.05);
+        final haloAlpha = unlocked
+            ? 0.42
+            : isLoading
+            ? 0.30
+            : 0.14 + (breath * 0.12);
+
+        return Transform.translate(
+          offset: Offset(dx, 0),
+          child: SizedBox(
+            width: 108,
+            height: 108,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                // Outer breathing halo ring
+                AnimatedScale(
+                  scale: haloScale,
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  child: Container(
+                    width: 104,
+                    height: 104,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: RadialGradient(
+                        colors: [
+                          ringColor.withValues(alpha: haloAlpha * 0.55),
+                          ringColor.withValues(alpha: 0.0),
                         ],
                       ),
+                      border: Border.all(
+                        color: ringColor.withValues(alpha: haloAlpha),
+                        width: unlocked ? 2.0 : 1.2,
+                      ),
                     ),
                   ),
                 ),
-                if (isLoading) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    'Deriving key…',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                // Spinning arc during KDF unlock
+                if (isLoading)
+                  Transform.rotate(
+                    angle: spinAnimation.value * math.pi * 2,
+                    child: CustomPaint(
+                      size: const Size(94, 94),
+                      painter: _SealArcPainter(color: ringColor),
                     ),
                   ),
-                ],
-                if (_errorMessage != null) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    _errorMessage!,
-                    style: TextStyle(color: theme.colorScheme.error),
-                  ),
-                ],
+                // Subtle contraction on the logo itself while unlocking
+                AnimatedScale(
+                  scale: unlocked
+                      ? 1.04
+                      : isLoading
+                      ? 0.94
+                      : 1.0,
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  child: logoChild,
+                ),
               ],
             ),
           ),
-        ),
-      ),
-    ),
-    ),
-  );
+        );
+      },
+      child: child,
+    );
+  }
 }
+
+class _SealArcPainter extends CustomPainter {
+  final Color color;
+
+  const _SealArcPainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.4
+      ..strokeCap = StrokeCap.round
+      ..shader = SweepGradient(
+        startAngle: 0,
+        endAngle: math.pi * 1.4,
+        colors: [color.withValues(alpha: 0.0), color],
+      ).createShader(rect);
+    canvas.drawArc(rect.deflate(2), 0, math.pi * 1.25, false, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _SealArcPainter oldDelegate) =>
+      oldDelegate.color != color;
 }

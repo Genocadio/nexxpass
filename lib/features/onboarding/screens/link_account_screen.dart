@@ -73,7 +73,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     super.initState();
     // Always start with a fresh device UUID for a new pairing session so an
     // earlier incomplete attempt's device_id cannot collide on the server.
-    if (widget.initialScannedUri == null && widget.initialRecoveryBytes == null) {
+    if (widget.initialScannedUri == null &&
+        widget.initialRecoveryBytes == null) {
       final freshId = const Uuid().v4();
       SettingsStore.syncDeviceId = freshId;
       _deviceId = freshId;
@@ -188,11 +189,13 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     try {
       final payload = await SyncCrypto.instance
           .decryptPairingPayloadWithPrivateKey(
-        encryptedString: encPayload,
-        deviceId: _deviceId,
-      );
+            encryptedString: encPayload,
+            deviceId: _deviceId,
+          );
 
-      final status = payload['status'] as String? ?? (payload.containsKey('wrap') ? 'approved' : 'challenge');
+      final status =
+          payload['status'] as String? ??
+          (payload.containsKey('wrap') ? 'approved' : 'challenge');
       final accountId = payload['account_id'] as String?;
       final pairingId = payload['pairing_id'] as String?;
 
@@ -203,7 +206,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
       // Compute SAS verification code (§14.2)
       final edPub = await SyncCrypto.instance.devicePublicKey;
       final xPubBytes = SyncCrypto.decodeBase64Url(
-          await SyncCrypto.instance.deviceX25519PublicKeyBase64Url);
+        await SyncCrypto.instance.deviceX25519PublicKeyBase64Url,
+      );
       final sasCode = SyncCrypto.computePairingVerificationCode(
         pairingId: pairingId,
         accountId: SyncCrypto.decodeBase64Url(accountId),
@@ -250,7 +254,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
 
   Future<void> _applyCredentialsAndSync({
     required String accountId,
-    required List<int> vaultKey,
+    List<int>? vaultKey,
     required String masterPassword,
     String? identityPrivateKey,
   }) async {
@@ -276,14 +280,24 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     }
 
     SettingsStore.syncAccountId = accountId;
-    final ok = await SettingsStore.setSyncVaultKeySecure(SyncCrypto.base64UrlNoPad(vaultKey));
+    final syncVaultKey = vaultKey ?? SyncCrypto.instance.getSyncKey();
+    final ok = await SettingsStore.setSyncVaultKeySecure(
+      SyncCrypto.base64UrlNoPad(syncVaultKey),
+    );
     if (!ok) {
-      throw StateError('Failed to persist sync vault key to secure storage during pairing');
+      throw StateError(
+        'Failed to persist sync vault key to secure storage during pairing',
+      );
     }
     SettingsStore.syncServerUrl = SettingsStore.defaultSyncServerUrl;
     SettingsStore.syncEnabled = true;
     SettingsStore.syncRegisteredOnServer = true;
-    SettingsStore.syncInitialSeeded = true;
+    SettingsStore.syncSeedState = SyncSeedState.needed;
+    SettingsStore.syncSeedProgress = 0;
+    SettingsStore.syncSeedTotal = 0;
+    SettingsStore.syncPullProgress = 0;
+    SettingsStore.syncPullTotal = 0;
+    SettingsStore.syncPullContinuationToken = '';
     SettingsStore.syncWatermarkSeq = 0;
     await SyncCrypto.instance.init();
 
@@ -309,8 +323,33 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     String? accountId;
     String? identityKey;
 
+    final trimmed = scanned.trim();
+    final scannedUri = Uri.tryParse(trimmed);
+    if (scannedUri?.scheme == 'nexxpass' && scannedUri?.host == 'recovery') {
+      final encodedRecovery = scannedUri!.queryParameters['data'];
+      if (encodedRecovery == null || encodedRecovery.isEmpty) {
+        _showScanError('Recovery QR is missing its encrypted data.');
+        return;
+      }
+      if (encodedRecovery.length > 16 * 1024) {
+        _showScanError('Recovery QR data exceeds the supported size.');
+        return;
+      }
+      try {
+        final recoveryBytes = SyncCrypto.decodeBase64Url(encodedRecovery);
+        if (recoveryBytes.length >
+            AccountRecoveryService.maxRecoveryFileSizeBytes) {
+          _showScanError('Recovery QR data exceeds the supported size.');
+          return;
+        }
+        await _handleRecoveryBytes(recoveryBytes, fromQr: true);
+      } catch (e) {
+        _showScanError('Could not read encrypted recovery QR: $e');
+      }
+      return;
+    }
+
     try {
-      final trimmed = scanned.trim();
       if (trimmed.startsWith('{')) {
         final json = jsonDecode(trimmed) as Map<String, dynamic>;
         accountId = json['account_id'] as String? ?? json['account'] as String?;
@@ -347,7 +386,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Invalid pairing code. Please scan a valid pairing QR code.'),
+            content: Text(
+              'Invalid pairing code. Please scan a valid pairing QR code.',
+            ),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -359,17 +400,21 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
 
     await _showMasterPasswordDialog(
       title: 'Enter Master Password',
-      subtitle:
-          'Enter your vault master password to restore and sync your credentials.',
+      subtitle: 'Enter your vault master password to restore and sync your credentials.',
       buttonText: 'Restore & Sync Vault',
       onSubmit: (password) async {
-        final vaultKey = SyncCrypto.instance.getSyncKey();
         await _applyCredentialsAndSync(
           accountId: accountId!,
-          vaultKey: vaultKey,
           masterPassword: password,
         );
       },
+    );
+  }
+
+  void _showScanError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
     );
   }
 
@@ -401,7 +446,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
         }
         bytes = await ioFile.readAsBytes();
       } else if (file.bytes != null) {
-        if (file.bytes!.length > AccountRecoveryService.maxRecoveryFileSizeBytes) {
+        if (file.bytes!.length >
+            AccountRecoveryService.maxRecoveryFileSizeBytes) {
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
@@ -440,7 +486,10 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     }
   }
 
-  Future<void> _handleRecoveryBytes(Uint8List bytes) async {
+  Future<void> _handleRecoveryBytes(
+    Uint8List bytes, {
+    bool fromQr = false,
+  }) async {
     // Basic format check
     final magic = AccountRecoveryService.magicBytes;
     var validMagic = bytes.length >= magic.length;
@@ -457,7 +506,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Invalid recovery backup file format (must be .nxprec).'),
+            content: Text(
+              'Invalid recovery backup file format (must be .nxprec).',
+            ),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -468,16 +519,17 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     if (!mounted) return;
 
     await _showMasterPasswordDialog(
-      title: 'Decrypt Recovery File',
-      subtitle:
-          'Enter the master password used to encrypt this account recovery file.',
+      title: fromQr ? 'Decrypt Recovery QR' : 'Decrypt Recovery File',
+      subtitle: fromQr
+          ? 'Enter the master password used to encrypt this account recovery QR.'
+          : 'Enter the master password used to encrypt this account recovery file.',
       buttonText: 'Decrypt & Restore',
       onSubmit: (password) async {
         final recoveryData = await AccountRecoveryService.instance
             .importEncryptedRecovery(
-          fileBytes: bytes,
-          masterPassword: password,
-        );
+              fileBytes: bytes,
+              masterPassword: password,
+            );
 
         await _initializeLocalVault(password);
         await AccountRecoveryService.instance.applyRecoveryData(recoveryData);
@@ -559,12 +611,17 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                   ),
                   const SizedBox(height: 14),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
                     decoration: BoxDecoration(
                       color: theme.colorScheme.primary.withValues(alpha: 0.08),
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(
-                        color: theme.colorScheme.primary.withValues(alpha: 0.25),
+                        color: theme.colorScheme.primary.withValues(
+                          alpha: 0.25,
+                        ),
                         width: 1.5,
                       ),
                     ),
@@ -695,7 +752,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
 
                         if (!codesMatchConfirmed) {
                           setDialogState(() {
-                            localError = 'Please confirm the verification code matches';
+                            localError =
+                                'Please confirm the verification code matches';
                           });
                           return;
                         }
@@ -707,11 +765,14 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
 
                         try {
                           // Conformance requirement: refuse to unwrap without a confirmed code match (§14)
-                          final unwrappedKv = await SyncCrypto.instance.unwrapDeviceWrap(
-                            wrapBytes: wrapBytes,
-                            keyVersion: keyVersion,
-                            accountIdOverride: SyncCrypto.decodeBase64Url(accountId),
-                          );
+                          final unwrappedKv = await SyncCrypto.instance
+                              .unwrapDeviceWrap(
+                                wrapBytes: wrapBytes,
+                                keyVersion: keyVersion,
+                                accountIdOverride: SyncCrypto.decodeBase64Url(
+                                  accountId,
+                                ),
+                              );
 
                           await _applyCredentialsAndSync(
                             accountId: accountId,
@@ -729,7 +790,11 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                           });
                         }
                       },
-                label: const Text('Unlock & Sync', maxLines: 1, softWrap: false),
+                label: const Text(
+                  'Unlock & Sync',
+                  maxLines: 1,
+                  softWrap: false,
+                ),
               ),
             ],
           );
@@ -771,10 +836,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Text(
-                    title,
-                    style: const TextStyle(fontSize: 18),
-                  ),
+                  child: Text(title, style: const TextStyle(fontSize: 18)),
                 ),
               ],
             ),
@@ -867,8 +929,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                           if (context.mounted) {
                             setDialogState(() {
                               busy = false;
-                              localError =
-                                  'Incorrect master password. Please verify and try again.';
+                              localError = 'Incorrect master password. Please verify and try again.';
                             });
                           }
                         } on RecoveryTamperedException catch (e) {
@@ -911,10 +972,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
       extendBodyBehindAppBar: !isMacOS,
       appBar: isMacOS
           ? const DesktopTitleBar(title: 'Existing Account')
-          : buildFrostedAppBar(
-              context: context,
-              title: 'Existing Account',
-            ),
+          : buildFrostedAppBar(context: context, title: 'Existing Account'),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 520),
@@ -975,21 +1033,27 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                           : const SizedBox(
                               width: 180,
                               height: 180,
-                              child: Center(
-                                child: CircularProgressIndicator(),
-                              ),
+                              child: Center(child: CircularProgressIndicator()),
                             ),
                     ),
                     const SizedBox(height: 12),
-                    if (_activeSasCode != null && _pendingEncryptedPayload == null) ...[
+                    if (_activeSasCode != null &&
+                        _pendingEncryptedPayload == null) ...[
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+                          vertical: 12,
+                        ),
                         margin: const EdgeInsets.symmetric(vertical: 8),
                         decoration: BoxDecoration(
-                          color: theme.colorScheme.primary.withValues(alpha: 0.08),
+                          color: theme.colorScheme.primary.withValues(
+                            alpha: 0.08,
+                          ),
                           borderRadius: BorderRadius.circular(14),
                           border: Border.all(
-                            color: theme.colorScheme.primary.withValues(alpha: 0.3),
+                            color: theme.colorScheme.primary.withValues(
+                              alpha: 0.3,
+                            ),
                             width: 1.5,
                           ),
                         ),
@@ -1041,7 +1105,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                               ? 'Enter Master Password'
                               : 'Enter PIN & Master Password',
                         ),
-                        onPressed: () => _handlePendingPayload(_pendingEncryptedPayload!),
+                        onPressed: () =>
+                            _handlePendingPayload(_pendingEncryptedPayload!),
                       ),
                       const SizedBox(height: 8),
                     ] else ...[
@@ -1104,7 +1169,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                           ),
                         ),
                         subtitle: const Text(
-                          'Scan pairing code displayed on your existing device',
+                          'Scan the encrypted recovery QR displayed on your existing device',
                           style: TextStyle(fontSize: 12),
                         ),
                         trailing: const Icon(Icons.chevron_right, size: 20),

@@ -324,15 +324,25 @@ class _SecuritySettingsScreenState
                         ? (isMacOS
                             ? 'Immediately when hidden or backgrounded'
                             : 'Immediately on exit')
-                        : (autoLockTimeout < 0
-                            ? 'Never (manual only)'
-                            : '${autoLockTimeout ~/ 60} min'),
+                        : autoLockTimeout == SettingsStore.autoLockOnDeviceLock
+                            ? 'Stays unlocked until device locks'
+                            : (autoLockTimeout < 0
+                                ? 'Never (manual only)'
+                                : '${autoLockTimeout ~/ 60} min'),
                   ),
                   trailing: DropdownButton<int>(
                     value: autoLockTimeout,
                     underline: const SizedBox(),
                     items: [
-                      if (![0, 60, 120, 300, 900, -1].contains(autoLockTimeout))
+                      if (![
+                        0,
+                        60,
+                        120,
+                        300,
+                        900,
+                        SettingsStore.autoLockOnDeviceLock,
+                        -1,
+                      ].contains(autoLockTimeout))
                         DropdownMenuItem(
                           value: autoLockTimeout,
                           child: Text('${autoLockTimeout}s'),
@@ -343,6 +353,10 @@ class _SecuritySettingsScreenState
                       const DropdownMenuItem(value: 120, child: Text('2 min')),
                       const DropdownMenuItem(value: 300, child: Text('5 min')),
                       const DropdownMenuItem(value: 900, child: Text('15 min')),
+                      const DropdownMenuItem(
+                        value: SettingsStore.autoLockOnDeviceLock,
+                        child: Text('Until device locks'),
+                      ),
                       const DropdownMenuItem(value: -1, child: Text('Never')),
                     ],
                     onChanged: (val) {

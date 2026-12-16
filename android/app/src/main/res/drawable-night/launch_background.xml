@@ -1,12 +1,38 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Launch splash, dark mode (night-qualified variant of
-     drawable/launch_background.xml).
-
-     The background is the app's own dark surface color, so a cold start in
-     dark mode no longer flashes white (and then black) before the first
-     Flutter frame. -->
+<!-- Launch splash, dark mode: obsidian gradient + muted indigo & violet radial
+     glows matching AmbientAuthBackdrop for a seamless transition into UnlockScreen. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="@color/nexxpass_surface_dark" />
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="315"
+                android:startColor="#0B0C12"
+                android:endColor="#0F111A"
+                android:type="linear" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:centerX="0.18"
+                android:centerY="0.18"
+                android:gradientRadius="360dp"
+                android:startColor="#294F46E5"
+                android:endColor="#004F46E5"
+                android:type="radial" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:centerX="0.84"
+                android:centerY="0.82"
+                android:gradientRadius="360dp"
+                android:startColor="#1F7C3AED"
+                android:endColor="#007C3AED"
+                android:type="radial" />
+        </shape>
+    </item>
     <item android:gravity="center">
         <bitmap
             android:gravity="center"

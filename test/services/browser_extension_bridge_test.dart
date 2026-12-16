@@ -45,10 +45,7 @@ Map<String, dynamic> _buildSignedRequest({
   final canonical = _canonicalJson(body);
   final hmac = Hmac(sha256, base64Decode(sessionKeyB64));
   final sig = hmac.convert(utf8.encode(canonical)).toString().toLowerCase();
-  return <String, dynamic>{
-    ...body,
-    'signature': sig,
-  };
+  return <String, dynamic>{...body, 'signature': sig};
 }
 
 void main() {
@@ -84,9 +81,10 @@ void main() {
     final data = resp['data'] as Map<String, dynamic>;
     expect(data['status'], 'unlocked');
     final encBytes = base64Decode(data['encryptedSessionKey'] as String);
-    final mask = sha256
-        .convert(<int>[...pairingKeyBytes, ...utf8.encode(pairingNonce)])
-        .bytes;
+    final mask = sha256.convert(<int>[
+      ...pairingKeyBytes,
+      ...utf8.encode(pairingNonce),
+    ]).bytes;
     final unwrapped = Uint8List(encBytes.length);
     for (var i = 0; i < encBytes.length; i++) {
       unwrapped[i] = encBytes[i] ^ mask[i % mask.length];
@@ -103,10 +101,7 @@ void main() {
       hasVault: true,
       unlockPassword: 'testpassword123',
     );
-    fakeTotp = FakeTotpService(
-      codes: ['654321', '987654'],
-      fixedRemaining: 24,
-    );
+    fakeTotp = FakeTotpService(codes: ['654321', '987654'], fixedRemaining: 24);
     VaultService.instance = fakeVault;
     TotpService.instance = fakeTotp;
     BrowserExtensionBridge.revokeSession();
@@ -118,19 +113,19 @@ void main() {
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(platformChannel, (call) async {
-      if (call.method == 'showUnlockPrompt') {
-        return {'mode': 'menubar'};
-      }
-      return null;
-    });
+          if (call.method == 'showUnlockPrompt') {
+            return {'mode': 'menubar'};
+          }
+          return null;
+        });
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(autofillChannel, (call) async {
-      if (call.method == 'syncCredentialIdentities') {
-        return true;
-      }
-      return null;
-    });
+          if (call.method == 'syncCredentialIdentities') {
+            return true;
+          }
+          return null;
+        });
   });
 
   tearDown(() {
@@ -144,73 +139,79 @@ void main() {
   });
 
   group('BrowserExtensionBridge - Lock & Session Security', () {
-    test('lockVault locks VaultService, revokes session, and fires onLocked',
-        () async {
-      final sessionKey = await unlockAndGetSessionKey();
-      expect(fakeVault.isUnlocked(), isTrue);
+    test(
+      'lockVault locks VaultService, revokes session, and fires onLocked',
+      () async {
+        final sessionKey = await unlockAndGetSessionKey();
+        expect(fakeVault.isUnlocked(), isTrue);
 
-      final lockResp = await BrowserExtensionBridge.handleRequest({
-        'id': 'lock-1',
-        'action': 'lockVault',
-        'params': const <String, dynamic>{},
-      });
-      expect(lockResp['success'], isTrue);
-      expect((lockResp['data'] as Map)['status'], 'locked');
-      expect(fakeVault.isUnlocked(), isFalse);
-      expect(lockCallbackCount, 1);
+        final lockResp = await BrowserExtensionBridge.handleRequest({
+          'id': 'lock-1',
+          'action': 'lockVault',
+          'params': const <String, dynamic>{},
+        });
+        expect(lockResp['success'], isTrue);
+        expect((lockResp['data'] as Map)['status'], 'locked');
+        expect(fakeVault.isUnlocked(), isFalse);
+        expect(lockCallbackCount, 1);
 
-      // Subsequent signed request must be rejected because vault & session are locked
-      final searchReq = _buildSignedRequest(
-        sessionKeyB64: sessionKey,
-        id: 'search-after-lock',
-        action: 'searchCredentials',
-        params: {'domain': 'github.com'},
-      );
-      final searchResp = await BrowserExtensionBridge.handleRequest(searchReq);
-      expect(searchResp['success'], isFalse);
-      expect((searchResp['error'] as Map)['code'], 'SESSION_REQUIRED');
-    });
-
-    test('rejects duplicate nonces (REPLAY_DETECTED) and tampered signatures',
-        () async {
-      final sessionKey = await unlockAndGetSessionKey();
-
-      final req1 = _buildSignedRequest(
-        sessionKeyB64: sessionKey,
-        id: 'req-1',
-        action: 'searchCredentials',
-        params: {'domain': 'github.com'},
-        nonce: 'fixed-nonce-001',
-      );
-      final resp1 = await BrowserExtensionBridge.handleRequest(req1);
-      expect(resp1['success'], isTrue);
-
-      // Replay with identical nonce
-      final replayResp = await BrowserExtensionBridge.handleRequest(req1);
-      expect(replayResp['success'], isFalse);
-      expect((replayResp['error'] as Map)['code'], 'REPLAY_DETECTED');
-
-      // Tampered payload
-      final tampered = Map<String, dynamic>.from(
-        _buildSignedRequest(
+        // Subsequent signed request must be rejected because vault & session are locked
+        final searchReq = _buildSignedRequest(
           sessionKeyB64: sessionKey,
-          id: 'req-2',
+          id: 'search-after-lock',
           action: 'searchCredentials',
           params: {'domain': 'github.com'},
-          nonce: 'fresh-nonce-002',
-        ),
-      );
-      tampered['params'] = {'domain': 'evil.com'};
-      final tamperedResp = await BrowserExtensionBridge.handleRequest(tampered);
-      expect(tamperedResp['success'], isFalse);
-      expect((tamperedResp['error'] as Map)['code'], 'INVALID_SIGNATURE');
-    });
+        );
+        final searchResp = await BrowserExtensionBridge.handleRequest(
+          searchReq,
+        );
+        expect(searchResp['success'], isFalse);
+        expect((searchResp['error'] as Map)['code'], 'SESSION_REQUIRED');
+      },
+    );
+
+    test(
+      'rejects duplicate nonces (REPLAY_DETECTED) and tampered signatures',
+      () async {
+        final sessionKey = await unlockAndGetSessionKey();
+
+        final req1 = _buildSignedRequest(
+          sessionKeyB64: sessionKey,
+          id: 'req-1',
+          action: 'searchCredentials',
+          params: {'domain': 'github.com'},
+          nonce: 'fixed-nonce-001',
+        );
+        final resp1 = await BrowserExtensionBridge.handleRequest(req1);
+        expect(resp1['success'], isTrue);
+
+        // Replay with identical nonce
+        final replayResp = await BrowserExtensionBridge.handleRequest(req1);
+        expect(replayResp['success'], isFalse);
+        expect((replayResp['error'] as Map)['code'], 'REPLAY_DETECTED');
+
+        // Tampered payload
+        final tampered = Map<String, dynamic>.from(
+          _buildSignedRequest(
+            sessionKeyB64: sessionKey,
+            id: 'req-2',
+            action: 'searchCredentials',
+            params: {'domain': 'github.com'},
+            nonce: 'fresh-nonce-002',
+          ),
+        );
+        tampered['params'] = {'domain': 'evil.com'};
+        final tamperedResp = await BrowserExtensionBridge.handleRequest(
+          tampered,
+        );
+        expect(tamperedResp['success'], isFalse);
+        expect((tamperedResp['error'] as Map)['code'], 'INVALID_SIGNATURE');
+      },
+    );
   });
 
   group('BrowserExtensionBridge - Authenticator OTP (getTotpCode & 2FA)', () {
-    test(
-        'saves login with totpSecret, returns live totpCode in searchCredentials (totp & login), and resolves getTotpCode',
-        () async {
+    test('saves login with totpSecret, returns live totpCode in searchCredentials (totp & login), and resolves getTotpCode', () async {
       final sessionKey = await unlockAndGetSessionKey();
 
       // 1. Save a login with an otpauth:// secret
@@ -225,8 +226,7 @@ void main() {
           'url': 'https://github.com/login',
           'username': 'octocat',
           'password': 'super-secret-password',
-          'totpSecret':
-              'otpauth://totp/GitHub:octocat?secret=JBSWY3DPEHPK3PXP&issuer=GitHub',
+          'totpSecret': 'otpauth://totp/GitHub:octocat?secret=JBSWY3DPEHPK3PXP&issuer=GitHub',
         },
       );
       final saveResp = await BrowserExtensionBridge.handleRequest(saveReq);
@@ -238,13 +238,11 @@ void main() {
         sessionKeyB64: sessionKey,
         id: 'search-totp',
         action: 'searchCredentials',
-        params: {
-          'domain': 'github.com',
-          'formKind': 'totp',
-        },
+        params: {'domain': 'github.com', 'formKind': 'totp'},
       );
-      final searchTotpResp =
-          await BrowserExtensionBridge.handleRequest(searchTotpReq);
+      final searchTotpResp = await BrowserExtensionBridge.handleRequest(
+        searchTotpReq,
+      );
       expect(searchTotpResp['success'], isTrue);
       final creds =
           (searchTotpResp['data'] as Map)['credentials'] as List<dynamic>;
@@ -263,8 +261,9 @@ void main() {
         action: 'getTotpCode',
         params: {'credentialId': savedId},
       );
-      final getCodeResp =
-          await BrowserExtensionBridge.handleRequest(getCodeReq);
+      final getCodeResp = await BrowserExtensionBridge.handleRequest(
+        getCodeReq,
+      );
       expect(getCodeResp['success'], isTrue);
       final codeData = getCodeResp['data'] as Map<String, dynamic>;
       expect(codeData['code'], '987654');
@@ -272,9 +271,7 @@ void main() {
       expect(codeData['digits'], 6);
     });
 
-    test(
-        'attaches captured 2FA authenticator secret to an existing login without overwriting password',
-        () async {
+    test('attaches captured 2FA authenticator secret to an existing login without overwriting password', () async {
       final sessionKey = await unlockAndGetSessionKey();
 
       // 1. Save initial login without 2FA
@@ -316,10 +313,7 @@ void main() {
           sessionKeyB64: sessionKey,
           id: 'fill-after-attach',
           action: 'fillCredential',
-          params: {
-            'credentialId': existingId,
-            'domain': 'gitlab.com',
-          },
+          params: {'credentialId': existingId, 'domain': 'gitlab.com'},
         ),
       );
       expect(fillResp['success'], isTrue);
@@ -360,10 +354,7 @@ void main() {
           sessionKeyB64: sessionKey,
           id: 'search-card',
           action: 'searchCredentials',
-          params: {
-            'domain': 'shop.example.org',
-            'formKind': 'card',
-          },
+          params: {'domain': 'shop.example.org', 'formKind': 'card'},
         ),
       );
       expect(searchCardResp['success'], isTrue);
@@ -379,10 +370,7 @@ void main() {
           sessionKeyB64: sessionKey,
           id: 'fill-card',
           action: 'fillCredential',
-          params: {
-            'credentialId': cardId,
-            'domain': 'shop.example.org',
-          },
+          params: {'credentialId': cardId, 'domain': 'shop.example.org'},
         ),
       );
       expect(fillCardResp['success'], isTrue);
@@ -395,173 +383,160 @@ void main() {
       expect(data['cardCode'], '789');
     });
 
-    test('saves, searches (formKind: identity), and fills identities',
-        () async {
-      final sessionKey = await unlockAndGetSessionKey();
+    test(
+      'saves, searches (formKind: identity), and fills identities',
+      () async {
+        final sessionKey = await unlockAndGetSessionKey();
 
-      final saveIdentityResp = await BrowserExtensionBridge.handleRequest(
-        _buildSignedRequest(
-          sessionKeyB64: sessionKey,
-          id: 'save-identity',
-          action: 'saveCredential',
-          params: {
-            'recordType': 'identity',
-            'fullName': 'Grace Hopper',
-            'givenName': 'Grace',
-            'familyName': 'Hopper',
-            'email': 'grace@navy.mil',
-            'phone': '+15550199',
-            'streetAddress': '100 Main St',
-            'locality': 'Arlington',
-            'region': 'VA',
-            'postalCode': '22201',
-            'country': 'US',
-          },
-        ),
-      );
-      expect(saveIdentityResp['success'], isTrue);
-      final identityId = (saveIdentityResp['data'] as Map)['id'] as String;
+        final saveIdentityResp = await BrowserExtensionBridge.handleRequest(
+          _buildSignedRequest(
+            sessionKeyB64: sessionKey,
+            id: 'save-identity',
+            action: 'saveCredential',
+            params: {
+              'recordType': 'identity',
+              'fullName': 'Grace Hopper',
+              'givenName': 'Grace',
+              'familyName': 'Hopper',
+              'email': 'grace@navy.mil',
+              'phone': '+15550199',
+              'streetAddress': '100 Main St',
+              'locality': 'Arlington',
+              'region': 'VA',
+              'postalCode': '22201',
+              'country': 'US',
+            },
+          ),
+        );
+        expect(saveIdentityResp['success'], isTrue);
+        final identityId = (saveIdentityResp['data'] as Map)['id'] as String;
 
-      final searchIdentityResp = await BrowserExtensionBridge.handleRequest(
-        _buildSignedRequest(
-          sessionKeyB64: sessionKey,
-          id: 'search-identity',
-          action: 'searchCredentials',
-          params: {
-            'domain': 'checkout.store.com',
-            'formKind': 'identity',
-          },
-        ),
-      );
-      expect(searchIdentityResp['success'], isTrue);
-      final identities =
-          (searchIdentityResp['data'] as Map)['credentials'] as List<dynamic>;
-      expect(identities, hasLength(1));
-      expect((identities.first as Map)['recordType'], 'identity');
+        final searchIdentityResp = await BrowserExtensionBridge.handleRequest(
+          _buildSignedRequest(
+            sessionKeyB64: sessionKey,
+            id: 'search-identity',
+            action: 'searchCredentials',
+            params: {'domain': 'checkout.store.com', 'formKind': 'identity'},
+          ),
+        );
+        expect(searchIdentityResp['success'], isTrue);
+        final identities =
+            (searchIdentityResp['data'] as Map)['credentials'] as List<dynamic>;
+        expect(identities, hasLength(1));
+        expect((identities.first as Map)['recordType'], 'identity');
 
-      final fillIdentityResp = await BrowserExtensionBridge.handleRequest(
-        _buildSignedRequest(
-          sessionKeyB64: sessionKey,
-          id: 'fill-identity',
-          action: 'fillCredential',
-          params: {
-            'credentialId': identityId,
-            'domain': 'checkout.store.com',
-          },
-        ),
-      );
-      expect(fillIdentityResp['success'], isTrue);
-      final data = fillIdentityResp['data'] as Map<String, dynamic>;
-      expect(data['recordType'], 'identity');
-      expect(data['fullName'], 'Grace Hopper');
-      expect(data['givenName'], 'Grace');
-      expect(data['familyName'], 'Hopper');
-      expect(data['email'], 'grace@navy.mil');
-      expect(data['phone'], '+15550199');
-      expect(data['streetAddress'], '100 Main St');
-      expect(data['locality'], 'Arlington');
-      expect(data['region'], 'VA');
-      expect(data['postalCode'], '22201');
-      expect(data['country'], 'US');
-    });
-
-    test('saves, merges on update, and returns customFields in fillCredential',
-        () async {
-      final sessionKey = await unlockAndGetSessionKey();
-
-      // 1. Create login with initial customFields
-      final createResp = await BrowserExtensionBridge.handleRequest(
-        _buildSignedRequest(
-          sessionKeyB64: sessionKey,
-          id: 'save-cf-1',
-          action: 'saveCredential',
-          params: {
-            'recordType': 'login',
-            'domain': 'console.aws.amazon.com',
-            'username': 'admin',
-            'password': 'pw-1',
-            'customFields': [
-              {
-                'name': 'Account ID',
-                'value': '123456789012',
-                'fieldType': 'text',
-              },
-              {
-                'name': 'Region',
-                'value': 'us-east-1',
-                'fieldType': 'text',
-              },
-            ],
-          },
-        ),
-      );
-      expect(createResp['success'], isTrue);
-      final recordId = (createResp['data'] as Map)['id'] as String;
-
-      // 2. Update the record with a modified Region and a new Role field
-      final updateResp = await BrowserExtensionBridge.handleRequest(
-        _buildSignedRequest(
-          sessionKeyB64: sessionKey,
-          id: 'save-cf-2',
-          action: 'saveCredential',
-          params: {
-            'existingId': recordId,
-            'recordType': 'login',
-            'domain': 'console.aws.amazon.com',
-            'username': 'admin',
-            'password': 'pw-2',
-            'customFields': [
-              {
-                'name': 'Region',
-                'value': 'eu-west-1',
-                'fieldType': 'text',
-              },
-              {
-                'name': 'Role',
-                'value': 'SecurityAdmin',
-                'fieldType': 'text',
-              },
-            ],
-          },
-        ),
-      );
-      expect(updateResp['success'], isTrue);
-
-      // 3. Fill credential and verify merged customFields
-      final fillResp = await BrowserExtensionBridge.handleRequest(
-        _buildSignedRequest(
-          sessionKeyB64: sessionKey,
-          id: 'fill-cf',
-          action: 'fillCredential',
-          params: {
-            'credentialId': recordId,
-            'domain': 'console.aws.amazon.com',
-          },
-        ),
-      );
-      expect(fillResp['success'], isTrue);
-      final data = fillResp['data'] as Map<String, dynamic>;
-      expect(data['password'], 'pw-2');
-      final customFields =
-          (data['customFields'] as List).cast<Map<String, dynamic>>();
-      expect(customFields, hasLength(3));
-      expect(
-        customFields.firstWhere((f) => f['name'] == 'Account ID')['value'],
-        '123456789012',
-      );
-      expect(
-        customFields.firstWhere((f) => f['name'] == 'Region')['value'],
-        'eu-west-1',
-      );
-      expect(
-        customFields.firstWhere((f) => f['name'] == 'Role')['value'],
-        'SecurityAdmin',
-      );
-    });
+        final fillIdentityResp = await BrowserExtensionBridge.handleRequest(
+          _buildSignedRequest(
+            sessionKeyB64: sessionKey,
+            id: 'fill-identity',
+            action: 'fillCredential',
+            params: {
+              'credentialId': identityId,
+              'domain': 'checkout.store.com',
+            },
+          ),
+        );
+        expect(fillIdentityResp['success'], isTrue);
+        final data = fillIdentityResp['data'] as Map<String, dynamic>;
+        expect(data['recordType'], 'identity');
+        expect(data['fullName'], 'Grace Hopper');
+        expect(data['givenName'], 'Grace');
+        expect(data['familyName'], 'Hopper');
+        expect(data['email'], 'grace@navy.mil');
+        expect(data['phone'], '+15550199');
+        expect(data['streetAddress'], '100 Main St');
+        expect(data['locality'], 'Arlington');
+        expect(data['region'], 'VA');
+        expect(data['postalCode'], '22201');
+        expect(data['country'], 'US');
+      },
+    );
 
     test(
-        'enforces strict eTLD+1 domain matching across sibling subdomains and rejects phishing lookalikes',
-        () async {
+      'saves, merges on update, and returns customFields in fillCredential',
+      () async {
+        final sessionKey = await unlockAndGetSessionKey();
+
+        // 1. Create login with initial customFields
+        final createResp = await BrowserExtensionBridge.handleRequest(
+          _buildSignedRequest(
+            sessionKeyB64: sessionKey,
+            id: 'save-cf-1',
+            action: 'saveCredential',
+            params: {
+              'recordType': 'login',
+              'domain': 'console.aws.amazon.com',
+              'username': 'admin',
+              'password': 'pw-1',
+              'customFields': [
+                {
+                  'name': 'Account ID',
+                  'value': '123456789012',
+                  'fieldType': 'text',
+                },
+                {'name': 'Region', 'value': 'us-east-1', 'fieldType': 'text'},
+              ],
+            },
+          ),
+        );
+        expect(createResp['success'], isTrue);
+        final recordId = (createResp['data'] as Map)['id'] as String;
+
+        // 2. Update the record with a modified Region and a new Role field
+        final updateResp = await BrowserExtensionBridge.handleRequest(
+          _buildSignedRequest(
+            sessionKeyB64: sessionKey,
+            id: 'save-cf-2',
+            action: 'saveCredential',
+            params: {
+              'existingId': recordId,
+              'recordType': 'login',
+              'domain': 'console.aws.amazon.com',
+              'username': 'admin',
+              'password': 'pw-2',
+              'customFields': [
+                {'name': 'Region', 'value': 'eu-west-1', 'fieldType': 'text'},
+                {'name': 'Role', 'value': 'SecurityAdmin', 'fieldType': 'text'},
+              ],
+            },
+          ),
+        );
+        expect(updateResp['success'], isTrue);
+
+        // 3. Fill credential and verify merged customFields
+        final fillResp = await BrowserExtensionBridge.handleRequest(
+          _buildSignedRequest(
+            sessionKeyB64: sessionKey,
+            id: 'fill-cf',
+            action: 'fillCredential',
+            params: {
+              'credentialId': recordId,
+              'domain': 'console.aws.amazon.com',
+            },
+          ),
+        );
+        expect(fillResp['success'], isTrue);
+        final data = fillResp['data'] as Map<String, dynamic>;
+        expect(data['password'], 'pw-2');
+        final customFields = (data['customFields'] as List)
+            .cast<Map<String, dynamic>>();
+        expect(customFields, hasLength(3));
+        expect(
+          customFields.firstWhere((f) => f['name'] == 'Account ID')['value'],
+          '123456789012',
+        );
+        expect(
+          customFields.firstWhere((f) => f['name'] == 'Region')['value'],
+          'eu-west-1',
+        );
+        expect(
+          customFields.firstWhere((f) => f['name'] == 'Role')['value'],
+          'SecurityAdmin',
+        );
+      },
+    );
+
+    test('enforces strict eTLD+1 domain matching across sibling subdomains and rejects phishing lookalikes', () async {
       final sessionKey = await unlockAndGetSessionKey();
 
       final saveResp = await BrowserExtensionBridge.handleRequest(
@@ -621,9 +596,46 @@ void main() {
       }
     });
 
-    test(
-        'rejects passkey phishing (origin vs rpId mismatch, public-suffix rpId, and insecure HTTP origin)',
-        () async {
+    test('does not use an authenticator title as a website match and rejects URL-less fills', () async {
+      final sessionKey = await unlockAndGetSessionKey();
+      final saveResp = await BrowserExtensionBridge.handleRequest(
+        _buildSignedRequest(
+          sessionKeyB64: sessionKey,
+          id: 'save-title-only-authenticator',
+          action: 'saveCredential',
+          params: {
+            'recordType': 'authenticator',
+            'title': 'GitHub',
+            'totpSecret': 'JBSWY3DPEHPK3PXP',
+          },
+        ),
+      );
+      expect(saveResp['success'], isTrue);
+      final credentialId = (saveResp['data'] as Map)['id'] as String;
+
+      final searchResp = await BrowserExtensionBridge.handleRequest(
+        _buildSignedRequest(
+          sessionKeyB64: sessionKey,
+          id: 'search-title-only-authenticator',
+          action: 'searchCredentials',
+          params: {'domain': 'evil-github.com'},
+        ),
+      );
+      expect((searchResp['data'] as Map)['credentials'], isEmpty);
+
+      final fillResp = await BrowserExtensionBridge.handleRequest(
+        _buildSignedRequest(
+          sessionKeyB64: sessionKey,
+          id: 'fill-title-only-authenticator',
+          action: 'fillCredential',
+          params: {'credentialId': credentialId, 'domain': 'evil-github.com'},
+        ),
+      );
+      expect(fillResp['success'], isFalse);
+      expect((fillResp['error'] as Map)['code'], 'DOMAIN_MISMATCH');
+    });
+
+    test('rejects passkey phishing (origin vs rpId mismatch, public-suffix rpId, and insecure HTTP origin)', () async {
       final sessionKey = await unlockAndGetSessionKey();
 
       // 0. discoverPasskeys without origin -> INVALID_PARAMS
@@ -632,9 +644,7 @@ void main() {
           sessionKeyB64: sessionKey,
           id: 'pk-discover-no-origin',
           action: 'discoverPasskeys',
-          params: {
-            'rpId': 'github.com',
-          },
+          params: {'rpId': 'github.com'},
         ),
       );
       expect(missingOriginDiscover['success'], isFalse);
@@ -646,10 +656,7 @@ void main() {
           sessionKeyB64: sessionKey,
           id: 'pk-discover-phish',
           action: 'discoverPasskeys',
-          params: {
-            'origin': 'https://evil.com',
-            'rpId': 'github.com',
-          },
+          params: {'origin': 'https://evil.com', 'rpId': 'github.com'},
         ),
       );
       expect(badDiscover['success'], isFalse);
@@ -685,10 +692,7 @@ void main() {
             'origin': 'https://attacker.co.uk',
             'credentialId': 'cred-123',
             'requestJson': jsonEncode({
-              'publicKey': {
-                'rpId': 'co.uk',
-                'challenge': 'AAAA',
-              },
+              'publicKey': {'rpId': 'co.uk', 'challenge': 'AAAA'},
             }),
           },
         ),
@@ -706,10 +710,7 @@ void main() {
             'origin': 'http://github.com',
             'credentialId': 'cred-123',
             'requestJson': jsonEncode({
-              'publicKey': {
-                'rpId': 'github.com',
-                'challenge': 'AAAA',
-              },
+              'publicKey': {'rpId': 'github.com', 'challenge': 'AAAA'},
             }),
           },
         ),
@@ -718,9 +719,7 @@ void main() {
       expect((insecureOrigin['error'] as Map)['code'], 'INSECURE_ORIGIN');
     });
 
-    test(
-        'wraps sessionKey with clientPairingKey and blocks unpaired or mismatched callers unconditionally',
-        () async {
+    test('wraps sessionKey with clientPairingKey and blocks unpaired or mismatched callers unconditionally', () async {
       await fakeVault.unlockVault(
         Uint8List.fromList(utf8.encode('testpassword123')),
       );
@@ -757,9 +756,10 @@ void main() {
 
       // Unwrap encryptedSessionKey and verify it works for signed requests
       final encBytes = base64Decode(encryptedB64);
-      final mask = sha256
-          .convert(<int>[...pairingKeyBytes, ...utf8.encode(pairingNonce)])
-          .bytes;
+      final mask = sha256.convert(<int>[
+        ...pairingKeyBytes,
+        ...utf8.encode(pairingNonce),
+      ]).bytes;
       final unwrapped = Uint8List(encBytes.length);
       for (var i = 0; i < encBytes.length; i++) {
         unwrapped[i] = encBytes[i] ^ mask[i % mask.length];

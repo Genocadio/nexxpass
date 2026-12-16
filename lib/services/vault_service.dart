@@ -575,6 +575,34 @@ class RustVaultService extends VaultService {
     return host;
   }
 
+  Timer? _macAutofillDebounceTimer;
+  bool _macAutofillSyncRunning = false;
+  bool _macAutofillSyncPending = false;
+
+  void _scheduleMacAutofillSync() {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.macOS) return;
+    _macAutofillDebounceTimer?.cancel();
+    _macAutofillDebounceTimer = Timer(const Duration(milliseconds: 500), () {
+      unawaited(_runCoalescedMacAutofillSync());
+    });
+  }
+
+  Future<void> _runCoalescedMacAutofillSync() async {
+    if (_macAutofillSyncRunning) {
+      _macAutofillSyncPending = true;
+      return;
+    }
+    _macAutofillSyncRunning = true;
+    try {
+      do {
+        _macAutofillSyncPending = false;
+        await syncMacAutofill();
+      } while (_macAutofillSyncPending && _isUnlocked);
+    } finally {
+      _macAutofillSyncRunning = false;
+    }
+  }
+
   @override
   Future<void> syncMacAutofill() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.macOS) return;
@@ -929,7 +957,7 @@ class RustVaultService extends VaultService {
         SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: false),
       );
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
-        unawaited(syncMacAutofill());
+        _scheduleMacAutofillSync();
       }
       return uuid;
     } catch (e) {
@@ -948,7 +976,7 @@ class RustVaultService extends VaultService {
         ),
       );
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
-        unawaited(syncMacAutofill());
+        _scheduleMacAutofillSync();
       }
     } catch (e) {
       throw _mapError(e);
@@ -975,7 +1003,7 @@ class RustVaultService extends VaultService {
         SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: true),
       );
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
-        unawaited(syncMacAutofill());
+        _scheduleMacAutofillSync();
       }
     } catch (e) {
       throw _mapError(e);
@@ -1241,7 +1269,14 @@ class RustVaultService extends VaultService {
     rust.ImportFormat format = rust.ImportFormat.autoDetect,
   }) async {
     try {
-      return await rust.importVaultRecords(payload: payload, format: format);
+      final result = await rust.importVaultRecords(
+        payload: payload,
+        format: format,
+      );
+      if (result.importedCount > 0 || result.mergedCount > 0) {
+        SyncEngine.instance.requestLocalReconcile();
+      }
+      return result;
     } catch (e) {
       throw _mapError(e);
     }
@@ -1268,13 +1303,17 @@ class RustVaultService extends VaultService {
     bool groupByExportFolder = true,
   }) async {
     try {
-      return await rust.applyImport(
+      final result = await rust.applyImport(
         payload: payload,
         format: format,
         plan: plan,
         folderUuid: folderUuid,
         groupByExportFolder: groupByExportFolder,
       );
+      if (result.importedCount > 0 || result.mergedCount > 0) {
+        SyncEngine.instance.requestLocalReconcile();
+      }
+      return result;
     } catch (e) {
       throw _mapError(e);
     }

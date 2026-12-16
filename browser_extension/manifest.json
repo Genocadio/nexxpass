@@ -65,6 +65,7 @@
         "<all_urls>"
       ],
       "js": [
+        "src/content/field-eligibility.js",
         "src/content/content.js"
       ],
       "run_at": "document_end",

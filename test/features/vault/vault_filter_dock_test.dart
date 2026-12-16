@@ -1,7 +1,5 @@
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart' show Tooltip;
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -309,14 +307,16 @@ void main() {
     expect(find.text('Auto-lock inactivity'), findsOneWidget);
   });
 
-  testWidgets('the add button opens modal with record kinds', (tester) async {
+  testWidgets('desktop add dropdown keeps item creation inside the panel', (
+    tester,
+  ) async {
     giveRoom(tester);
-    // Adding needs somewhere to put things: with no folder the add flow offers
-    // to make one instead of the record kinds.
     await fakeVault.addFolder(name: 'Personal');
     await pumpHome(tester);
 
-    await tester.tap(find.byTooltip('New Item (⌘N)'));
+    final addButton = find.byTooltip('New Item (⌘N)');
+    final addButtonRect = tester.getRect(addButton);
+    await tester.tap(addButton);
     await tester.pumpAndSettle();
 
     for (final label in [
@@ -327,11 +327,25 @@ void main() {
     ]) {
       expect(find.text(label), findsOneWidget);
     }
+    expect(find.text('Add to Vault'), findsOneWidget);
+    expect(
+      tester.widget<Icon>(find.byIcon(Icons.credit_card_rounded)).color,
+      const Color(0xFF059669),
+    );
+    expect(
+      tester.getRect(find.text('Login')).top,
+      greaterThanOrEqualTo(addButtonRect.bottom),
+    );
 
-    // Dismiss without choosing.
-    await tester.tapAt(const Offset(20, 80));
+    await tester.tap(find.text('Payment Card'));
     await tester.pumpAndSettle();
-    expect(find.text('Payment Card'), findsNothing);
+    expect(find.text('Add card'), findsOneWidget);
+    expect(find.text('Card number *'), findsOneWidget);
+    expect(find.byTooltip('Close'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    expect(find.text('Add card'), findsNothing);
   });
 
   testWidgets('the desktop shell renders at a narrow desktop width', (

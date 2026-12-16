@@ -8,7 +8,7 @@ import '../providers/settings_provider.dart';
 import '../widgets/settings_frosted_widgets.dart';
 
 /// Browser Extension Settings Screen
-/// 
+///
 /// Manages browser extension support including:
 /// - Toggle to enable/disable browser extension support
 /// - List of currently connected browsers
@@ -17,10 +17,7 @@ import '../widgets/settings_frosted_widgets.dart';
 class BrowserExtensionSettingsScreen extends ConsumerStatefulWidget {
   final bool showAppBar;
 
-  const BrowserExtensionSettingsScreen({
-    super.key,
-    this.showAppBar = true,
-  });
+  const BrowserExtensionSettingsScreen({super.key, this.showAppBar = true});
 
   @override
   ConsumerState<BrowserExtensionSettingsScreen> createState() =>
@@ -57,9 +54,8 @@ class _BrowserExtensionSettingsScreenState
         children: [
           Text(
             title,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 12),
           ...children,
@@ -94,10 +90,10 @@ class _BrowserExtensionSettingsScreenState
             _buildBrowserExtensionToggleSection(),
             const SizedBox(height: 24),
             _buildConnectedBrowsersSection(),
-            const SizedBox(height: 24),
-            _buildBrowserExtensionInfoSection(),
-            const SizedBox(height: 24),
-            if (isMacOS) _buildMacOSSetupGuideSection(),
+            if (isMacOS) ...[
+              const SizedBox(height: 24),
+              _buildMacOSSetupGuideSection(),
+            ],
           ],
         ),
       ),
@@ -124,16 +120,14 @@ class _BrowserExtensionSettingsScreenState
                     children: [
                       Text(
                         'Enable browser autofill',
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w500,
-                            ),
+                        style: Theme.of(context).textTheme.bodyMedium
+                            ?.copyWith(fontWeight: FontWeight.w500),
                       ),
                       const SizedBox(height: 4),
                       Text(
                         'Allow the NexxPass browser extension to access your vault for autofill.',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Colors.grey,
-                            ),
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: Colors.grey),
                       ),
                     ],
                   ),
@@ -160,9 +154,8 @@ class _BrowserExtensionSettingsScreenState
                       );
                     } catch (e) {
                       if (!context.mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Error: $e')),
-                      );
+                      ScaffoldMessenger.of(context)
+                          .showSnackBar(SnackBar(content: Text('Error: $e')));
                     }
                   },
                 ),
@@ -178,18 +171,16 @@ class _BrowserExtensionSettingsScreenState
                     children: [
                       Text(
                         'Allow all browsers',
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w500,
-                            ),
+                        style: Theme.of(context).textTheme.bodyMedium
+                            ?.copyWith(fontWeight: FontWeight.w500),
                       ),
                       const SizedBox(height: 4),
                       Text(
                         _allowAllBrowsers
                             ? 'All detected browsers can connect. Turn off to allow only registered browsers below.'
                             : 'Only registered browsers toggled on below can access your vault.',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Colors.grey,
-                            ),
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: Colors.grey),
                       ),
                     ],
                   ),
@@ -207,6 +198,15 @@ class _BrowserExtensionSettingsScreenState
                       : null,
                 ),
               ],
+            ),
+            const Divider(height: 24),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => _openBrowserExtensionStore(context),
+                icon: const Icon(Icons.download_outlined),
+                label: const Text('Install Extension'),
+              ),
             ),
           ],
         );
@@ -236,9 +236,8 @@ class _BrowserExtensionSettingsScreenState
                 child: Center(
                   child: Text(
                     'No connected browsers detected',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: Colors.grey,
-                        ),
+                    style: Theme.of(context).textTheme.bodyMedium
+                        ?.copyWith(color: Colors.grey),
                   ),
                 ),
               )
@@ -264,8 +263,8 @@ class _BrowserExtensionSettingsScreenState
     final idPreview = browser.extensionId.isEmpty
         ? 'Not registered'
         : (browser.extensionId.length > 12
-            ? '${browser.extensionId.substring(0, 8)}...'
-            : browser.extensionId);
+              ? '${browser.extensionId.substring(0, 8)}...'
+              : browser.extensionId);
     final sessionPreview = browser.sessionId.isNotEmpty
         ? 'Session ${browser.sessionId.substring(0, browser.sessionId.length >= 8 ? 8 : browser.sessionId.length)}'
         : 'No active session';
@@ -285,24 +284,20 @@ class _BrowserExtensionSettingsScreenState
               children: [
                 Text(
                   browser.name,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w500,
-                      ),
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(fontWeight: FontWeight.w500),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   'Extension ID: $idPreview',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Colors.grey,
-                        fontFamily: 'Courier',
-                      ),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: Colors.grey, fontFamily: 'Courier'),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   '$sessionPreview • ${browser.requestCount} req${browser.lastConnectedRaw.isNotEmpty ? ' • ${_formatTime(browser.lastConnected)}' : ''}',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Colors.grey,
-                      ),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: Colors.grey),
                 ),
               ],
             ),
@@ -316,35 +311,36 @@ class _BrowserExtensionSettingsScreenState
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
                     decoration: BoxDecoration(
                       color: browser.isConnected
                           ? (browser.isAllowed
-                              ? Colors.green.withValues(alpha: 0.12)
-                              : Colors.orange.withValues(alpha: 0.12))
+                                ? Colors.green.withValues(alpha: 0.12)
+                                : Colors.orange.withValues(alpha: 0.12))
                           : (browser.isAllowed && browser.isRegistered
-                              ? Colors.blue.withValues(alpha: 0.12)
-                              : Colors.grey.withValues(alpha: 0.12)),
+                                ? Colors.blue.withValues(alpha: 0.12)
+                                : Colors.grey.withValues(alpha: 0.12)),
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: Text(
                       browser.isConnected
                           ? (browser.isAllowed
-                              ? 'Connected'
-                              : 'Connected • Blocked')
+                                ? 'Connected'
+                                : 'Connected • Blocked')
                           : (!browser.isRegistered
-                              ? 'Unregistered'
-                              : (browser.isAllowed ? 'Allowed' : 'Blocked')),
+                                ? 'Unregistered'
+                                : (browser.isAllowed ? 'Allowed' : 'Blocked')),
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                            color: browser.isConnected
-                                ? (browser.isAllowed
-                                    ? Colors.green
-                                    : Colors.orange)
-                                : (browser.isAllowed && browser.isRegistered
-                                    ? Colors.blue
-                                    : Colors.grey),
-                            fontWeight: FontWeight.w500,
-                          ),
+                        color: browser.isConnected
+                            ? (browser.isAllowed ? Colors.green : Colors.orange)
+                            : (browser.isAllowed && browser.isRegistered
+                                  ? Colors.blue
+                                  : Colors.grey),
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -382,58 +378,6 @@ class _BrowserExtensionSettingsScreenState
     );
   }
 
-  /// Browser extension info section
-  Widget _buildBrowserExtensionInfoSection() {
-    return _buildSectionCard(
-      title: 'About Browser Extension',
-      children: [
-        Text(
-          'The NexxPass browser extension provides secure autofill for login forms across your favorite websites.',
-          style: Theme.of(context).textTheme.bodyMedium,
-        ),
-        const SizedBox(height: 12),
-        Text(
-          'Features:',
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
-        ),
-        const SizedBox(height: 8),
-        ...[
-          'Automatic login form detection',
-          'One-click credential autofill',
-          'Password generation',
-          'Credential search and filtering',
-          'Secure communication via HMAC-SHA256',
-          'No password caching',
-          'Automatic session lock',
-        ].map(
-          (feature) => Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: Row(
-              children: [
-                const Icon(Icons.check_circle_outline, size: 16),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    feature,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        ElevatedButton.icon(
-          onPressed: () => _openBrowserExtensionStore(context),
-          icon: const Icon(Icons.download),
-          label: const Text('Install Extension'),
-        ),
-      ],
-    );
-  }
-
   /// macOS setup guide section
   Widget _buildMacOSSetupGuideSection() {
     return _buildSectionCard(
@@ -441,28 +385,25 @@ class _BrowserExtensionSettingsScreenState
       children: [
         Text(
           'To use the browser extension with NexxPass:',
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
+          style: Theme.of(context).textTheme.bodyMedium
+              ?.copyWith(fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 12),
-        _buildSetupStep(context, 1, 'Install the Extension',
-            'Download NexxPass from the Chrome Web Store or Firefox Add-ons.'),
         _buildSetupStep(
           context,
-          2,
+          1,
           'Grant Permissions',
           'When prompted, grant the extension permissions to access your vault.',
         ),
         _buildSetupStep(
           context,
-          3,
+          2,
           'Keep NexxPass Running',
           'The desktop app must be running for the extension to work.',
         ),
         _buildSetupStep(
           context,
-          4,
+          3,
           'Visit a Login Page',
           'Navigate to any website with a login form and click the extension icon.',
         ),
@@ -513,16 +454,14 @@ class _BrowserExtensionSettingsScreenState
               children: [
                 Text(
                   title,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w500,
-                      ),
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(fontWeight: FontWeight.w500),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   description,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Colors.grey,
-                      ),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: Colors.grey),
                 ),
               ],
             ),
@@ -574,11 +513,11 @@ class _BrowserExtensionSettingsScreenState
           children: [
             _detailRow('Browser:', browser.name),
             _detailRow('Extension ID:', browser.extensionId),
-            _detailRow('Status:', browser.isConnected ? 'Connected' : 'Inactive'),
             _detailRow(
-              'Last Connected:',
-              _formatTime(browser.lastConnected),
+              'Status:',
+              browser.isConnected ? 'Connected' : 'Inactive',
             ),
+            _detailRow('Last Connected:', _formatTime(browser.lastConnected)),
             _detailRow('Connections:', browser.requestCount.toString()),
             if (browser.platform.isNotEmpty)
               _detailRow('Platform:', browser.platform),
@@ -609,9 +548,7 @@ class _BrowserExtensionSettingsScreenState
               style: const TextStyle(fontWeight: FontWeight.bold),
             ),
           ),
-          Expanded(
-            child: SelectableText(value),
-          ),
+          Expanded(child: SelectableText(value)),
         ],
       ),
     );
@@ -646,17 +583,14 @@ class _BrowserExtensionSettingsScreenState
                 if (!context.mounted) return;
                 Navigator.pop(context);
                 ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('Access revoked for ${browser.name}'),
-                  ),
+                  SnackBar(content: Text('Access revoked for ${browser.name}')),
                 );
                 setState(() {}); // Refresh the browser list
               } catch (e) {
                 if (!context.mounted) return;
                 Navigator.pop(context);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Error: $e')),
-                );
+                ScaffoldMessenger.of(context)
+                    .showSnackBar(SnackBar(content: Text('Error: $e')));
               }
             },
             icon: const Icon(Icons.link_off_rounded, size: 18),
@@ -684,9 +618,8 @@ class _BrowserExtensionSettingsScreenState
               const SizedBox(height: 16),
               Text(
                 'Installation Steps:',
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
               _buildSetupStep(
@@ -710,20 +643,15 @@ class _BrowserExtensionSettingsScreenState
               const SizedBox(height: 16),
               Text(
                 'If you encounter issues:',
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
-              _buildBulletPoint(
-                'Restart NexxPass and your browser',
-              ),
+              _buildBulletPoint('Restart NexxPass and your browser'),
               _buildBulletPoint(
                 'Check that browser extension support is enabled (toggle above)',
               ),
-              _buildBulletPoint(
-                'Verify NexxPass is running (check menu bar)',
-              ),
+              _buildBulletPoint('Verify NexxPass is running (check menu bar)'),
             ],
           ),
         ),

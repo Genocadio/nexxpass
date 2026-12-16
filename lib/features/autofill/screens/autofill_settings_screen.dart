@@ -5,19 +5,13 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../settings/screens/browser_extension_settings_screen.dart';
 import '../../../widgets/floating_pill_header.dart';
 import '../providers/autofill_providers.dart';
 
 /// Settings screen for AutoFill & Passkeys integration.
 class AutofillSettingsScreen extends ConsumerStatefulWidget {
   final bool showAppBar;
-  final VoidCallback? onOpenBrowserExtension;
-  const AutofillSettingsScreen({
-    super.key,
-    this.showAppBar = true,
-    this.onOpenBrowserExtension,
-  });
+  const AutofillSettingsScreen({super.key, this.showAppBar = true});
 
   @override
   ConsumerState<AutofillSettingsScreen> createState() =>
@@ -102,9 +96,7 @@ class _AutofillSettingsScreenState
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: isDark
-                  ? const Color(0xFF1B1B26)
-                  : const Color(0xFFF0F0F5),
+              color: isDark ? const Color(0xFF1B1B26) : const Color(0xFFF0F0F5),
               borderRadius: BorderRadius.circular(14),
               border: Border.all(
                 color: isDark
@@ -123,7 +115,8 @@ class _AutofillSettingsScreenState
                       width: 34,
                       height: 34,
                       decoration: BoxDecoration(
-                        color: const Color(0xFF34C759).withValues(alpha: isDark ? 0.22 : 0.14),
+                        color: const Color(0xFF34C759)
+                            .withValues(alpha: isDark ? 0.22 : 0.14),
                         shape: BoxShape.circle,
                       ),
                       child: const Icon(
@@ -148,9 +141,13 @@ class _AutofillSettingsScreenState
                               ),
                               const SizedBox(width: 8),
                               Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFF34C759).withValues(alpha: 0.15),
+                                  color: const Color(0xFF34C759)
+                                      .withValues(alpha: 0.15),
                                   borderRadius: BorderRadius.circular(4),
                                 ),
                                 child: const Text(
@@ -187,7 +184,10 @@ class _AutofillSettingsScreenState
                     icon: const Icon(Icons.settings_outlined, size: 16),
                     label: const Text(
                       'Open macOS Passwords Settings (Optional)',
-                      style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                      ),
                     ),
                     onPressed: _openSettings,
                   ),
@@ -226,7 +226,10 @@ class _AutofillSettingsScreenState
               child: Column(
                 children: [
                   SwitchListTile.adaptive(
-                    secondary: Icon(CupertinoIcons.lock_shield, color: scheme.primary),
+                    secondary: Icon(
+                      CupertinoIcons.lock_shield,
+                      color: scheme.primary,
+                    ),
                     title: const Text('Auto-fill Passwords & Credentials'),
                     subtitle: const Text(
                       'Suggest and fill saved usernames and passwords when clicking into login forms.',
@@ -237,8 +240,8 @@ class _AutofillSettingsScreenState
                   Divider(
                     height: 1,
                     color: isDark
-                      ? Colors.white.withValues(alpha: 0.07)
-                      : Colors.black.withValues(alpha: 0.07),
+                        ? Colors.white.withValues(alpha: 0.07)
+                        : Colors.black.withValues(alpha: 0.07),
                   ),
                   SwitchListTile.adaptive(
                     secondary: const Icon(
@@ -270,117 +273,6 @@ class _AutofillSettingsScreenState
             ),
           ),
           const SizedBox(height: 18),
-
-          // Browser Extension & Integration
-          Text(
-            'BROWSER EXTENSION & INTEGRATION',
-            style: theme.textTheme.labelSmall?.copyWith(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
-              letterSpacing: 0.6,
-            ),
-          ),
-          const SizedBox(height: 8),
-
-          Container(
-            decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF1B1B26) : const Color(0xFFF7F7FA),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: isDark
-                    ? Colors.white.withValues(alpha: 0.08)
-                    : Colors.black.withValues(alpha: 0.06),
-              ),
-            ),
-            child: Material(
-              color: Colors.transparent,
-              borderRadius: BorderRadius.circular(12),
-              clipBehavior: Clip.antiAlias,
-              child: ListTile(
-                leading: const Icon(
-                  CupertinoIcons.globe,
-                  color: Color(0xFF5856D6),
-                ),
-                title: const Text('Browser Extension & Native Messaging'),
-                subtitle: const Text(
-                  'Manage Chrome, Firefox, and Edge extensions, extension IDs, and allowed browsers.',
-                ),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () {
-                  if (widget.onOpenBrowserExtension != null) {
-                    widget.onOpenBrowserExtension!();
-                  } else {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => const BrowserExtensionSettingsScreen(),
-                      ),
-                    );
-                  }
-                },
-              ),
-            ),
-          ),
-          const SizedBox(height: 18),
-
-          // Security & Quick Access
-          Text(
-            'SECURITY & SHORTCUTS',
-            style: theme.textTheme.labelSmall?.copyWith(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
-              letterSpacing: 0.6,
-            ),
-          ),
-          const SizedBox(height: 8),
-
-          Container(
-            decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF1B1B26) : const Color(0xFFF7F7FA),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: isDark
-                    ? Colors.white.withValues(alpha: 0.08)
-                    : Colors.black.withValues(alpha: 0.06),
-              ),
-            ),
-            child: Material(
-              color: Colors.transparent,
-              borderRadius: BorderRadius.circular(12),
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                children: [
-                  ListTile(
-                    leading: const Icon(
-                      Icons.shield_outlined,
-                      color: Color(0xFF007AFF),
-                    ),
-                    title: const Text('Phishing Protection & Domain Matching'),
-                    subtitle: const Text(
-                      'Credentials only auto-fill on exact website domain matches. Untrusted or cross-domain phishing attempts are rejected automatically.',
-                    ),
-                  ),
-                  Divider(
-                    height: 1,
-                    color: isDark
-                        ? Colors.white.withValues(alpha: 0.07)
-                        : Colors.black.withValues(alpha: 0.07),
-                  ),
-                  const ListTile(
-                    leading: Icon(
-                      Icons.keyboard_command_key_rounded,
-                      color: Color(0xFFAF52DE),
-                    ),
-                    title: Text('Quick Search & Copy (⌘F)'),
-                    subtitle: Text(
-                      'Press ⌘F in NexxPass at any time to instantly search, copy, or view any login, card, or passkey.',
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
         ],
       );
     } else {
@@ -451,7 +343,7 @@ class _AutofillSettingsScreenState
               subtitle: Text(
                 inlineSuggestions
                     ? 'Keyboard toolbar — chips in the suggestion strip above '
-                        'the keyboard.'
+                          'the keyboard.'
                     : 'Below the field — a dropdown list under the form field.',
               ),
             ),
@@ -492,10 +384,7 @@ class _AutofillSettingsScreenState
     }
 
     if (!widget.showAppBar) {
-      return Scaffold(
-        backgroundColor: Colors.transparent,
-        body: body,
-      );
+      return Scaffold(backgroundColor: Colors.transparent, body: body);
     }
 
     return Scaffold(

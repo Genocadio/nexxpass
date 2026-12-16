@@ -9,10 +9,15 @@ import 'package:nexxpass/services/secure_storage_service.dart';
 import 'package:nexxpass/services/sync/account_recovery_service.dart';
 import 'package:nexxpass/services/sync/sync_crypto.dart';
 
+import '../helpers/recovery_rust_api_fake.dart';
 import '../helpers/sync_client_fake.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUpAll(() async {
+    initializeRecoveryRustApiFake();
+  });
 
   const testPassword = 'MasterPassword123!';
   const testWrongPassword = 'WrongPassword456!';
@@ -392,38 +397,35 @@ void main() {
       );
     });
 
-    test(
-      'applyRecoveryData rolls back persisted DEK-envelope keys when server wrap recovery fails',
-      () async {
-        SettingsStore.syncAccountId = '';
-        await SettingsStore.setSyncIdentityPrivateKeySecure('');
-        await SettingsStore.setSyncDevicePrivateKeySecure('');
-        await SettingsStore.setSyncVaultKeySecure('');
-        SettingsStore.syncRegisteredOnServer = true;
-        SettingsStore.syncEnabled = false;
+    test('applyRecoveryData rolls back persisted DEK-envelope keys when server wrap recovery fails', () async {
+      SettingsStore.syncAccountId = '';
+      await SettingsStore.setSyncIdentityPrivateKeySecure('');
+      await SettingsStore.setSyncDevicePrivateKeySecure('');
+      await SettingsStore.setSyncVaultKeySecure('');
+      SettingsStore.syncRegisteredOnServer = true;
+      SettingsStore.syncEnabled = false;
 
-        final fakeClient = FakeSyncClient();
+      final fakeClient = FakeSyncClient();
 
-        await expectLater(
-          () => AccountRecoveryService.instance.applyRecoveryData(
-            sampleData,
-            syncClient: fakeClient,
-          ),
-          throwsA(isA<StateError>()),
-        );
+      await expectLater(
+        () => AccountRecoveryService.instance.applyRecoveryData(
+          sampleData,
+          syncClient: fakeClient,
+        ),
+        throwsA(isA<StateError>()),
+      );
 
-        expect(SettingsStore.syncAccountId, isEmpty);
-        expect(SettingsStore.syncIdentityPrivateKey, isEmpty);
-        expect(SettingsStore.syncDevicePrivateKey, isEmpty);
-        expect(SettingsStore.syncVaultKey, isEmpty);
+      expect(SettingsStore.syncAccountId, isEmpty);
+      expect(SettingsStore.syncIdentityPrivateKey, isEmpty);
+      expect(SettingsStore.syncDevicePrivateKey, isEmpty);
+      expect(SettingsStore.syncVaultKey, isEmpty);
 
-        // Reload from the DEK-sealed vault envelope to verify persisted rollback
-        await SettingsStore.loadSecureKeys();
-        expect(SettingsStore.syncIdentityPrivateKey, isEmpty);
-        expect(SettingsStore.syncDevicePrivateKey, isEmpty);
-        expect(SettingsStore.syncVaultKey, isEmpty);
-      },
-    );
+      // Reload from the DEK-sealed vault envelope to verify persisted rollback
+      await SettingsStore.loadSecureKeys();
+      expect(SettingsStore.syncIdentityPrivateKey, isEmpty);
+      expect(SettingsStore.syncDevicePrivateKey, isEmpty);
+      expect(SettingsStore.syncVaultKey, isEmpty);
+    });
 
     test(
       'SyncCrypto.clearMemoryCaches zeroes identity seed and drops key pairs',
@@ -470,9 +472,7 @@ Future<Uint8List> _makePbkdf2RecoveryFile({
     innerBytes,
     secretKey: derivedKey,
     nonce: nonce,
-    aad: Uint8List.fromList(
-      utf8.encode('NexxPass/AccountRecovery/v$version'),
-    ),
+    aad: Uint8List.fromList(utf8.encode('NexxPass/AccountRecovery/v$version')),
   );
   final fileBytes = Uint8List(
     AccountRecoveryService.magicBytes.length +

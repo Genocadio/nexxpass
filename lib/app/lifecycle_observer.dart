@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/constants/settings_store.dart';
 import '../features/settings/providers/settings_provider.dart';
 import 'auto_lock_guard.dart';
 import 'vault_lock.dart';
@@ -39,7 +40,9 @@ import '../features/autofill/autofill_platform_service.dart';
 /// Respects [autoLockTimeoutProvider] (seconds):
 ///   - 0: Lock immediately when app goes to background.
 ///   - >0: Lock after the configured duration in background / inactivity.
-///   - <0: Never lock automatically.
+///   - -2 ([SettingsStore.autoLockOnDeviceLock]): Stay unlocked until the
+///     device/screen locks.
+///   - -1: Never lock automatically.
 class AppLifecycleObserver with WidgetsBindingObserver {
   final WidgetRef ref;
 
@@ -91,9 +94,15 @@ class AppLifecycleObserver with WidgetsBindingObserver {
 
   void _onSystemScreenLocked() {
     if (_disposed) return;
+    final timeoutSec = ref.read(autoLockTimeoutProvider);
+    // Explicit "Until device locks" mode always locks when the device locks.
+    if (timeoutSec == SettingsStore.autoLockOnDeviceLock) {
+      unawaited(_lock());
+      return;
+    }
     if (!ref.read(lockOnScreenLockProvider)) return;
     // Respect "Never (-1)" only if the user explicitly disabled auto-lock.
-    if (ref.read(autoLockTimeoutProvider) < 0) return;
+    if (timeoutSec < 0) return;
     unawaited(_lock());
   }
 

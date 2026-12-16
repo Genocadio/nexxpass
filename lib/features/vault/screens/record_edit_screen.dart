@@ -87,12 +87,16 @@ class RecordEditScreen extends ConsumerStatefulWidget {
   /// Initial folder UUID to pre-select for new records.
   final String? initialFolderUuid;
 
+  /// Renders the editor inside the macOS add dropdown instead of a full page.
+  final bool embedded;
+
   const RecordEditScreen({
     super.key,
     required this.uuid,
     this.focusTotp = false,
     this.initialKind,
     this.initialFolderUuid,
+    this.embedded = false,
   });
 
   @override
@@ -1934,26 +1938,43 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         _linkTarget != null;
 
     return Scaffold(
-      extendBodyBehindAppBar: true,
+      backgroundColor: widget.embedded ? Colors.transparent : null,
+      extendBodyBehindAppBar: !widget.embedded,
       appBar: AppBar(
         centerTitle: true,
+        toolbarHeight: widget.embedded ? 54 : kToolbarHeight,
         backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
-        leadingWidth: 68,
-        leading: Padding(
-          padding: const EdgeInsets.only(left: 16),
-          child: Center(
-            child: FloatingGlassIconButton(
-              icon: Icons.home_rounded,
-              tooltip: 'Home',
-              iconColor: primaryBlack,
-              onTap: () => Navigator.of(context).maybePop(),
-            ),
-          ),
-        ),
-        title: isNew
+        leadingWidth: widget.embedded ? 48 : 68,
+        leading: widget.embedded
+            ? IconButton(
+                icon: const Icon(Icons.close_rounded),
+                tooltip: 'Close',
+                onPressed: () => Navigator.of(context).maybePop(),
+              )
+            : Padding(
+                padding: const EdgeInsets.only(left: 16),
+                child: Center(
+                  child: FloatingGlassIconButton(
+                    icon: Icons.home_rounded,
+                    tooltip: 'Home',
+                    iconColor: primaryBlack,
+                    onTap: () => Navigator.of(context).maybePop(),
+                  ),
+                ),
+              ),
+        title: widget.embedded
+            ? Text(
+                screenTitle,
+                style: TextStyle(
+                  color: primaryBlack,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+              )
+            : isNew
             ? Stack(
                 alignment: Alignment.center,
                 children: [
@@ -1982,19 +2003,38 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         ],
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
-      floatingActionButton: _buildFloatingSaveButton(
-        context,
-        isDark,
-        primaryBlack,
-        onPrimaryBlack,
-        hasTotpData,
-      ),
+      floatingActionButton: widget.embedded
+          ? null
+          : _buildFloatingSaveButton(
+              context,
+              isDark,
+              primaryBlack,
+              onPrimaryBlack,
+              hasTotpData,
+            ),
+      bottomNavigationBar: widget.embedded
+          ? SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                child: Center(
+                  child: _buildFloatingSaveButton(
+                    context,
+                    isDark,
+                    primaryBlack,
+                    onPrimaryBlack,
+                    hasTotpData,
+                  ),
+                ),
+              ),
+            )
+          : null,
       body: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(
           14,
-          floatingHeaderTopOffset(context),
+          widget.embedded ? 8 : floatingHeaderTopOffset(context),
           14,
-          84,
+          widget.embedded ? 12 : 84,
         ),
         child: Center(
           child: ConstrainedBox(
@@ -2053,12 +2093,15 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                                               ),
                                             ),
                                             shape: RoundedRectangleBorder(
-                                              borderRadius: BorderRadius.circular(12),
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
                                             ),
                                           ),
                                           onPressed: _pickLinkTarget,
                                           icon: const Icon(Icons.link),
-                                          label: const Text('Link to an existing entry'),
+                                          label: const Text(
+                                            'Link to an existing entry',
+                                          ),
                                         ),
                                 ),
                               ] else if (_kind == _RecordKind.secureNote)
@@ -2124,9 +2167,8 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                           .withValues(alpha: 0.8),
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
-                        color: Theme.of(context).colorScheme.error.withValues(
-                          alpha: 0.3,
-                        ),
+                        color: Theme.of(context).colorScheme.error
+                            .withValues(alpha: 0.3),
                       ),
                     ),
                     child: Row(
@@ -2140,8 +2182,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                           child: Text(
                             _errorMessage!,
                             style: TextStyle(
-                              color:
-                                  Theme.of(context).colorScheme.onErrorContainer,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onErrorContainer,
                               fontWeight: FontWeight.w500,
                             ),
                           ),
@@ -2314,18 +2357,18 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           decoration: BoxDecoration(
             color: isSelected
                 ? (isDark
-                    ? Colors.white.withValues(alpha: 0.16)
-                    : const Color(0xFF111114).withValues(alpha: 0.08))
+                      ? Colors.white.withValues(alpha: 0.16)
+                      : const Color(0xFF111114).withValues(alpha: 0.08))
                 : (isDark
-                    ? Colors.white.withValues(alpha: 0.04)
-                    : Colors.black.withValues(alpha: 0.03)),
+                      ? Colors.white.withValues(alpha: 0.04)
+                      : Colors.black.withValues(alpha: 0.03)),
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
               color: isSelected
                   ? primaryBlack.withValues(alpha: 0.6)
                   : (isDark
-                      ? Colors.white.withValues(alpha: 0.08)
-                      : Colors.black.withValues(alpha: 0.06)),
+                        ? Colors.white.withValues(alpha: 0.08)
+                        : Colors.black.withValues(alpha: 0.06)),
               width: isSelected ? 1.5 : 1.0,
             ),
           ),
@@ -2340,8 +2383,8 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                   color: isSelected
                       ? primaryBlack
                       : (isDark
-                          ? Colors.white.withValues(alpha: 0.08)
-                          : const Color(0xFF111114).withValues(alpha: 0.05)),
+                            ? Colors.white.withValues(alpha: 0.08)
+                            : const Color(0xFF111114).withValues(alpha: 0.05)),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Icon(
@@ -2418,9 +2461,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(
-              alpha: isDark ? 0.35 : 0.08,
-            ),
+            color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
             blurRadius: skipBlur ? 4 : 14,
             offset: const Offset(0, 3),
           ),
@@ -2429,11 +2470,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            currentKindIcon,
-            size: 18,
-            color: primaryBlack,
-          ),
+          Icon(currentKindIcon, size: 18, color: primaryBlack),
           const SizedBox(width: 8),
           Text(
             currentKindName,
@@ -2508,8 +2545,8 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
               style: FilledButton.styleFrom(
                 backgroundColor: primaryBlack,
                 foregroundColor: onPrimaryBlack,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 24,
+                padding: EdgeInsets.symmetric(
+                  horizontal: widget.embedded ? 16 : 24,
                   vertical: 12,
                 ),
                 shape: RoundedRectangleBorder(
@@ -2528,8 +2565,8 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
               style: FilledButton.styleFrom(
                 backgroundColor: primaryBlack,
                 foregroundColor: onPrimaryBlack,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 28,
+                padding: EdgeInsets.symmetric(
+                  horizontal: widget.embedded ? 16 : 28,
                   vertical: 12,
                 ),
                 shape: RoundedRectangleBorder(
@@ -2589,10 +2626,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           ),
         ],
       ),
-      child: Material(
-        color: Colors.transparent,
-        child: child,
-      ),
+      child: Material(color: Colors.transparent, child: child),
     );
     return ClipRRect(
       borderRadius: BorderRadius.circular(22),
@@ -3288,9 +3322,8 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         Text(
           'A passkey’s site, user and key are fixed when it is created and '
           'cannot be edited here.',
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
       ],
     );
@@ -3303,9 +3336,8 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       children: [
         Text(
           label,
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
+          style: Theme.of(context).textTheme.labelSmall
+              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
         const SizedBox(height: 2),
         Text(value, style: Theme.of(context).textTheme.bodyMedium),
@@ -3564,7 +3596,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     }
     final name = await promptNewFolderName(
       context,
-      title: _folderUuid == null ? 'New folder' : 'New folder in "$parentLabel"',
+      title: _folderUuid == null
+          ? 'New folder'
+          : 'New folder in "$parentLabel"',
     );
     if (name == null || name.trim().isEmpty || !mounted) return;
     try {
@@ -3778,6 +3812,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
             Expanded(
               child: DropdownButtonFormField<String>(
                 initialValue: _cardType,
+                isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Card type'),
                 items: const [
                   DropdownMenuItem(value: '', child: Text('Not set')),

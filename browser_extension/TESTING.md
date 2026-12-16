@@ -65,6 +65,11 @@ await nativeMessaging.ping()
 
 **Pass Criteria**: Button visible, form detected, no JS errors
 
+**Negative checks**:
+1. On a signup, password-reset, newsletter, or contact form, verify no login icon appears on email, name, or new-password fields.
+2. On a login page, verify credentials stored only for a different website are not suggested.
+3. On checkout, verify card and address icons appear only on matching visible card/address fields.
+
 ---
 
 #### Test: Vault Status Display (BR-12)

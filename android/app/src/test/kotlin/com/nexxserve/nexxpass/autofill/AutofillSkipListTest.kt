@@ -5,18 +5,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Guards the rule "never offer a credential on the OS device-credential prompt".
- *
- * The prompt is a real `textPassword` field, so the field heuristics match it by
- * design; only this screen-level check keeps a vault password out of the device
- * lock screen.
+ * Guards the rules preventing autofill and false save prompts on OS setup
+ * wizards, device-credential screens, system surfaces, and non-credential apps.
  */
 class AutofillSkipListTest {
 
     @Test
-    fun `the device credential prompt is skipped`() {
-        // Observed verbatim on API 37 when Settings asked to confirm the PIN
-        // before adding a fingerprint.
+    fun `the device credential prompt and lock setup screens are skipped`() {
         assertTrue(
             AutofillSkipList.shouldSkip(
                 "com.android.settings",
@@ -37,6 +32,30 @@ class AutofillSkipListTest {
         )
         assertTrue(
             AutofillSkipList.shouldSkip(
+                "com.android.settings",
+                "com.android.settings.password.ChooseLockPassword"
+            )
+        )
+        assertTrue(
+            AutofillSkipList.shouldSkip(
+                "com.android.settings",
+                "com.android.settings.password.SetupChooseLockPassword"
+            )
+        )
+        assertTrue(
+            AutofillSkipList.shouldSkip(
+                "com.android.settings",
+                "com.android.settings.biometrics.fingerprint.FingerprintEnroll"
+            )
+        )
+        assertTrue(
+            AutofillSkipList.shouldSkip(
+                "com.android.settings",
+                "com.android.settings.IccLockSettings"
+            )
+        )
+        assertTrue(
+            AutofillSkipList.shouldSkip(
                 "com.android.systemui",
                 "com.android.systemui.keyguard.KeyguardHostView"
             )
@@ -44,8 +63,52 @@ class AutofillSkipListTest {
     }
 
     @Test
-    fun `keyguard packages are skipped even without a class name`() {
+    fun `android setup wizards and system packages are skipped`() {
         assertTrue(AutofillSkipList.shouldSkip("com.android.keyguard", null))
+        assertTrue(AutofillSkipList.shouldSkip("com.android.systemui", null))
+        assertTrue(AutofillSkipList.shouldSkip("com.google.android.setupwizard", null))
+        assertTrue(AutofillSkipList.shouldSkip("com.android.setupwizard", null))
+        assertTrue(AutofillSkipList.shouldSkip("com.sec.android.app.setupwizard", null))
+        assertTrue(AutofillSkipList.shouldSkip("com.vendor.oem.setupwizard", null))
+        assertTrue(AutofillSkipList.shouldSkip("com.google.android.contacts", null))
+        assertTrue(AutofillSkipList.shouldSkip("com.samsung.android.app.contacts", null))
+        assertTrue(AutofillSkipList.shouldSkip("com.sec.android.app.launcher", null))
+    }
+
+    @Test
+    fun `settings suppresses save prompts while non-credential screens are not blanket-skipped`() {
+        assertFalse(
+            AutofillSkipList.shouldSkip("com.android.settings", "com.android.settings.Settings")
+        )
+        assertFalse(AutofillSkipList.shouldSkip("com.android.settings", ""))
+        assertTrue(
+            AutofillSkipList.shouldSkipSave("com.android.settings", "com.android.settings.Settings")
+        )
+        assertTrue(
+            AutofillSkipList.shouldSkipSave("com.samsung.android.settings", null)
+        )
+    }
+
+    @Test
+    fun `identity saves are suppressed in messaging and notes apps while logins still save`() {
+        assertTrue(
+            AutofillSkipList.shouldSkipSave("com.Slack", null, "identity")
+        )
+        assertTrue(
+            AutofillSkipList.shouldSkipSave("com.whatsapp", null, "identity")
+        )
+        assertTrue(
+            AutofillSkipList.shouldSkipSave("com.google.android.gm", null, "identity")
+        )
+        assertFalse(
+            AutofillSkipList.shouldSkipSave("com.Slack", null, "login")
+        )
+        assertFalse(
+            AutofillSkipList.shouldSkipSave("com.google.android.gms", null, "login")
+        )
+        assertFalse(
+            AutofillSkipList.shouldSkipSave("com.osp.app.signin", null, "login")
+        )
     }
 
     @Test
@@ -63,19 +126,24 @@ class AutofillSkipListTest {
             )
         )
         assertFalse(AutofillSkipList.shouldSkip("com.example.shop", null))
+        assertFalse(AutofillSkipList.shouldSkipSave("com.example.shop", null, "login"))
+        assertFalse(AutofillSkipList.shouldSkipSave("com.example.shop", null, "identity"))
     }
 
     @Test
-    fun `the settings app itself is not skipped`() {
-        // Only the credential-confirmation activities inside it are, never the
-        // package as a whole.
-        assertFalse(AutofillSkipList.shouldSkip("com.android.settings", "com.android.settings.Settings"))
-        assertFalse(
-            AutofillSkipList.shouldSkip(
-                "com.android.settings",
-                "com.android.settings.biometrics.fingerprint.FingerprintEnroll"
-            )
-        )
-        assertFalse(AutofillSkipList.shouldSkip("com.android.settings", ""))
+    fun `user excluded packages are skipped for both fill and save`() {
+        val excluded = setOf("com.mybank.mobile", "org.noisy.chat")
+        assertTrue(AutofillSkipList.shouldSkip("com.mybank.mobile", null, excluded))
+        assertTrue(AutofillSkipList.shouldSkip("COM.MYBANK.MOBILE", "MainActivity", excluded))
+        assertTrue(AutofillSkipList.shouldSkipSave("org.noisy.chat", null, "login", excluded))
+        assertFalse(AutofillSkipList.shouldSkip("com.example.shop", null, excluded))
+    }
+
+    @Test
+    fun `normalizePackageName validates and lowercases package ids`() {
+        assertTrue(AutofillSkipList.normalizePackageName(" Com.Example.Bank ") == "com.example.bank")
+        assertTrue(AutofillSkipList.normalizePackageName("invalid") == null)
+        assertTrue(AutofillSkipList.normalizePackageName("  ") == null)
+        assertTrue(AutofillSkipList.normalizePackageName("com..bad") == null)
     }
 }

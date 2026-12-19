@@ -51,6 +51,60 @@ class _AutofillSettingsScreenState
     }
   }
 
+  static final RegExp _packageNamePattern = RegExp(
+    r'^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$',
+  );
+
+  Future<void> _addExcludedPackage(String rawPackage) async {
+    final normalized = rawPackage.trim().toLowerCase();
+    if (!_packageNamePattern.hasMatch(normalized)) return;
+    final current = ref.read(autofillExcludedPackagesProvider);
+    if (current.contains(normalized)) return;
+    final next = <String>[...current, normalized]..sort();
+    ref.read(autofillExcludedPackagesProvider.notifier).state = next;
+    try {
+      final persisted = await ref
+          .read(autofillPlatformServiceProvider)
+          .setExcludedPackages(next);
+      if (mounted) {
+        ref.read(autofillExcludedPackagesProvider.notifier).state = persisted;
+      }
+    } catch (_) {
+      // Best-effort — state already updated optimistically.
+    }
+  }
+
+  Future<void> _removeExcludedPackage(String packageName) async {
+    final current = ref.read(autofillExcludedPackagesProvider);
+    final next = current.where((p) => p != packageName).toList();
+    ref.read(autofillExcludedPackagesProvider.notifier).state = next;
+    try {
+      final persisted = await ref
+          .read(autofillPlatformServiceProvider)
+          .setExcludedPackages(next);
+      if (mounted) {
+        ref.read(autofillExcludedPackagesProvider.notifier).state = persisted;
+      }
+    } catch (_) {
+      // Best-effort.
+    }
+  }
+
+  Future<void> _showAddExcludedAppDialog() async {
+    final service = ref.read(autofillPlatformServiceProvider);
+    final selectedPackage = await showDialog<String>(
+      context: context,
+      builder: (_) => _AddExcludedAppDialog(
+        installedAppsFuture: service.listInstalledApps(),
+        alreadyExcluded: ref.read(autofillExcludedPackagesProvider),
+        packageNamePattern: _packageNamePattern,
+      ),
+    );
+    if (selectedPackage != null && selectedPackage.isNotEmpty) {
+      await _addExcludedPackage(selectedPackage);
+    }
+  }
+
   Future<void> _openSettings() async {
     final service = ref.read(autofillPlatformServiceProvider);
     try {
@@ -80,6 +134,7 @@ class _AutofillSettingsScreenState
     final activeSnapshot = ref.watch(autofillActiveProvider);
     final fillEnabled = ref.watch(autofillFillEnabledProvider);
     final inlineSuggestions = ref.watch(autofillInlineSuggestionsProvider);
+    final excludedPackages = ref.watch(autofillExcludedPackagesProvider);
 
     final active = switch (activeSnapshot) {
       AsyncData(:final value) => value,
@@ -367,6 +422,39 @@ class _AutofillSettingsScreenState
                     _setInlineSuggestions(selection.first),
               ),
             ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.block_outlined),
+              title: const Text('Excluded apps'),
+              subtitle: Text(
+                excludedPackages.isEmpty
+                    ? 'Never suggest or prompt to save in apps you add here.'
+                    : '${excludedPackages.length} ${excludedPackages.length == 1 ? 'app' : 'apps'} excluded from autofill & save prompts.',
+              ),
+              trailing: TextButton.icon(
+                key: const Key('autofill_add_excluded_app'),
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text('Add'),
+                onPressed: _showAddExcludedAppDialog,
+              ),
+            ),
+            if (excludedPackages.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: excludedPackages
+                      .map(
+                        (pkg) => InputChip(
+                          label: Text(pkg),
+                          deleteIcon: const Icon(Icons.close_rounded, size: 16),
+                          onDeleted: () => _removeExcludedPackage(pkg),
+                        ),
+                      )
+                      .toList(),
+                ),
+              ),
           ],
           const Divider(),
           const ListTile(
@@ -391,6 +479,157 @@ class _AutofillSettingsScreenState
       extendBodyBehindAppBar: true,
       appBar: const FloatingPillAppBar(title: 'Autofill & Passkeys'),
       body: body,
+    );
+  }
+}
+
+class _AddExcludedAppDialog extends StatefulWidget {
+  final Future<List<Map<String, String>>> installedAppsFuture;
+  final List<String> alreadyExcluded;
+  final RegExp packageNamePattern;
+
+  const _AddExcludedAppDialog({
+    required this.installedAppsFuture,
+    required this.alreadyExcluded,
+    required this.packageNamePattern,
+  });
+
+  @override
+  State<_AddExcludedAppDialog> createState() => _AddExcludedAppDialogState();
+}
+
+class _AddExcludedAppDialogState extends State<_AddExcludedAppDialog> {
+  final _controller = TextEditingController();
+  String _query = '';
+  String? _validationError;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submitManual() {
+    final normalized = _controller.text.trim().toLowerCase();
+    if (!widget.packageNamePattern.hasMatch(normalized)) {
+      setState(() {
+        _validationError = 'Enter a valid package ID (e.g. com.app.name)';
+      });
+      return;
+    }
+    Navigator.of(context).pop(normalized);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Exclude App from Autofill'),
+      content: SizedBox(
+        width: 340,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _controller,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: 'App name or package ID',
+                hintText: 'e.g. com.example.bank',
+                errorText: _validationError,
+                prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                isDense: true,
+              ),
+              onChanged: (value) {
+                setState(() {
+                  _query = value.trim().toLowerCase();
+                  _validationError = null;
+                });
+              },
+              onSubmitted: (_) => _submitManual(),
+            ),
+            const SizedBox(height: 12),
+            FutureBuilder<List<Map<String, String>>>(
+              future: widget.installedAppsFuture,
+              builder: (context, snapshot) {
+                final apps = snapshot.data ?? const [];
+                final filtered = apps
+                    .where((app) {
+                      final pkg = (app['packageName'] ?? '').toLowerCase();
+                      final label = (app['label'] ?? '').toLowerCase();
+                      if (widget.alreadyExcluded.contains(pkg)) return false;
+                      if (_query.isEmpty) return true;
+                      return label.contains(_query) || pkg.contains(_query);
+                    })
+                    .take(25)
+                    .toList();
+
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Center(
+                      child: SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ),
+                  );
+                }
+                if (filtered.isEmpty) {
+                  return Text(
+                    'Enter an Android package ID above (e.g. com.example.app) and tap Exclude.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  );
+                }
+                return ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 220),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: filtered.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (context, index) {
+                      final app = filtered[index];
+                      final pkg = app['packageName'] ?? '';
+                      final label = app['label'] ?? pkg;
+                      return ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          pkg,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        trailing: const Icon(
+                          Icons.add_circle_outline_rounded,
+                          size: 20,
+                        ),
+                        onTap: () => Navigator.of(context).pop(pkg),
+                      );
+                    },
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _submitManual,
+          child: const Text('Exclude'),
+        ),
+      ],
     );
   }
 }

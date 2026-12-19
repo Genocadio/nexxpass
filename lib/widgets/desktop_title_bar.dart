@@ -111,55 +111,59 @@ class DesktopTitleBar extends StatelessWidget implements PreferredSizeWidget {
               )
             : null);
 
-    return DesktopWindowDragRegion(
-      child: Container(
-        height: height,
-        decoration: BoxDecoration(
-          color: transparent
-              ? Colors.transparent
-              : theme.scaffoldBackgroundColor,
-          border: showDivider
-              ? Border(
-                  bottom: BorderSide(
-                    color: isDark
-                        ? Colors.white.withValues(alpha: 0.08)
-                        : Colors.black.withValues(alpha: 0.06),
-                    width: 1.0,
-                  ),
-                )
-              : null,
-        ),
-        child: Stack(
-          children: [
-            // Safe area offset for native macOS traffic lights (80 px)
-            Padding(
-              padding: const EdgeInsets.only(left: 80, right: 16),
-              child: Row(
-                children: [?effectiveLeading, const Spacer(), ...?actions],
-              ),
+    return Container(
+      height: height,
+      decoration: BoxDecoration(
+        color: transparent
+            ? Colors.transparent
+            : theme.scaffoldBackgroundColor,
+        border: showDivider
+            ? Border(
+                bottom: BorderSide(
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : Colors.black.withValues(alpha: 0.06),
+                  width: 1.0,
+                ),
+              )
+            : null,
+      ),
+      child: Stack(
+        children: [
+          // Window drag & double-click zoom region sits behind interactive
+          // leading/action buttons so clicking Back or actions never triggers
+          // native macOS performWindowDrag.
+          const Positioned.fill(
+            child: DesktopWindowDragRegion(child: SizedBox.expand()),
+          ),
+          // Safe area offset for native macOS traffic lights (80 px)
+          Padding(
+            padding: const EdgeInsets.only(left: 80, right: 16),
+            child: Row(
+              children: [?effectiveLeading, const Spacer(), ...?actions],
             ),
-            // Centered title
-            if (titleWidget != null || title != null)
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: Center(
-                    child:
-                        titleWidget ??
-                        Text(
-                          title!,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: theme.colorScheme.onSurfaceVariant,
-                            letterSpacing: 0.3,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+          ),
+          // Centered title
+          if (titleWidget != null || title != null)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Center(
+                  child:
+                      titleWidget ??
+                      Text(
+                        title!,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: theme.colorScheme.onSurfaceVariant,
+                          letterSpacing: 0.3,
                         ),
-                  ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                 ),
               ),
-          ],
-        ),
+            ),
+        ],
       ),
     );
   }

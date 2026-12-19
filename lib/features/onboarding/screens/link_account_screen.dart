@@ -18,8 +18,8 @@ import '../../../services/qr_scanner.dart';
 import '../../../services/sync/account_recovery_service.dart';
 import '../../../services/sync/sync_client.dart';
 import '../../../services/sync/sync_crypto.dart';
-import '../../../services/sync/sync_engine.dart';
 import '../../../services/vault_service.dart';
+import '../../../widgets/ambient_auth_backdrop.dart';
 import '../../../widgets/filled_button_spinner.dart';
 import '../../../widgets/desktop_title_bar.dart';
 import '../../settings/widgets/settings_frosted_widgets.dart';
@@ -45,11 +45,15 @@ class LinkAccountScreen extends ConsumerStatefulWidget {
   /// Whether to poll the pairing relay in the background.
   final bool enablePolling;
 
+  /// Optional custom [SyncClient] for testing without network calls.
+  final SyncClient? syncClient;
+
   const LinkAccountScreen({
     super.key,
     this.initialRecoveryBytes,
     this.initialScannedUri,
     this.enablePolling = true,
+    this.syncClient,
   });
 
   @override
@@ -61,7 +65,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   late final String _deviceLabel;
   String _pairingUri = '';
   bool _isProcessing = false;
-  final SyncClient _syncClient = SyncClient();
+  late final SyncClient _syncClient;
   Timer? _pollTimer;
   Timer? _autoRotateTimer;
   String? _pendingEncryptedPayload;
@@ -71,6 +75,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   @override
   void initState() {
     super.initState();
+    _syncClient = widget.syncClient ?? SyncClient();
     // Always start with a fresh device UUID for a new pairing session so an
     // earlier incomplete attempt's device_id cannot collide on the server.
     if (widget.initialScannedUri == null &&
@@ -102,7 +107,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   void dispose() {
     _pollTimer?.cancel();
     _autoRotateTimer?.cancel();
-    _syncClient.close();
+    if (widget.syncClient == null) {
+      _syncClient.close();
+    }
     super.dispose();
   }
 
@@ -138,7 +145,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   void _startAutoRotateTimer() {
     _autoRotateTimer?.cancel();
     if (!widget.enablePolling) return;
-    _autoRotateTimer = Timer.periodic(const Duration(seconds: 60), (_) {
+    _autoRotateTimer = Timer.periodic(const Duration(seconds: 180), (_) {
       if (!mounted) return;
       if (_isProcessing ||
           _activeSasCode != null ||
@@ -154,6 +161,15 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     SettingsStore.syncDeviceId = newId;
     _deviceId = newId;
     await _buildPairingUri();
+  }
+
+  Future<void> _cancelPendingPairing() async {
+    if (!mounted) return;
+    setState(() {
+      _activeSasCode = null;
+      _pendingEncryptedPayload = null;
+    });
+    await _rotateSessionCodeSilently();
   }
 
   void _startPairingRelayPolling() {
@@ -229,6 +245,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
       final wrapStr = payload['wrap'] as String?;
       final keyVer = (payload['key_version'] as num?)?.toInt() ?? 1;
       final identityPrivateKey = payload['identity_private_key'] as String?;
+      final directScan = payload['direct_scan'] == true;
+      final alreadyConfirmedInvite = _activeSasCode == sasCode;
       if (wrapStr == null) return;
 
       _pollTimer?.cancel();
@@ -245,6 +263,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
           wrapBytes: wrapBytes,
           keyVersion: keyVer,
           identityPrivateKey: identityPrivateKey,
+          skipCodeConfirmation: directScan || alreadyConfirmedInvite,
         );
       }
     } catch (e) {
@@ -301,10 +320,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     SettingsStore.syncWatermarkSeq = 0;
     await SyncCrypto.instance.init();
 
-    unawaited(SyncEngine.instance.triggerSync(silent: false));
-
     if (mounted) {
-      context.go('/vault');
+      context.go('/initial-sync');
     }
   }
 
@@ -325,6 +342,25 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
 
     final trimmed = scanned.trim();
     final scannedUri = Uri.tryParse(trimmed);
+    if (scannedUri?.scheme == 'nexxpass' && scannedUri?.host == 'pair-invite') {
+      final targetAccountId =
+          scannedUri!.queryParameters['account'] ??
+          scannedUri.queryParameters['account_id'];
+      final inviteId = scannedUri.queryParameters['invite_id'];
+      if (targetAccountId == null ||
+          targetAccountId.isEmpty ||
+          inviteId == null ||
+          inviteId.isEmpty) {
+        _showScanError('Invalid pairing QR: missing account or invite ID.');
+        return;
+      }
+      await _submitInviteJoinRequest(
+        targetAccountId: targetAccountId,
+        inviteId: inviteId,
+      );
+      return;
+    }
+
     if (scannedUri?.scheme == 'nexxpass' && scannedUri?.host == 'recovery') {
       final encodedRecovery = scannedUri!.queryParameters['data'];
       if (encodedRecovery == null || encodedRecovery.isEmpty) {
@@ -409,6 +445,54 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
         );
       },
     );
+  }
+
+  Future<void> _submitInviteJoinRequest({
+    required String targetAccountId,
+    required String inviteId,
+  }) async {
+    try {
+      await SyncCrypto.instance.init(persistToVault: false);
+      final devId = SyncCrypto.instance.deviceId;
+      final edPub = await SyncCrypto.instance.devicePublicKeyBase64Url;
+      final xPub = await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;
+      final challenge = await _syncClient.createPairingChallenge(
+        targetAccountId: targetAccountId,
+        deviceId: devId,
+        deviceEd25519Pub: edPub,
+        deviceX25519Pub: xPub,
+        deviceLabel: _deviceLabel,
+        inviteId: inviteId,
+      );
+      final pairingId = challenge['pairing_id'] as String?;
+      if (pairingId == null || pairingId.isEmpty) {
+        throw StateError('Server did not return a pairing challenge ID.');
+      }
+      final sasCode = SyncCrypto.computePairingVerificationCode(
+        pairingId: pairingId,
+        accountId: SyncCrypto.decodeBase64Url(targetAccountId),
+        deviceId: devId,
+        deviceEd25519Pub: SyncCrypto.decodeBase64Url(edPub),
+        deviceX25519Pub: SyncCrypto.decodeBase64Url(xPub),
+      );
+      if (mounted) {
+        setState(() {
+          _deviceId = devId;
+          _activeSasCode = sasCode;
+        });
+        _startPairingRelayPolling();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Pairing request sent! Confirm the 6-digit code on your existing device.',
+            ),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      _showScanError('Could not send pairing request: $e');
+    }
   }
 
   void _showScanError(String message) {
@@ -535,7 +619,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
         await AccountRecoveryService.instance.applyRecoveryData(recoveryData);
 
         if (mounted) {
-          context.go('/vault');
+          context.go('/initial-sync');
         }
       },
     );
@@ -560,6 +644,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     required List<int> wrapBytes,
     required int keyVersion,
     String? identityPrivateKey,
+    bool skipCodeConfirmation = false,
   }) async {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
@@ -569,13 +654,53 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     var obscure = true;
     String? localError;
     var busy = false;
-    var codesMatchConfirmed = false;
+    var codesMatchConfirmed = skipCodeConfirmation;
 
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDialogState) {
+          Future<void> submitUnlock() async {
+            if (busy || !codesMatchConfirmed) return;
+            final pwd = passwordController.text;
+            if (pwd.isEmpty) {
+              setDialogState(() {
+                localError = 'Please enter your master password';
+              });
+              return;
+            }
+
+            setDialogState(() {
+              busy = true;
+              localError = null;
+            });
+
+            try {
+              // Conformance requirement: refuse to unwrap without a confirmed code match (§14)
+              final unwrappedKv = await SyncCrypto.instance.unwrapDeviceWrap(
+                wrapBytes: wrapBytes,
+                keyVersion: keyVersion,
+                accountIdOverride: SyncCrypto.decodeBase64Url(accountId),
+              );
+
+              await _applyCredentialsAndSync(
+                accountId: accountId,
+                vaultKey: unwrappedKv,
+                masterPassword: pwd,
+                identityPrivateKey: identityPrivateKey,
+              );
+              if (ctx.mounted) {
+                Navigator.of(ctx).pop();
+              }
+            } catch (e) {
+              setDialogState(() {
+                busy = false;
+                localError = 'Failed to setup vault: $e';
+              });
+            }
+          }
+
           return AlertDialog(
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(20),
@@ -601,83 +726,85 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    'Verify that this 6-digit code matches the verification code shown on your primary device:',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: primaryBlack.withValues(alpha: 0.7),
-                      height: 1.35,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 12,
-                    ),
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.primary.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: theme.colorScheme.primary.withValues(
-                          alpha: 0.25,
-                        ),
-                        width: 1.5,
+                  if (!skipCodeConfirmation) ...[
+                    Text(
+                      'Verify that this 6-digit code matches the verification code shown on your primary device:',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: primaryBlack.withValues(alpha: 0.7),
+                        height: 1.35,
                       ),
                     ),
-                    child: Center(
-                      child: Text(
-                        '${sasCode.substring(0, 3)}  ${sasCode.substring(3, 6)}',
-                        style: TextStyle(
-                          fontSize: 30,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 4,
-                          color: theme.colorScheme.primary,
-                        ),
+                    const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 12,
                       ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: busy
-                        ? null
-                        : () {
-                            setDialogState(() {
-                              codesMatchConfirmed = !codesMatchConfirmed;
-                              localError = null;
-                            });
-                          },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Row(
-                        children: [
-                          Checkbox(
-                            value: codesMatchConfirmed,
-                            onChanged: busy
-                                ? null
-                                : (v) {
-                                    setDialogState(() {
-                                      codesMatchConfirmed = v ?? false;
-                                      localError = null;
-                                    });
-                                  },
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.primary.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: theme.colorScheme.primary.withValues(
+                            alpha: 0.25,
                           ),
-                          Expanded(
-                            child: Text(
-                              'I confirm the 6-digit code matches my primary device',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: primaryBlack.withValues(alpha: 0.85),
+                          width: 1.5,
+                        ),
+                      ),
+                      child: Center(
+                        child: Text(
+                          '${sasCode.substring(0, 3)}  ${sasCode.substring(3, 6)}',
+                          style: TextStyle(
+                            fontSize: 30,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 4,
+                            color: theme.colorScheme.primary,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: busy
+                          ? null
+                          : () {
+                              setDialogState(() {
+                                codesMatchConfirmed = !codesMatchConfirmed;
+                                localError = null;
+                              });
+                            },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          children: [
+                            Checkbox(
+                              value: codesMatchConfirmed,
+                              onChanged: busy
+                                  ? null
+                                  : (v) {
+                                      setDialogState(() {
+                                        codesMatchConfirmed = v ?? false;
+                                        localError = null;
+                                      });
+                                    },
+                            ),
+                            Expanded(
+                              child: Text(
+                                'I confirm the 6-digit code matches my primary device',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: primaryBlack.withValues(alpha: 0.85),
+                                ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 12),
+                    const SizedBox(height: 12),
+                  ],
                   Text(
                     'Enter your Master Password to initialize and unlock your synced vault on this device:',
                     style: TextStyle(
@@ -690,7 +817,10 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                   TextField(
                     controller: passwordController,
                     obscureText: obscure,
+                    autofocus: true,
                     enabled: !busy,
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => submitUnlock(),
                     decoration: InputDecoration(
                       labelText: 'Master Password',
                       prefixIcon: const Icon(Icons.key_rounded, size: 20),
@@ -739,57 +869,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                 icon: busy
                     ? const FilledButtonSpinner(size: 16)
                     : const Icon(Icons.lock_open_rounded, size: 18),
-                onPressed: busy || !codesMatchConfirmed
-                    ? null
-                    : () async {
-                        final pwd = passwordController.text;
-                        if (pwd.isEmpty) {
-                          setDialogState(() {
-                            localError = 'Please enter your master password';
-                          });
-                          return;
-                        }
-
-                        if (!codesMatchConfirmed) {
-                          setDialogState(() {
-                            localError =
-                                'Please confirm the verification code matches';
-                          });
-                          return;
-                        }
-
-                        setDialogState(() {
-                          busy = true;
-                          localError = null;
-                        });
-
-                        try {
-                          // Conformance requirement: refuse to unwrap without a confirmed code match (§14)
-                          final unwrappedKv = await SyncCrypto.instance
-                              .unwrapDeviceWrap(
-                                wrapBytes: wrapBytes,
-                                keyVersion: keyVersion,
-                                accountIdOverride: SyncCrypto.decodeBase64Url(
-                                  accountId,
-                                ),
-                              );
-
-                          await _applyCredentialsAndSync(
-                            accountId: accountId,
-                            vaultKey: unwrappedKv,
-                            masterPassword: pwd,
-                            identityPrivateKey: identityPrivateKey,
-                          );
-                          if (ctx.mounted) {
-                            Navigator.of(ctx).pop();
-                          }
-                        } catch (e) {
-                          setDialogState(() {
-                            busy = false;
-                            localError = 'Failed to setup vault: $e';
-                          });
-                        }
-                      },
+                onPressed: busy || !codesMatchConfirmed ? null : submitUnlock,
                 label: const Text(
                   'Unlock & Sync',
                   maxLines: 1,
@@ -969,21 +1049,29 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     final isMacOS = !kIsWeb && Platform.isMacOS;
 
     return Scaffold(
-      extendBodyBehindAppBar: !isMacOS,
+      backgroundColor:
+          isDark ? const Color(0xFF0B0C12) : const Color(0xFFF7F8FC),
+      extendBodyBehindAppBar: true,
       appBar: isMacOS
-          ? const DesktopTitleBar(title: 'Existing Account')
+          ? const DesktopTitleBar(title: 'Existing Account', transparent: true)
           : buildFrostedAppBar(context: context, title: 'Existing Account'),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 520),
-          child: ListView(
-            padding: EdgeInsets.fromLTRB(
-              20,
-              isMacOS ? 16 : floatingHeaderTopOffset(context),
-              20,
-              32,
-            ),
-            children: [
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          AmbientAuthBackdrop(isDark: isDark),
+          SafeArea(
+            top: isMacOS,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520),
+                child: ListView(
+                  padding: EdgeInsets.fromLTRB(
+                    20,
+                    isMacOS ? 16 : floatingHeaderTopOffset(context),
+                    20,
+                    32,
+                  ),
+                  children: [
               // Hero QR Pairing Card
               FrostedSettingsCard(
                 margin: EdgeInsets.zero,
@@ -1088,6 +1176,12 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                                 height: 1.3,
                               ),
                             ),
+                            const SizedBox(height: 8),
+                            TextButton.icon(
+                              onPressed: _cancelPendingPairing,
+                              icon: const Icon(Icons.close_rounded, size: 16),
+                              label: const Text('Cancel'),
+                            ),
                           ],
                         ),
                       ),
@@ -1169,7 +1263,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                           ),
                         ),
                         subtitle: const Text(
-                          'Scan the encrypted recovery QR displayed on your existing device',
+                          'Scan the pairing or recovery QR displayed on your existing device',
                           style: TextStyle(fontSize: 12),
                         ),
                         trailing: const Icon(Icons.chevron_right, size: 20),
@@ -1205,6 +1299,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
             ],
           ),
         ),
+      ),
+    ),
+        ],
       ),
     );
   }

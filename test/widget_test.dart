@@ -19,6 +19,7 @@ import 'package:nexxpass/features/autofill/autofill_platform_service.dart';
 import 'package:nexxpass/core/constants/settings_store.dart';
 import 'package:nexxpass/services/clipboard_service.dart';
 import 'package:nexxpass/services/vault_service.dart';
+import 'package:nexxpass/widgets/app_logo.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'helpers/autofill_platform_service_fake.dart';
@@ -53,7 +54,7 @@ void main() {
       expect(find.text('Your passwords, protected.'), findsOneWidget);
       expect(find.text('New Account'), findsOneWidget);
       expect(find.text('Existing Account'), findsOneWidget);
-      expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
+      expect(find.byType(AppLogo), findsOneWidget);
     });
 
     testWidgets(

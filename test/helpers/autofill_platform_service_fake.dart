@@ -15,6 +15,12 @@ class FakeAutofillPlatformService extends AutofillPlatformService {
   bool inlineSuggestions;
   int openSettingsCalls = 0;
 
+  /// Persisted excluded Android package names.
+  List<String> excludedPackages = <String>[];
+
+  /// Simulated installed Android apps returned by [listInstalledApps].
+  List<Map<String, String>> installedApps = <Map<String, String>>[];
+
   /// Captures "queued while locked" that [drainPendingSaves] hands back.
   final List<String> pendingSaves = <String>[];
 
@@ -47,6 +53,25 @@ class FakeAutofillPlatformService extends AutofillPlatformService {
   Future<void> setInlineSuggestions(bool enabled) async {
     inlineSuggestions = enabled;
   }
+
+  @override
+  Future<List<String>> getExcludedPackages() async =>
+      List<String>.from(excludedPackages);
+
+  @override
+  Future<List<String>> setExcludedPackages(List<String> packages) async {
+    excludedPackages = packages
+        .map((p) => p.trim().toLowerCase())
+        .where((p) => p.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    return List<String>.from(excludedPackages);
+  }
+
+  @override
+  Future<List<Map<String, String>>> listInstalledApps() async =>
+      List<Map<String, String>>.from(installedApps);
 
   @override
   Future<void> openSettings() async {

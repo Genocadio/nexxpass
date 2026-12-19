@@ -46,6 +46,17 @@ abstract class AutofillPlatformService {
   /// or a dropdown list below the form field (`false`).
   Future<void> setInlineSuggestions(bool enabled);
 
+  /// User-managed Android package names excluded from both autofill
+  /// suggestions and save prompts.
+  Future<List<String>> getExcludedPackages();
+
+  /// Replaces the persisted set of excluded Android package names.
+  Future<List<String>> setExcludedPackages(List<String> packages);
+
+  /// Lists launchable installed Android apps (`packageName` + `label`) for
+  /// picking an app to exclude. Returns empty on non-Android platforms.
+  Future<List<Map<String, String>>> listInstalledApps();
+
   /// Opens the Android-autofill settings so the user can pick NexxPass as the
   /// system autofill provider.
   Future<void> openSettings();
@@ -170,6 +181,57 @@ class ChannelAutofillPlatformService extends AutofillPlatformService {
       // Best-effort — the choice is persisted natively.
     } on MissingPluginException {
       // Best-effort.
+    }
+  }
+
+  @override
+  Future<List<String>> getExcludedPackages() async {
+    try {
+      final list = await _channel.invokeListMethod<String>(
+        'getExcludedPackages',
+      );
+      return list ?? const <String>[];
+    } on PlatformException {
+      return const <String>[];
+    } on MissingPluginException {
+      return const <String>[];
+    }
+  }
+
+  @override
+  Future<List<String>> setExcludedPackages(List<String> packages) async {
+    try {
+      final list = await _channel.invokeListMethod<String>(
+        'setExcludedPackages',
+        {'packages': packages},
+      );
+      return list ?? packages;
+    } on PlatformException {
+      return packages;
+    } on MissingPluginException {
+      return packages;
+    }
+  }
+
+  @override
+  Future<List<Map<String, String>>> listInstalledApps() async {
+    try {
+      final raw = await _channel.invokeListMethod<dynamic>('listInstalledApps');
+      if (raw == null) return const <Map<String, String>>[];
+      return raw
+          .whereType<Map>()
+          .map(
+            (m) => <String, String>{
+              'packageName': (m['packageName'] ?? '').toString(),
+              'label': (m['label'] ?? '').toString(),
+            },
+          )
+          .where((m) => m['packageName']!.isNotEmpty)
+          .toList(growable: false);
+    } on PlatformException {
+      return const <Map<String, String>>[];
+    } on MissingPluginException {
+      return const <Map<String, String>>[];
     }
   }
 

@@ -384,10 +384,14 @@ class PopupController {
     const subtitle = credential.username || credential.cardBrand || credential.domain || credential.recordType || '';
     const info = document.createElement('div');
     info.style.overflow = 'hidden';
-    info.innerHTML = `
-      <div class="credential-title">${this._escapeHtml(credential.title)}</div>
-      <div class="credential-username">${this._escapeHtml(subtitle)}</div>
-    `;
+    const titleEl = document.createElement('div');
+    titleEl.className = 'credential-title';
+    titleEl.textContent = credential.title || '';
+    const usernameEl = document.createElement('div');
+    usernameEl.className = 'credential-username';
+    usernameEl.textContent = subtitle;
+    info.appendChild(titleEl);
+    info.appendChild(usernameEl);
     item.appendChild(info);
 
     if (credential.hasTotp) {
@@ -572,11 +576,13 @@ class PopupController {
     try {
       await navigator.clipboard.writeText(this.generatedPassword.value);
       const btn = this.copyGeneratedButton;
-      if (!btn) return;
-      const originalHtml = btn.innerHTML;
+      if (!btn || btn.dataset.copied === 'true') return;
+      const originalChildren = Array.from(btn.childNodes);
+      btn.dataset.copied = 'true';
       btn.textContent = '✓';
       setTimeout(() => {
-        btn.innerHTML = originalHtml;
+        btn.replaceChildren(...originalChildren);
+        delete btn.dataset.copied;
       }, 1600);
     } catch (err) {
       console.error('[NexxPass] Copy error:', err);

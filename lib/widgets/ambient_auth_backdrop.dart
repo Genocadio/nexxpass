@@ -1,6 +1,77 @@
+import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+
+/// Shared frosted glass card matching [UnlockScreen] so onboarding, vault
+/// creation, and unlock screens all share the exact same surface language.
+///
+/// Uses live [BackdropFilter] on macOS/iOS and a crisp high-alpha surface on
+/// Android so animations remain 120fps without GPU framebuffer stalls.
+class FrostedAuthCard extends StatelessWidget {
+  final Widget child;
+  final double maxWidth;
+  final EdgeInsetsGeometry padding;
+  final Color? borderColor;
+
+  const FrostedAuthCard({
+    super.key,
+    required this.child,
+    this.maxWidth = 420,
+    this.padding = const EdgeInsets.fromLTRB(24, 30, 24, 26),
+    this.borderColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final skipBlur = !kIsWeb && Platform.isAndroid;
+
+    final cardSurface = Container(
+      constraints: BoxConstraints(maxWidth: maxWidth),
+      padding: padding,
+      decoration: BoxDecoration(
+        color: isDark
+            ? const Color(0xFF141622).withValues(alpha: skipBlur ? 0.90 : 0.72)
+            : Colors.white.withValues(alpha: skipBlur ? 0.94 : 0.84),
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(
+          color: borderColor ??
+              (isDark
+                  ? Colors.white.withValues(alpha: 0.12)
+                  : Colors.white.withValues(alpha: 0.85)),
+          width: 1.0,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.08),
+            blurRadius: skipBlur ? 18 : 34,
+            offset: const Offset(0, 14),
+          ),
+          if (!isDark)
+            BoxShadow(
+              color: const Color(0xFF64748B).withValues(alpha: 0.07),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+        ],
+      ),
+      child: child,
+    );
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(28),
+      child: skipBlur
+          ? cardSurface
+          : BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+              child: cardSurface,
+            ),
+    );
+  }
+}
 
 /// Shared ambient radial-glow + geometric dot-grid backdrop used by both the
 /// startup splash ([NexxPassBootstrap]) and the unlock screen ([UnlockScreen])

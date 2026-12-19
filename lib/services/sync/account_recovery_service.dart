@@ -516,6 +516,8 @@ class AccountRecoveryService {
           ? 'Android Phone'
           : Platform.isIOS
           ? 'iPhone'
+          : Platform.isMacOS
+          ? 'Mac'
           : 'NexxPass Device';
       try {
         await client.registerDevice(

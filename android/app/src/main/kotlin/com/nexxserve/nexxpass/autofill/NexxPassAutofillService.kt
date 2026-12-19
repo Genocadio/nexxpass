@@ -130,6 +130,19 @@ class NexxPassAutofillService : AutofillService() {
         const val PREF_INLINE_SUGGESTIONS = "inline_suggestions"
 
         /**
+         * User-managed set of Android package names excluded from both
+         * autofill suggestions and save prompts.
+         */
+        const val PREF_EXCLUDED_PACKAGES = "excluded_packages"
+
+        fun excludedPackages(context: Context): Set<String> =
+            context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+                .getStringSet(PREF_EXCLUDED_PACKAGES, emptySet())
+                ?.mapNotNull { AutofillSkipList.normalizePackageName(it) }
+                ?.toSet()
+                ?: emptySet()
+
+        /**
          * Whether inline (keyboard) suggestions are allowed, read straight
          * from prefs because the fill-response builders are static helpers
          * with no service instance to ask. With the dropdown-only style no
@@ -676,7 +689,15 @@ class NexxPassAutofillService : AutofillService() {
                 responseBuilder.setIgnoredIds(*login.ignoredIds.toTypedArray())
             }
 
-            attachSaveInfo(responseBuilder, distinctUsernames, distinctPasswords, isCompatMode)
+            if (!AutofillSkipList.shouldSkipSave(
+                    packageName,
+                    structure.activityComponent?.className,
+                    LOGIN_RECORD_TYPE,
+                    excludedPackages(context)
+                )
+            ) {
+                attachSaveInfo(responseBuilder, distinctUsernames, distinctPasswords, isCompatMode)
+            }
 
             return responseBuilder.build()
         }
@@ -862,7 +883,15 @@ class NexxPassAutofillService : AutofillService() {
                 responseBuilder.setIgnoredIds(*card.ignoredIds.toTypedArray())
             }
 
-            attachCardSaveInfo(responseBuilder, card, isCompatMode)
+            if (!AutofillSkipList.shouldSkipSave(
+                    packageName,
+                    structure.activityComponent?.className,
+                    CARD_RECORD_TYPE,
+                    excludedPackages(context)
+                )
+            ) {
+                attachCardSaveInfo(responseBuilder, card, isCompatMode)
+            }
 
             return responseBuilder.build()
         }
@@ -964,7 +993,15 @@ class NexxPassAutofillService : AutofillService() {
                 responseBuilder.setIgnoredIds(*identity.ignoredIds.toTypedArray())
             }
 
-            attachIdentitySaveInfo(responseBuilder, identity, isCompatMode)
+            if (!AutofillSkipList.shouldSkipSave(
+                    packageName,
+                    structure.activityComponent?.className,
+                    IDENTITY_RECORD_TYPE,
+                    excludedPackages(context)
+                )
+            ) {
+                attachIdentitySaveInfo(responseBuilder, identity, isCompatMode)
+            }
 
             return responseBuilder.build()
         }
@@ -2470,9 +2507,14 @@ class NexxPassAutofillService : AutofillService() {
         // The OS asking for the device credential is not a login.  Its PIN box is
         // a genuine textPassword field, so it would otherwise pass every check
         // and invite the user to type a vault password into the lock screen.
-        if (AutofillSkipList.shouldSkip(packageName, structure.activityComponent?.className)) {
-            Log.i(TAG, "onFillRequest: skipping device-credential screen " +
-                "${structure.activityComponent?.className}")
+        if (AutofillSkipList.shouldSkip(
+                packageName,
+                structure.activityComponent?.className,
+                excludedPackages(this)
+            )
+        ) {
+            Log.i(TAG, "onFillRequest: skipping excluded screen " +
+                "$packageName/${structure.activityComponent?.className}")
             callback.onSuccess(null)
             return
         }
@@ -2537,9 +2579,10 @@ class NexxPassAutofillService : AutofillService() {
         // No SaveInfo is ever attached to a skipped screen, so no save should
         // arrive from one; treat it defensively all the same.
         contexts.firstOrNull()?.structure?.let { first ->
-            if (AutofillSkipList.shouldSkip(
+            if (AutofillSkipList.shouldSkipSave(
                     first.activityComponent?.packageName ?: "",
-                    first.activityComponent?.className
+                    first.activityComponent?.className,
+                    userExcludedPackages = excludedPackages(this)
                 )
             ) {
                 callback.onSuccess()
@@ -3241,17 +3284,30 @@ class NexxPassAutofillService : AutofillService() {
 
             // SaveInfo describes the kind of record this form submits, so the
             // prompt the framework raises after unlock is the matching one.
-            val saveInfoAttached = when (form) {
-                is ParsedForm.Login -> attachSaveInfo(
-                    responseBuilder,
-                    form.parsed.usernameIds,
-                    form.parsed.passwordIds,
-                    AutofillSession.isCompatMode,
+            val unlockComponent = fillRequest.fillContexts.lastOrNull()?.structure?.activityComponent
+            val unlockPkg = unlockComponent?.packageName ?: ""
+            val unlockClass = unlockComponent?.className
+            val saveInfoAttached = if (AutofillSkipList.shouldSkipSave(
+                    unlockPkg,
+                    unlockClass,
+                    form.formKind,
+                    excludedPackages(this)
                 )
-                is ParsedForm.Card ->
-                    attachCardSaveInfo(responseBuilder, form.parsed, AutofillSession.isCompatMode)
-                is ParsedForm.Identity ->
-                    attachIdentitySaveInfo(responseBuilder, form.parsed, AutofillSession.isCompatMode)
+            ) {
+                false
+            } else {
+                when (form) {
+                    is ParsedForm.Login -> attachSaveInfo(
+                        responseBuilder,
+                        form.parsed.usernameIds,
+                        form.parsed.passwordIds,
+                        AutofillSession.isCompatMode,
+                    )
+                    is ParsedForm.Card ->
+                        attachCardSaveInfo(responseBuilder, form.parsed, AutofillSession.isCompatMode)
+                    is ParsedForm.Identity ->
+                        attachIdentitySaveInfo(responseBuilder, form.parsed, AutofillSession.isCompatMode)
+                }
             }
 
             // Locked state: exactly one "Unlock NexxPass" entry — a chip in

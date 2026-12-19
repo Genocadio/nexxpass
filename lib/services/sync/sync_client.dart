@@ -768,6 +768,7 @@ class SyncClient {
     required String deviceEd25519Pub,
     required String deviceX25519Pub,
     required String deviceLabel,
+    String? inviteId,
   }) async {
     final body = {
       'target_account_id': targetAccountId,
@@ -775,6 +776,7 @@ class SyncClient {
       'device_ed25519_pub': deviceEd25519Pub,
       'device_x25519_pub': deviceX25519Pub,
       'device_label': deviceLabel,
+      if (inviteId != null && inviteId.isNotEmpty) 'invite_id': inviteId,
     };
 
     final uri = Uri.parse('$baseUrl/v1/pairings');
@@ -803,6 +805,20 @@ class SyncClient {
       );
     }
     return jsonDecode(bodyText) as Map<String, dynamic>;
+  }
+
+  /// Polls for pending pairing requests bound to a source-displayed [inviteId]
+  /// via GET /v1/pairings/pending/{invite_id}.
+  Future<List<Map<String, dynamic>>> listPendingPairingsForInvite(
+    String inviteId,
+  ) async {
+    final res = await _sendSignedRequest(
+      method: 'GET',
+      path: '/v1/pairings/pending/$inviteId',
+    );
+    final raw = res['pairings'];
+    if (raw is! List) return const [];
+    return raw.whereType<Map<String, dynamic>>().toList(growable: false);
   }
 
   /// Approves a pending pairing challenge via POST /v1/pairings/{pairing_id}/approve (§14.3).

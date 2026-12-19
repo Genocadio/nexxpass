@@ -21,6 +21,11 @@ final autofillFillEnabledProvider = StateProvider<bool>((ref) => true);
 /// read by the AutofillService).
 final autofillInlineSuggestionsProvider = StateProvider<bool>((ref) => true);
 
+/// User-managed Android package names excluded from autofill & save prompts.
+final autofillExcludedPackagesProvider = StateProvider<List<String>>(
+  (ref) => const <String>[],
+);
+
 /// Re-evaluates the device autofill status, the in-app fill toggle and the
 /// suggestion style.
 ///
@@ -34,6 +39,10 @@ Future<void> refreshAutofillState(WidgetRef ref) async {
   try {
     final inline = await service.isInlineSuggestions();
     ref.read(autofillInlineSuggestionsProvider.notifier).state = inline;
+  } catch (_) {}
+  try {
+    final excluded = await service.getExcludedPackages();
+    ref.read(autofillExcludedPackagesProvider.notifier).state = excluded;
   } catch (_) {}
   try {
     ref.invalidate(autofillActiveProvider);

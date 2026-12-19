@@ -334,7 +334,14 @@ class FormDetector {
 
   _isUsernameCandidate(input, options = {}) {
     if (this._isOtpInput(input) || this._isCardInput(input)) return false;
-    return NexxPassFieldEligibility.isUsernameCandidate(input, options);
+    const inSearchContainer = Boolean(
+      options.inSearchContainer ||
+      this._closestDeep(input, '[role="search"], [role="combobox"], search')
+    );
+    return NexxPassFieldEligibility.isUsernameCandidate(input, {
+      ...options,
+      inSearchContainer
+    });
   }
 
   _isLoginPasswordCandidate(input, isAccountCreationForm = false) {
@@ -381,8 +388,14 @@ class FormDetector {
     return /\b(sign in|log in|continue to sign in)\b/.test(submitLabels);
   }
 
+  _isSearchControl(input) {
+    return NexxPassFieldEligibility.isSearchOrComboboxControl(input, {
+      inSearchContainer: Boolean(this._closestDeep(input, '[role="search"], [role="combobox"], search'))
+    });
+  }
+
   _isOtpInput(input) {
-    if (!input || input.disabled || input.readOnly) return false;
+    if (!input || input.disabled || input.readOnly || this._isSearchControl(input)) return false;
     const type = (input.getAttribute('type') || 'text').toLowerCase();
     if (!['text', 'tel', 'number', 'password'].includes(type)) return false;
     const ac = (input.getAttribute('autocomplete') || '').toLowerCase();
@@ -470,7 +483,7 @@ class FormDetector {
    */
   _scanForCardAndIdentityFields() {
     const allInputs = this._querySelectorAllDeep('input').filter(
-      el => this._isInputVisible(el) && !el._nexxpassOverlay
+      el => this._isInputVisible(el) && !el._nexxpassOverlay && !this._isSearchControl(el)
     );
     if (allInputs.length === 0) return;
 
@@ -883,31 +896,31 @@ class FormDetector {
     const isDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
     if (isDark) {
       return {
-        surface: '#1F2026',
-        header: '#272830',
+        surface: 'rgba(17, 19, 28, 0.92)',
+        header: 'rgba(255, 255, 255, 0.04)',
         text: '#FFFFFF',
         muted: 'rgba(255, 255, 255, 0.7)',
         border: 'rgba(255, 255, 255, 0.14)',
-        hover: 'rgba(255, 255, 255, 0.08)',
+        hover: 'rgba(255, 255, 255, 0.09)',
         primaryBg: '#FFFFFF',
         primaryText: '#111114',
         secondaryBg: 'rgba(255, 255, 255, 0.08)',
         secondaryText: '#FFFFFF',
-        shadow: '0 12px 32px rgba(0, 0, 0, 0.45)'
+        shadow: '0 16px 40px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.08)'
       };
     }
     return {
-      surface: '#FFFFFF',
-      header: '#F4F4F6',
+      surface: 'rgba(255, 255, 255, 0.94)',
+      header: 'rgba(17, 17, 20, 0.035)',
       text: '#111114',
       muted: 'rgba(17, 17, 20, 0.65)',
-      border: 'rgba(0, 0, 0, 0.12)',
-      hover: 'rgba(0, 0, 0, 0.05)',
+      border: 'rgba(17, 17, 20, 0.11)',
+      hover: 'rgba(17, 17, 20, 0.055)',
       primaryBg: '#111114',
       primaryText: '#FFFFFF',
-      secondaryBg: 'rgba(0, 0, 0, 0.06)',
+      secondaryBg: 'rgba(17, 17, 20, 0.06)',
       secondaryText: '#111114',
-      shadow: '0 12px 32px rgba(0, 0, 0, 0.16)'
+      shadow: '0 16px 40px rgba(17, 24, 39, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.9)'
     };
   }
 
@@ -933,7 +946,9 @@ class FormDetector {
       `background: ${theme.surface}`,
       `color: ${theme.text}`,
       `border: 1px solid ${theme.border}`,
-      'border-radius: 12px',
+      'border-radius: 18px',
+      'backdrop-filter: blur(18px)',
+      '-webkit-backdrop-filter: blur(18px)',
       `box-shadow: ${theme.shadow}`,
       'font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif',
       'font-size: 13px',
@@ -992,7 +1007,7 @@ class FormDetector {
       const unlockBtn = document.createElement('button');
       unlockBtn.type = 'button';
       unlockBtn.textContent = 'Unlock NexxPass';
-      unlockBtn.style.cssText = `all: initial; cursor: pointer; padding: 8px 12px; border-radius: 8px; background: ${theme.primaryBg}; color: ${theme.primaryText}; font-family: inherit; font-size: 12.5px; font-weight: 600; text-align: center;`;
+      unlockBtn.style.cssText = `all: initial; cursor: pointer; padding: 8px 14px; border-radius: 999px; background: ${theme.primaryBg}; color: ${theme.primaryText}; font-family: inherit; font-size: 12.5px; font-weight: 600; text-align: center;`;
       unlockBtn.addEventListener('click', async () => {
         unlockBtn.textContent = 'Unlocking…';
         unlockBtn.style.opacity = '0.7';
@@ -1774,11 +1789,13 @@ class FormDetector {
       `background: ${theme.surface}`,
       `color: ${theme.text}`,
       `border: 1px solid ${theme.border}`,
-      'border-radius: 14px',
+      'border-radius: 20px',
+      'backdrop-filter: blur(18px)',
+      '-webkit-backdrop-filter: blur(18px)',
       `box-shadow: ${theme.shadow}`,
       'font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif',
       'font-size: 13px',
-      'padding: 14px',
+      'padding: 16px',
       'z-index: 2147483647'
     ].join('; ') + ';';
 
@@ -1985,11 +2002,13 @@ class FormDetector {
       `background: ${theme.surface}`,
       `color: ${theme.text}`,
       `border: 1px solid ${theme.border}`,
-      'border-radius: 14px',
+      'border-radius: 20px',
+      'backdrop-filter: blur(18px)',
+      '-webkit-backdrop-filter: blur(18px)',
       `box-shadow: ${theme.shadow}`,
       'font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif',
       'font-size: 13px',
-      'padding: 14px',
+      'padding: 16px',
       'z-index: 2147483647'
     ].join('; ') + ';';
 
@@ -2065,11 +2084,13 @@ class FormDetector {
       `background: ${theme.surface}`,
       `color: ${theme.text}`,
       `border: 1px solid ${theme.border}`,
-      'border-radius: 14px',
+      'border-radius: 20px',
+      'backdrop-filter: blur(18px)',
+      '-webkit-backdrop-filter: blur(18px)',
       `box-shadow: ${theme.shadow}`,
       'font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif',
       'font-size: 13px',
-      'padding: 14px',
+      'padding: 16px',
       'z-index: 2147483647'
     ].join('; ') + ';';
 
@@ -2092,7 +2113,7 @@ class FormDetector {
       const unlockBtn = document.createElement('button');
       unlockBtn.type = 'button';
       unlockBtn.textContent = 'Unlock NexxPass to view passkeys';
-      unlockBtn.style.cssText = `all: initial; cursor: pointer; padding: 8px 12px; border-radius: 10px; background: ${theme.primaryBg}; color: ${theme.primaryText}; font-size: 12px; font-weight: 600; text-align: center;`;
+      unlockBtn.style.cssText = `all: initial; cursor: pointer; padding: 8px 14px; border-radius: 999px; background: ${theme.primaryBg}; color: ${theme.primaryText}; font-size: 12px; font-weight: 600; text-align: center;`;
       unlockBtn.addEventListener('click', async () => {
         unlockBtn.textContent = 'Unlocking…';
         const resp = await this._safeSendMessage({

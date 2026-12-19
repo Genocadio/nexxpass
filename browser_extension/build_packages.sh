@@ -44,8 +44,9 @@ with open(firefox_out, "w", encoding="utf-8") as f:
     f.write("\n")
 PY
 
-(cd "$TMP_CHROME" && zip -qr "$DIST_DIR/nexxpass-chromium.zip" assets src manifest.json -x '*.DS_Store')
-(cd "$TMP_FIREFOX" && zip -qr "$DIST_DIR/nexxpass-firefox.zip" assets src manifest.json -x '*.DS_Store')
+rm -f "$DIST_DIR/nexxpass-chromium.zip" "$DIST_DIR/nexxpass-firefox.zip"
+(cd "$TMP_CHROME" && zip -qr "$DIST_DIR/nexxpass-chromium.zip" assets src manifest.json -x '*.DS_Store' -x '*.py')
+(cd "$TMP_FIREFOX" && zip -qr "$DIST_DIR/nexxpass-firefox.zip" assets src manifest.json -x '*.DS_Store' -x '*.py')
 
 rm -rf "$TMP_CHROME" "$TMP_FIREFOX"
 

@@ -124,5 +124,42 @@ void main() {
       expect(fake.inlineSuggestions, isTrue);
       expect(find.textContaining('Keyboard toolbar'), findsOneWidget);
     });
+
+    testWidgets('excluded apps can be added and removed on Android', (
+      WidgetTester tester,
+    ) async {
+      final fake = FakeAutofillPlatformService()
+        ..installedApps = [
+          {'packageName': 'com.mybank.mobile', 'label': 'My Bank'},
+        ];
+      await tester.pumpWidget(wrap(fake));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(
+        find.byKey(const Key('autofill_add_excluded_app')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Excluded apps'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('autofill_add_excluded_app')));
+      await tester.pumpAndSettle();
+
+      // Pick installed app from the dialog list.
+      expect(find.text('My Bank'), findsOneWidget);
+      await tester.tap(find.text('My Bank'));
+      await tester.pumpAndSettle();
+
+      expect(fake.excludedPackages, ['com.mybank.mobile']);
+      await tester.ensureVisible(find.text('com.mybank.mobile'));
+      await tester.pumpAndSettle();
+      expect(find.text('com.mybank.mobile'), findsOneWidget);
+
+      // Remove the excluded app via its chip delete icon.
+      await tester.tap(find.byIcon(Icons.close_rounded));
+      await tester.pumpAndSettle();
+
+      expect(fake.excludedPackages, isEmpty);
+      expect(find.text('com.mybank.mobile'), findsNothing);
+    });
   });
 }

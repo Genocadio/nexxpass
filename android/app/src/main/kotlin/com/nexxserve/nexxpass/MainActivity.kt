@@ -607,6 +607,45 @@ class MainActivity : FlutterFragmentActivity() {
                         .apply()
                     result.success(null)
                 }
+                "getExcludedPackages" -> {
+                    val list = NexxPassAutofillService.excludedPackages(this).sorted()
+                    result.success(list)
+                }
+                "setExcludedPackages" -> {
+                    val raw = call.argument<List<String>>("packages") ?: emptyList()
+                    val normalized = raw
+                        .mapNotNull {
+                            com.nexxserve.nexxpass.autofill.AutofillSkipList.normalizePackageName(it)
+                        }
+                        .toSet()
+                    autofillPrefs.edit()
+                        .putStringSet(NexxPassAutofillService.PREF_EXCLUDED_PACKAGES, normalized)
+                        .apply()
+                    result.success(normalized.sorted())
+                }
+                "listInstalledApps" -> offMainThread(
+                    work = {
+                        val pm = packageManager
+                        val launchIntent = Intent(Intent.ACTION_MAIN).apply {
+                            addCategory(Intent.CATEGORY_LAUNCHER)
+                        }
+                        val selfPkg = applicationContext.packageName
+                        pm.queryIntentActivities(launchIntent, 0)
+                            .mapNotNull { info ->
+                                val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
+                                if (pkg == selfPkg) return@mapNotNull null
+                                val label = info.loadLabel(pm)?.toString()?.trim().orEmpty()
+                                mapOf(
+                                    "packageName" to pkg,
+                                    "label" to if (label.isNotEmpty()) label else pkg,
+                                )
+                            }
+                            .distinctBy { it["packageName"] }
+                            .sortedBy { it["label"]?.lowercase() }
+                    },
+                    onSuccess = { result.success(it) },
+                    onFailure = { result.success(emptyList<Map<String, String>>()) }
+                )
                 "openSettings" -> {
                     openAutofillSettings()
                     result.success(null)

@@ -1,7 +1,7 @@
 :root {
-  --bg: #0D0D10;
-  --surface: #16161B;
-  --border: rgba(255, 255, 255, 0.12);
+  --bg: #0B0C12;
+  --surface: rgba(255, 255, 255, 0.055);
+  --border: rgba(255, 255, 255, 0.11);
   --text: #FFFFFF;
   --muted: rgba(255, 255, 255, 0.68);
   --accent: #FFFFFF;
@@ -16,10 +16,14 @@
 
 body {
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
-  background: var(--bg);
+  background:
+    radial-gradient(480px 360px at 10% 0%, rgba(92, 118, 255, 0.14), transparent 70%),
+    radial-gradient(460px 360px at 92% 100%, rgba(139, 92, 246, 0.11), transparent 72%),
+    var(--bg);
   color: var(--text);
   min-block-size: 100dvh;
-  padding: 32px 20px;
+  padding: 36px 20px;
+  -webkit-font-smoothing: antialiased;
 }
 
 .page {
@@ -27,7 +31,7 @@ body {
   margin-inline: auto;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 22px;
 }
 
 .page-header .brand {
@@ -40,12 +44,14 @@ body {
   border-radius: 50%;
   border: 1.5px solid rgba(255, 255, 255, 0.22);
   background: #000000;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
   flex: none;
 }
 
 .page-header h1 {
   font-size: 20px;
   font-weight: 600;
+  letter-spacing: -0.3px;
 }
 
 .page-header p {
@@ -63,8 +69,11 @@ body {
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 18px;
+  border-radius: 20px;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  padding: 20px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -86,7 +95,7 @@ body {
 .card-copy p {
   font-size: 13px;
   color: var(--muted);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .status-note {
@@ -102,12 +111,17 @@ body {
 }
 
 .btn {
-  padding: 9px 16px;
+  padding: 9px 18px;
   border-radius: 999px;
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   border: none;
+  transition: background 160ms ease, border-color 160ms ease, transform 160ms ease;
+}
+
+.btn:active {
+  transform: scale(0.98);
 }
 
 .btn-primary {
@@ -115,16 +129,24 @@ body {
   color: #111114;
 }
 
+.btn-primary:hover {
+  background: rgba(255, 255, 255, 0.9);
+}
+
 .btn-secondary {
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.07);
   color: #FFFFFF;
   border: 1px solid var(--border);
 }
 
+.btn-secondary:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
 .switch {
   position: relative;
-  inline-size: 42px;
-  block-size: 24px;
+  inline-size: 44px;
+  block-size: 26px;
   flex: none;
 }
 
@@ -146,8 +168,8 @@ body {
 .slider::before {
   content: '';
   position: absolute;
-  inline-size: 18px;
-  block-size: 18px;
+  inline-size: 20px;
+  block-size: 20px;
   inset-block-start: 3px;
   inset-inline-start: 3px;
   border-radius: 50%;
@@ -165,11 +187,22 @@ body {
 
 @media (prefers-color-scheme: light) {
   :root {
-    --bg: #F7F7F8;
-    --surface: #FFFFFF;
-    --border: rgba(0, 0, 0, 0.12);
+    --bg: #F5F7FC;
+    --surface: rgba(255, 255, 255, 0.84);
+    --border: rgba(17, 17, 20, 0.1);
     --text: #111114;
-    --muted: rgba(0, 0, 0, 0.64);
+    --muted: rgba(17, 17, 20, 0.64);
+  }
+
+  body {
+    background:
+      radial-gradient(480px 360px at 10% 0%, rgba(120, 152, 245, 0.16), transparent 72%),
+      radial-gradient(460px 360px at 92% 100%, rgba(160, 174, 214, 0.18), transparent 72%),
+      linear-gradient(180deg, #F7F8FC 0%, #EEF1F7 100%);
+  }
+
+  .card {
+    box-shadow: 0 10px 28px rgba(17, 24, 39, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   }
 
   .btn-primary {
@@ -177,12 +210,20 @@ body {
     color: #FFFFFF;
   }
 
+  .btn-primary:hover {
+    background: #232329;
+  }
+
   .btn-secondary {
-    background: rgba(0, 0, 0, 0.05);
+    background: rgba(17, 17, 20, 0.05);
     color: #111114;
   }
 
+  .btn-secondary:hover {
+    background: rgba(17, 17, 20, 0.09);
+  }
+
   .slider {
-    background: rgba(0, 0, 0, 0.22);
+    background: rgba(17, 17, 20, 0.22);
   }
 }

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../../core/constants/settings_store.dart';
 import '../../../services/qr_scanner.dart';
@@ -460,6 +461,18 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
     }
   }
 
+  Future<void> _showPairingInviteQrDialog() async {
+    final ready = await _ensureSyncReadyForPairing();
+    if (!ready || !mounted) return;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => _PairingInviteQrDialog(syncClient: _syncClient),
+    );
+    await _loadDevices();
+  }
+
   Future<void> _showRecoveryQrDialog() async {
     final ready = await _ensureSyncReadyForPairing();
     if (!ready || !mounted) return;
@@ -828,13 +841,28 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
               ],
               ListTile(
                 contentPadding: EdgeInsets.zero,
+                leading: const SettingsIconBadge(icon: Icons.devices_rounded),
+                title: const Text(
+                  'Show Pairing QR Code',
+                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
+                ),
+                subtitle: const Text(
+                  'Let a new device scan this code, then confirm its request here',
+                  style: TextStyle(fontSize: 12),
+                ),
+                trailing: const Icon(Icons.chevron_right, size: 20),
+                onTap: _showPairingInviteQrDialog,
+              ),
+              const Divider(height: 1, indent: 52),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
                 leading: const SettingsIconBadge(icon: Icons.qr_code_2),
                 title: const Text(
                   'Show Recovery QR Code',
                   style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
                 ),
                 subtitle: const Text(
-                  'Display an encrypted recovery code for a new device to scan',
+                  'Display an encrypted offline recovery backup code',
                   style: TextStyle(fontSize: 12),
                 ),
                 trailing: const Icon(Icons.chevron_right, size: 20),
@@ -1173,26 +1201,6 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
         deviceX25519Pub: SyncCrypto.decodeBase64Url(widget.deviceX25519Pub!),
       );
 
-      // Transmit the challenge to the new device so both screens display SAS simultaneously
-      final challengePayload = {
-        'status': 'challenge',
-        'pairing_id': pairingId,
-        'account_id': SyncCrypto.instance.accountIdBase64Url,
-        'expires_at': expiresAt,
-      };
-
-      final encChallenge = await SyncCrypto.encryptPairingPayloadWithPublicKey(
-        remoteX25519PubB64u: widget.deviceX25519Pub!,
-        payload: challengePayload,
-        pairingId: pairingId,
-        deviceId: widget.deviceId,
-      );
-
-      await widget.syncClient.submitPairingRelay(
-        deviceId: widget.deviceId,
-        encryptedPayload: encChallenge,
-      );
-
       if (mounted) {
         setState(() {
           _pairingId = pairingId;
@@ -1201,6 +1209,10 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
           _loading = false;
         });
       }
+
+      // Source device scanned target's QR directly: approve immediately without
+      // an extra confirmation round-trip.
+      await _approvePairing(directScan: true);
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -1211,7 +1223,7 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
     }
   }
 
-  Future<void> _approvePairing() async {
+  Future<void> _approvePairing({bool directScan = false}) async {
     if (_pairingId == null || _expiresAt == null) return;
 
     setState(() {
@@ -1247,6 +1259,7 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
         'account_id': SyncCrypto.instance.accountIdBase64Url,
         'key_version': 1,
         'wrap': wrapB64u,
+        if (directScan) 'direct_scan': true,
         if (identityPrivateKey.isNotEmpty)
           'identity_private_key': identityPrivateKey,
       };
@@ -1622,4 +1635,394 @@ class _PairingMasterPasswordDialogState
 
 class _PairingAuthDialog extends _PairingMasterPasswordDialog {
   const _PairingAuthDialog();
+}
+
+/// Interactive Pairing QR dialog displayed on an active (source) device —
+/// especially desktop macOS — so a new device can scan it, send a join
+/// request, and be confirmed by the active device before joining the sync chain.
+class _PairingInviteQrDialog extends StatefulWidget {
+  final SyncClient syncClient;
+
+  const _PairingInviteQrDialog({required this.syncClient});
+
+  @override
+  State<_PairingInviteQrDialog> createState() => _PairingInviteQrDialogState();
+}
+
+class _PairingInviteQrDialogState extends State<_PairingInviteQrDialog> {
+  late final String _inviteId;
+  late final String _inviteUri;
+  Timer? _pollTimer;
+  bool _checking = false;
+  Map<String, dynamic>? _incomingRequest;
+  String? _sasCode;
+  bool _approving = false;
+  bool _approved = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _inviteId = const Uuid().v4();
+    final accountId = SyncCrypto.instance.accountIdBase64Url;
+    _inviteUri =
+        'nexxpass://pair-invite?account=${Uri.encodeComponent(accountId)}&invite_id=${Uri.encodeComponent(_inviteId)}';
+    _pollTimer = Timer.periodic(
+      const Duration(milliseconds: 1500),
+      (_) => _pollIncomingRequest(),
+    );
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _pollIncomingRequest() async {
+    if (!mounted ||
+        _checking ||
+        _incomingRequest != null ||
+        _approving ||
+        _approved) {
+      return;
+    }
+    _checking = true;
+    try {
+      final pending = await widget.syncClient.listPendingPairingsForInvite(
+        _inviteId,
+      );
+      if (pending.isNotEmpty && mounted) {
+        final req = pending.first;
+        final pairingId = req['pairing_id'] as String;
+        final deviceId = req['device_id'] as String;
+        final edPub = req['device_ed25519_pub'] as String;
+        final xPub = req['device_x25519_pub'] as String;
+        final code = SyncCrypto.computePairingVerificationCode(
+          pairingId: pairingId,
+          accountId: SyncCrypto.instance.accountId,
+          deviceId: deviceId,
+          deviceEd25519Pub: SyncCrypto.decodeBase64Url(edPub),
+          deviceX25519Pub: SyncCrypto.decodeBase64Url(xPub),
+        );
+        _pollTimer?.cancel();
+        setState(() {
+          _incomingRequest = req;
+          _sasCode = code;
+        });
+      }
+    } catch (_) {
+      // Transient poll errors are ignored until the user closes the dialog.
+    } finally {
+      _checking = false;
+    }
+  }
+
+  Future<void> _approveIncoming() async {
+    final req = _incomingRequest;
+    if (req == null || _approving) return;
+    setState(() {
+      _approving = true;
+      _error = null;
+    });
+    try {
+      final pairingId = req['pairing_id'] as String;
+      final deviceId = req['device_id'] as String;
+      final edPub = req['device_ed25519_pub'] as String;
+      final xPub = req['device_x25519_pub'] as String;
+      final expiresAt = req['expires_at'] as String;
+
+      final syncKey = SyncCrypto.instance.getSyncKey(keyVersion: 1);
+      final wrapBytes = await SyncCrypto.instance.wrapForDevice(
+        syncKey: syncKey,
+        deviceX25519Pub: SyncCrypto.decodeBase64Url(xPub),
+        deviceId: deviceId,
+        keyVersion: 1,
+      );
+      final wrapB64u = SyncCrypto.base64UrlNoPad(wrapBytes);
+
+      await widget.syncClient.approvePairing(
+        pairingId: pairingId,
+        accountId: SyncCrypto.instance.accountIdBase64Url,
+        deviceId: deviceId,
+        deviceEd25519Pub: edPub,
+        deviceX25519Pub: xPub,
+        expiry: expiresAt,
+        activeKeyVersion: 1,
+        wrap: wrapB64u,
+      );
+
+      final identityPrivateKey =
+          SyncCrypto.instance.identityPrivateKeyBase64Url;
+      final relayPayload = {
+        'pairing_id': pairingId,
+        'account_id': SyncCrypto.instance.accountIdBase64Url,
+        'key_version': 1,
+        'wrap': wrapB64u,
+        if (identityPrivateKey.isNotEmpty)
+          'identity_private_key': identityPrivateKey,
+      };
+      final encRelay = await SyncCrypto.encryptPairingPayloadWithPublicKey(
+        remoteX25519PubB64u: xPub,
+        payload: relayPayload,
+        pairingId: pairingId,
+        deviceId: deviceId,
+      );
+      await widget.syncClient.submitPairingRelay(
+        deviceId: deviceId,
+        encryptedPayload: encRelay,
+      );
+
+      if (mounted) {
+        setState(() {
+          _approving = false;
+          _approved = true;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _approving = false;
+          _error = e.toString();
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final primaryBlack = isDark ? Colors.white : const Color(0xFF111114);
+    final deviceLabel =
+        (_incomingRequest?['device_label'] as String?) ?? 'New Device';
+
+    return Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 380),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_approved) ...[
+                Center(
+                  child: Container(
+                    width: 64,
+                    height: 64,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.green.withValues(alpha: 0.15),
+                    ),
+                    child: const Icon(
+                      Icons.check_circle_rounded,
+                      color: Colors.green,
+                      size: 44,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Device Enrolled!',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '"$deviceLabel" has been approved and will now sync your vault.',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: primaryBlack.withValues(alpha: 0.7),
+                    height: 1.35,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 20),
+                FilledButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Done'),
+                ),
+              ] else if (_incomingRequest != null) ...[
+                Center(
+                  child: Container(
+                    width: 60,
+                    height: 60,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: theme.colorScheme.primary.withValues(alpha: 0.12),
+                    ),
+                    child: Icon(
+                      Icons.security_rounded,
+                      color: theme.colorScheme.primary,
+                      size: 32,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Confirm New Device',
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '"$deviceLabel" wants to join your sync chain. Verify this 6-digit code matches the new device:',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: primaryBlack.withValues(alpha: 0.7),
+                    height: 1.35,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                if (_sasCode != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 14,
+                    ),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primary.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: theme.colorScheme.primary.withValues(alpha: 0.25),
+                        width: 1.5,
+                      ),
+                    ),
+                    child: Center(
+                      child: Text(
+                        '${_sasCode!.substring(0, 3)}  ${_sasCode!.substring(3, 6)}',
+                        style: TextStyle(
+                          fontSize: 32,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 4,
+                          color: theme.colorScheme.primary,
+                        ),
+                      ),
+                    ),
+                  ),
+                if (_error != null) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    _error!,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: theme.colorScheme.error,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+                const SizedBox(height: 20),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: _approving
+                            ? null
+                            : () => Navigator.of(context).pop(),
+                        child: const Text('Reject'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: _approving ? null : _approveIncoming,
+                        child: _approving
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Text('Approve'),
+                      ),
+                    ),
+                  ],
+                ),
+              ] else ...[
+                const Row(
+                  children: [
+                    Icon(Icons.devices_rounded, size: 24),
+                    SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Pair New Device',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'On your new device, choose Existing Account → Scan QR Code and point the camera here. You will confirm the request on this device before it joins.',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: primaryBlack.withValues(alpha: 0.7),
+                    height: 1.35,
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Center(
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.08),
+                          blurRadius: 10,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: QrImageView(
+                      data: _inviteUri,
+                      version: QrVersions.auto,
+                      size: 200,
+                      backgroundColor: Colors.white,
+                      semanticsLabel: 'Interactive device pairing QR code',
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        'Waiting for new device to scan...',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                          color: theme.colorScheme.primary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                OutlinedButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Cancel'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

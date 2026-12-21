@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
+import 'package:cryptography/cryptography.dart' as crypt;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -14,35 +15,59 @@ import 'platform_service.dart';
 import 'totp_service.dart';
 import 'vault_service.dart';
 
+/// Per-browser isolated session state so Chrome, Firefox, Brave, etc.
+/// can operate concurrently without pairing-key or nonce collisions.
+class _BrowserSession {
+  String? sessionKey;
+  String? pairedClientKeyHash;
+  crypt.SecretKey? ipcAesKey;
+  final Map<String, int> seenNonces = <String, int>{};
+}
+
 /// Bridges native messaging requests from the browser extension
 /// (`onBrowserExtensionRequest` on `com.nexxserve.nexxpass/platform`)
 /// to [VaultService] and [TotpService].
 class BrowserExtensionBridge {
   BrowserExtensionBridge._();
 
-  static String? _sessionKey;
-  static String? _pairedClientKeyHash;
+  static final Map<String, _BrowserSession> _sessions =
+      <String, _BrowserSession>{};
   static bool _initialized = false;
   static VoidCallback? _onUnlocked;
   static VoidCallback? _onLocked;
-  static final Map<String, int> _seenNonces = <String, int>{};
   static const int _replayWindowMs = 5 * 60 * 1000;
   static const MethodChannel _autofillHostChannel = MethodChannel(
     'com.nexxserve.nexxpass/autofill_host',
   );
+  static final crypt.X25519 _ecdh = crypt.X25519();
+  static final crypt.Hkdf _hkdf = crypt.Hkdf(
+    hmac: crypt.Hmac.sha256(),
+    outputLength: 32,
+  );
+  static final crypt.AesGcm _aesGcm = crypt.AesGcm.with256bits();
+  static final List<int> _ipcHkdfInfo = utf8.encode('nexxpass-ipc-v2');
 
   static const Set<String> _publicActions = {
     'ping',
+    'handshake',
     'getVaultStatus',
     'unlockVault',
     'lockVault',
   };
 
-  /// Clears the active encrypted browser extension session key and replay cache.
-  static void revokeSession() {
-    _sessionKey = null;
-    _pairedClientKeyHash = null;
-    _seenNonces.clear();
+  static _BrowserSession _sessionFor(String browserKey) {
+    return _sessions.putIfAbsent(browserKey, _BrowserSession.new);
+  }
+
+  /// Clears active encrypted browser extension session keys and replay caches.
+  /// Pass [browserKey] to revoke only that browser, or omit to revoke all.
+  static void revokeSession([String? browserKey]) {
+    final clean = browserKey?.trim().toLowerCase();
+    if (clean != null && clean.isNotEmpty) {
+      _sessions.remove(clean);
+    } else {
+      _sessions.clear();
+    }
   }
 
   /// Registers the platform channel handlers on macOS. Idempotent.
@@ -168,24 +193,84 @@ class BrowserExtensionBridge {
   ) async {
     final id = (request['id'] as String?) ?? '';
     final action = (request['action'] as String?) ?? '';
-    final params =
+    final browserKey =
+        ((request['_callerBrowser'] as String?) ?? 'default')
+            .trim()
+            .toLowerCase();
+    final session = _sessionFor(browserKey.isEmpty ? 'default' : browserKey);
+    final rawParams =
         (request['params'] as Map?)?.cast<String, dynamic>() ??
         const <String, dynamic>{};
+    final encryptedParams = request['encryptedParams'] is Map
+        ? (request['encryptedParams'] as Map).cast<String, dynamic>()
+        : null;
+    final wantsEncryptedResponse = encryptedParams != null;
 
     try {
       if (!VaultService.instance.isUnlocked()) {
-        _sessionKey = null;
-        _seenNonces.clear();
+        // Clear vault-unlock session keys across browsers while keeping
+        // ephemeral IPC transport keys so encrypted unlockVault works smoothly.
+        for (final s in _sessions.values) {
+          s.sessionKey = null;
+          s.seenNonces.clear();
+        }
       }
 
       final requiresAuth =
           !_publicActions.contains(action) &&
-          !(action == 'generatePassword' && _sessionKey == null);
+          !(action == 'generatePassword' && session.sessionKey == null);
       if (requiresAuth) {
-        final authError = _verifyRequest(id, request);
+        final authError = _verifyRequest(id, request, session);
         if (authError != null) {
           return authError;
         }
+      }
+
+      Map<String, dynamic> params = rawParams;
+      if (encryptedParams != null) {
+        final aesKey = session.ipcAesKey;
+        if (aesKey == null) {
+          return _err(
+            id,
+            'HANDSHAKE_REQUIRED',
+            'Ephemeral IPC encryption key missing. Re-run handshake.',
+          );
+        }
+        try {
+          final ts = (request['timestamp'] as num?)?.toInt() ?? 0;
+          final nonce = (request['nonce'] as String?) ?? '';
+          final aad = utf8.encode('$id|$action|$ts|$nonce');
+          params = await _decryptIpcJson(aesKey, encryptedParams, aad);
+        } catch (_) {
+          session.ipcAesKey = null;
+          return _err(
+            id,
+            'HANDSHAKE_REQUIRED',
+            'Failed to decrypt IPC payload. Re-run handshake.',
+          );
+        }
+      }
+
+      Future<Map<String, dynamic>> finalize(Map<String, dynamic> resp) async {
+        if (!wantsEncryptedResponse ||
+            resp['success'] != true ||
+            resp['data'] is! Map ||
+            session.ipcAesKey == null) {
+          return resp;
+        }
+        final aad = utf8.encode('$id|$action');
+        final encData = await _encryptIpcJson(
+          session.ipcAesKey!,
+          (resp['data'] as Map).cast<String, dynamic>(),
+          aad,
+        );
+        return {
+          'version': resp['version'] ?? '1.0',
+          'id': resp['id'] ?? id,
+          'success': true,
+          'encryptedData': encData,
+          'timestamp': resp['timestamp'] ?? DateTime.now().millisecondsSinceEpoch,
+        };
       }
 
       switch (action) {
@@ -196,36 +281,58 @@ class BrowserExtensionBridge {
             'vaultStatus': unlocked ? 'unlocked' : 'locked',
           });
 
+        case 'handshake':
+          return await _handleHandshake(id, params, session);
+
         case 'getVaultStatus':
           final unlocked = VaultService.instance.isUnlocked();
           return _ok(id, {'status': unlocked ? 'unlocked' : 'locked'});
 
         case 'unlockVault':
           if (!VaultService.instance.isUnlocked()) {
-            // Try Touch ID prompt first if enrolled; otherwise drop down the
-            // macOS Menu Bar popover (or open main window if disabled).
-            var biometricOk = false;
-            try {
-              biometricOk = await _tryBiometricUnlock();
-            } catch (_) {
-              biometricOk = false;
-            }
-            if (biometricOk) {
-              _onUnlocked?.call();
-              await PlatformService.setVaultUnlocked(true);
-              await syncMenuBarItems();
+            final rawPassword = params['masterPassword'] as String?;
+            if (rawPassword != null && rawPassword.isNotEmpty) {
+              final passwordBytes = Uint8List.fromList(utf8.encode(rawPassword));
+              try {
+                await VaultService.instance.unlockVault(passwordBytes);
+                _onUnlocked?.call();
+                await PlatformService.setVaultUnlocked(true);
+                await syncMenuBarItems();
+              } catch (_) {
+                return _err(
+                  id,
+                  'INVALID_PASSWORD',
+                  'Incorrect master password.',
+                );
+              } finally {
+                passwordBytes.fillRange(0, passwordBytes.length, 0);
+              }
             } else {
-              final promptMode = await PlatformService.showUnlockPrompt();
-              return _err(
-                id,
-                'VAULT_LOCKED',
-                promptMode == 'menubar'
-                    ? 'Enter your master password in the NexxPass menu bar.'
-                    : 'Unlock NexxPass desktop app to access your vault.',
-              );
+              // Empty password triggers Touch ID first if enrolled; otherwise
+              // opens the macOS Menu Bar popover (or main window if disabled).
+              var biometricOk = false;
+              try {
+                biometricOk = await _tryBiometricUnlock();
+              } catch (_) {
+                biometricOk = false;
+              }
+              if (biometricOk) {
+                _onUnlocked?.call();
+                await PlatformService.setVaultUnlocked(true);
+                await syncMenuBarItems();
+              } else {
+                final promptMode = await PlatformService.showUnlockPrompt();
+                return _err(
+                  id,
+                  'VAULT_LOCKED',
+                  promptMode == 'menubar'
+                      ? 'Enter your master password in the NexxPass menu bar.'
+                      : 'Unlock NexxPass desktop app to access your vault.',
+                );
+              }
             }
           }
-          _sessionKey ??= _generateSessionKey();
+          session.sessionKey ??= _generateSessionKey();
           final rawPairingKey = (params['clientPairingKey'] as String?)?.trim();
           final pairingNonce =
               (params['pairingNonce'] as String?)?.trim() ??
@@ -258,15 +365,16 @@ class BrowserExtensionBridge {
             );
           }
           final keyHash = sha256.convert(keyBytes).toString();
-          if (_pairedClientKeyHash != null && _pairedClientKeyHash != keyHash) {
+          if (session.pairedClientKeyHash != null &&
+              session.pairedClientKeyHash != keyHash) {
             return _err(
               id,
               'PAIRING_MISMATCH',
               'Client pairing key does not match the active paired session.',
             );
           }
-          _pairedClientKeyHash = keyHash;
-          final sessionBytes = base64Decode(_sessionKey!);
+          session.pairedClientKeyHash = keyHash;
+          final sessionBytes = base64Decode(session.sessionKey!);
           final mask = sha256.convert(<int>[
             ...keyBytes,
             ...utf8.encode(pairingNonce),
@@ -275,11 +383,13 @@ class BrowserExtensionBridge {
           for (var i = 0; i < sessionBytes.length; i++) {
             wrapped[i] = sessionBytes[i] ^ mask[i % mask.length];
           }
-          return _ok(id, {
-            'status': 'unlocked',
-            'encryptedSessionKey': base64Encode(wrapped),
-            'pairingNonce': pairingNonce,
-          });
+          return await finalize(
+            _ok(id, {
+              'status': 'unlocked',
+              'encryptedSessionKey': base64Encode(wrapped),
+              'pairingNonce': pairingNonce,
+            }),
+          );
 
         case 'lockVault':
           revokeSession();
@@ -291,31 +401,31 @@ class BrowserExtensionBridge {
           return _ok(id, {'status': 'locked'});
 
         case 'searchCredentials':
-          return await _handleSearchCredentials(id, params);
+          return await finalize(await _handleSearchCredentials(id, params));
 
         case 'fillCredential':
-          return await _handleFillCredential(id, params);
+          return await finalize(await _handleFillCredential(id, params));
 
         case 'getTotpCode':
-          return await _handleGetTotpCode(id, params);
+          return await finalize(await _handleGetTotpCode(id, params));
 
         case 'saveCredential':
-          return await _handleSaveCredential(id, params);
+          return await finalize(await _handleSaveCredential(id, params));
 
         case 'generatePassword':
-          return await _handleGeneratePassword(id, params);
+          return await finalize(await _handleGeneratePassword(id, params));
 
         case 'getVaultMetadata':
-          return await _handleGetVaultMetadata(id, params);
+          return await finalize(await _handleGetVaultMetadata(id, params));
 
         case 'discoverPasskeys':
-          return await _handleDiscoverPasskeys(id, params);
+          return await finalize(await _handleDiscoverPasskeys(id, params));
 
         case 'registerPasskey':
-          return await _handleRegisterPasskey(id, params);
+          return await finalize(await _handleRegisterPasskey(id, params));
 
         case 'authenticatePasskey':
-          return await _handleAuthenticatePasskey(id, params);
+          return await finalize(await _handleAuthenticatePasskey(id, params));
 
         default:
           return _err(id, 'UNKNOWN_ACTION', 'Unsupported action: $action');
@@ -364,7 +474,9 @@ class BrowserExtensionBridge {
           return false;
         }
       } else {
-        if (item.recordType != 'login' && item.recordType != 'authenticator') {
+        // Login suggestions only list real logins. Authenticator-only records
+        // are offered on 2FA forms (formKind: 'totp'), not on password forms.
+        if (item.recordType != 'login') {
           return false;
         }
       }
@@ -374,7 +486,13 @@ class BrowserExtensionBridge {
           formKind != 'card' &&
           formKind != 'identity') {
         final itemHost = _extractHost(item.primaryUri ?? item.url);
-        if (itemHost == null || !_hostsMatch(domain, itemHost)) {
+        final hostMatches = itemHost != null && _hostsMatch(domain, itemHost);
+        // Authenticator records added by hand often have no URL. On a 2FA form
+        // they can still match by title.
+        final titleMatches = formKind == 'totp' &&
+            itemHost == null &&
+            _titleMatchesDomain(item.title, domain);
+        if (!hostMatches && !titleMatches) {
           return false;
         }
       }
@@ -405,7 +523,9 @@ class BrowserExtensionBridge {
 
     for (final item in selected) {
       final entry = _projectItem(item);
-      if (item.hasTotp) {
+      // Live 2FA codes are only attached on 2FA forms. Offering a code on a
+      // username/password form is a false suggestion.
+      if (item.hasTotp && (formKind == 'totp' || formKind == 'any')) {
         try {
           final full = await VaultService.instance.getRecord(item.uuid);
           final secret = full.totpSecret ?? full.login?.totp;
@@ -742,12 +862,14 @@ class BrowserExtensionBridge {
       final existing = await VaultService.instance.getRecord(existingId);
       final effectiveTotp =
           normalizedTotp ?? existing.login?.totp ?? existing.totpSecret;
+      // Attaching a 2FA key must never change the saved account name or password.
+      final preserveExistingIdentity = recordTypeStr == 'authenticator';
       final updatedLogin = (!isCard && !isIdentity)
           ? rust.LoginData(
-              username: username.isNotEmpty
+              username: !preserveExistingIdentity && username.isNotEmpty
                   ? username
                   : (existing.login?.username ?? existing.username),
-              password: password.isNotEmpty
+              password: !preserveExistingIdentity && password.isNotEmpty
                   ? password
                   : (existing.login?.password ?? existing.password),
               totp: effectiveTotp,
@@ -788,10 +910,10 @@ class BrowserExtensionBridge {
       final updated = rust.Record(
         uuid: existing.uuid,
         title: existing.title,
-        username: (!isCard && !isIdentity && username.isNotEmpty)
+        username: (!isCard && !isIdentity && !preserveExistingIdentity && username.isNotEmpty)
             ? username
             : existing.username,
-        password: (!isCard && !isIdentity && password.isNotEmpty)
+        password: (!isCard && !isIdentity && !preserveExistingIdentity && password.isNotEmpty)
             ? password
             : existing.password,
         url: existing.url ?? effectiveUrl,
@@ -1223,6 +1345,40 @@ class BrowserExtensionBridge {
     'org.tw',
     'edu.tw',
     'gov.tw',
+    // Private suffixes where each subdomain is a separate site.
+    'github.io',
+    'gitlab.io',
+    'appspot.com',
+    'pages.dev',
+    'netlify.app',
+    'vercel.app',
+    'vercel.sh',
+    'now.sh',
+    'herokuapp.com',
+    'web.app',
+    'firebaseapp.com',
+    'blogspot.com',
+    'azurewebsites.net',
+    'cloudfront.net',
+    's3.amazonaws.com',
+    'wordpress.com',
+    'tumblr.com',
+    'surge.sh',
+    'onrender.com',
+    'fly.dev',
+    'deno.dev',
+    'workers.dev',
+    'trycloudflare.com',
+    'ngrok.io',
+    'ngrok.app',
+    'ngrok-free.app',
+    'repl.co',
+    'replit.app',
+    'glitch.me',
+    'railway.app',
+    'render.com',
+    'fly.io',
+    'streamlit.app',
   };
 
   static String? _extractHost(String? raw) {
@@ -1274,20 +1430,128 @@ class BrowserExtensionBridge {
     if (reqHost == recHost) return true;
     if (_isIPv4(reqHost) || _isIPv4(recHost)) return false;
 
-    final reqEtld1 = _registrableDomain(reqHost);
-    final recEtld1 = _registrableDomain(recHost);
-    if (reqEtld1.isEmpty || reqEtld1 != recEtld1) return false;
+    // Asymmetric: a credential saved on a parent site covers its subdomains
+    // (`example.com` -> `auth.example.com`), but a credential saved on one
+    // subdomain never covers the root or a sibling.
+    if (reqHost.endsWith('.$recHost')) return true;
 
-    final reqValid = reqHost == reqEtld1 || reqHost.endsWith('.$reqEtld1');
-    final recValid = recHost == recEtld1 || recHost.endsWith('.$recEtld1');
-    return reqValid && recValid;
+    return false;
+  }
+
+  /// Title fallback for authenticator records that have no saved URL.
+  static bool _titleMatchesDomain(String title, String domain) {
+    final cleanTitle = title.trim().toLowerCase();
+    if (cleanTitle.isEmpty) return false;
+    final host = _extractHost(domain) ?? '';
+    if (host.isEmpty) return false;
+    final registrable = _registrableDomain(host);
+    final label = (registrable.isNotEmpty ? registrable : host).split('.').first;
+    if (label.length < 3) return false;
+    if (cleanTitle == host || cleanTitle.contains(host)) return true;
+    final words = cleanTitle.split(RegExp(r'[^a-z0-9]+'))
+        .where((w) => w.isNotEmpty)
+        .toList();
+    return words.contains(label);
+  }
+
+  /// Ephemeral X25519 ECDH + HKDF-SHA256 handshake for end-to-end AES-256-GCM
+  /// encryption of all sensitive IPC payloads (passwords, masterPassword, TOTP).
+  static Future<Map<String, dynamic>> _handleHandshake(
+    String id,
+    Map<String, dynamic> params,
+    _BrowserSession session,
+  ) async {
+    final clientPubB64 = (params['clientPublicKey'] as String?)?.trim() ?? '';
+    if (clientPubB64.isEmpty) {
+      return _err(id, 'INVALID_PARAMS', 'Missing clientPublicKey.');
+    }
+    final Uint8List rawClientPub;
+    try {
+      rawClientPub = base64Decode(clientPubB64);
+    } catch (_) {
+      return _err(id, 'INVALID_PARAMS', 'Malformed clientPublicKey base64.');
+    }
+    if (rawClientPub.length != 32) {
+      return _err(
+        id,
+        'INVALID_PARAMS',
+        'clientPublicKey must be a 32-byte raw X25519 public key.',
+      );
+    }
+
+    final clientPublicKey = crypt.SimplePublicKey(
+      rawClientPub,
+      type: crypt.KeyPairType.x25519,
+    );
+
+    final serverKeyPair = await _ecdh.newKeyPair();
+    final serverPublicKey = await serverKeyPair.extractPublicKey();
+    final sharedSecret = await _ecdh.sharedSecretKey(
+      keyPair: serverKeyPair,
+      remotePublicKey: clientPublicKey,
+    );
+
+    final rng = Random.secure();
+    final saltBytes = List<int>.generate(16, (_) => rng.nextInt(256));
+    final hkdfSalt = base64Encode(saltBytes);
+    final aesKey = await _hkdf.deriveKey(
+      secretKey: sharedSecret,
+      nonce: saltBytes,
+      info: _ipcHkdfInfo,
+    );
+    session.ipcAesKey = aesKey;
+
+    return _ok(id, {
+      'serverPublicKey': base64Encode(serverPublicKey.bytes),
+      'hkdfSalt': hkdfSalt,
+      'cipher': 'X25519-HKDF-SHA256-AES256GCM',
+    });
+  }
+
+  static Future<Map<String, dynamic>> _encryptIpcJson(
+    crypt.SecretKey key,
+    Map<String, dynamic> data,
+    List<int> aad,
+  ) async {
+    final rng = Random.secure();
+    final iv = List<int>.generate(12, (_) => rng.nextInt(256));
+    final plaintext = utf8.encode(jsonEncode(data));
+    final box = await _aesGcm.encrypt(
+      plaintext,
+      secretKey: key,
+      nonce: iv,
+      aad: aad,
+    );
+    return {
+      'iv': base64Encode(box.nonce),
+      'ct': base64Encode(box.cipherText),
+      'tag': base64Encode(box.mac.bytes),
+    };
+  }
+
+  static Future<Map<String, dynamic>> _decryptIpcJson(
+    crypt.SecretKey key,
+    Map<String, dynamic> encrypted,
+    List<int> aad,
+  ) async {
+    final iv = base64Decode((encrypted['iv'] as String?) ?? '');
+    final ct = base64Decode((encrypted['ct'] as String?) ?? '');
+    final tag = base64Decode((encrypted['tag'] as String?) ?? '');
+    final box = crypt.SecretBox(ct, nonce: iv, mac: crypt.Mac(tag));
+    final plaintext = await _aesGcm.decrypt(box, secretKey: key, aad: aad);
+    final decoded = jsonDecode(utf8.decode(plaintext));
+    if (decoded is Map) {
+      return decoded.cast<String, dynamic>();
+    }
+    return const <String, dynamic>{};
   }
 
   static Map<String, dynamic>? _verifyRequest(
     String id,
     Map<String, dynamic> request,
+    _BrowserSession session,
   ) {
-    final keyB64 = _sessionKey;
+    final keyB64 = session.sessionKey;
     if (keyB64 == null || keyB64.isEmpty) {
       return _err(
         id,
@@ -1310,8 +1574,10 @@ class BrowserExtensionBridge {
     if (nonce.isEmpty) {
       return _err(id, 'INVALID_NONCE', 'Missing request nonce.');
     }
-    _seenNonces.removeWhere((_, ts) => (nowMs - ts).abs() > _replayWindowMs);
-    if (_seenNonces.containsKey(nonce)) {
+    session.seenNonces.removeWhere(
+      (_, ts) => (nowMs - ts).abs() > _replayWindowMs,
+    );
+    if (session.seenNonces.containsKey(nonce)) {
       return _err(id, 'REPLAY_DETECTED', 'Duplicate request nonce.');
     }
 
@@ -1320,7 +1586,9 @@ class BrowserExtensionBridge {
       return _err(id, 'MISSING_SIGNATURE', 'Missing HMAC-SHA256 signature.');
     }
 
-    final body = Map<String, dynamic>.from(request)..remove('signature');
+    final body = Map<String, dynamic>.from(request)
+      ..remove('signature')
+      ..remove('_callerBrowser');
     final canonical = _canonicalJson(body);
     final hmac = Hmac(sha256, base64Decode(keyB64));
     final expected = hmac
@@ -1332,7 +1600,7 @@ class BrowserExtensionBridge {
       return _err(id, 'INVALID_SIGNATURE', 'Invalid HMAC-SHA256 signature.');
     }
 
-    _seenNonces[nonce] = nowMs;
+    session.seenNonces[nonce] = nowMs;
     return null;
   }
 

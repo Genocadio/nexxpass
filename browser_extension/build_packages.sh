@@ -22,12 +22,14 @@ src_path, chrome_out, firefox_out = sys.argv[1], sys.argv[2], sys.argv[3]
 with open(src_path, "r", encoding="utf-8") as f:
     base = json.load(f)
 
-# 1. Chromium store manifest: service_worker only, no gecko block, no unpacked key
+# 1. Chromium store manifest: service_worker only, no gecko block, no unpacked key, no Firefox-only theme_icons
 chrome_manifest = json.loads(json.dumps(base))
 chrome_manifest.pop("browser_specific_settings", None)
 chrome_manifest.pop("key", None)
 if "background" in chrome_manifest:
     chrome_manifest["background"].pop("scripts", None)
+if "action" in chrome_manifest:
+    chrome_manifest["action"].pop("theme_icons", None)
 
 with open(chrome_out, "w", encoding="utf-8") as f:
     json.dump(chrome_manifest, f, indent=2)

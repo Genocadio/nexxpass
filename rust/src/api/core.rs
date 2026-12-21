@@ -2641,11 +2641,19 @@ pub fn add_folder(name: String, parent_uuid: Option<String>) -> Result<String, N
             }
         }
 
+        let clean_name = clean_folder_name(&name)?;
+        let normalized_name = clean_name.to_lowercase();
+        if let Some((_, existing)) = folders.iter().find(|(_, f)| {
+            f.parent_uuid == parent_uuid && f.name.trim().to_lowercase() == normalized_name
+        }) {
+            return Ok(existing.uuid.clone());
+        }
+
         let now = now_unix();
         let uuid = uuid::Uuid::new_v4().to_string();
         let folder = stored::FolderPlaintext {
             uuid: uuid.clone(),
-            name: clean_folder_name(&name)?,
+            name: clean_name,
             favorite: false,
             parent_uuid,
             created_at: now,
@@ -5777,8 +5785,13 @@ pub fn fill_records_for_domain(
                 if !looks_like_package(&pt.title) {
                     score = score.max(title_match_score(&pt.title, &normalised_domain));
                 }
-                if let Some(ref notes) = pt.notes {
-                    score = score.max(notes_match_score(notes, &normalised_domain));
+                // Notes are a fallback only for records with no URL/URI of
+                // their own. A record that names a site must not be offered on
+                // another site because a note mentions its domain.
+                if pt.url.is_none() && pt.uris.is_empty() {
+                    if let Some(ref notes) = pt.notes {
+                        score = score.max(notes_match_score(notes, &normalised_domain));
+                    }
                 }
             }
 
@@ -6733,7 +6746,11 @@ fn uri_entry_score(entry: &stored::RecordUri, domain: &str, package: &str) -> i3
             }
         }
         UriMatchMode::StartsWith => {
-            if domain.starts_with(uri) {
+            // Normalise both sides: a stored `https://Example.com/login` or an
+            // uppercase host must match the lowercased request host.
+            let saved = normalise_domain(uri);
+            let query = normalise_domain(domain);
+            if !saved.is_empty() && query.starts_with(&saved) {
                 SCORE_URI_PREFIX
             } else {
                 0
@@ -6770,18 +6787,16 @@ fn domain_match_score(record_str: &str, query_str: &str) -> i32 {
     if r == q {
         return SCORE_EXACT_HOST;
     }
+    // Asymmetric: a credential saved on a parent site covers its subdomains
+    // (`example.com` → `auth.example.com`), but a credential saved on one
+    // subdomain never covers the root or a sibling (`admin.example.com` must
+    // not be offered on `example.com` or `mail.example.com`).
     if r.contains('.') && q.ends_with(&format!(".{}", r)) {
         return SCORE_HOST_FAMILY;
     }
-    if q.contains('.') && r.ends_with(&format!(".{}", q)) {
-        return SCORE_HOST_FAMILY;
-    }
-    match (registrable_domain(&r), registrable_domain(&q)) {
-        (Some(record_domain), Some(query_domain)) if record_domain == query_domain => {
-            SCORE_REGISTRABLE
-        }
-        _ => 0,
-    }
+    // Same registrable domain still matches only in the parent direction
+    // above; siblings and the reverse direction score 0.
+    0
 }
 
 /// Rank a record title against the queried host.

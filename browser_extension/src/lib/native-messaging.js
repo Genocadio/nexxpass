@@ -17,6 +17,8 @@ const SIGNATURE_ALGORITHM = 'HMAC-SHA256';
 class NativeMessagingClient {
   constructor() {
     this.sessionKey = null;
+    this._ipcAesKey = null; // Non-extractable ephemeral AES-256-GCM CryptoKey (RAM only)
+    this._handshakePromise = null;
     this.vaultStatus = 'unknown'; // 'locked', 'unlocked', 'unknown'
     this.lastUnlockTime = null;
     this.isAvailable = false;
@@ -126,7 +128,123 @@ class NativeMessagingClient {
   }
 
   /**
-   * Send a message to the native host with authentication
+   * Establish an ephemeral X25519 ECDH + HKDF-SHA256 + AES-256-GCM encrypted IPC channel.
+   * Private X25519 and derived AES keys stay non-extractable in Web Crypto memory (forward secrecy).
+   */
+  async _ensureEncryptedChannel() {
+    if (this._ipcAesKey) return this._ipcAesKey;
+    if (this._handshakePromise) return this._handshakePromise;
+
+    this._handshakePromise = (async () => {
+      const keyPair = await crypto.subtle.generateKey(
+        { name: 'X25519' },
+        false,
+        ['deriveBits']
+      );
+      const rawClientPub = new Uint8Array(
+        await crypto.subtle.exportKey('raw', keyPair.publicKey)
+      );
+      const handshakeMsg = {
+        version: PROTOCOL_VERSION,
+        id: this._generateUUID(),
+        action: 'handshake',
+        params: {
+          clientPublicKey: this._bytesToBase64(rawClientPub)
+        },
+        timestamp: Date.now(),
+        nonce: this._generateNonce(),
+        signature: ''
+      };
+      const resp = await this._sendAndWait(handshakeMsg, MESSAGE_TIMEOUT);
+      if (!resp?.success || !resp.data?.serverPublicKey || !resp.data?.hkdfSalt) {
+        const err = new Error(resp?.error?.message || 'IPC encryption handshake failed');
+        err.code = resp?.error?.code || 'HANDSHAKE_FAILED';
+        err.response = resp;
+        throw err;
+      }
+
+      const serverPubBytes = this._base64ToBytes(resp.data.serverPublicKey);
+      const serverPubKey = await crypto.subtle.importKey(
+        'raw',
+        serverPubBytes,
+        { name: 'X25519' },
+        false,
+        []
+      );
+      const sharedBits = await crypto.subtle.deriveBits(
+        { name: 'X25519', public: serverPubKey },
+        keyPair.privateKey,
+        256
+      );
+      const hkdfKey = await crypto.subtle.importKey(
+        'raw',
+        sharedBits,
+        'HKDF',
+        false,
+        ['deriveKey']
+      );
+      const aesKey = await crypto.subtle.deriveKey(
+        {
+          name: 'HKDF',
+          hash: 'SHA-256',
+          salt: this._base64ToBytes(resp.data.hkdfSalt),
+          info: new TextEncoder().encode('nexxpass-ipc-v2')
+        },
+        hkdfKey,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt']
+      );
+      this._ipcAesKey = aesKey;
+      return aesKey;
+    })();
+
+    try {
+      return await this._handshakePromise;
+    } finally {
+      this._handshakePromise = null;
+    }
+  }
+
+  async _encryptIpcPayload(aesKey, obj, aadString) {
+    const iv = new Uint8Array(12);
+    crypto.getRandomValues(iv);
+    const plaintext = new TextEncoder().encode(JSON.stringify(obj || {}));
+    const aad = new TextEncoder().encode(aadString);
+    const sealed = new Uint8Array(
+      await crypto.subtle.encrypt(
+        { name: 'AES-GCM', iv, additionalData: aad, tagLength: 128 },
+        aesKey,
+        plaintext
+      )
+    );
+    const ct = sealed.slice(0, sealed.length - 16);
+    const tag = sealed.slice(sealed.length - 16);
+    return {
+      iv: this._bytesToBase64(iv),
+      ct: this._bytesToBase64(ct),
+      tag: this._bytesToBase64(tag)
+    };
+  }
+
+  async _decryptIpcPayload(aesKey, encrypted, aadString) {
+    const iv = this._base64ToBytes(encrypted.iv);
+    const ct = this._base64ToBytes(encrypted.ct);
+    const tag = this._base64ToBytes(encrypted.tag);
+    const combined = new Uint8Array(ct.length + tag.length);
+    combined.set(ct, 0);
+    combined.set(tag, ct.length);
+    const aad = new TextEncoder().encode(aadString);
+    const plainBuf = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv, additionalData: aad, tagLength: 128 },
+      aesKey,
+      combined
+    );
+    return JSON.parse(new TextDecoder().decode(plainBuf));
+  }
+
+  /**
+   * Send a message to the native host with E2E AES-256-GCM encryption + HMAC-SHA256 authentication
    * @param {string} action - Action name (e.g., 'searchCredentials')
    * @param {object} params - Action parameters
    * @param {object} options - Request options (timeout, noAuth, etc.)
@@ -162,15 +280,38 @@ class NativeMessagingClient {
       }
     }
 
+    const encryptBody = !['ping', 'handshake', 'getVaultStatus', 'lockVault', 'requestAccess'].includes(action);
+    let aesKey = null;
+    if (encryptBody) {
+      try {
+        aesKey = await this._ensureEncryptedChannel();
+      } catch (err) {
+        if (err?.response) return err.response;
+        throw err;
+      }
+    }
+
+    const id = this._generateUUID();
+    const timestamp = Date.now();
+    const nonce = this._generateNonce();
+
     const message = {
       version: PROTOCOL_VERSION,
-      id: this._generateUUID(),
+      id,
       action,
-      params,
-      timestamp: Date.now(),
-      nonce: this._generateNonce(),
+      params: encryptBody ? {} : params,
+      timestamp,
+      nonce,
       signature: ''
     };
+
+    if (encryptBody && aesKey) {
+      message.encryptedParams = await this._encryptIpcPayload(
+        aesKey,
+        params,
+        `${id}|${action}|${timestamp}|${nonce}`
+      );
+    }
 
     // Add HMAC signature if sessionKey is available and auth is required
     if (this.sessionKey && needsAuth) {
@@ -178,6 +319,16 @@ class NativeMessagingClient {
     }
 
     const response = await this._sendAndWait(message, timeout);
+
+    if (
+      !_retried &&
+      encryptBody &&
+      response?.success === false &&
+      response.error?.code === 'HANDSHAKE_REQUIRED'
+    ) {
+      this._ipcAesKey = null;
+      return this.send(action, params, options, true);
+    }
 
     if (
       !_retried &&
@@ -205,6 +356,26 @@ class NativeMessagingClient {
       return unlockResult;
     }
 
+    if (response?.success && response.encryptedData && aesKey) {
+      try {
+        response.data = await this._decryptIpcPayload(
+          aesKey,
+          response.encryptedData,
+          `${id}|${action}`
+        );
+        delete response.encryptedData;
+      } catch (err) {
+        this._ipcAesKey = null;
+        return {
+          success: false,
+          error: {
+            code: 'DECRYPT_FAILED',
+            message: 'Failed to decrypt native host response.'
+          }
+        };
+      }
+    }
+
     return response;
   }
 
@@ -216,10 +387,24 @@ class NativeMessagingClient {
   }
 
   /**
-   * lockVault - Lock desktop vault and clear extension session
+   * requestAccess - Explicitly ask NexxPass desktop app to approve/re-enable this browser
+   */
+  async requestAccess() {
+    const clientPairingKey = await this._getOrCreatePairingKey();
+    const pairingNonce = this._generateNonce();
+    return this.send(
+      'requestAccess',
+      { clientPairingKey, pairingNonce },
+      { noAuth: true, timeout: 60000 }
+    );
+  }
+
+  /**
+   * lockVault - Lock desktop vault and clear extension session & ephemeral IPC key
    */
   async lockVault() {
     await this._persistSessionKey(null);
+    this._ipcAesKey = null;
     this.vaultStatus = 'locked';
     clearTimeout(this._autoLockTimer);
     try {
@@ -233,15 +418,19 @@ class NativeMessagingClient {
   /**
    * unlockVault - Request vault unlock and paired encrypted session key
    */
-  async unlockVault(reason = 'autofill_request') {
+  async unlockVault(reason = 'autofill_request', masterPassword = null) {
     try {
       const clientPairingKey = await this._getOrCreatePairingKey();
       const pairingNonce = this._generateNonce();
-      const response = await this.send('unlockVault', {
+      const params = {
         reason,
         clientPairingKey,
         pairingNonce
-      });
+      };
+      if (typeof masterPassword === 'string' && masterPassword.length > 0) {
+        params.masterPassword = masterPassword;
+      }
+      const response = await this.send('unlockVault', params);
       if (response.success) {
         this.vaultStatus = 'unlocked';
         this.lastUnlockTime = Date.now();
@@ -425,8 +614,20 @@ class NativeMessagingClient {
 
       try {
         chrome.runtime.sendNativeMessage(NATIVE_HOST, message, (response) => {
+          const lastError = chrome.runtime?.lastError;
           const handler = this.pendingRequests.get(messageId);
           if (handler) {
+            if (lastError) {
+              this.isAvailable = false;
+              handler({
+                success: false,
+                error: {
+                  code: 'NATIVE_HOST_UNAVAILABLE',
+                  message: lastError.message || 'NexxPass desktop app is not reachable.'
+                }
+              });
+              return;
+            }
             if (response) {
               this.isAvailable = true;
             }
@@ -491,14 +692,18 @@ class NativeMessagingClient {
   }
 
   /**
-   * Internal: Generate UUID v4
+   * Internal: Generate cryptographically strong UUID v4
    */
   _generateUUID() {
-    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-      const r = Math.random() * 16 | 0;
-      const v = c === 'x' ? r : (r & 0x3 | 0x8);
-      return v.toString(16);
-    });
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = this._bytesToHex(bytes);
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
   }
 
   /**
@@ -518,6 +723,18 @@ class NativeMessagingClient {
     return Array.from(arr)
       .map(b => b.toString(16).padStart(2, '0'))
       .join('');
+  }
+
+  /**
+   * Internal: Convert bytes to base64
+   */
+  _bytesToBase64(bytes) {
+    const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    let binary = '';
+    for (let i = 0; i < arr.length; i++) {
+      binary += String.fromCharCode(arr[i]);
+    }
+    return btoa(binary);
   }
 
   /**

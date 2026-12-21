@@ -747,24 +747,24 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
     final titleColor = colorScheme.onSurface;
 
     return Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       backgroundColor: Colors.transparent,
       elevation: 0,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(28),
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+          filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
           child: Material(
             color: isDark
-                ? const Color(0xFF16161B).withValues(alpha: 0.94)
+                ? const Color(0xFF181C2C).withValues(alpha: 0.96)
                 : Colors.white.withValues(alpha: 0.96),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(24),
+              borderRadius: BorderRadius.circular(28),
               side: BorderSide(
                 color: isDark
-                    ? Colors.white.withValues(alpha: 0.16)
-                    : Colors.white.withValues(alpha: 0.8),
-                width: 1.2,
+                    ? Colors.white.withValues(alpha: 0.14)
+                    : Colors.black.withValues(alpha: 0.08),
+                width: 1.0,
               ),
             ),
             child: Container(

@@ -13,6 +13,7 @@ import '../../../services/platform_service.dart';
 import '../../../services/sync/sync_engine.dart';
 import '../../../services/vault_service.dart';
 import '../../../widgets/filled_button_spinner.dart';
+import '../../../widgets/macos_ui_ref_kit.dart';
 import '../../biometric/biometric_unlock_service.dart';
 import '../../biometric/providers/biometric_providers.dart';
 import '../providers/settings_provider.dart';
@@ -187,6 +188,197 @@ class _SecuritySettingsScreenState
     }
   }
 
+  Widget _buildMacosUiRefSecurity(
+    BuildContext context, {
+    required int autoLockTimeout,
+    required bool lockOnScreenLock,
+    required bool lockOnWindowClose,
+    required bool localOnlyClipboard,
+    required bool quickUnlock,
+    required int reverifyDays,
+    required int clipTimeout,
+  }) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final accent = MacosUiTokens.accent(isDark);
+
+    const reverifyCycle = [1, 7, 14, 30, 0];
+
+    return Material(
+      color: Colors.transparent,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(36, 16, 36, 28),
+        children: [
+          Text(
+            'Security',
+            style: theme.textTheme.headlineSmall?.copyWith(
+              fontSize: 24,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.3,
+            ),
+          ),
+          const SizedBox(height: 16),
+          MacosSettingsCard(
+            children: [
+              MacosSettingsRow(
+                title: 'Unlock with Touch ID',
+                subtitle:
+                    'Use your fingerprint instead of typing the master password',
+                trailing: CupertinoSwitch(
+                  value: quickUnlock,
+                  activeTrackColor: accent,
+                  onChanged: _setBiometricEnabled,
+                ),
+              ),
+              MacosSettingsRow(
+                title: 'Require master password',
+                subtitle: 'After a restart or this many days',
+                trailing: MacosSettingsTag(
+                  label: reverifyDays <= 0
+                      ? 'On restart'
+                      : 'Every $reverifyDays ${reverifyDays == 1 ? 'day' : 'days'}',
+                  onTap: () {
+                    final idx = reverifyCycle.indexOf(reverifyDays);
+                    final next =
+                        reverifyCycle[(idx + 1) % reverifyCycle.length];
+                    ref.read(reverifyIntervalDaysProvider.notifier).state =
+                        next;
+                  },
+                ),
+              ),
+              MacosSettingsRow(
+                title: 'Master password',
+                subtitle: 'Change the password that encrypts your vault',
+                isLast: true,
+                trailing: MacosGlassPillButton(
+                  label: 'Change',
+                  onPressed: () {
+                    showDialog<void>(
+                      context: context,
+                      builder: (_) => const _ChangePasswordDialog(),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+          const MacosSectionLabel('Auto-lock'),
+          MacosSettingsCard(
+            children: [
+              MacosSettingsRow(
+                title: 'Lock after inactivity',
+                subtitle: 'Applies to the app and browser extensions',
+                trailing: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    MacosChoiceChip(
+                      label: '1 min',
+                      selected: autoLockTimeout == 1,
+                      onTap: () =>
+                          ref.read(autoLockTimeoutProvider.notifier).state = 1,
+                    ),
+                    MacosChoiceChip(
+                      label: '5 min',
+                      selected: autoLockTimeout == 5,
+                      onTap: () =>
+                          ref.read(autoLockTimeoutProvider.notifier).state = 5,
+                    ),
+                    MacosChoiceChip(
+                      label: '15 min',
+                      selected: autoLockTimeout == 15,
+                      onTap: () =>
+                          ref.read(autoLockTimeoutProvider.notifier).state = 15,
+                    ),
+                    MacosChoiceChip(
+                      label: '1 hr',
+                      selected: autoLockTimeout == 60,
+                      onTap: () =>
+                          ref.read(autoLockTimeoutProvider.notifier).state = 60,
+                    ),
+                    MacosChoiceChip(
+                      label: 'On lock',
+                      selected: autoLockTimeout == -1,
+                      onTap: () =>
+                          ref.read(autoLockTimeoutProvider.notifier).state = -1,
+                    ),
+                  ],
+                ),
+              ),
+              MacosSettingsRow(
+                title: 'Lock when Mac sleeps or locks',
+                subtitle: 'Includes closing the lid and screen saver',
+                trailing: CupertinoSwitch(
+                  value: lockOnScreenLock,
+                  activeTrackColor: accent,
+                  onChanged: (v) =>
+                      ref.read(lockOnScreenLockProvider.notifier).state = v,
+                ),
+              ),
+              MacosSettingsRow(
+                title: 'Lock when window closes',
+                isLast: true,
+                trailing: CupertinoSwitch(
+                  value: lockOnWindowClose,
+                  activeTrackColor: accent,
+                  onChanged: (v) =>
+                      ref.read(lockOnWindowCloseProvider.notifier).state = v,
+                ),
+              ),
+            ],
+          ),
+          const MacosSectionLabel('Clipboard'),
+          MacosSettingsCard(
+            children: [
+              MacosSettingsRow(
+                title: 'Clear clipboard after',
+                subtitle: 'Copied passwords are removed automatically',
+                trailing: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    MacosChoiceChip(
+                      label: '15 s',
+                      selected: clipTimeout == 15,
+                      onTap: () =>
+                          ref.read(clipboardTimeoutProvider.notifier).state =
+                              15,
+                    ),
+                    MacosChoiceChip(
+                      label: '30 s',
+                      selected: clipTimeout == 30,
+                      onTap: () =>
+                          ref.read(clipboardTimeoutProvider.notifier).state =
+                              30,
+                    ),
+                    MacosChoiceChip(
+                      label: '60 s',
+                      selected: clipTimeout == 60,
+                      onTap: () =>
+                          ref.read(clipboardTimeoutProvider.notifier).state =
+                              60,
+                    ),
+                  ],
+                ),
+              ),
+              MacosSettingsRow(
+                title: 'Local-only clipboard',
+                subtitle: 'Keep copied secrets off Universal Clipboard',
+                isLast: true,
+                trailing: CupertinoSwitch(
+                  value: localOnlyClipboard,
+                  activeTrackColor: accent,
+                  onChanged: (v) =>
+                      ref.read(localOnlyClipboardProvider.notifier).state = v,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final autoLockTimeout = ref.watch(autoLockTimeoutProvider);
@@ -203,6 +395,19 @@ class _SecuritySettingsScreenState
     final websiteIcons = ref.watch(websiteIconsEnabledProvider);
     final allowInsecureCaptures = ref.watch(allowInsecureCapturesProvider);
     final captureBlacklist = ref.watch(captureBlacklistProvider);
+
+    if (!widget.showAppBar && !kIsWeb && Platform.isMacOS) {
+      return _buildMacosUiRefSecurity(
+        context,
+        autoLockTimeout: autoLockTimeout,
+        lockOnScreenLock: lockOnScreenLock,
+        lockOnWindowClose: lockOnWindowClose,
+        localOnlyClipboard: localOnlyClipboard,
+        quickUnlock: quickUnlock,
+        reverifyDays: reverifyDays,
+        clipTimeout: clipTimeout,
+      );
+    }
     final isMacOS = !kIsWeb && Platform.isMacOS;
 
     final body = ListView(
@@ -250,6 +455,7 @@ class _SecuritySettingsScreenState
                   trailing: DropdownButton<int>(
                     value: unlockFreeAttempts,
                     underline: const SizedBox(),
+                    borderRadius: BorderRadius.circular(14),
                     items: [
                       if (![1, 3, 5, 10].contains(unlockFreeAttempts))
                         DropdownMenuItem(
@@ -285,6 +491,7 @@ class _SecuritySettingsScreenState
                   trailing: DropdownButton<int>(
                     value: unlockMaxDelaySecs,
                     underline: const SizedBox(),
+                    borderRadius: BorderRadius.circular(14),
                     items: [
                       if (![60, 300, 900, 3600].contains(unlockMaxDelaySecs))
                         DropdownMenuItem(
@@ -333,6 +540,7 @@ class _SecuritySettingsScreenState
                   trailing: DropdownButton<int>(
                     value: autoLockTimeout,
                     underline: const SizedBox(),
+                    borderRadius: BorderRadius.circular(14),
                     items: [
                       if (![
                         0,
@@ -486,6 +694,7 @@ class _SecuritySettingsScreenState
                               trailing: DropdownButton<int>(
                                 value: reverifyDays,
                                 underline: const SizedBox(),
+                                borderRadius: BorderRadius.circular(14),
                                 items: const [
                                   DropdownMenuItem(value: 7, child: Text('7 days')),
                                   DropdownMenuItem(value: 14, child: Text('14 days')),
@@ -564,6 +773,7 @@ class _SecuritySettingsScreenState
                   trailing: DropdownButton<int>(
                     value: clipTimeout,
                     underline: const SizedBox(),
+                    borderRadius: BorderRadius.circular(14),
                     items: [
                       if (![10, 30, 60, 120].contains(clipTimeout))
                         DropdownMenuItem(
@@ -709,110 +919,112 @@ class _SecuritySettingsScreenState
             controller.clear();
           }
 
-          return AlertDialog(
-            title: const Text(
-              'Capture blacklist',
-              textAlign: TextAlign.center,
-            ),
-            content: SizedBox(
-              width: 340,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'NexxPass will not offer to save or autofill credentials on these domains or apps.',
-                    textAlign: TextAlign.center,
-                    style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: controller,
-                          decoration: const InputDecoration(
-                            labelText: 'Domain or app ID',
-                            hintText: 'e.g. intranet.local or com.bank.app',
-                          ),
-                          onSubmitted: (_) => addEntry(),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      IconButton.filled(
-                        tooltip: 'Add to blacklist',
-                        onPressed: addEntry,
-                        icon: const Icon(Icons.add_rounded),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  if (entries.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      child: Text(
-                        'No blocked domains or apps yet.',
-                        textAlign: TextAlign.center,
-                        style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                          color: scheme.outline,
-                        ),
-                      ),
-                    )
-                  else
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 200),
-                      child: ListView.separated(
-                        shrinkWrap: true,
-                        itemCount: entries.length,
-                        separatorBuilder: (_, _) => const Divider(height: 1),
-                        itemBuilder: (_, index) {
-                          final item = entries[index];
-                          return ListTile(
-                            dense: true,
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 4,
-                            ),
-                            leading: Icon(
-                              Icons.block_rounded,
-                              size: 18,
-                              color: scheme.error,
-                            ),
-                            title: Text(
-                              item,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            trailing: IconButton(
-                              icon: const Icon(
-                                Icons.delete_outline_rounded,
-                                size: 18,
-                              ),
-                              tooltip: 'Remove',
-                              onPressed: () {
-                                dialogRef
-                                    .read(captureBlacklistProvider.notifier)
-                                    .state = entries
-                                    .where((e) => e != item)
-                                    .toList();
-                              },
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            actionsAlignment: MainAxisAlignment.center,
+          return MacosGlassDialog(
+            title: 'Capture Blacklist',
+            subtitle:
+                'NexxPass will not offer to save or autofill credentials on these domains or apps.',
+            icon: CupertinoIcons.nosign,
+            iconColor: scheme.error,
+            maxWidth: 420,
             actions: [
-              FilledButton.icon(
+              MacosGlassPillButton(
+                label: 'Done',
+                primary: true,
                 onPressed: () => Navigator.of(ctx).pop(),
-                icon: const Icon(Icons.check_rounded, size: 18),
-                label: const Text('Done', maxLines: 1, softWrap: false),
               ),
             ],
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: controller,
+                        decoration: const InputDecoration(
+                          labelText: 'Domain or app ID',
+                          hintText: 'e.g. intranet.local or com.bank.app',
+                        ),
+                        onSubmitted: (_) => addEntry(),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton.filled(
+                      tooltip: 'Add to blacklist',
+                      onPressed: addEntry,
+                      icon: const Icon(Icons.add_rounded),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                if (entries.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    child: Text(
+                      'No blocked domains or apps yet.',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  )
+                else
+                  Container(
+                    constraints: const BoxConstraints(maxHeight: 200),
+                    decoration: BoxDecoration(
+                      color: Theme.of(ctx).brightness == Brightness.dark
+                          ? Colors.white.withValues(alpha: 0.04)
+                          : Colors.black.withValues(alpha: 0.03),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: MacosUiTokens.hairline(
+                          Theme.of(ctx).brightness == Brightness.dark,
+                        ),
+                      ),
+                    ),
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: entries.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (_, index) {
+                        final item = entries[index];
+                        return ListTile(
+                          dense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                          ),
+                          leading: Icon(
+                            Icons.block_rounded,
+                            size: 17,
+                            color: scheme.error,
+                          ),
+                          title: Text(
+                            item,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 13.5),
+                          ),
+                          trailing: IconButton(
+                            icon: const Icon(
+                              Icons.delete_outline_rounded,
+                              size: 18,
+                            ),
+                            tooltip: 'Remove',
+                            onPressed: () {
+                              dialogRef
+                                  .read(captureBlacklistProvider.notifier)
+                                  .state = entries
+                                  .where((e) => e != item)
+                                  .toList();
+                            },
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
           );
         },
       ),
@@ -838,6 +1050,7 @@ class _MasterPasswordReentryDialog extends ConsumerStatefulWidget {
 class _MasterPasswordReentryDialogState
     extends ConsumerState<_MasterPasswordReentryDialog> {
   final _passwordCtrl = TextEditingController();
+  bool _obscure = true;
 
   @override
   void dispose() {
@@ -854,86 +1067,39 @@ class _MasterPasswordReentryDialogState
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final primaryAccent = theme.colorScheme.primary;
-    final titleColor = theme.colorScheme.onSurface;
-
-    return AlertDialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
-      title: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: primaryAccent.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: primaryAccent.withValues(alpha: 0.20),
-              ),
-            ),
-            child: Icon(
-              Icons.lock_outline,
-              color: primaryAccent,
-              size: 22,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            'Confirm Master Password',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-              fontSize: 18,
-              letterSpacing: -0.3,
-              color: titleColor,
-            ),
-          ),
-        ],
-      ),
-      content: SizedBox(
-        width: double.maxFinite,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'Enter your master password to set up quick unlock.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 13,
-                color: titleColor.withValues(alpha: 0.7),
-              ),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _passwordCtrl,
-              obscureText: true,
-              autofocus: true,
-              onSubmitted: (_) => _submit(),
-              decoration: const InputDecoration(labelText: 'Master password'),
-            ),
-          ],
-        ),
-      ),
-      actionsAlignment: MainAxisAlignment.center,
+    return MacosGlassDialog(
+      title: 'Confirm Master Password',
+      subtitle: 'Enter your master password to set up quick unlock.',
+      icon: CupertinoIcons.lock_fill,
+      maxWidth: 400,
       actions: [
-        TextButton.icon(
+        MacosGlassPillButton(
+          label: 'Cancel',
           onPressed: () => Navigator.of(context).pop(),
-          icon: const Icon(Icons.close_rounded, size: 18),
-          label: const Text('Cancel', maxLines: 1, softWrap: false),
         ),
-        FilledButton.icon(
-          style: FilledButton.styleFrom(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-          ),
+        MacosGlassPillButton(
+          label: 'Confirm',
+          primary: true,
           onPressed: _submit,
-          icon: const Icon(Icons.check_rounded, size: 18),
-          label: const Text('Confirm', maxLines: 1, softWrap: false),
         ),
       ],
+      child: TextField(
+        controller: _passwordCtrl,
+        obscureText: _obscure,
+        autofocus: true,
+        onSubmitted: (_) => _submit(),
+        decoration: InputDecoration(
+          labelText: 'Master password',
+          prefixIcon: const Icon(CupertinoIcons.lock, size: 18),
+          suffixIcon: IconButton(
+            icon: Icon(
+              _obscure ? CupertinoIcons.eye : CupertinoIcons.eye_slash,
+              size: 18,
+            ),
+            onPressed: () => setState(() => _obscure = !_obscure),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -950,6 +1116,9 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
   final _oldPassCtrl = TextEditingController();
   final _newPassCtrl = TextEditingController();
   final _confirmPassCtrl = TextEditingController();
+  bool _obscureOld = true;
+  bool _obscureNew = true;
+  bool _obscureConfirm = true;
   bool _loading = false;
   String? _error;
 
@@ -959,6 +1128,21 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
     _newPassCtrl.dispose();
     _confirmPassCtrl.dispose();
     super.dispose();
+  }
+
+  int _estimateStrengthScore(String password) {
+    if (password.isEmpty) return 0;
+    var score = 0;
+    if (password.length >= 8) score++;
+    if (password.length >= 12) score++;
+    final hasLower = RegExp(r'[a-z]').hasMatch(password);
+    final hasUpper = RegExp(r'[A-Z]').hasMatch(password);
+    final hasDigit = RegExp(r'\d').hasMatch(password);
+    final hasSymbol = RegExp(r'[^a-zA-Z0-9]').hasMatch(password);
+    final classes = [hasLower, hasUpper, hasDigit, hasSymbol].where((b) => b).length;
+    if (classes >= 3) score++;
+    if (password.length >= 16 && classes >= 3) score++;
+    return score.clamp(0, 4);
   }
 
   Future<void> _submit() async {
@@ -1017,106 +1201,122 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final primaryAccent = theme.colorScheme.primary;
-    final titleColor = theme.colorScheme.onSurface;
+    final scheme = Theme.of(context).colorScheme;
+    final newPassword = _newPassCtrl.text;
 
-    return AlertDialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
-      title: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: primaryAccent.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: primaryAccent.withValues(alpha: 0.20),
-              ),
-            ),
-            child: Icon(
-              Icons.password_outlined,
-              color: primaryAccent,
-              size: 22,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            'Change Master Password',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-              fontSize: 18,
-              letterSpacing: -0.3,
-              color: titleColor,
-            ),
-          ),
-        ],
-      ),
-      content: SizedBox(
-        width: double.maxFinite,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: _oldPassCtrl,
-                obscureText: true,
-                decoration: const InputDecoration(labelText: 'Current password'),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _newPassCtrl,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: 'New master password',
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _confirmPassCtrl,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: 'Confirm new password',
-                ),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                Text(
-                  _error!,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.error,
-                    fontSize: 13,
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-      actionsAlignment: MainAxisAlignment.center,
+    return MacosGlassDialog(
+      title: 'Change Master Password',
+      subtitle: 'Re-wraps your vault encryption key locally with Argon2id.',
+      icon: CupertinoIcons.lock_rotation,
+      maxWidth: 430,
+      dismissibleWithEscape: !_loading,
       actions: [
-        TextButton.icon(
+        MacosGlassPillButton(
+          label: 'Cancel',
           onPressed: _loading ? null : () => Navigator.of(context).pop(),
-          icon: const Icon(Icons.close_rounded, size: 18),
-          label: const Text('Cancel', maxLines: 1, softWrap: false),
         ),
-        FilledButton.icon(
-          style: FilledButton.styleFrom(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-          ),
+        FilledButton(
           onPressed: _loading ? null : _submit,
-          icon: _loading
-              ? const FilledButtonSpinner(size: 18)
-              : const Icon(Icons.check_rounded, size: 18),
-          label: const Text('Update', maxLines: 1, softWrap: false),
+          child: _loading
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: FilledButtonSpinner(size: 16),
+                )
+              : const Text('Update Password', maxLines: 1, softWrap: false),
         ),
       ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _oldPassCtrl,
+            obscureText: _obscureOld,
+            autofocus: true,
+            textInputAction: TextInputAction.next,
+            decoration: InputDecoration(
+              labelText: 'Current password',
+              prefixIcon: const Icon(CupertinoIcons.lock, size: 18),
+              suffixIcon: IconButton(
+                icon: Icon(
+                  _obscureOld ? CupertinoIcons.eye : CupertinoIcons.eye_slash,
+                  size: 18,
+                ),
+                onPressed: () => setState(() => _obscureOld = !_obscureOld),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _newPassCtrl,
+            obscureText: _obscureNew,
+            textInputAction: TextInputAction.next,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: 'New master password',
+              prefixIcon: const Icon(CupertinoIcons.lock_shield, size: 18),
+              suffixIcon: IconButton(
+                icon: Icon(
+                  _obscureNew ? CupertinoIcons.eye : CupertinoIcons.eye_slash,
+                  size: 18,
+                ),
+                onPressed: () => setState(() => _obscureNew = !_obscureNew),
+              ),
+            ),
+          ),
+          if (newPassword.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            MacosStrengthSegments(
+              score: _estimateStrengthScore(newPassword),
+            ),
+          ],
+          const SizedBox(height: 12),
+          TextField(
+            controller: _confirmPassCtrl,
+            obscureText: _obscureConfirm,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) {
+              if (!_loading) _submit();
+            },
+            decoration: InputDecoration(
+              labelText: 'Confirm new password',
+              prefixIcon: const Icon(CupertinoIcons.checkmark_shield, size: 18),
+              suffixIcon: IconButton(
+                icon: Icon(
+                  _obscureConfirm
+                      ? CupertinoIcons.eye
+                      : CupertinoIcons.eye_slash,
+                  size: 18,
+                ),
+                onPressed: () =>
+                    setState(() => _obscureConfirm = !_obscureConfirm),
+              ),
+            ),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: scheme.errorContainer.withValues(alpha: 0.7),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: scheme.error.withValues(alpha: 0.35),
+                ),
+              ),
+              child: Text(
+                _error!,
+                style: TextStyle(
+                  color: scheme.onErrorContainer,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

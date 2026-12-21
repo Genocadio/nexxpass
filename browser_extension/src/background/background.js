@@ -38,7 +38,16 @@ class BackgroundManager {
 
     chrome.tabs.onRemoved.addListener((tabId) => {
       this.contextTabs.delete(tabId);
+      this._clearPendingSave(tabId);
     });
+
+    if (chrome.alarms?.onAlarm) {
+      chrome.alarms.onAlarm.addListener((alarm) => {
+        if (alarm?.name === 'nexxpass-status-poll') {
+          this._updateVaultStatus();
+        }
+      });
+    }
 
     this._initialize();
   }
@@ -56,8 +65,10 @@ class BackgroundManager {
       await this._loadNativeMessagingClient();
     }
 
-    // Check vault status periodically (every 5s to keep in-page lock dots in sync)
-    setInterval(() => this._updateVaultStatus(), 5000);
+    // MV3-safe periodic alarm (survives Chrome service worker sleep & Firefox event page suspend)
+    try {
+      chrome.alarms?.create('nexxpass-status-poll', { periodInMinutes: 1 });
+    } catch (_) {}
 
     // Initial status check
     await this._updateVaultStatus();
@@ -146,21 +157,29 @@ class BackgroundManager {
 
   _broadcastVaultStatus(status) {
     // Broadcast status to popup if open
-    chrome.runtime.sendMessage({
-      type: 'vaultStatusUpdate',
-      status
-    }).catch(() => {});
+    try {
+      Promise.resolve(
+        chrome.runtime.sendMessage({
+          type: 'vaultStatusUpdate',
+          status
+        })
+      ).catch(() => {});
+    } catch (_) {}
 
     // Broadcast status to all open content script tabs so auto-suggestion icons update their locked dot
     try {
       chrome.tabs?.query({}, (tabs) => {
-        if (!Array.isArray(tabs)) return;
+        if (chrome.runtime?.lastError || !Array.isArray(tabs)) return;
         for (const tab of tabs) {
           if (tab?.id != null) {
-            chrome.tabs.sendMessage(tab.id, {
-              type: 'vaultStatusUpdate',
-              status
-            }).catch(() => {});
+            try {
+              Promise.resolve(
+                chrome.tabs.sendMessage(tab.id, {
+                  type: 'vaultStatusUpdate',
+                  status
+                })
+              ).catch(() => {});
+            } catch (_) {}
           }
         }
       });
@@ -222,6 +241,21 @@ class BackgroundManager {
 
         case 'getVaultStatus':
           await this._handleGetVaultStatus(sendResponse);
+          break;
+
+        case 'requestAccess':
+          try {
+            const accessResp = await this.nativeMessaging.requestAccess();
+            if (accessResp?.success) {
+              await this._updateVaultStatus();
+            }
+            sendResponse(accessResp);
+          } catch (err) {
+            sendResponse({
+              success: false,
+              error: { code: 'NATIVE_ERROR', message: err.message }
+            });
+          }
           break;
 
         case 'unlockVault':
@@ -553,10 +587,8 @@ class BackgroundManager {
             );
             const existingUser = (fillResp?.data?.username || '').trim().toLowerCase();
             const existingPass = fillResp?.data?.password || '';
-            const hasCustomFields = Array.isArray(capture.customFields) && capture.customFields.length > 0;
             if (
               fillResp?.success &&
-              !hasCustomFields &&
               existingPass === (capture.password || '') &&
               (!submittedUser || existingUser === submittedUser)
             ) {
@@ -648,7 +680,10 @@ class BackgroundManager {
    */
   async _handleUnlockVault(request, sendResponse) {
     try {
-      const response = await this.nativeMessaging.unlockVault(request.reason || 'user_action');
+      const response = await this.nativeMessaging.unlockVault(
+        request.reason || 'user_action',
+        request.masterPassword || null
+      );
       if (response.success) {
         this.vaultState.status = 'unlocked';
         this.vaultState.lastUpdate = Date.now();
@@ -788,8 +823,27 @@ class BackgroundManager {
     console.log('[NexxPass Background] Showing autofill menu for domain:', request.domain, 'kind:', formKind);
 
     try {
-      // Check live lock state first so locked vaults never behave as unlocked
+      // Check live access & lock state first
       const statusResp = await this.nativeMessaging.getVaultStatus();
+      const accessCode = statusResp?.error?.code || '';
+      if (
+        !statusResp?.success &&
+        (accessCode === 'EXTENSION_REVOKED' ||
+          accessCode === 'BROWSER_NOT_ALLOWED' ||
+          accessCode === 'APPROVAL_REQUIRED' ||
+          accessCode === 'EXTENSION_DISABLED')
+      ) {
+        this.vaultState.status = 'locked';
+        this._updateActionBadge('locked');
+        sendResponse({
+          success: false,
+          locked: false,
+          accessBlocked: true,
+          vaultStatus: 'locked',
+          error: statusResp.error
+        });
+        return;
+      }
       const isUnlocked = statusResp?.success && statusResp.data?.status === 'unlocked';
       if (!isUnlocked) {
         this.vaultState.status = 'locked';

@@ -1,9 +1,12 @@
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/app_constants.dart';
+import '../../../core/constants/settings_store.dart';
 import '../../../services/platform_service.dart';
 import '../../../widgets/floating_pill_header.dart';
+import '../../../widgets/macos_ui_ref_kit.dart';
 import '../providers/settings_provider.dart';
 import '../widgets/settings_frosted_widgets.dart';
 
@@ -27,6 +30,9 @@ class BrowserExtensionSettingsScreen extends ConsumerStatefulWidget {
 class _BrowserExtensionSettingsScreenState
     extends ConsumerState<BrowserExtensionSettingsScreen> {
   bool _allowAllBrowsers = false;
+  String _accessMode = 'ask'; // 'off' | 'ask' | 'allow_all'
+  List<ConnectedBrowser> _browsers = const [];
+  bool _loadingBrowsers = true;
 
   @override
   void initState() {
@@ -35,11 +41,460 @@ class _BrowserExtensionSettingsScreenState
   }
 
   Future<void> _loadExtensionConfig() async {
-    final allowAll = await PlatformService.getAllowAllBrowsers();
-    if (!mounted) return;
-    setState(() {
-      _allowAllBrowsers = allowAll;
-    });
+    try {
+      final allowAll = await PlatformService.getAllowAllBrowsers();
+      final rows = await PlatformService.getConnectedBrowsers();
+      final browsers = rows.map(ConnectedBrowser.fromJson).toList();
+      final enabled =
+          ref.read(settingsProvider).isBrowserExtensionEnabled ??
+          SettingsStore.browserExtensionEnabled;
+      final savedMode = SettingsStore.browserAccessMode;
+      // Migrate legacy 'custom' mode cleanly to 'ask' (policy-only modes).
+      final normalizedSaved = (savedMode == 'off' ||
+              savedMode == 'ask' ||
+              savedMode == 'allow_all')
+          ? savedMode
+          : null;
+      final resolvedMode =
+          normalizedSaved ??
+          (!enabled ? 'off' : (allowAll ? 'allow_all' : 'ask'));
+      if (!mounted) return;
+      setState(() {
+        _allowAllBrowsers = allowAll;
+        _accessMode = resolvedMode;
+        _browsers = browsers;
+        _loadingBrowsers = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loadingBrowsers = false;
+      });
+    }
+  }
+
+  /// Updates ONLY the connection policy ('off' | 'ask' | 'allow_all')
+  /// without modifying or wiping existing allowed browser sessions.
+  Future<void> _setAccessMode(String mode) async {
+    setState(() => _accessMode = mode);
+    SettingsStore.browserAccessMode = mode;
+    try {
+      if (mode == 'off') {
+        await ref
+            .read(settingsProvider.notifier)
+            .setBrowserExtensionEnabled(false);
+        await PlatformService.setAllowAllBrowsers(false);
+        if (mounted) setState(() => _allowAllBrowsers = false);
+      } else if (mode == 'allow_all') {
+        await ref
+            .read(settingsProvider.notifier)
+            .setBrowserExtensionEnabled(true);
+        await PlatformService.setAllowAllBrowsers(true);
+        if (mounted) setState(() => _allowAllBrowsers = true);
+      } else {
+        // 'ask'
+        await ref
+            .read(settingsProvider.notifier)
+            .setBrowserExtensionEnabled(true);
+        await PlatformService.setAllowAllBrowsers(false);
+        if (mounted) setState(() => _allowAllBrowsers = false);
+      }
+      await _loadExtensionConfig();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Error: $e')));
+    }
+  }
+
+  /// Revokes and removes a single allowed browser extension session.
+  Future<void> _revokeBrowserSession(ConnectedBrowser browser) async {
+    try {
+      await PlatformService.revokeBrowserAccess(
+        browser.extensionId.isNotEmpty ? browser.extensionId : browser.key,
+        browser: browser.key,
+      );
+      await _loadExtensionConfig();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Error: $e')));
+    }
+  }
+
+  String _browserSubtitle(ConnectedBrowser browser) {
+    if (browser.isConnected) {
+      return browser.extensionId.isNotEmpty
+          ? 'Allowed · Active session'
+          : 'Allowed · Connected';
+    }
+    return 'Allowed · Extension session';
+  }
+
+  Widget _buildMacosUiRefScreen(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final accent = MacosUiTokens.accent(isDark);
+
+    Widget radioIndicator(bool selected) {
+      return AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        width: 20,
+        height: 20,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: isDark ? const Color(0xFF181C2A) : Colors.white,
+          border: Border.all(
+            color: selected
+                ? accent
+                : (isDark
+                      ? Colors.white.withValues(alpha: 0.35)
+                      : const Color(0xFF9A9AA2)),
+            width: selected ? 6 : 2,
+          ),
+        ),
+      );
+    }
+
+    Widget modeRow({
+      required String mode,
+      required String title,
+      required String subtitle,
+      bool isLast = false,
+    }) {
+      final selected = _accessMode == mode;
+      return InkWell(
+        onTap: () => _setAccessMode(mode),
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          decoration: BoxDecoration(
+            border: isLast
+                ? null
+                : Border(
+                    bottom: BorderSide(color: MacosUiTokens.hairline(isDark)),
+                  ),
+          ),
+          child: Row(
+            children: [
+              radioIndicator(selected),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    Widget glassCard({required Widget child}) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+        decoration: BoxDecoration(
+          color: isDark
+              ? const Color(0xFF191D2C).withValues(alpha: 0.68)
+              : Colors.white.withValues(alpha: 0.72),
+          borderRadius: BorderRadius.circular(28),
+          border: Border.all(color: MacosUiTokens.paneBorder(isDark)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.24 : 0.06),
+              blurRadius: 24,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: child,
+      );
+    }
+
+    // Show currently allowed Chromium & Gecko extension sessions (no Safari).
+    final allowedBrowsers = _browsers
+        .where((b) {
+          final key = b.key.toLowerCase();
+          if (key == 'safari') return false;
+          return b.isAllowed;
+        })
+        .toList();
+
+    return Material(
+      color: Colors.transparent,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(36, 16, 36, 28),
+        children: [
+          // Header: Browsers + "Install Extension" glass pill button
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Browsers',
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+              ),
+              MacosGlassPillButton(
+                label: 'Install Extension',
+                icon: CupertinoIcons.arrow_down_circle,
+                onPressed: () => _openBrowserExtensionStore(context),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+
+          // Connection policy radio card (3 modes: Off / Ask each time / Allow all)
+          glassCard(
+            child: Column(
+              children: [
+                modeRow(
+                  mode: 'off',
+                  title: 'Off',
+                  subtitle: 'No browser extension support',
+                ),
+                modeRow(
+                  mode: 'ask',
+                  title: 'Ask each time',
+                  subtitle: 'Every new browser requests access on extension install',
+                ),
+                modeRow(
+                  mode: 'allow_all',
+                  title: 'Allow all',
+                  subtitle: 'Automatically allow browser extensions to connect',
+                  isLast: true,
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Allowed extensions',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ),
+              IconButton(
+                onPressed: _loadExtensionConfig,
+                tooltip: 'Refresh sessions',
+                visualDensity: VisualDensity.compact,
+                icon: Icon(
+                  CupertinoIcons.refresh,
+                  size: 15,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+
+          // Allowed extension sessions with Delete / Revoke button
+          glassCard(
+            child: _loadingBrowsers
+                ? const Padding(
+                    padding: EdgeInsets.all(20),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                : allowedBrowsers.isEmpty
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 20),
+                    child: Column(
+                      children: [
+                        Icon(
+                          CupertinoIcons.globe,
+                          size: 28,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'No allowed extensions yet',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.onSurface,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          'Approved Chromium and Firefox extension sessions will appear here.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : Column(
+                    children: [
+                      for (var i = 0; i < allowedBrowsers.length; i++)
+                        Builder(
+                          builder: (context) {
+                            final b = allowedBrowsers[i];
+                            final isLast = i == allowedBrowsers.length - 1;
+                            final redTone = MacosUiTokens.statusRed(isDark);
+                            return Container(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              decoration: BoxDecoration(
+                                border: isLast
+                                    ? null
+                                    : Border(
+                                        bottom: BorderSide(
+                                          color: MacosUiTokens.hairline(isDark),
+                                        ),
+                                      ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 34,
+                                    height: 34,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: isDark
+                                          ? const Color(0xFF3A3F52)
+                                          : const Color(0xFF5F5F64),
+                                    ),
+                                    child: const Icon(
+                                      CupertinoIcons.globe,
+                                      size: 16,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          b.name,
+                                          style: TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w500,
+                                            color: scheme.onSurface,
+                                          ),
+                                        ),
+                                        Text(
+                                          _browserSubtitle(b),
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Material(
+                                    color: Colors.transparent,
+                                    child: InkWell(
+                                      onTap: () => _revokeBrowserSession(b),
+                                      borderRadius: BorderRadius.circular(999),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                          vertical: 6,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: redTone.withValues(
+                                            alpha: isDark ? 0.16 : 0.10,
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            999,
+                                          ),
+                                          border: Border.all(
+                                            color: redTone.withValues(
+                                              alpha: isDark ? 0.35 : 0.24,
+                                            ),
+                                          ),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              CupertinoIcons.trash,
+                                              size: 13,
+                                              color: redTone,
+                                            ),
+                                            const SizedBox(width: 5),
+                                            Text(
+                                              'Remove',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w600,
+                                                color: redTone,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                    ],
+                  ),
+          ),
+
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Removing an extension revokes its session immediately. Changing the policy above keeps existing allowed sessions intact.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: () => _showNativeHostInstallationGuide(context),
+                child: Text(
+                  'Troubleshooting',
+                  style: TextStyle(fontSize: 12, color: accent),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildSectionCard({
@@ -72,6 +527,10 @@ class _BrowserExtensionSettingsScreenState
   @override
   Widget build(BuildContext context) {
     final isMacOS = Theme.of(context).platform == TargetPlatform.macOS;
+
+    if (isMacOS && !widget.showAppBar) {
+      return _buildMacosUiRefScreen(context);
+    }
 
     final headerOffset = widget.showAppBar
         ? floatingHeaderTopOffset(context)
@@ -691,41 +1150,120 @@ class _BrowserExtensionSettingsScreenState
   }
 
   void _openBrowserExtensionStore(BuildContext context) {
-    showDialog(
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final accent = MacosUiTokens.accent(isDark);
+
+    showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Install Browser Extension'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.language),
-              title: const Text('Chrome Web Store'),
-              subtitle: const Text('For Chrome and Chromium browsers'),
-              onTap: () {
-                PlatformService.openURL(AppConstants.chromeWebStoreUrl);
-                Navigator.pop(context);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.language),
-              title: const Text('Firefox Add-ons'),
-              subtitle: const Text('For Firefox'),
-              onTap: () {
-                PlatformService.openURL(AppConstants.firefoxAddonsUrl);
-                Navigator.pop(context);
-              },
-            ),
-          ],
-        ),
-        actionsAlignment: MainAxisAlignment.center,
-        actions: [
-          FilledButton.icon(
-            onPressed: () => Navigator.pop(context),
-            icon: const Icon(Icons.close_rounded, size: 18),
-            label: const Text('Close', maxLines: 1, softWrap: false),
+      barrierColor: Colors.black.withValues(alpha: isDark ? 0.36 : 0.18),
+      builder: (dialogContext) => Dialog(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        child: Container(
+          width: 400,
+          padding: const EdgeInsets.all(22),
+          decoration: BoxDecoration(
+            color: isDark
+                ? const Color(0xFF181C2C).withValues(alpha: 0.96)
+                : Colors.white.withValues(alpha: 0.95),
+            borderRadius: BorderRadius.circular(28),
+            border: Border.all(color: MacosUiTokens.paneBorder(isDark)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.16),
+                blurRadius: 32,
+                offset: const Offset(0, 12),
+              ),
+            ],
           ),
-        ],
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Install Browser Extension',
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.2,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Choose your browser engine to install NexxPass.',
+                style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 16),
+              MacosSettingsCard(
+                children: [
+                  MacosSettingsRow(
+                    title: 'Chromium Browsers',
+                    subtitle: 'Chrome, Brave, Edge, Arc, Vivaldi',
+                    leading: Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: accent,
+                      ),
+                      child: const Icon(
+                        CupertinoIcons.globe,
+                        size: 16,
+                        color: Colors.white,
+                      ),
+                    ),
+                    trailing: Icon(
+                      CupertinoIcons.chevron_right,
+                      size: 14,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                    onTap: () {
+                      PlatformService.openURL(AppConstants.chromeWebStoreUrl);
+                      Navigator.pop(dialogContext);
+                    },
+                  ),
+                  MacosSettingsRow(
+                    title: 'Firefox & Gecko Browsers',
+                    subtitle: 'Firefox, Zen, LibreWolf',
+                    isLast: true,
+                    leading: Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: MacosUiTokens.statusAmber(isDark),
+                      ),
+                      child: const Icon(
+                        CupertinoIcons.flame,
+                        size: 16,
+                        color: Colors.white,
+                      ),
+                    ),
+                    trailing: Icon(
+                      CupertinoIcons.chevron_right,
+                      size: 14,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                    onTap: () {
+                      PlatformService.openURL(AppConstants.firefoxAddonsUrl);
+                      Navigator.pop(dialogContext);
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Align(
+                alignment: Alignment.centerRight,
+                child: MacosGlassPillButton(
+                  label: 'Close',
+                  onPressed: () => Navigator.pop(dialogContext),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

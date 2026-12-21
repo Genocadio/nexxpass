@@ -64,6 +64,44 @@ class SettingsStore {
   static set browserExtensionEnabled(bool v) =>
       _prefs?.setBool('browser_extension_enabled', v);
 
+  // Browser access mode: 'off' | 'ask' | 'allow_all' | 'custom'.
+  static String? _inMemoryBrowserAccessMode;
+  static String? get browserAccessMode =>
+      _prefs?.getString('browser_access_mode') ?? _inMemoryBrowserAccessMode;
+  static set browserAccessMode(String? v) {
+    _inMemoryBrowserAccessMode = v;
+    if (v == null) {
+      _prefs?.remove('browser_access_mode');
+    } else {
+      _prefs?.setString('browser_access_mode', v);
+    }
+  }
+
+  // Per-browser access override: browserKey -> 'allow' | 'ask' | 'block'.
+  static Map<String, String>? _inMemoryBrowserPolicies;
+  static Map<String, String> get browserPolicies {
+    final raw = _prefs?.getString('browser_access_policies');
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          return decoded.map(
+            (k, v) => MapEntry(k.toString(), v.toString()),
+          );
+        }
+      } catch (_) {}
+    }
+    return Map<String, String>.from(
+      _inMemoryBrowserPolicies ?? const <String, String>{},
+    );
+  }
+
+  static set browserPolicies(Map<String, String> value) {
+    final copy = Map<String, String>.from(value);
+    _inMemoryBrowserPolicies = copy;
+    _prefs?.setString('browser_access_policies', jsonEncode(copy));
+  }
+
   // Capture & Autofill policy:
   // - Insecure (non-HTTPS) captures are off by default.
   // - Blacklist blocks capture & autofill for matching domains/app packages.

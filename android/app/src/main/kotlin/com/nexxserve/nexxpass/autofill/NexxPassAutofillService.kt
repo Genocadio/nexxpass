@@ -1327,7 +1327,11 @@ class NexxPassAutofillService : AutofillService() {
             sourcePackage: String = ""
         ): Dataset? {
             if (fillableIds.isEmpty()) return null
-            val noun = if (formKind == "card") "card" else "login"
+            val noun = when (formKind) {
+                "card" -> "card"
+                "identity" -> "identity"
+                else -> "login"
+            }
             val subtitle = if (domain.isNotEmpty()) "Find a $noun for $domain" else "Find a saved $noun"
             val presentation = RemoteViews(context.packageName, R.layout.autofill_dataset_item).apply {
                 setTextViewText(R.id.autofill_title, "Search NexxPass")
@@ -1360,7 +1364,9 @@ class NexxPassAutofillService : AutofillService() {
                 // fewer suggestion slots — which would crowd the "Generate
                 // password" row out of the keyboard strip.
                 buildInlinePresentation(
-                    context, inlineSpec, "Search NexxPass", "Find a saved login", inlineSender
+                    context, inlineSpec, "Search NexxPass",
+                    "Find a saved ${if (formKind == "identity") "identity" else if (formKind == "card") "card" else "login"}",
+                    inlineSender
                 )?.let { builder.setInlinePresentation(it) }
             }
 
@@ -2254,19 +2260,27 @@ class NexxPassAutofillService : AutofillService() {
             usernameIds: Set<AutofillId>,
             passwordIds: Set<AutofillId>,
             onUsername: (String) -> Unit,
-            onPassword: (String) -> Unit
+            onPassword: (String) -> Unit,
+            onPasswordWithId: ((AutofillId, String) -> Unit)? = null
         ) {
             val id = node.autofillId
             if (id != null && (id in usernameIds || id in passwordIds)) {
                 val value = node.autofillValue?.textValue?.toString()
                     ?: node.text?.toString()
                 if (!value.isNullOrBlank()) {
-                    if (id in passwordIds) onPassword(value)
-                    else onUsername(value)
+                    if (id in passwordIds) {
+                        onPassword(value)
+                        onPasswordWithId?.invoke(id, value)
+                    } else {
+                        onUsername(value)
+                    }
                 }
             }
             for (i in 0 until node.childCount) {
-                collectValuesForIds(node.getChildAt(i), usernameIds, passwordIds, onUsername, onPassword)
+                collectValuesForIds(
+                    node.getChildAt(i), usernameIds, passwordIds,
+                    onUsername, onPassword, onPasswordWithId
+                )
             }
         }
 
@@ -2632,8 +2646,31 @@ class NexxPassAutofillService : AutofillService() {
         // A card save takes precedence over an identity save, which takes
         // precedence over a login save: a checkout page has all three, and the
         // SaveInfo that was attached names the one the user was filling.
-        val isCardSave = cardTargets.isNotEmpty()
+        // It is only a card save when a card NUMBER was found: a lone
+        // cardholder-name field on an account page is not a payment form.
+        val isCardSave = cardTargets.values.any {
+            it.role == CardFieldClassifier.CardRole.NUMBER
+        }
         val isIdentitySave = !isCardSave && identityTargets.isNotEmpty()
+
+        // Skip rules depend on the kind of form being saved: identity saves in
+        // messaging/notes apps must be dropped, logins there still save.
+        val saveKind = when {
+            isCardSave -> "card"
+            isIdentitySave -> "identity"
+            else -> "login"
+        }
+        if (AutofillSkipList.shouldSkipSave(
+                packageName,
+                contexts.firstOrNull()?.structure?.activityComponent?.className,
+                saveKind,
+                excludedPackages(this)
+            )
+        ) {
+            Log.i(TAG, "onSaveRequest: skipping $saveKind save in $packageName")
+            callback.onSuccess()
+            return
+        }
         if (isCardSave) {
             for (fillContext in contexts) {
                 for (i in 0 until fillContext.structure.windowNodeCount) {
@@ -2662,6 +2699,7 @@ class NexxPassAutofillService : AutofillService() {
             return
         }
 
+        val passwordValues = LinkedHashMap<AutofillId, String>()
         for (fillContext in contexts) {
             val structure = fillContext.structure
             for (i in 0 until structure.windowNodeCount) {
@@ -2670,9 +2708,30 @@ class NexxPassAutofillService : AutofillService() {
                     usernameIds,
                     passwordIds,
                     onUsername = { u -> if (username.isEmpty() && u.isNotBlank()) username = u },
-                    onPassword = { p -> if (p.isNotBlank()) password = p }
+                    onPassword = {},
+                    onPasswordWithId = { id, p ->
+                        if (p.isNotBlank()) passwordValues.putIfAbsent(id, p)
+                    }
                 )
             }
+        }
+        // Pick the submitted password by role, not by last-seen order:
+        // - one password field: its value;
+        // - several (change-password): the last filled one (the new/confirm box);
+        // - only the FIRST box filled on a multi-box form means the user typed
+        //   the old password and left the new one empty: do not save that as
+        //   the new password.
+        if (passwordValues.isNotEmpty()) {
+            val firstPasswordId = passwordIds.firstOrNull()
+            if (passwordIds.size > 1 &&
+                passwordValues.size == 1 &&
+                passwordValues.keys.first() == firstPasswordId
+            ) {
+                Log.i(TAG, "onSaveRequest: only the current password was filled, discarding")
+                callback.onSuccess()
+                return
+            }
+            password = passwordValues.values.last()
         }
 
         if (packageName.isEmpty() || packageName == applicationContext.packageName) {

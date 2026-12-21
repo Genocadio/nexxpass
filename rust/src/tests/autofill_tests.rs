@@ -81,12 +81,30 @@ mod tests {
         })
         .expect("add google");
 
-        // Query with the parent domain — should match the subdomain.
+        // Asymmetric: a credential saved on a subdomain is NOT offered on the
+        // parent domain.
         let matches =
             fill_records_for_domain("google.com".to_string(), String::new(), "login".to_string())
                 .expect("fill");
-        assert_eq!(matches.len(), 1);
+        assert!(matches.is_empty(), "a subdomain credential must not cover the parent");
+
+        // A credential saved on the parent domain DOES cover its subdomains.
+        add_record(NewRecord {
+            title: "Google Root".to_string(),
+            username: "me@gmail.com".to_string(),
+            password: "gpass2".to_string(),
+            url: Some("https://google.com".to_string()),
+            notes: None,
+            tags: vec![],
+            ..Default::default()
+        })
+        .expect("add google root");
+        let matches =
+            fill_records_for_domain("accounts.google.com".to_string(), String::new(), "login".to_string())
+                .expect("fill subdomain");
+        assert_eq!(matches.len(), 2);
         assert_eq!(matches[0].title, "Google");
+        assert_eq!(matches[1].title, "Google Root");
 
         lock_vault().expect("lock");
     }
@@ -968,16 +986,17 @@ mod tests {
         let matches =
             fill_records_for_domain("github.com".to_string(), String::new(), "login".to_string())
                 .expect("fill");
-        assert_eq!(matches.len(), 3, "all three records match");
+        // The subdomain credential (`auth.github.com`) is not offered on the
+        // parent domain under asymmetric matching. Exact + title fallback remain.
+        assert_eq!(matches.len(), 2, "exact and title-only records match");
         assert_eq!(matches[0].title, "Exact");
         assert!(
-            matches[0].match_score > matches[1].match_score
-                && matches[1].match_score > matches[2].match_score,
+            matches[0].match_score > matches[1].match_score,
             "scores must be strictly descending: {:?}",
             matches.iter().map(|m| m.match_score).collect::<Vec<_>>()
         );
-        assert_eq!(matches[2].title, "GitHub");
-        assert_eq!(matches[2].username, "legacy");
+        assert_eq!(matches[1].title, "GitHub");
+        assert_eq!(matches[1].username, "legacy");
 
         lock_vault().expect("lock");
     }

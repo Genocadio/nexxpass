@@ -1,82 +1,113 @@
 /**
- * NexxPass Popup UI Controller
- * 
- * Manages popup state and interactions:
- * - Vault status display
- * - Credential search and autofill
- * - Password generation
- * - Settings access
+ * NexxPass Browser Extension — Liquid Glass Popup Controller
+ *
+ * Implements Views 1 (Locked), 2 (Matches this site), 3 (No match / search),
+ * plus inline Password Generator and Add Item sheets.
  */
+
+const AVATAR_PALETTE = [
+  '#0A63D6', // cobalt blue
+  '#7C3AED', // violet
+  '#15803D', // green
+  '#B45309', // amber-brown
+  '#0D9488', // teal
+  '#DC2626', // red
+];
+
+const RING_RADIUS = 7.5;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 class PopupController {
   constructor() {
     this.currentState = 'loading';
     this.vaultStatus = 'unknown';
-    this.credentials = [];
-    this.currentCredentials = [];
-    this.generatedPassword = '';
+    this.activeTab = null;
+    this.activeDomain = '';
+    this.activeOrigin = '';
+    this.siteMatches = [];
+    this.allCredentials = [];
+    this.searchMode = false;
+    this.searchQuery = '';
+    this.generatedValue = '';
+    this.newItemType = 'login';
+    this._searchDebounce = null;
+    this._totpInterval = null;
+    this._toastTimer = null;
 
-    this._initializeElements();
-    this._attachEventListeners();
+    this._cacheElements();
+    this._bindEvents();
     this._initialize();
   }
 
-  /**
-   * Initialize DOM elements
-   */
-  _initializeElements() {
-    // States
+  _cacheElements() {
+    // Views
     this.loadingState = document.getElementById('loadingState');
     this.notAvailableState = document.getElementById('notAvailableState');
+    this.accessState = document.getElementById('accessState');
     this.lockedState = document.getElementById('lockedState');
     this.unlockedState = document.getElementById('unlockedState');
 
-    // Main menu
-    this.mainMenu = document.getElementById('mainMenu');
+    // Access Revoked / Approval Required / Disabled
+    this.accessSeal = document.getElementById('accessSeal');
+    this.accessTitle = document.getElementById('accessTitle');
+    this.accessMessage = document.getElementById('accessMessage');
+    this.accessError = document.getElementById('accessError');
+    this.requestAccessButton = document.getElementById('requestAccessButton');
+    this.recheckAccessButton = document.getElementById('recheckAccessButton');
+    this.accessUninstallHint = document.getElementById('accessUninstallHint');
 
-    // Search
-    this.searchInput = document.getElementById('searchInput');
-    this.searchButton = document.getElementById('searchButton');
-    this.searchResults = document.getElementById('searchResults');
-    this.resultsList = document.getElementById('resultsList');
-    this.closeSearchButton = document.getElementById('closeSearchButton');
-    this.resultsTitle = document.getElementById('resultsTitle');
-
-    // Autofill menu
-    this.autofillMenu = document.getElementById('autofillMenu');
-    this.credentialsList = document.getElementById('credentialsList');
-    this.closeAutofillMenu = document.getElementById('closeAutofillMenu');
-
-    // Action buttons
-    this.unlockButton = document.getElementById('unlockButton');
+    // Offline
     this.retryButton = document.getElementById('retryButton');
-    this.viewAllButton = document.getElementById('viewAllButton');
-    this.generateButton = document.getElementById('generateButton');
-    this.newItemButton = document.getElementById('newItemButton');
+    this.offlineSettingsButton = document.getElementById('offlineSettingsButton');
+
+    // Locked (View 1)
+    this.unlockForm = document.getElementById('unlockForm');
+    this.masterPasswordInput = document.getElementById('masterPasswordInput');
+    this.unlockButton = document.getElementById('unlockButton');
+    this.unlockTouchIdIcon = document.getElementById('unlockTouchIdIcon');
+    this.unlockArrowIcon = document.getElementById('unlockArrowIcon');
+    this.unlockError = document.getElementById('unlockError');
+
+    // Unlocked (Views 2 & 3)
+    this.siteDomainTitle = document.getElementById('siteDomainTitle');
+    this.siteMatchSubtitle = document.getElementById('siteMatchSubtitle');
+    this.toggleSearchButton = document.getElementById('toggleSearchButton');
     this.settingsButton = document.getElementById('settingsButton');
     this.lockButton = document.getElementById('lockButton');
+    this.searchBarWrap = document.getElementById('searchBarWrap');
+    this.searchInput = document.getElementById('searchInput');
+    this.clearSearchButton = document.getElementById('clearSearchButton');
+    this.itemsList = document.getElementById('itemsList');
 
-    // Generate modal
+    // Footer
+    this.primaryFooterAction = document.getElementById('primaryFooterAction');
+    this.primaryFooterLabel = document.getElementById('primaryFooterLabel');
+    this.footerSparkleIcon = document.getElementById('footerSparkleIcon');
+    this.footerPlusIcon = document.getElementById('footerPlusIcon');
+    this.secondaryFooterAction = document.getElementById('secondaryFooterAction');
+
+    // Generator Sheet
     this.generateModal = document.getElementById('generateModal');
     this.closeGenerateModal = document.getElementById('closeGenerateModal');
     this.closeGenerateButton = document.getElementById('closeGenerateButton');
-    this.generatedPassword = document.getElementById('generatedPassword');
-    this.copyGeneratedButton = document.getElementById('copyGeneratedButton');
+    this.generatedPasswordPreview = document.getElementById('generatedPasswordPreview');
+    this.genStrengthSegments = document.getElementById('genStrengthSegments');
     this.regenerateButton = document.getElementById('regenerateButton');
+    this.copyGeneratedButton = document.getElementById('copyGeneratedButton');
     this.useGeneratedButton = document.getElementById('useGeneratedButton');
-    this.lengthInput = document.getElementById('lengthInput');
-    this.uppercaseCheck = document.getElementById('uppercaseCheck');
-    this.lowercaseCheck = document.getElementById('lowercaseCheck');
-    this.numbersCheck = document.getElementById('numbersCheck');
-    this.symbolsCheck = document.getElementById('symbolsCheck');
-    this.ambiguousCheck = document.getElementById('ambiguousCheck');
+    this.lengthRange = document.getElementById('lengthRange');
+    this.lengthValue = document.getElementById('lengthValue');
+    this.uppercaseChip = document.getElementById('uppercaseChip');
+    this.lowercaseChip = document.getElementById('lowercaseChip');
+    this.numbersChip = document.getElementById('numbersChip');
+    this.symbolsChip = document.getElementById('symbolsChip');
 
-    // New item modal
+    // New Item Sheet
     this.newItemModal = document.getElementById('newItemModal');
     this.closeNewItemModal = document.getElementById('closeNewItemModal');
     this.cancelNewItemButton = document.getElementById('cancelNewItemButton');
     this.saveNewItemButton = document.getElementById('saveNewItemButton');
-    this.newItemTabs = Array.from(document.querySelectorAll('#newItemModal .seg-tab'));
+    this.newItemTabs = Array.from(document.querySelectorAll('#newItemModal .seg-pill'));
     this.newItemLoginFields = document.getElementById('newItemLoginFields');
     this.newItemCardFields = document.getElementById('newItemCardFields');
     this.newItemIdentityFields = document.getElementById('newItemIdentityFields');
@@ -97,50 +128,104 @@ class PopupController {
     this.newItemPhone = document.getElementById('newItemPhone');
     this.newItemAddress = document.getElementById('newItemAddress');
     this.newItemError = document.getElementById('newItemError');
-    this.newItemType = 'login';
+
+    this.toastBanner = document.getElementById('toastBanner');
   }
 
-  /**
-   * Attach event listeners
-   */
-  _attachEventListeners() {
-    // Main action buttons
-    this.unlockButton?.addEventListener('click', () => this._handleUnlock());
+  _bindEvents() {
     this.retryButton?.addEventListener('click', () => this._initialize());
-    this.viewAllButton?.addEventListener('click', () => this._handleViewAll());
-    this.generateButton?.addEventListener('click', () => this._handleGenerateClick());
-    this.newItemButton?.addEventListener('click', () => this._handleNewItem());
-    this.settingsButton?.addEventListener('click', () => this._handleSettings());
+    this.offlineSettingsButton?.addEventListener('click', () => this._openSettings());
+    this.requestAccessButton?.addEventListener('click', () => this._handleRequestAccess());
+    this.recheckAccessButton?.addEventListener('click', () => this._initialize());
+    this.settingsButton?.addEventListener('click', () => this._openSettings());
     this.lockButton?.addEventListener('click', () => this._handleLock());
 
-    // Search
-    this.searchButton?.addEventListener('click', () => this._handleSearch());
-    this.searchInput?.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') this._handleSearch();
+    // View 1 Locked
+    this.masterPasswordInput?.addEventListener('input', () => {
+      const hasText = Boolean(this.masterPasswordInput.value);
+      this.unlockTouchIdIcon?.classList.toggle('hidden', hasText);
+      this.unlockArrowIcon?.classList.toggle('hidden', !hasText);
+      this.unlockError?.classList.add('hidden');
     });
-    this.closeSearchButton?.addEventListener('click', () => this._closeSearch());
+    this.unlockForm?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      this._handleUnlock();
+    });
 
-    // Autofill menu
-    this.closeAutofillMenu?.addEventListener('click', () => this._closeAutofill());
+    // Search toggle & live query
+    this.toggleSearchButton?.addEventListener('click', () => {
+      this.searchMode = !this.searchMode;
+      this.toggleSearchButton.classList.toggle('active', this.searchMode);
+      this.searchBarWrap?.classList.toggle('hidden', !this.searchMode && this.siteMatches.length > 0);
+      if (this.searchMode) {
+        this.searchInput?.focus();
+      } else {
+        this.searchQuery = '';
+        if (this.searchInput) this.searchInput.value = '';
+        this.clearSearchButton?.classList.add('hidden');
+        this._renderCurrentItems();
+      }
+    });
 
-    // Generate modal
-    this.closeGenerateModal?.addEventListener('click', () => this._closeGenerate());
-    this.closeGenerateButton?.addEventListener('click', () => this._closeGenerate());
-    this.copyGeneratedButton?.addEventListener('click', () => this._copyGenerated());
+    this.searchInput?.addEventListener('input', () => {
+      const q = this.searchInput.value.trim();
+      this.searchQuery = q;
+      this.clearSearchButton?.classList.toggle('hidden', !q);
+      clearTimeout(this._searchDebounce);
+      this._searchDebounce = setTimeout(() => this._runSearch(q), 140);
+    });
+
+    this.clearSearchButton?.addEventListener('click', () => {
+      this.searchQuery = '';
+      if (this.searchInput) this.searchInput.value = '';
+      this.clearSearchButton.classList.add('hidden');
+      this._renderCurrentItems();
+      this.searchInput?.focus();
+    });
+
+    // Footer actions (switches between Generate & Add depending on View 2 vs View 3)
+    this.primaryFooterAction?.addEventListener('click', () => {
+      if (this._isNoMatchView()) {
+        this._openNewItem();
+      } else {
+        this._openGenerator();
+      }
+    });
+    this.secondaryFooterAction?.addEventListener('click', () => {
+      if (this._isNoMatchView()) {
+        this._openGenerator();
+      } else {
+        this._openNewItem();
+      }
+    });
+
+    // Generator Sheet
+    this.closeGenerateModal?.addEventListener('click', () => this._closeGenerator());
+    this.closeGenerateButton?.addEventListener('click', () => this._closeGenerator());
     this.regenerateButton?.addEventListener('click', () => this._generatePassword());
+    this.copyGeneratedButton?.addEventListener('click', () => this._copyGenerated());
     this.useGeneratedButton?.addEventListener('click', () => this._useGenerated());
-    this.lengthInput?.addEventListener('change', () => this._generatePassword());
-    this.uppercaseCheck?.addEventListener('change', () => this._generatePassword());
-    this.lowercaseCheck?.addEventListener('change', () => this._generatePassword());
-    this.numbersCheck?.addEventListener('change', () => this._generatePassword());
-    this.symbolsCheck?.addEventListener('change', () => this._generatePassword());
-    this.ambiguousCheck?.addEventListener('change', () => this._generatePassword());
+    this.lengthRange?.addEventListener('input', () => {
+      if (this.lengthValue) this.lengthValue.textContent = this.lengthRange.value;
+      this._generatePassword();
+    });
+    [this.uppercaseChip, this.lowercaseChip, this.numbersChip, this.symbolsChip].forEach((chip) => {
+      chip?.addEventListener('click', () => {
+        const activeChips = [this.uppercaseChip, this.lowercaseChip, this.numbersChip, this.symbolsChip]
+          .filter((c) => c?.dataset.checked === 'true');
+        const next = chip.dataset.checked !== 'true';
+        if (!next && activeChips.length <= 1) return; // Keep at least 1 charset
+        chip.dataset.checked = next ? 'true' : 'false';
+        chip.classList.toggle('active', next);
+        this._generatePassword();
+      });
+    });
 
-    // New item modal
+    // New Item Sheet
     this.closeNewItemModal?.addEventListener('click', () => this._closeNewItem());
     this.cancelNewItemButton?.addEventListener('click', () => this._closeNewItem());
     this.saveNewItemButton?.addEventListener('click', () => this._saveNewItem());
-    this.newItemTabs.forEach(tab => {
+    this.newItemTabs.forEach((tab) => {
       tab.addEventListener('click', () => this._setNewItemType(tab.dataset.type || 'login'));
     });
     this.toggleNewPasswordBtn?.addEventListener('click', () => {
@@ -148,167 +233,232 @@ class PopupController {
       this.newItemPassword.type = this.newItemPassword.type === 'password' ? 'text' : 'password';
     });
     this.fillNewPasswordBtn?.addEventListener('click', async () => {
-      const generated = await this._generatePasswordValue();
+      const pw = await this._generatePasswordValue();
       if (this.newItemPassword) {
-        this.newItemPassword.value = generated;
+        this.newItemPassword.value = pw;
         this.newItemPassword.type = 'text';
       }
     });
 
+    // Live status sync from background
     chrome.runtime.onMessage.addListener((msg) => {
       if (msg?.type === 'vaultStatusUpdate' && msg.status) {
         this.vaultStatus = msg.status;
         if (msg.status === 'locked') {
+          this._stopTotpTicker();
           this._showState('locked');
         } else if (msg.status === 'unlocked' && this.currentState === 'locked') {
-          this._loadVaultMetadata().then(() => this._showState('unlocked'));
+          this._loadUnlockedData();
         }
       }
     });
+
+    window.addEventListener('unload', () => this._stopTotpTicker());
   }
 
-  /**
-   * Initialize popup
-   */
   async _initialize() {
+    this._showState('loading');
+    await this._resolveActiveTab();
+
     try {
-      this._showState('loading');
-
-      // Get vault status via background script
-      const response = await chrome.runtime.sendMessage({
-        type: 'getVaultStatus'
-      });
-
-      if (!response.success) {
+      const resp = await chrome.runtime.sendMessage({ type: 'getVaultStatus' });
+      if (!resp?.success) {
+        const code = resp?.error?.code || '';
+        if (
+          code === 'EXTENSION_REVOKED' ||
+          code === 'BROWSER_NOT_ALLOWED' ||
+          code === 'APPROVAL_REQUIRED' ||
+          code === 'EXTENSION_DISABLED'
+        ) {
+          this.vaultStatus = 'unknown';
+          this._showAccessState(code, resp?.error?.message);
+          return;
+        }
         this.vaultStatus = 'unknown';
         this._showState('notAvailable');
-      } else {
-        this.vaultStatus = response.data.status;
-        this._updateStatusIndicator();
+        return;
+      }
 
-        if (response.data.status === 'locked') {
-          this._showState('locked');
-        } else {
-          this._showState('unlocked');
-          // Load vault metadata
-          await this._loadVaultMetadata();
-        }
+      this.vaultStatus = resp.data?.status || 'locked';
+      if (this.vaultStatus !== 'unlocked') {
+        this._showState('locked');
+        setTimeout(() => this.masterPasswordInput?.focus(), 40);
+      } else {
+        await this._loadUnlockedData();
       }
     } catch (err) {
-      console.error('[NexxPass] Initialization error:', err);
-      this.vaultStatus = 'unknown';
+      console.error('[NexxPass Popup] Init failed:', err);
       this._showState('notAvailable');
     }
   }
 
-  /**
-   * Show specific UI state
-   */
-  _showState(state) {
-    // Hide all states
-    this.loadingState?.classList.add('hidden');
-    this.notAvailableState?.classList.add('hidden');
-    this.lockedState?.classList.add('hidden');
-    this.unlockedState?.classList.add('hidden');
-
-    // Show requested state
-    switch (state) {
-      case 'loading':
-        this.loadingState?.classList.remove('hidden');
-        break;
-      case 'notAvailable':
-        this.notAvailableState?.classList.remove('hidden');
-        break;
-      case 'locked':
-        this.lockedState?.classList.remove('hidden');
-        break;
-      case 'unlocked':
-        this.unlockedState?.classList.remove('hidden');
-        this._closeSearch();
-        this._closeAutofill();
-        break;
+  async _resolveActiveTab() {
+    try {
+      const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+      this.activeTab = tabs[0] || null;
+      const rawUrl = this.activeTab?.url || '';
+      if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
+        const parsed = new URL(rawUrl);
+        this.activeDomain = parsed.hostname.replace(/^www\./i, '');
+        this.activeOrigin = parsed.origin;
+      } else {
+        this.activeDomain = '';
+        this.activeOrigin = '';
+      }
+    } catch (_) {
+      this.activeTab = null;
+      this.activeDomain = '';
+      this.activeOrigin = '';
     }
+  }
 
+  _showState(state) {
+    this.loadingState?.classList.toggle('hidden', state !== 'loading');
+    this.notAvailableState?.classList.toggle('hidden', state !== 'notAvailable');
+    this.accessState?.classList.toggle('hidden', state !== 'access');
+    this.lockedState?.classList.toggle('hidden', state !== 'locked');
+    this.unlockedState?.classList.toggle('hidden', state !== 'unlocked');
     this.currentState = state;
   }
 
-  /**
-   * Update status indicator (handled on browser toolbar icon)
-   */
-  _updateStatusIndicator() {}
+  _showAccessState(code, serverMessage) {
+    this._stopTotpTicker();
+    this.accessError?.classList.add('hidden');
+    if (this.requestAccessButton) {
+      this.requestAccessButton.disabled = false;
+      this.requestAccessButton.textContent = 'Request Access';
+    }
 
-  /**
-   * Load vault metadata (all credentials without passwords)
-   */
-  async _loadVaultMetadata() {
+    if (code === 'EXTENSION_DISABLED') {
+      if (this.accessSeal) this.accessSeal.className = 'circle-seal circle-seal-amber';
+      if (this.accessTitle) this.accessTitle.textContent = 'Extension Support Off';
+      if (this.accessMessage) {
+        this.accessMessage.textContent =
+          'Browser extension support is turned off in NexxPass Settings → Browsers.';
+      }
+      this.requestAccessButton?.classList.add('hidden');
+      this.accessUninstallHint?.classList.remove('hidden');
+    } else if (code === 'APPROVAL_REQUIRED') {
+      if (this.accessSeal) this.accessSeal.className = 'circle-seal circle-seal-blue';
+      if (this.accessTitle) this.accessTitle.textContent = 'Approval Required';
+      if (this.accessMessage) {
+        this.accessMessage.textContent =
+          'NexxPass is set to ask before allowing new browsers. Request access to connect.';
+      }
+      this.requestAccessButton?.classList.remove('hidden');
+      this.accessUninstallHint?.classList.add('hidden');
+    } else {
+      // EXTENSION_REVOKED or BROWSER_NOT_ALLOWED
+      if (this.accessSeal) this.accessSeal.className = 'circle-seal circle-seal-red';
+      if (this.accessTitle) this.accessTitle.textContent = 'Access Revoked';
+      if (this.accessMessage) {
+        this.accessMessage.textContent =
+          serverMessage ||
+          "This browser's access was removed in NexxPass settings.";
+      }
+      this.requestAccessButton?.classList.remove('hidden');
+      this.accessUninstallHint?.classList.remove('hidden');
+    }
+
+    this._showState('access');
+  }
+
+  async _handleRequestAccess() {
+    if (!this.requestAccessButton) return;
+    this.requestAccessButton.disabled = true;
+    this.requestAccessButton.textContent = 'Waiting for approval…';
+    this.accessError?.classList.add('hidden');
+
     try {
-      const response = await chrome.runtime.sendMessage({
-        type: 'getVaultMetadata',
-        includeArchived: false
-      });
-
-      if (response.success) {
-        this.credentials = response.data.credentials || [];
+      const resp = await chrome.runtime.sendMessage({ type: 'requestAccess' });
+      if (resp?.success) {
+        await this._initialize();
+        return;
+      }
+      const code = resp?.error?.code || '';
+      if (code === 'EXTENSION_DISABLED') {
+        this._showAccessState('EXTENSION_DISABLED', resp?.error?.message);
+        return;
+      }
+      if (this.accessError) {
+        this.accessError.textContent =
+          resp?.error?.message || 'Access request was not approved.';
+        this.accessError.classList.remove('hidden');
       }
     } catch (err) {
-      console.warn('[NexxPass] Failed to load vault metadata:', err);
+      if (this.accessError) {
+        this.accessError.textContent = err?.message || 'Could not reach NexxPass desktop app.';
+        this.accessError.classList.remove('hidden');
+      }
+    } finally {
+      if (this.requestAccessButton) {
+        this.requestAccessButton.disabled = false;
+        this.requestAccessButton.textContent = 'Request Access';
+      }
     }
   }
 
-  /**
-   * Handle unlock button
-   */
   async _handleUnlock() {
-    try {
-      this._showState('loading');
+    const masterPassword = this.masterPasswordInput?.value || '';
+    if (this.unlockButton) this.unlockButton.disabled = true;
+    this.unlockError?.classList.add('hidden');
 
-      const response = await chrome.runtime.sendMessage({
+    try {
+      const resp = await chrome.runtime.sendMessage({
         type: 'unlockVault',
-        reason: 'user_action'
+        reason: 'popup_unlock',
+        masterPassword: masterPassword || undefined
       });
 
-      if (response.success) {
+      if (resp?.success) {
+        if (this.masterPasswordInput) this.masterPasswordInput.value = '';
+        this.unlockTouchIdIcon?.classList.remove('hidden');
+        this.unlockArrowIcon?.classList.add('hidden');
         this.vaultStatus = 'unlocked';
-        this._updateStatusIndicator();
-        await this._loadVaultMetadata();
-        this._showState('unlocked');
-      } else if (response.error?.code === 'VAULT_LOCKED') {
-        // Menu Bar popover (or main window) was opened for master password entry.
-        // Wait briefly for the user to finish unlocking there, then transition seamlessly.
-        const unlocked = await this._waitForExternalUnlock(30000);
+        await this._loadUnlockedData();
+        return;
+      }
+
+      if (resp?.error?.code === 'INVALID_PASSWORD') {
+        this._showUnlockError('Incorrect master password. Please try again.');
+        this.masterPasswordInput?.select();
+        return;
+      }
+
+      if (resp?.error?.code === 'VAULT_LOCKED') {
+        // Desktop unlock prompt was opened (e.g. Touch ID unavailable); poll briefly
+        this._showUnlockError(resp.error.message || 'Finish unlocking in NexxPass…');
+        const unlocked = await this._waitForExternalUnlock(25000);
         if (unlocked) {
-          const sessionResp = await chrome.runtime.sendMessage({
-            type: 'unlockVault',
-            reason: 'user_action'
-          });
-          if (sessionResp?.success) {
-            this.vaultStatus = 'unlocked';
-            this._updateStatusIndicator();
-            await this._loadVaultMetadata();
-            this._showState('unlocked');
-            return;
-          }
+          await chrome.runtime.sendMessage({ type: 'unlockVault', reason: 'popup_unlock' });
+          this.vaultStatus = 'unlocked';
+          await this._loadUnlockedData();
+          return;
         }
-        this.vaultStatus = 'locked';
-        this._updateStatusIndicator();
-        this._showState('locked');
-      } else if (response.error?.code === 'USER_CANCELLED') {
-        this.vaultStatus = 'locked';
-        this._updateStatusIndicator();
-        this._showState('locked');
-      } else {
-        throw new Error(response.error?.message || 'Unlock failed');
+        this._showUnlockError('Vault is still locked.');
+        return;
+      }
+
+      if (resp?.error?.code !== 'USER_CANCELLED') {
+        this._showUnlockError(resp?.error?.message || 'Unable to unlock vault.');
       }
     } catch (err) {
-      console.error('[NexxPass] Unlock error:', err);
-      this._initialize();
+      this._showUnlockError(err?.message || 'Connection to NexxPass failed.');
+    } finally {
+      if (this.unlockButton) this.unlockButton.disabled = false;
     }
   }
 
-  async _waitForExternalUnlock(timeoutMs = 30000) {
+  _showUnlockError(message) {
+    if (!this.unlockError) return;
+    this.unlockError.textContent = message;
+    this.unlockError.classList.remove('hidden');
+  }
+
+  async _waitForExternalUnlock(timeoutMs = 25000) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 800));
+      await new Promise((r) => setTimeout(r, 750));
       try {
         const statusResp = await chrome.runtime.sendMessage({ type: 'getVaultStatus' });
         if (statusResp?.success && statusResp.data?.status === 'unlocked') {
@@ -321,227 +471,419 @@ class PopupController {
     return false;
   }
 
-  /**
-   * Handle search
-   */
-  async _handleSearch() {
-    const query = this.searchInput?.value.trim();
-    if (!query) {
-      this._closeSearch();
-      return;
+  async _loadUnlockedData() {
+    this._showState('unlocked');
+    if (this.siteDomainTitle) {
+      this.siteDomainTitle.textContent = this.activeDomain || 'NexxPass Vault';
+    }
+    if (this.siteMatchSubtitle) {
+      this.siteMatchSubtitle.textContent = this.activeDomain ? 'Checking matches…' : 'All saved items';
     }
 
+    const [matchResp, metaResp] = await Promise.all([
+      this.activeDomain
+        ? chrome.runtime.sendMessage({
+            type: 'searchCredentials',
+            domain: this.activeDomain,
+            query: null,
+            limit: 20,
+            formKind: 'login',
+            promptUnlock: false
+          }).catch(() => null)
+        : Promise.resolve(null),
+      chrome.runtime.sendMessage({
+        type: 'getVaultMetadata',
+        includeArchived: false
+      }).catch(() => null)
+    ]);
+
+    this.siteMatches = matchResp?.success ? (matchResp.data?.credentials || []) : [];
+    this.allCredentials = metaResp?.success ? (metaResp.data?.credentials || []) : [];
+
+    this._syncUnlockedChrome();
+    this._renderCurrentItems();
+    this._startTotpTicker();
+  }
+
+  _isNoMatchView() {
+    return this.siteMatches.length === 0;
+  }
+
+  _syncUnlockedChrome() {
+    const count = this.siteMatches.length;
+    if (this.siteMatchSubtitle) {
+      if (!this.activeDomain) {
+        this.siteMatchSubtitle.textContent = `${this.allCredentials.length} saved items`;
+      } else if (count === 0) {
+        this.siteMatchSubtitle.textContent = 'No logins for this site';
+      } else {
+        this.siteMatchSubtitle.textContent = count === 1 ? '1 login matches' : `${count} logins match`;
+      }
+    }
+
+    const showSearch = this._isNoMatchView() || this.searchMode || !this.activeDomain;
+    this.searchBarWrap?.classList.toggle('hidden', !showSearch);
+    this.toggleSearchButton?.classList.toggle('hidden', this._isNoMatchView() || !this.activeDomain);
+
+    // Match Views 2 & 3 footer CTAs
+    if (this._isNoMatchView()) {
+      this.footerSparkleIcon?.classList.add('hidden');
+      this.footerPlusIcon?.classList.remove('hidden');
+      if (this.primaryFooterLabel) {
+        this.primaryFooterLabel.textContent = this.activeDomain
+          ? 'Add login for this site'
+          : 'Add new item';
+      }
+      if (this.secondaryFooterAction) {
+        this.secondaryFooterAction.title = 'Generate password';
+        this.secondaryFooterAction.setAttribute('aria-label', 'Generate password');
+        this.secondaryFooterAction.innerHTML =
+          '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>';
+      }
+    } else {
+      this.footerSparkleIcon?.classList.remove('hidden');
+      this.footerPlusIcon?.classList.add('hidden');
+      if (this.primaryFooterLabel) this.primaryFooterLabel.textContent = 'Generate password';
+      if (this.secondaryFooterAction) {
+        this.secondaryFooterAction.title = 'Add login for this site';
+        this.secondaryFooterAction.setAttribute('aria-label', 'Add login for this site');
+        this.secondaryFooterAction.innerHTML =
+          '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>';
+      }
+    }
+  }
+
+  async _runSearch(query) {
+    if (!query) {
+      this._renderCurrentItems();
+      return;
+    }
     try {
-      this.resultsTitle.textContent = `Search: "${query}"`;
-      const response = await chrome.runtime.sendMessage({
+      const resp = await chrome.runtime.sendMessage({
         type: 'searchCredentials',
         domain: null,
-        query: query,
-        limit: 20
+        query,
+        limit: 25,
+        promptUnlock: false
       });
-
-      if (response.success) {
-        this.currentCredentials = response.data.credentials || [];
-        this._renderSearchResults();
-        this.searchResults?.classList.remove('hidden');
+      if (resp?.success) {
+        this._renderList(resp.data?.credentials || []);
+        return;
       }
-    } catch (err) {
-      console.error('[NexxPass] Search error:', err);
+    } catch (_) {}
+
+    // Local metadata filter fallback
+    const lower = query.toLowerCase();
+    const filtered = this.allCredentials.filter((c) => {
+      const hay = `${c.title || ''} ${c.username || ''} ${c.domain || ''} ${c.folderName || ''}`.toLowerCase();
+      return hay.includes(lower);
+    });
+    this._renderList(filtered);
+  }
+
+  _renderCurrentItems() {
+    if (this.searchQuery) {
+      this._runSearch(this.searchQuery);
+      return;
+    }
+    if (this.siteMatches.length > 0) {
+      this._renderList(this.siteMatches);
+    } else if (!this.activeDomain) {
+      this._renderList(this.allCredentials.slice(0, 20));
+    } else {
+      // View 3: show recent vault items when no site match so the user can still 1-click search or pick
+      this._renderList(this.allCredentials.slice(0, 6));
     }
   }
 
-  /**
-   * Render search results
-   */
-  _renderSearchResults() {
-    const list = this.resultsList;
+  _renderList(items) {
+    const list = this.itemsList;
     if (!list) return;
-
     list.innerHTML = '';
 
-    if (this.currentCredentials.length === 0) {
-      list.innerHTML = '<p class="help-text">No credentials found</p>';
+    if (!items || items.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'empty-list-note';
+      empty.textContent = this.searchQuery
+        ? `No items matching "${this.searchQuery}"`
+        : 'No saved items yet.';
+      list.appendChild(empty);
       return;
     }
 
-    this.currentCredentials.forEach(cred => {
-      const item = this._createCredentialItem(cred);
-      list.appendChild(item);
+    items.forEach((cred, idx) => {
+      list.appendChild(this._buildCredentialCard(cred, idx));
     });
   }
 
-  /**
-   * Create credential list item
-   */
-  _createCredentialItem(credential) {
-    const item = document.createElement('div');
-    item.className = 'credential-item';
-    item.style.display = 'flex';
-    item.style.alignItems = 'center';
-    item.style.justifyContent = 'space-between';
-    item.style.gap = '8px';
+  _pickColor(cred, idx) {
+    if (cred.recordType === 'card') return '#B45309';
+    if (cred.recordType === 'identity') return '#0D9488';
+    const seed = (cred.title || cred.domain || '').split('').reduce((a, ch) => a + ch.charCodeAt(0), idx);
+    return AVATAR_PALETTE[seed % AVATAR_PALETTE.length];
+  }
 
-    const subtitle = credential.username || credential.cardBrand || credential.domain || credential.recordType || '';
+  _avatarSvg(recordType) {
+    if (recordType === 'card') {
+      return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2.5"/><line x1="2" y1="10" x2="22" y2="10"/></svg>';
+    }
+    if (recordType === 'identity') {
+      return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>';
+    }
+    return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="12" r="3.5"/><path d="M12 12h9M18 12v3M21 12v2"/></svg>';
+  }
+
+  _buildCredentialCard(cred, idx) {
+    const card = document.createElement('div');
+    card.className = 'cred-card';
+    card.setAttribute('role', 'listitem');
+    card.tabIndex = 0;
+
+    const avatar = document.createElement('span');
+    avatar.className = 'cred-avatar';
+    avatar.style.background = this._pickColor(cred, idx);
+    avatar.innerHTML = this._avatarSvg(cred.recordType);
+    card.appendChild(avatar);
+
     const info = document.createElement('div');
-    info.style.overflow = 'hidden';
+    info.className = 'cred-info';
     const titleEl = document.createElement('div');
-    titleEl.className = 'credential-title';
-    titleEl.textContent = credential.title || '';
-    const usernameEl = document.createElement('div');
-    usernameEl.className = 'credential-username';
-    usernameEl.textContent = subtitle;
+    titleEl.className = 'cred-title';
+    titleEl.textContent = cred.title || cred.domain || 'Untitled';
+    const subEl = document.createElement('div');
+    subEl.className = 'cred-sub';
+    subEl.textContent =
+      cred.username ||
+      cred.folderName ||
+      cred.cardBrand ||
+      cred.domain ||
+      (cred.recordType === 'card' ? 'Payment Card' : 'Login');
     info.appendChild(titleEl);
-    info.appendChild(usernameEl);
-    item.appendChild(info);
+    info.appendChild(subEl);
+    card.appendChild(info);
 
-    if (credential.hasTotp) {
+    if (cred.hasTotp || cred.totpCode) {
       const totpBtn = document.createElement('button');
       totpBtn.type = 'button';
-      totpBtn.className = 'btn btn-secondary';
-      totpBtn.style.padding = '4px 8px';
-      totpBtn.style.fontSize = '11px';
-      totpBtn.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace';
-      totpBtn.style.flex = 'none';
-      totpBtn.textContent = credential.totpCode
-        ? `${credential.totpCode.slice(0, 3)} ${credential.totpCode.slice(3)}`
+      totpBtn.className = 'totp-trigger';
+      totpBtn.title = 'Copy & fill 2FA code';
+      totpBtn.dataset.credId = cred.id;
+      totpBtn.dataset.domain = cred.domain || this.activeDomain || '';
+
+      const remaining = this._totpSecondsRemaining();
+      const offset = RING_CIRCUMFERENCE * (1 - remaining / 30);
+      const formatted = cred.totpCode
+        ? this._formatTotp(cred.totpCode)
         : '2FA';
-      totpBtn.title = 'Copy & fill 2FA authenticator code';
+
+      totpBtn.innerHTML = `
+        <svg class="totp-ring" viewBox="0 0 20 20" aria-hidden="true">
+          <circle class="totp-ring-track" cx="10" cy="10" r="${RING_RADIUS}"/>
+          <circle class="totp-ring-progress" cx="10" cy="10" r="${RING_RADIUS}"
+            stroke-dasharray="${RING_CIRCUMFERENCE.toFixed(2)}"
+            stroke-dashoffset="${offset.toFixed(2)}"/>
+        </svg>
+        <span class="totp-code-text">${formatted}</span>
+      `;
+
       totpBtn.addEventListener('click', async (e) => {
         e.stopPropagation();
-        try {
-          const resp = await chrome.runtime.sendMessage({
-            type: 'getTotpCode',
-            credentialId: credential.id,
-            domain: credential.domain
-          });
-          const code = resp?.data?.code || credential.totpCode;
-          if (code) {
-            await navigator.clipboard.writeText(code);
-            totpBtn.textContent = `✓ ${code}`;
-            const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-            if (tabs[0]?.id != null) {
-              chrome.tabs.sendMessage(tabs[0].id, { type: 'fillTotpCode', code }).catch(() => {});
-            }
-            setTimeout(() => {
-              totpBtn.textContent = `${code.slice(0, 3)} ${code.slice(3)}`;
-            }, 1800);
-          }
-        } catch (_) {}
+        await this._copyAndFillTotp(cred, totpBtn);
       });
-      item.appendChild(totpBtn);
+      card.appendChild(totpBtn);
     }
 
-    item.addEventListener('click', () => {
-      this._fillWithCredential(credential.id, credential.domain);
+    const activate = () => this._fillOrCopyCredential(cred);
+    card.addEventListener('click', activate);
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        activate();
+      }
     });
 
-    return item;
+    return card;
   }
 
-  /**
-   * Fill with credential
-   */
-  async _fillWithCredential(credentialId, domain) {
-    try {
-      // Send fill request to content script
-      const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (tabs.length === 0) {
-        alert('No active tab found');
-        return;
-      }
+  _formatTotp(code) {
+    const clean = String(code || '').replace(/\s+/g, '');
+    return clean.length === 6 ? `${clean.slice(0, 3)} ${clean.slice(3)}` : clean;
+  }
 
-      const response = await chrome.tabs.sendMessage(tabs[0].id, {
-        type: 'fillWithCredential',
-        credentialId: credentialId,
-        domain: domain
+  _totpSecondsRemaining() {
+    return 30 - (Math.floor(Date.now() / 1000) % 30);
+  }
+
+  _startTotpTicker() {
+    this._stopTotpTicker();
+    this._totpInterval = setInterval(() => {
+      const remaining = this._totpSecondsRemaining();
+      const offset = RING_CIRCUMFERENCE * (1 - remaining / 30);
+      document.querySelectorAll('.totp-ring-progress').forEach((circle) => {
+        circle.style.strokeDashoffset = offset.toFixed(2);
       });
-
-      if (response.success) {
-        this._closeSearch();
-        window.close();
+      if (remaining === 30 && this.currentState === 'unlocked' && !this.searchQuery && this.siteMatches.length > 0) {
+        this._refreshSiteMatchesQuietly();
       }
-    } catch (err) {
-      console.error('[NexxPass] Fill error:', err);
-      alert(`Fill failed: ${err.message}`);
+    }, 1000);
+  }
+
+  _stopTotpTicker() {
+    if (this._totpInterval) {
+      clearInterval(this._totpInterval);
+      this._totpInterval = null;
     }
   }
 
-  /**
-   * Close search
-   */
-  _closeSearch() {
-    this.searchResults?.classList.add('hidden');
-    this.searchInput.value = '';
+  async _refreshSiteMatchesQuietly() {
+    if (!this.activeDomain) return;
+    try {
+      const resp = await chrome.runtime.sendMessage({
+        type: 'searchCredentials',
+        domain: this.activeDomain,
+        query: null,
+        limit: 20,
+        formKind: 'login',
+        promptUnlock: false
+      });
+      if (resp?.success) {
+        this.siteMatches = resp.data?.credentials || [];
+        if (!this.searchQuery) this._renderCurrentItems();
+      }
+    } catch (_) {}
   }
 
-  /**
-   * Close autofill
-   */
-  _closeAutofill() {
-    this.autofillMenu?.classList.add('hidden');
+  async _copyAndFillTotp(cred, totpBtn) {
+    try {
+      const resp = await chrome.runtime.sendMessage({
+        type: 'getTotpCode',
+        credentialId: cred.id,
+        domain: cred.domain || this.activeDomain || null
+      });
+      const code = resp?.data?.code || cred.totpCode;
+      if (!code) {
+        this._showToast('Could not generate 2FA code');
+        return;
+      }
+      await navigator.clipboard.writeText(code);
+      if (this.activeTab?.id != null) {
+        chrome.tabs.sendMessage(this.activeTab.id, { type: 'fillTotpCode', code }).catch(() => {});
+      }
+      const label = totpBtn.querySelector('.totp-code-text');
+      totpBtn.classList.add('copied');
+      if (label) label.textContent = '✓ Copied';
+      setTimeout(() => {
+        totpBtn.classList.remove('copied');
+        if (label) label.textContent = this._formatTotp(code);
+      }, 1500);
+    } catch (_) {
+      this._showToast('Could not copy 2FA code');
+    }
   }
 
-  /**
-   * Handle view all credentials
-   */
-  async _handleViewAll() {
-    this.currentCredentials = this.credentials;
-    this.resultsTitle.textContent = `All Credentials (${this.credentials.length})`;
-    this._renderSearchResults();
-    this.searchResults?.classList.remove('hidden');
+  async _fillOrCopyCredential(cred) {
+    if (this.activeTab?.id != null && this.activeDomain) {
+      try {
+        const resp = await chrome.tabs.sendMessage(this.activeTab.id, {
+          type: 'fillWithCredential',
+          credentialId: cred.id,
+          domain: cred.domain || this.activeDomain
+        });
+        if (resp?.success) {
+          window.close();
+          return;
+        }
+      } catch (_) {
+        // Tab has no content script (e.g. restricted page); fall back to clipboard copy
+      }
+    }
+
+    try {
+      const fillResp = await chrome.runtime.sendMessage({
+        type: 'getCredentialForFill',
+        credentialId: cred.id,
+        domain: cred.domain || this.activeDomain || ''
+      });
+      const secret = fillResp?.data?.password || fillResp?.data?.cardNumber || fillResp?.data?.username;
+      if (fillResp?.success && secret) {
+        await navigator.clipboard.writeText(secret);
+        this._showToast(`✓ Copied ${cred.recordType === 'card' ? 'card number' : 'password'}`);
+      } else {
+        this._showToast(fillResp?.error?.message || 'Unable to access item');
+      }
+    } catch (_) {
+      this._showToast('Unable to fill on this page');
+    }
   }
 
-  /**
-   * Handle generate password click
-   */
-  async _handleGenerateClick() {
+  /* ── Password Generator Sheet ───────────────────────────────────────── */
+
+  _openGenerator() {
     this._generatePassword();
     this.generateModal?.classList.remove('hidden');
   }
 
-  /**
-   * Generate password
-   */
+  _closeGenerator() {
+    this.generateModal?.classList.add('hidden');
+  }
+
   async _generatePasswordValue() {
     const options = {
-      length: Math.max(8, Math.min(128, parseInt(this.lengthInput?.value) || 16)),
-      useUppercase: this.uppercaseCheck?.checked ?? true,
-      useLowercase: this.lowercaseCheck?.checked ?? true,
-      useNumbers: this.numbersCheck?.checked ?? true,
-      useSymbols: this.symbolsCheck?.checked ?? true,
-      excludeAmbiguous: this.ambiguousCheck?.checked ?? false
+      length: Math.max(8, Math.min(64, parseInt(this.lengthRange?.value, 10) || 20)),
+      useUppercase: this.uppercaseChip?.dataset.checked !== 'false',
+      useLowercase: this.lowercaseChip?.dataset.checked !== 'false',
+      useNumbers: this.numbersChip?.dataset.checked !== 'false',
+      useSymbols: this.symbolsChip?.dataset.checked !== 'false',
+      excludeAmbiguous: false
     };
 
     try {
-      const response = await chrome.runtime.sendMessage({
-        type: 'generatePassword',
-        options: options
-      });
-      if (response?.success && response?.data?.password) {
-        return response.data.password;
+      const resp = await chrome.runtime.sendMessage({ type: 'generatePassword', options });
+      if (resp?.success && resp.data?.password) {
+        return resp.data.password;
       }
-    } catch (err) {
-      console.warn('[NexxPass] Native generate password fallback:', err);
-    }
+    } catch (_) {}
 
     return this._generateLocalPassword(options);
   }
 
   async _generatePassword() {
-    this.generatedPassword.value = await this._generatePasswordValue();
+    const pw = await this._generatePasswordValue();
+    this.generatedValue = pw;
+    this._renderGeneratedPreview(pw);
+    this._renderStrength(pw);
+  }
+
+  _renderGeneratedPreview(pw) {
+    if (!this.generatedPasswordPreview) return;
+    this.generatedPasswordPreview.innerHTML = '';
+    for (const ch of pw) {
+      const span = document.createElement('span');
+      span.textContent = ch;
+      if (/[0-9]/.test(ch)) span.className = 'gen-char-digit';
+      else if (/[^A-Za-z0-9]/.test(ch)) span.className = 'gen-char-symbol';
+      this.generatedPasswordPreview.appendChild(span);
+    }
+  }
+
+  _renderStrength(pw) {
+    if (!this.genStrengthSegments) return;
+    this.genStrengthSegments.className = 'strength-segments';
+    let score = 0;
+    if (pw.length >= 12) score++;
+    if (pw.length >= 16) score++;
+    if (/[a-z]/.test(pw) && /[A-Z]/.test(pw)) score++;
+    if (/[0-9]/.test(pw)) score++;
+    if (/[^A-Za-z0-9]/.test(pw)) score++;
+    const level = score >= 5 ? 'level-strong' : score >= 4 ? 'level-good' : score >= 3 ? 'level-fair' : 'level-weak';
+    this.genStrengthSegments.classList.add(level);
   }
 
   _generateLocalPassword(options) {
-    let upper = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-    let lower = 'abcdefghijklmnopqrstuvwxyz';
-    let digits = '0123456789';
-    let symbols = '!@#$%^&*()-_=+[]{};:,.?/';
-    if (options.excludeAmbiguous) {
-      upper = upper.replace(/[ILOS]/g, '');
-      lower = lower.replace(/[ilo]/g, '');
-      digits = digits.replace(/[01]/g, '');
-    }
-
+    const upper = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const lower = 'abcdefghijklmnopqrstuvwxyz';
+    const digits = '0123456789';
+    const symbols = '!@#$%^&*()-_=+[]{};:,.?/';
     const pools = [];
     if (options.useUppercase) pools.push(upper);
     if (options.useLowercase) pools.push(lower);
@@ -569,101 +911,56 @@ class PopupController {
     return chars.join('');
   }
 
-  /**
-   * Copy generated password
-   */
   async _copyGenerated() {
+    if (!this.generatedValue) return;
     try {
-      await navigator.clipboard.writeText(this.generatedPassword.value);
-      const btn = this.copyGeneratedButton;
-      if (!btn || btn.dataset.copied === 'true') return;
-      const originalChildren = Array.from(btn.childNodes);
-      btn.dataset.copied = 'true';
-      btn.textContent = '✓';
-      setTimeout(() => {
-        btn.replaceChildren(...originalChildren);
-        delete btn.dataset.copied;
-      }, 1600);
-    } catch (err) {
-      console.error('[NexxPass] Copy error:', err);
+      await navigator.clipboard.writeText(this.generatedValue);
+      this._showToast('✓ Password copied');
+    } catch (_) {
+      this._showToast('Copy failed');
     }
   }
 
-  /**
-   * Use generated password
-   */
   async _useGenerated() {
+    if (!this.generatedValue) return;
     try {
-      const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (tabs.length === 0) {
-        alert('No active tab found');
-        return;
-      }
+      await navigator.clipboard.writeText(this.generatedValue);
+    } catch (_) {}
 
-      // Inject password into active password field
-      await chrome.tabs.sendMessage(tabs[0].id, {
-        type: 'insertPassword',
-        password: this.generatedPassword.value
-      });
-
-      this._closeGenerate();
-    } catch (err) {
-      console.error('[NexxPass] Use password error:', err);
+    if (this.activeTab?.id != null) {
+      try {
+        await chrome.tabs.sendMessage(this.activeTab.id, {
+          type: 'insertPassword',
+          password: this.generatedValue
+        });
+      } catch (_) {}
     }
+    this._closeGenerator();
+    this._showToast('✓ Password copied & ready');
   }
 
-  /**
-   * Close generate modal
-   */
-  _closeGenerate() {
-    this.generateModal?.classList.add('hidden');
-  }
+  /* ── Add Item Sheet ─────────────────────────────────────────────────── */
 
-  /**
-   * Handle new item
-   */
-  async _handleNewItem() {
+  _openNewItem() {
     this._setNewItemType('login');
     this.newItemError?.classList.add('hidden');
-    if (this.newItemUsername) this.newItemUsername.value = '';
-    if (this.newItemPassword) {
-      this.newItemPassword.value = '';
-      this.newItemPassword.type = 'password';
-    }
-    if (this.newItemTotp) this.newItemTotp.value = '';
-    if (this.newItemCardHolder) this.newItemCardHolder.value = '';
-    if (this.newItemCardNumber) this.newItemCardNumber.value = '';
-    if (this.newItemCardMonth) this.newItemCardMonth.value = '';
-    if (this.newItemCardYear) this.newItemCardYear.value = '';
-    if (this.newItemCardCvc) this.newItemCardCvc.value = '';
-    if (this.newItemFullName) this.newItemFullName.value = '';
-    if (this.newItemEmail) this.newItemEmail.value = '';
-    if (this.newItemPhone) this.newItemPhone.value = '';
-    if (this.newItemAddress) this.newItemAddress.value = '';
+    [
+      this.newItemUsername, this.newItemPassword, this.newItemTotp,
+      this.newItemCardHolder, this.newItemCardNumber, this.newItemCardMonth,
+      this.newItemCardYear, this.newItemCardCvc,
+      this.newItemFullName, this.newItemEmail, this.newItemPhone, this.newItemAddress
+    ].forEach((el) => { if (el) el.value = ''; });
+    if (this.newItemPassword) this.newItemPassword.type = 'password';
 
-    try {
-      const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-      const rawUrl = tabs[0]?.url || '';
-      if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
-        const parsed = new URL(rawUrl);
-        if (this.newItemTitle) this.newItemTitle.value = parsed.hostname;
-        if (this.newItemUrl) this.newItemUrl.value = parsed.origin;
-      } else {
-        if (this.newItemTitle) this.newItemTitle.value = '';
-        if (this.newItemUrl) this.newItemUrl.value = '';
-      }
-    } catch (_) {
-      // Ignore tab URL read errors
-    }
-
+    if (this.newItemTitle) this.newItemTitle.value = this.activeDomain || '';
+    if (this.newItemUrl) this.newItemUrl.value = this.activeOrigin || '';
     this.newItemModal?.classList.remove('hidden');
+    setTimeout(() => (this.activeDomain ? this.newItemUsername : this.newItemTitle)?.focus(), 40);
   }
 
   _setNewItemType(type) {
     this.newItemType = type;
-    this.newItemTabs.forEach(tab => {
-      tab.classList.toggle('active', tab.dataset.type === type);
-    });
+    this.newItemTabs.forEach((tab) => tab.classList.toggle('active', tab.dataset.type === type));
     this.newItemLoginFields?.classList.toggle('hidden', type !== 'login');
     this.newItemCardFields?.classList.toggle('hidden', type !== 'card');
     this.newItemIdentityFields?.classList.toggle('hidden', type !== 'identity');
@@ -674,9 +971,9 @@ class PopupController {
     this.newItemModal?.classList.add('hidden');
   }
 
-  _showNewItemError(message) {
+  _showNewItemError(msg) {
     if (!this.newItemError) return;
-    this.newItemError.textContent = message;
+    this.newItemError.textContent = msg;
     this.newItemError.classList.remove('hidden');
   }
 
@@ -691,14 +988,12 @@ class PopupController {
       const password = this.newItemPassword?.value || '';
       const totpSecret = this.newItemTotp?.value.trim() || '';
       if (!username && !password && !totpSecret) {
-        this._showNewItemError('Enter a username, password, or 2FA authenticator key.');
+        this._showNewItemError('Enter a username, password, or 2FA secret.');
         return;
       }
-      let domain = '';
+      let domain = this.activeDomain || '';
       try {
-        if (url) {
-          domain = new URL(url.includes('://') ? url : `https://${url}`).hostname;
-        }
+        if (url) domain = new URL(url.includes('://') ? url : `https://${url}`).hostname;
       } catch (_) {}
       credentialData = {
         recordType: (!username && !password && totpSecret) ? 'authenticator' : 'login',
@@ -746,17 +1041,15 @@ class PopupController {
 
     if (this.saveNewItemButton) {
       this.saveNewItemButton.disabled = true;
-      this.saveNewItemButton.textContent = 'Saving...';
+      this.saveNewItemButton.textContent = 'Saving…';
     }
 
     try {
-      const resp = await chrome.runtime.sendMessage({
-        type: 'saveCredential',
-        credentialData
-      });
+      const resp = await chrome.runtime.sendMessage({ type: 'saveCredential', credentialData });
       if (resp?.success) {
-        await this._loadVaultMetadata();
         this._closeNewItem();
+        await this._loadUnlockedData();
+        this._showToast('✓ Saved to NexxPass');
       } else {
         this._showNewItemError(resp?.error?.message || 'Failed to save item.');
       }
@@ -765,47 +1058,38 @@ class PopupController {
     } finally {
       if (this.saveNewItemButton) {
         this.saveNewItemButton.disabled = false;
-        this.saveNewItemButton.textContent = 'Save Item';
+        this.saveNewItemButton.textContent = 'Save';
       }
     }
   }
 
-  /**
-   * Handle settings
-   */
-  _handleSettings() {
+  _openSettings() {
     chrome.runtime.openOptionsPage?.();
   }
 
-  /**
-   * Handle lock
-   */
   async _handleLock() {
     try {
-      // Send lock request to background
-      await chrome.runtime.sendMessage({
-        type: 'lockVault'
-      });
-
+      await chrome.runtime.sendMessage({ type: 'lockVault' });
       this.vaultStatus = 'locked';
-      this._updateStatusIndicator();
+      this._stopTotpTicker();
       this._showState('locked');
+      setTimeout(() => this.masterPasswordInput?.focus(), 40);
     } catch (err) {
-      console.error('[NexxPass] Lock error:', err);
+      console.error('[NexxPass Popup] Lock error:', err);
     }
   }
 
-  /**
-   * Escape HTML to prevent XSS
-   */
-  _escapeHtml(text) {
-    const div = document.createElement('div');
-    div.textContent = text;
-    return div.innerHTML;
+  _showToast(message) {
+    if (!this.toastBanner) return;
+    this.toastBanner.textContent = message;
+    this.toastBanner.classList.remove('hidden');
+    clearTimeout(this._toastTimer);
+    this._toastTimer = setTimeout(() => {
+      this.toastBanner?.classList.add('hidden');
+    }, 2000);
   }
 }
 
-// Initialize popup controller on load
 document.addEventListener('DOMContentLoaded', () => {
-  new PopupController();
+  window.popupController = new PopupController();
 });

@@ -1,20 +1,20 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/constants/settings_store.dart';
 import '../../../services/qr_scanner.dart';
-import '../../../services/sync/account_recovery_service.dart';
 import '../../../services/sync/sync_client.dart';
 import '../../../services/sync/sync_crypto.dart';
 import '../../../services/sync/sync_engine.dart';
 import '../../../services/vault_service.dart';
+import '../../../widgets/macos_ui_ref_kit.dart';
 import '../../biometric/providers/biometric_providers.dart';
 import '../providers/settings_provider.dart';
 import '../widgets/export_account_recovery_dialog.dart';
@@ -473,131 +473,6 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
     await _loadDevices();
   }
 
-  Future<void> _showRecoveryQrDialog() async {
-    final ready = await _ensureSyncReadyForPairing();
-    if (!ready || !mounted) return;
-
-    final masterPassword = await showDialog<String>(
-      context: context,
-      builder: (ctx) => const _PairingAuthDialog(),
-    );
-    if (masterPassword == null || masterPassword.isEmpty || !mounted) return;
-
-    late final Uint8List recoveryBytes;
-    try {
-      await VaultService.instance.verifyMasterPassword(
-        encodeMasterPassword(masterPassword),
-      );
-      recoveryBytes = await AccountRecoveryService.instance
-          .exportEncryptedRecovery(masterPassword: masterPassword);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not create recovery QR: $e')),
-        );
-      }
-      return;
-    }
-
-    final recoveryUri = AccountRecoveryService.toRecoveryQrUri(recoveryBytes);
-    if (recoveryUri.length > AccountRecoveryService.maxRecoveryQrUriLength) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Recovery data is too large for a QR code. Export a recovery file instead.',
-            ),
-          ),
-        );
-      }
-      return;
-    }
-
-    if (!mounted) return;
-
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final primaryBlack = isDark ? Colors.white : const Color(0xFF111114);
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => Dialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Row(
-                children: [
-                  Icon(Icons.shield_outlined, size: 28),
-                  SizedBox(width: 10),
-                  Text(
-                    'Encrypted Recovery QR',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Text(
-                'Scan this code on the new device, then enter this account’s master password to restore sync. This QR contains an encrypted recovery backup; treat it like your recovery file.',
-                style: TextStyle(
-                  fontSize: 13,
-                  color: primaryBlack.withValues(alpha: 0.7),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Center(
-                child: Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.08),
-                        blurRadius: 10,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: QrImageView(
-                    data: recoveryUri,
-                    version: QrVersions.auto,
-                    size: 220,
-                    backgroundColor: Colors.white,
-                    semanticsLabel: 'Encrypted account recovery QR',
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.copy, size: 16),
-                label: const Text('Copy Recovery URI'),
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(text: recoveryUri));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        'Encrypted recovery URI copied to clipboard.',
-                      ),
-                      duration: Duration(seconds: 2),
-                    ),
-                  );
-                },
-              ),
-              const SizedBox(height: 12),
-              FilledButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('Done'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   void _showExportRecoveryDialog() {
     showDialog<void>(
       context: context,
@@ -856,21 +731,6 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
               const Divider(height: 1, indent: 52),
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: const SettingsIconBadge(icon: Icons.qr_code_2),
-                title: const Text(
-                  'Show Recovery QR Code',
-                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
-                ),
-                subtitle: const Text(
-                  'Display an encrypted offline recovery backup code',
-                  style: TextStyle(fontSize: 12),
-                ),
-                trailing: const Icon(Icons.chevron_right, size: 20),
-                onTap: _showRecoveryQrDialog,
-              ),
-              const Divider(height: 1, indent: 52),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
                 leading: const SettingsIconBadge(icon: Icons.shield_outlined),
                 title: const Text(
                   'Export Account Recovery',
@@ -936,14 +796,200 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
       ],
     );
 
+    final isMacOS =
+        !kIsWeb &&
+        (Platform.isMacOS || theme.platform == TargetPlatform.macOS);
+
+    if (isMacOS && !widget.showAppBar) {
+      final accent = MacosUiTokens.accent(isDark);
+      final currentDeviceId = SettingsStore.syncDeviceId;
+      final activeDevices = _devices.where((d) => !d.isRevoked).toList();
+
+      final leftColumn = ListView(
+        padding: const EdgeInsets.fromLTRB(36, 16, 36, 28),
+        children: [
+          Text(
+            'Sync',
+            style: theme.textTheme.headlineSmall?.copyWith(
+              fontSize: 24,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.3,
+            ),
+          ),
+          const SizedBox(height: 16),
+          MacosSettingsCard(
+            children: [
+              MacosSettingsRow(
+                title: 'Sync across devices',
+                subtitle:
+                    'End-to-end encrypted. Only your devices hold the keys.',
+                trailing: CupertinoSwitch(
+                  value: true,
+                  activeTrackColor: accent,
+                  onChanged: (_) => _confirmTurnOffSync(),
+                ),
+              ),
+              ValueListenableBuilder<SyncState>(
+                valueListenable: SyncEngine.instance.stateNotifier,
+                builder: (context, syncState, _) {
+                  final syncing =
+                      syncState == SyncState.syncing || _isSyncing;
+                  final statusText = syncing
+                      ? 'Syncing encrypted changes…'
+                      : syncState == SyncState.offline
+                      ? 'Offline · will retry automatically'
+                      : syncState == SyncState.error
+                      ? 'Sync paused · tap Sync Now to retry'
+                      : 'Last synced ${_formatLastSyncTime(SettingsStore.syncLastSyncedAt != null ? DateTime.fromMillisecondsSinceEpoch(SettingsStore.syncLastSyncedAt!).toIso8601String() : null)}';
+                  return MacosSettingsRow(
+                    title: 'Sync status',
+                    subtitle: statusText,
+                    trailing: MacosGlassPillButton(
+                      label: syncing ? 'Syncing…' : 'Sync Now',
+                      onPressed: syncing ? null : _manualSync,
+                    ),
+                  );
+                },
+              ),
+              MacosSettingsRow(
+                title: 'Export recovery file',
+                subtitle:
+                    'Encrypted backup file protected by master password',
+                isLast: true,
+                trailing: MacosGlassPillButton(
+                  label: 'Export…',
+                  onPressed: _showExportRecoveryDialog,
+                ),
+              ),
+            ],
+          ),
+          MacosSectionLabel(
+            'Devices',
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  icon: const Icon(CupertinoIcons.refresh, size: 15),
+                  tooltip: 'Refresh devices',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _loadingDevices ? null : _loadDevices,
+                ),
+                const SizedBox(width: 4),
+                FilledButton.icon(
+                  onPressed: _showPairingInviteQrDialog,
+                  icon: const Icon(CupertinoIcons.plus, size: 14),
+                  label: const Text(
+                    'Add Device',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                  ),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: accent,
+                    foregroundColor: Colors.white,
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    minimumSize: const Size(0, 32),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          MacosSettingsCard(
+            children: _loadingDevices && activeDevices.isEmpty
+                ? const [
+                    Padding(
+                      padding: EdgeInsets.all(20),
+                      child: Center(child: CircularProgressIndicator()),
+                    ),
+                  ]
+                : activeDevices.isEmpty
+                ? [
+                    MacosSettingsRow(
+                      title: 'This Mac',
+                      subtitle: 'Active sync session',
+                      isLast: true,
+                      leading: Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: accent,
+                        ),
+                        child: const Icon(
+                          CupertinoIcons.desktopcomputer,
+                          size: 16,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ]
+                : [
+                    for (var i = 0; i < activeDevices.length; i++)
+                      Builder(
+                        builder: (context) {
+                          final device = activeDevices[i];
+                          final isThisDevice =
+                              device.deviceId == currentDeviceId;
+                          final lastSyncAt =
+                              device.lastSeenAt ?? device.firstSyncAt;
+                          return MacosSettingsRow(
+                            title: isThisDevice
+                                ? '${device.deviceLabel} · This Mac'
+                                : device.deviceLabel,
+                            subtitle: device.firstSyncAt?.isNotEmpty == true
+                                ? 'Synced ${_formatLastSyncTime(lastSyncAt)}'
+                                : 'Connected',
+                            isLast: i == activeDevices.length - 1,
+                            leading: Container(
+                              width: 34,
+                              height: 34,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: isThisDevice
+                                    ? accent
+                                    : (isDark
+                                          ? const Color(0xFF3A3F52)
+                                          : const Color(0xFF5F5F64)),
+                              ),
+                              child: Icon(
+                                _getDeviceIcon(device.deviceLabel),
+                                size: 16,
+                                color: Colors.white,
+                              ),
+                            ),
+                            trailing: isThisDevice
+                                ? null
+                                : MacosGlassPillButton(
+                                    label: 'Remove',
+                                    onPressed: () =>
+                                        _confirmRevokeDevice(device),
+                                  ),
+                          );
+                        },
+                      ),
+                  ],
+          ),
+        ],
+      );
+
+      return Material(
+        color: Colors.transparent,
+        child: leftColumn,
+      );
+    }
+
+    final Widget responsiveBody = body;
+
     if (!widget.showAppBar) {
-      return Scaffold(backgroundColor: Colors.transparent, body: body);
+      return Scaffold(backgroundColor: Colors.transparent, body: responsiveBody);
     }
 
     return Scaffold(
       extendBodyBehindAppBar: true,
       appBar: buildFrostedAppBar(context: context, title: 'Sync Settings'),
-      body: body,
+      body: responsiveBody,
     );
   }
 
@@ -1299,7 +1345,7 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
     final primaryBlack = isDark ? Colors.white : const Color(0xFF111114);
 
     return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      clipBehavior: Clip.antiAlias,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
         child: Column(
@@ -1569,8 +1615,8 @@ class _PairingMasterPasswordDialogState
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      actionsAlignment: MainAxisAlignment.center,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      actionsAlignment: MainAxisAlignment.end,
+      clipBehavior: Clip.antiAlias,
       title: const Row(
         children: [
           Icon(Icons.shield_outlined, size: 24),
@@ -1798,7 +1844,7 @@ class _PairingInviteQrDialogState extends State<_PairingInviteQrDialog> {
         (_incomingRequest?['device_label'] as String?) ?? 'New Device';
 
     return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 380),
         child: Padding(

@@ -2,7 +2,10 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../../../widgets/macos_ui_ref_kit.dart';
 
 import '../../../core/errors/vault_errors.dart';
 import '../../../services/sync/account_recovery_service.dart';
@@ -128,111 +131,102 @@ class _ExportAccountRecoveryDialogState extends State<ExportAccountRecoveryDialo
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
 
-    return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      title: const Row(
-        children: [
-          Icon(Icons.shield_outlined, size: 24),
-          SizedBox(width: 10),
-          Text('Export Account Recovery', style: TextStyle(fontSize: 18)),
-        ],
-      ),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Creates an encrypted, tamper-evident backup of your sync credentials (.nxprec). You can use this file to restore your account without typing recovery phrases.',
-              style: TextStyle(
-                fontSize: 13,
-                color: scheme.onSurface.withValues(alpha: 0.7),
-                height: 1.35,
-              ),
-            ),
-            const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: scheme.primaryContainer.withValues(alpha: 0.35),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: scheme.primary.withValues(alpha: 0.2),
-                ),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.lock_outline, size: 20, color: scheme.primary),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'Protected by your Master Password. Biometric unlock cannot be used for recovery exports.',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: scheme.onPrimaryContainer,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (_errorMessage != null) ...[
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: scheme.errorContainer,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  _errorMessage!,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.onErrorContainer,
-                  ),
-                ),
-              ),
-            ],
-            const SizedBox(height: 16),
-            TextField(
-              key: const Key('recovery_master_password_field'),
-              controller: _masterPassCtrl,
-              obscureText: _obscurePass,
-              autofocus: true,
-              decoration: InputDecoration(
-                labelText: 'Master Password',
-                prefixIcon: const Icon(Icons.password_outlined),
-                suffixIcon: IconButton(
-                  icon: Icon(
-                    _obscurePass ? Icons.visibility_outlined : Icons.visibility_off_outlined,
-                  ),
-                  onPressed: () => setState(() => _obscurePass = !_obscurePass),
-                ),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              onChanged: (_) => setState(() {}),
-              onSubmitted: (_) {
-                if (_canSubmit) _performExport();
-              },
-            ),
-          ],
-        ),
-      ),
-      actionsAlignment: MainAxisAlignment.center,
+    return MacosGlassDialog(
+      title: 'Export Account Recovery',
+      subtitle:
+          'Creates an encrypted, tamper-evident backup (.nxprec) of your sync credentials.',
+      icon: CupertinoIcons.shield_lefthalf_fill,
+      maxWidth: 440,
+      dismissibleWithEscape: !_loading,
       actions: [
-        TextButton.icon(
+        MacosGlassPillButton(
+          label: 'Cancel',
           onPressed: _loading ? null : () => Navigator.of(context).pop(),
-          icon: const Icon(Icons.close_rounded, size: 18),
-          label: const Text('Cancel', maxLines: 1, softWrap: false),
         ),
-        FilledButton.icon(
+        FilledButton(
           key: const Key('recovery_export_submit_button'),
           onPressed: _canSubmit ? _performExport : null,
-          icon: _loading
-              ? const FilledButtonSpinner(size: 18)
-              : const Icon(Icons.download_rounded, size: 18),
-          label: const Text('Export', maxLines: 1, softWrap: false),
+          child: _loading
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: FilledButtonSpinner(size: 16),
+                )
+              : const Text('Export', maxLines: 1, softWrap: false),
         ),
       ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: scheme.primaryContainer.withValues(alpha: 0.35),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: scheme.primary.withValues(alpha: 0.2),
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.lock_outline, size: 19, color: scheme.primary),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Protected by your Master Password. Biometric unlock cannot be used for recovery exports.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onPrimaryContainer,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (_errorMessage != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: scheme.errorContainer.withValues(alpha: 0.7),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: scheme.error.withValues(alpha: 0.35),
+                ),
+              ),
+              child: Text(
+                _errorMessage!,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onErrorContainer,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 14),
+          TextField(
+            key: const Key('recovery_master_password_field'),
+            controller: _masterPassCtrl,
+            obscureText: _obscurePass,
+            autofocus: true,
+            decoration: InputDecoration(
+              labelText: 'Master Password',
+              prefixIcon: const Icon(CupertinoIcons.lock, size: 18),
+              suffixIcon: IconButton(
+                icon: Icon(
+                  _obscurePass ? CupertinoIcons.eye : CupertinoIcons.eye_slash,
+                  size: 18,
+                ),
+                onPressed: () => setState(() => _obscurePass = !_obscurePass),
+              ),
+            ),
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) {
+              if (_canSubmit) _performExport();
+            },
+          ),
+        ],
+      ),
     );
   }
 }

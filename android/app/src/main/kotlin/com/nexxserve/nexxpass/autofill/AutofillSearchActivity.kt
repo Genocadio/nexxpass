@@ -91,6 +91,7 @@ class AutofillSearchActivity : AppCompatActivity() {
     private var usernameIds: List<AutofillId> = emptyList()
     private var passwordIds: List<AutofillId> = emptyList()
     private var cardTargets: Map<AutofillId, NexxPassAutofillService.Companion.CardTarget>? = null
+    private var identityTargets: Map<AutofillId, NexxPassAutofillService.Companion.IdentityTarget>? = null
     private var formKind: String = "login"
     private var searchDomain: String = ""
     private var lockedDialog: AlertDialog? = null
@@ -157,11 +158,13 @@ class AutofillSearchActivity : AppCompatActivity() {
             intent.getStringExtra(EXTRA_ACCESSIBILITY_FORM)
         } else {
             intent.getStringExtra(NexxPassAutofillService.EXTRA_SEARCH_FORM_KIND)
-        }?.takeIf { it == "card" } ?: "login"
+        }?.takeIf { it == "card" || it == "identity" } ?: "login"
         subtitleView.text = when {
             domain.isNotEmpty() && noun == "card" -> "Pay at $domain"
+            domain.isNotEmpty() && noun == "identity" -> "Fill details for $domain"
             domain.isNotEmpty() -> "Sign in to $domain"
             noun == "card" -> "Pick a saved card"
+            noun == "identity" -> "Pick saved details"
             else -> "Pick a saved login"
         }
 
@@ -213,13 +216,17 @@ class AutofillSearchActivity : AppCompatActivity() {
             // fill and the records to list, so a payment form's search screen
             // shows cards and a login form's shows logins — never a mix.
             formKind = intent.getStringExtra(NexxPassAutofillService.EXTRA_SEARCH_FORM_KIND)
-                ?.takeIf { it == "card" } ?: "login"
+                ?.takeIf { it == "card" || it == "identity" } ?: "login"
 
             val form = structure?.let { NexxPassAutofillService.parseForm(it) }
             cardTargets = (form as? NexxPassAutofillService.Companion.ParsedForm.Card)?.parsed?.targets
+            identityTargets =
+                (form as? NexxPassAutofillService.Companion.ParsedForm.Identity)?.parsed?.targets
             val login = (form as? NexxPassAutofillService.Companion.ParsedForm.Login)?.parsed
-            usernameIds = login?.usernameIds.orEmpty()
-            passwordIds = login?.passwordIds.orEmpty()
+            if (login != null) {
+                usernameIds = login.usernameIds
+                passwordIds = login.passwordIds
+            }
 
             val cardFields = cardTargets.orEmpty().keys
             if (formKind == "card" && cardFields.isEmpty()) {
@@ -227,7 +234,12 @@ class AutofillSearchActivity : AppCompatActivity() {
                 finishCanceled()
                 return
             }
-            if (formKind != "card" && usernameIds.isEmpty() && passwordIds.isEmpty()) {
+            if (formKind == "identity" && identityTargets.isNullOrEmpty()) {
+                Log.w(TAG, "No fillable identity fields in the search request")
+                finishCanceled()
+                return
+            }
+            if (formKind == "login" && usernameIds.isEmpty() && passwordIds.isEmpty()) {
                 Log.w(TAG, "No fillable login fields in the search request")
                 finishCanceled()
                 return
@@ -307,14 +319,27 @@ class AutofillSearchActivity : AppCompatActivity() {
                 val raw = NexxPassAutofillService.queryBridge(obtained, "listRecords", null)
                 // The bridge returns every record; keep only the kind this form
                 // accepts so a username is never shown next to a card number.
+                val wantedType = when (formKind) {
+                    "card" -> "card"
+                    "identity" -> "identity"
+                    else -> "login"
+                }
                 val records = decodeRecords(raw)
-                    .filter { it["recordType"] == if (formKind == "card") "card" else "login" }
+                    .filter { it["recordType"] == wantedType }
                 post {
                     loadingView.visibility = View.GONE
                     allRecords = records
-                    val noun = if (formKind == "card") "card" else "login"
+                    val noun = when (formKind) {
+                        "card" -> "card"
+                        "identity" -> "identity"
+                        else -> "login"
+                    }
                     subtitleView.text = if (records.isEmpty()) {
-                        if (formKind == "card") "No saved cards yet" else "No saved logins yet"
+                        when (formKind) {
+                            "card" -> "No saved cards yet"
+                            "identity" -> "No saved identities yet"
+                            else -> "No saved logins yet"
+                        }
                     } else {
                         "${records.size} saved $noun${if (records.size == 1) "" else "s"}"
                     }
@@ -350,35 +375,48 @@ class AutofillSearchActivity : AppCompatActivity() {
                     return@execute
                 }
                 val targets = cardTargets
-                val dataset = if (formKind == "card" && targets != null) {
-                    NexxPassAutofillService.buildCardDataset(
-                        this,
-                        inlineSpec = null,
-                        engine = selectedEngine,
-                        record = record,
-                        card = NexxPassAutofillService.Companion.ParsedCard(
-                            targets = targets,
-                            numberIds = targets.keys.toList(),
-                            optionalIds = emptyList(),
-                        ),
-                    )
-                } else {
-                    NexxPassAutofillService.buildDataset(
-                        this,
-                        inlineSpec = null,
-                        engine = selectedEngine,
-                        record = record,
-                        usernameIds = usernameIds,
-                        passwordIds = passwordIds
-                    )
+                val identityFields = identityTargets
+                val dataset = when {
+                    formKind == "card" && targets != null ->
+                        NexxPassAutofillService.buildCardDataset(
+                            this,
+                            inlineSpec = null,
+                            engine = selectedEngine,
+                            record = record,
+                            card = NexxPassAutofillService.Companion.ParsedCard(
+                                targets = targets,
+                                numberIds = targets.keys.toList(),
+                                optionalIds = emptyList(),
+                            ),
+                        )
+                    formKind == "identity" && identityFields != null ->
+                        NexxPassAutofillService.buildIdentityDataset(
+                            this,
+                            inlineSpec = null,
+                            engine = selectedEngine,
+                            record = record,
+                            identity = NexxPassAutofillService.Companion.ParsedIdentity(
+                                targets = identityFields,
+                                optionalIds = emptyList(),
+                            ),
+                        )
+                    else ->
+                        NexxPassAutofillService.buildDataset(
+                            this,
+                            inlineSpec = null,
+                            engine = selectedEngine,
+                            record = record,
+                            usernameIds = usernameIds,
+                            passwordIds = passwordIds
+                        )
                 }
                 post {
                     if (dataset == null) {
                         isFilling = false
-                        subtitleView.text = if (formKind == "card") {
-                            "Could not fill that card"
-                        } else {
-                            "Could not fill that login"
+                        subtitleView.text = when (formKind) {
+                            "card" -> "Could not fill that card"
+                            "identity" -> "Could not fill those details"
+                            else -> "Could not fill that login"
                         }
                         return@post
                     }
@@ -402,10 +440,10 @@ class AutofillSearchActivity : AppCompatActivity() {
                 // reach the uncaught handler and kill the app process.
                 post {
                     isFilling = false
-                    subtitleView.text = if (formKind == "card") {
-                        "Could not fill that card"
-                    } else {
-                        "Could not fill that login"
+                    subtitleView.text = when (formKind) {
+                        "card" -> "Could not fill that card"
+                        "identity" -> "Could not fill those details"
+                        else -> "Could not fill that login"
                     }
                 }
             }
@@ -487,11 +525,19 @@ class AutofillSearchActivity : AppCompatActivity() {
         searchAdapter.updateRows(filtered)
         when {
             allRecords.isEmpty() -> {
-                emptyView.text = if (formKind == "card") "No saved cards yet" else "No saved logins yet"
+                emptyView.text = when (formKind) {
+                    "card" -> "No saved cards yet"
+                    "identity" -> "No saved identities yet"
+                    else -> "No saved logins yet"
+                }
                 emptyView.visibility = View.VISIBLE
             }
             filtered.isEmpty() -> {
-                emptyView.text = if (formKind == "card") "No matching cards" else "No matching logins"
+                emptyView.text = when (formKind) {
+                    "card" -> "No matching cards"
+                    "identity" -> "No matching identities"
+                    else -> "No matching logins"
+                }
                 emptyView.visibility = View.VISIBLE
             }
             else -> emptyView.visibility = View.GONE
@@ -594,10 +640,10 @@ class AutofillSearchActivity : AppCompatActivity() {
             avatarView.text = title.trim().take(1).uppercase().ifEmpty { "•" }
             text1.text = title
             // Cards have no username; the brand is what identifies one.
-            text2.text = if (formKind == "card") {
-                record["cardBrand"].orEmpty().ifEmpty { "Saved card" }
-            } else {
-                record["username"].orEmpty().ifEmpty { "Saved login" }
+            text2.text = when (formKind) {
+                "card" -> record["cardBrand"].orEmpty().ifEmpty { "Saved card" }
+                "identity" -> record["title"].orEmpty().ifEmpty { "Saved identity" }
+                else -> record["username"].orEmpty().ifEmpty { "Saved login" }
             }
             return view
         }

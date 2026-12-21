@@ -555,7 +555,8 @@ void main() {
       );
       final credId = (saveResp['data'] as Map)['id'] as String;
 
-      // 1. Sibling subdomain (gist.github.com) shares eTLD+1 (github.com) -> matches
+      // 1. A sibling subdomain (gist.github.com) must NOT receive a credential
+      //    saved on login.github.com (asymmetric host matching).
       final siblingSearch = await BrowserExtensionBridge.handleRequest(
         _buildSignedRequest(
           sessionKeyB64: sessionKey,
@@ -565,7 +566,33 @@ void main() {
         ),
       );
       expect(siblingSearch['success'], isTrue);
-      expect((siblingSearch['data'] as Map)['credentials'], hasLength(1));
+      expect((siblingSearch['data'] as Map)['credentials'], isEmpty);
+
+      // 2. A credential saved on the parent domain DOES cover its subdomains.
+      await BrowserExtensionBridge.handleRequest(
+        _buildSignedRequest(
+          sessionKeyB64: sessionKey,
+          id: 'save-parent-domain',
+          action: 'saveCredential',
+          params: {
+            'recordType': 'login',
+            'domain': 'github.com',
+            'url': 'https://github.com',
+            'username': 'parent-user',
+            'password': 'parent-password',
+          },
+        ),
+      );
+      final childSearch = await BrowserExtensionBridge.handleRequest(
+        _buildSignedRequest(
+          sessionKeyB64: sessionKey,
+          id: 'search-child',
+          action: 'searchCredentials',
+          params: {'domain': 'gist.github.com'},
+        ),
+      );
+      expect(childSearch['success'], isTrue);
+      expect((childSearch['data'] as Map)['credentials'], hasLength(1));
 
       // 2. Phishing lookalikes must NOT match or fill
       for (final badDomain in [

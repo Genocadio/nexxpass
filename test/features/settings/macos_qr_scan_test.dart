@@ -79,26 +79,30 @@ void main() {
     },
   );
 
-  testWidgets('sync settings shows recovery QR but hides the scan row', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      ProviderScope(
-        child: MaterialApp(
-          home: SyncSettingsScreen(syncClient: FakeSyncClient()),
+  testWidgets(
+    'sync settings shows pairing QR & export recovery but hides scan & recovery QR rows',
+    (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: SyncSettingsScreen(syncClient: FakeSyncClient()),
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.text('Show Recovery QR Code'), findsOneWidget);
-    expect(find.text('Scan QR to Pair Device'), findsNothing);
+      expect(find.text('Show Pairing QR Code'), findsOneWidget);
+      expect(find.text('Export Account Recovery'), findsOneWidget);
+      expect(find.text('Show Recovery QR Code'), findsNothing);
+      expect(find.text('Scan QR to Pair Device'), findsNothing);
 
-    // Nothing tappable means no scan can be triggered.
-    await tester.tap(find.text('Show Recovery QR Code'), warnIfMissed: false);
-    await tester.pumpAndSettle();
-    expect(fakeQr.scanCount, 0);
-  }, variant: macOs);
+      // Nothing tappable means no scan can be triggered.
+      await tester.tap(find.text('Show Pairing QR Code'), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(fakeQr.scanCount, 0);
+    },
+    variant: macOs,
+  );
 
   testWidgets('sync setup wizard hides the scan row', (tester) async {
     await tester.pumpWidget(

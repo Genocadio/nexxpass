@@ -18,7 +18,8 @@ class PlatformService {
       _browserExtensionHandler;
   static Future<Map<String, dynamic>> Function(Map<String, dynamic> args)?
       _menuBarUnlockHandler;
-  static VoidCallback? _revokeBrowserExtensionSessionHandler;
+  static void Function(String? browserKey)?
+      _revokeBrowserExtensionSessionHandler;
 
   static void _ensureMethodCallHandler() {
     if (_browserExtensionHandler == null &&
@@ -42,7 +43,8 @@ class PlatformService {
       }
       if (call.method == 'revokeBrowserExtensionSession' &&
           _revokeBrowserExtensionSessionHandler != null) {
-        _revokeBrowserExtensionSessionHandler!();
+        final browserKey = call.arguments as String?;
+        _revokeBrowserExtensionSessionHandler!(browserKey);
         return true;
       }
       return null;
@@ -69,7 +71,9 @@ class PlatformService {
 
   /// Registers a Dart handler for `revokeBrowserExtensionSession` calls
   /// from `BrowserExtensionManager` on macOS.
-  static void setRevokeBrowserExtensionSessionHandler(VoidCallback? handler) {
+  static void setRevokeBrowserExtensionSessionHandler(
+    void Function(String? browserKey)? handler,
+  ) {
     _revokeBrowserExtensionSessionHandler = handler;
     _ensureMethodCallHandler();
   }
@@ -323,7 +327,8 @@ class PlatformService {
         'getConnectedBrowsers',
       );
       return (result ?? [])
-          .cast<Map<String, dynamic>>()
+          .whereType<Map<Object?, Object?>>()
+          .map((m) => m.map((k, v) => MapEntry(k.toString(), v)))
           .toList();
     } on PlatformException {
       return [];

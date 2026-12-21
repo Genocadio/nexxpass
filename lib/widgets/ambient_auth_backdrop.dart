@@ -86,6 +86,40 @@ class AmbientAuthBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isMacOS =
+        !kIsWeb &&
+        (Platform.isMacOS || Theme.of(context).platform == TargetPlatform.macOS);
+
+    if (isMacOS) {
+      return RepaintBoundary(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: isDark
+                ? const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      Color(0xFF0B0D18),
+                      Color(0xFF131224),
+                      Color(0xFF19131C),
+                    ],
+                    stops: [0.0, 0.5, 1.0],
+                  )
+                : const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      Color(0xFFC9DCFF),
+                      Color(0xFFE6D9FF),
+                      Color(0xFFFFDCD2),
+                    ],
+                    stops: [0.0, 0.5, 1.0],
+                  ),
+          ),
+        ),
+      );
+    }
+
     return RepaintBoundary(
       child: Stack(
         fit: StackFit.expand,

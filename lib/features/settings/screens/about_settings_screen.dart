@@ -7,6 +7,7 @@ import '../../../app/vault_lock.dart';
 import '../../../services/platform_service.dart';
 import '../../../services/vault_service.dart';
 import '../../../widgets/app_logo.dart';
+import '../../../widgets/macos_ui_ref_kit.dart';
 import '../widgets/settings_frosted_widgets.dart';
 
 class AboutSettingsScreen extends StatefulWidget {
@@ -40,6 +41,90 @@ class _AboutSettingsScreenState extends State<AboutSettingsScreen> {
     final theme = Theme.of(context);
     final primaryColor = theme.colorScheme.primary;
     final titleColor = theme.colorScheme.onSurface;
+
+    if (!widget.showAppBar && !kIsWeb && Platform.isMacOS) {
+      final isDark = theme.brightness == Brightness.dark;
+      final accent = MacosUiTokens.accent(isDark);
+      return Material(
+        color: Colors.transparent,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(36, 16, 36, 28),
+          children: [
+            Text(
+              'About',
+              style: theme.textTheme.headlineSmall?.copyWith(
+                fontSize: 24,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.3,
+              ),
+            ),
+            const SizedBox(height: 16),
+            MacosSettingsCard(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 56,
+                      height: 56,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: MacosUiTokens.selectedPillFill(isDark),
+                      ),
+                      child: Center(child: AppLogo(size: 32, color: accent)),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'NexxPass',
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                              color: titleColor,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Zero-Knowledge, Offline-First Password Manager',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const MacosSettingsTag(label: 'v0.1.0'),
+                  ],
+                ),
+              ],
+            ),
+            const MacosSectionLabel('Architecture & Encryption'),
+            MacosSettingsCard(
+              children: [
+                MacosSettingsRow(
+                  title: 'Rust Core',
+                  subtitle: _coreVer,
+                ),
+                const MacosSettingsRow(
+                  title: 'Encryption Standards',
+                  subtitle: 'Argon2id + XChaCha20-Poly1305',
+                ),
+                const MacosSettingsRow(
+                  title: 'Zero-Knowledge Vault',
+                  subtitle:
+                      'Encrypted locally; master keys never leave device RAM.',
+                  isLast: true,
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
 
     final body = ListView(
         padding: EdgeInsets.fromLTRB(

@@ -33,6 +33,14 @@ class FormDetector {
     this.intersectionObserver = null;
     this._repositionRaf = null;
     this._totpScanTimer = null;
+    this._lastUrl = window.location.href;
+    this._lastHost = window.location.hostname;
+    this._bannerToken = 0;
+    this._bannerDismissTimer = null;
+    this._captureSeq = 0;
+    this._pendingTotpSecret = null;
+    this._lastPromptSignature = '';
+    this._lastPromptAt = 0;
     this._boundReposition = () => this._scheduleReposition();
     this._boundWindowFocus = () => this._refreshVaultStatus();
     this._boundOutsideClick = (e) => {
@@ -45,6 +53,27 @@ class FormDetector {
         this._closePopover();
       }
     };
+    this._boundKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        this._closePopover();
+      }
+    };
+    this._boundVisibility = () => {
+      if (document.hidden) {
+        this._closePopover();
+      }
+    };
+    this._boundFocusIn = (e) => {
+      if (!this.activePopover || !this.activePopoverContext) return;
+      const target = this._eventTargetDeep(e);
+      if (!target) return;
+      if (this.activePopover.contains(target)) return;
+      if (this._closestDeep(target, '.nexxpass-autofill-overlay')) return;
+      if (target === this.activePopoverContext.anchor) return;
+      if (this._containsDeep(this.activePopoverContext.anchor, target)) return;
+      this._closePopover();
+    };
+    this._boundPopState = () => this._onUrlChange();
   }
 
   /**
@@ -167,6 +196,11 @@ class FormDetector {
     window.addEventListener('scroll', this._boundReposition, { capture: true, passive: true });
     window.addEventListener('resize', this._boundReposition, { passive: true });
     window.addEventListener('focus', this._boundWindowFocus, { passive: true });
+    window.addEventListener('keydown', this._boundKeyDown, true);
+    window.addEventListener('popstate', this._boundPopState);
+    window.addEventListener('hashchange', this._boundPopState);
+    document.addEventListener('visibilitychange', this._boundVisibility);
+    document.addEventListener('focusin', this._boundFocusIn, true);
     document.addEventListener('click', this._boundOutsideClick, true);
     document.addEventListener('submit', (e) => this._onFormSubmit(e.target), true);
     document.addEventListener('click', (e) => this._onPotentialSubmitClick(e), true);
@@ -311,10 +345,14 @@ class FormDetector {
           this._attachAutofillOverlay(existing);
         } else {
           const scopeForm = input.form || this._closestDeep(input, 'form') || null;
+          const scopeContainer = scopeForm || this._closestDeep(input, 'fieldset, [role="form"], section, main') || document;
+          const siblingPasswords = this._querySelectorAllDeep('input[type="password"]', scopeContainer).filter(
+            el => this._isInputVisible(el) && this._isLoginPasswordCandidate(el, this._isAccountCreationForm(scopeForm))
+          );
           const fields = {
             formKind: 'login',
             usernameInputs: [input],
-            passwordInputs: [],
+            passwordInputs: siblingPasswords,
             otpInputs: [],
             submitButton: (scopeForm && this._querySelectorDeep('button[type="submit"], input[type="submit"]', scopeForm)) || null,
             form: scopeForm
@@ -395,26 +433,8 @@ class FormDetector {
   }
 
   _isOtpInput(input) {
-    if (!input || input.disabled || input.readOnly || this._isSearchControl(input)) return false;
-    const type = (input.getAttribute('type') || 'text').toLowerCase();
-    if (!['text', 'tel', 'number', 'password'].includes(type)) return false;
-    const ac = (input.getAttribute('autocomplete') || '').toLowerCase();
-    if (ac.includes('one-time-code')) return true;
-
-    const hint = [
-      input.name || '',
-      input.id || '',
-      input.placeholder || '',
-      input.getAttribute('aria-label') || '',
-      input.getAttribute('data-testid') || ''
-    ].join(' ').toLowerCase();
-
-    if (/\b(otp|totp|2fa|two[-_\s]?factor|mfa|authenticator|verification[-_\s]?code|security[-_\s]?code|auth[-_\s]?code|one[-_\s]?time|passcode|token[-_\s]?code|6[-_\s]?digit)\b/.test(hint)) {
-      // Avoid matching credit card CVC
-      if (/cvc|cvv|csc|card/.test(hint)) return false;
-      return true;
-    }
-    return false;
+    if (!input || this._isSearchControl(input)) return false;
+    return NexxPassFieldEligibility.isOtpCandidate(input);
   }
 
   _isCardInput(input) {
@@ -435,9 +455,69 @@ class FormDetector {
       el => this._isInputVisible(el)
     );
 
-    // 1. Single OTP input fields
+    // 1. Segmented multi-box OTP inputs (e.g. 6 adjacent maxlength="1" boxes).
+    //    Boxes are grouped per form/container so unrelated boxes on the page are never merged.
+    const segmentedInputs = new Set();
+    const singleCharInputs = allInputs.filter(el => {
+      if (this._isCardInput(el)) return false;
+      const maxLen = parseInt(el.getAttribute('maxlength') || '0', 10);
+      const type = (el.getAttribute('type') || 'text').toLowerCase();
+      return maxLen === 1 && ['text', 'tel', 'number'].includes(type);
+    });
+    const groups = new Map();
+    const nearestGroupContainer = (el) => {
+      // Many OTP UIs wrap each digit box in its own div. Walk up until the
+      // ancestor holds a full 4-8 box group instead of stopping at the parent.
+      let node = el.parentElement;
+      for (let depth = 0; node && depth < 4; depth++, node = node.parentElement) {
+        const count = singleCharInputs.filter(b => node.contains(b)).length;
+        if (count >= 4 && count <= 8) return node;
+        if (count > 8) break;
+      }
+      return el.form || this._closestDeep(el, 'form, [role="form"], fieldset') || el.parentElement;
+    };
+    for (const el of singleCharInputs) {
+      const container = nearestGroupContainer(el);
+      if (!container) continue;
+      if (!groups.has(container)) groups.set(container, []);
+      groups.get(container).push(el);
+    }
+    for (const [container, boxes] of groups.entries()) {
+      if (boxes.length < 4 || boxes.length > 8) continue;
+      const hintParts = [];
+      let scope = container;
+      for (let depth = 0; scope && depth < 3; depth++, scope = scope.parentElement) {
+        hintParts.push(
+          scope.id || '',
+          typeof scope.className === 'string' ? scope.className : '',
+          scope.getAttribute?.('data-testid') || '',
+          scope.getAttribute?.('aria-label') || ''
+        );
+      }
+      const containerHint = hintParts.join(' ').toLowerCase();
+      const hasSignal =
+        boxes.some(el => this._isOtpInput(el)) ||
+        /\b(otp|totp|2fa|mfa|verification|authenticator|one[-_\s]?time|security[_-]?code|auth[_-]?code)\b/.test(containerHint);
+      if (!hasSignal) continue;
+      if (boxes.some(el => el._nexxpassOverlay)) continue;
+      boxes.forEach(el => segmentedInputs.add(el));
+      const anchor = boxes[boxes.length - 1];
+      const scopeForm = anchor.form || this._closestDeep(anchor, 'form') || null;
+      const fields = {
+        formKind: 'totp',
+        usernameInputs: [],
+        passwordInputs: [],
+        otpInputs: boxes,
+        submitButton: (scopeForm && this._querySelectorDeep('button[type="submit"], input[type="submit"]', scopeForm)) || null,
+        form: scopeForm
+      };
+      this.detectedForms.set(anchor, fields);
+      this._attachAutofillOverlay(fields, [anchor]);
+    }
+
+    // 2. Single OTP input fields
     for (const input of allInputs) {
-      if (input._nexxpassOverlay) continue;
+      if (input._nexxpassOverlay || segmentedInputs.has(input)) continue;
       if (this._isOtpInput(input)) {
         const scopeForm = input.form || this._closestDeep(input, 'form') || null;
         const fields = {
@@ -450,30 +530,6 @@ class FormDetector {
         };
         this.detectedForms.set(input, fields);
         this._attachAutofillOverlay(fields, [input]);
-      }
-    }
-
-    // 2. Segmented multi-box OTP inputs (e.g. 6 adjacent maxlength="1" boxes)
-    const singleCharInputs = allInputs.filter(el => {
-      const maxLen = parseInt(el.getAttribute('maxlength') || '0', 10);
-      const type = (el.getAttribute('type') || 'text').toLowerCase();
-      return maxLen === 1 && ['text', 'tel', 'number'].includes(type);
-    });
-
-    if (singleCharInputs.length >= 4 && singleCharInputs.length <= 8) {
-      const anchor = singleCharInputs[singleCharInputs.length - 1];
-      if (!anchor._nexxpassOverlay) {
-        const scopeForm = anchor.form || this._closestDeep(anchor, 'form') || null;
-        const fields = {
-          formKind: 'totp',
-          usernameInputs: [],
-          passwordInputs: [],
-          otpInputs: singleCharInputs,
-          submitButton: (scopeForm && this._querySelectorDeep('button[type="submit"], input[type="submit"]', scopeForm)) || null,
-          form: scopeForm
-        };
-        this.detectedForms.set(anchor, fields);
-        this._attachAutofillOverlay(fields, [anchor]);
       }
     }
   }
@@ -638,7 +694,7 @@ class FormDetector {
       form: scope || null
     };
 
-    const allInputs = scope ? this._querySelectorAllDeep('input', scope) : [];
+    const allInputs = this._querySelectorAllDeep('input', scope || document);
     const idx = allInputs.indexOf(passwordInput);
     for (let i = idx - 1; i >= 0; i--) {
       const el = allInputs[i];
@@ -694,32 +750,33 @@ class FormDetector {
         'width: 24px',
         'height: 24px',
         'padding: 0',
-        'border: 1px solid rgba(255, 255, 255, 0.22)',
+        'border: none',
         'border-radius: 50%',
-        'background: #111114',
-        'box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35)',
+        'background: transparent',
+        'box-shadow: 0 2px 6px rgba(0, 0, 0, 0.32)',
         'cursor: pointer',
-        'transition: transform 120ms ease, box-shadow 120ms ease'
+        'transition: transform 120ms ease, box-shadow 120ms ease, opacity 150ms ease'
       ].join('; ') + ';';
 
       const logo = document.createElement('img');
-      logo.src = chrome.runtime.getURL('assets/icons/icon-48.png');
+      // Field suggestion badge: white NexxPass mark on a black circle.
+      logo.src = chrome.runtime.getURL('assets/icons/suggestion-icon.png');
       logo.alt = 'NexxPass';
       logo.draggable = false;
       logo.style.cssText = [
         'all: initial',
         'display: block',
-        'width: 22px',
-        'height: 22px',
+        'width: 24px',
+        'height: 24px',
         'border-radius: 50%',
         'object-fit: contain',
         'pointer-events: none',
-        `opacity: ${isLocked ? '0.76' : '1'}`,
+        `opacity: ${isLocked ? '0.74' : '1'}`,
         'transition: opacity 150ms ease'
       ].join('; ') + ';';
       button.appendChild(logo);
 
-      // Red locked dot indicator on top-right corner (matches macOS Menu Bar & toolbar icon)
+      // Subtle red locked dot indicator on top-right corner
       const lockDot = document.createElement('span');
       lockDot.className = 'nexxpass-lock-dot';
       lockDot.style.cssText = [
@@ -730,9 +787,9 @@ class FormDetector {
         'width: 7px',
         'height: 7px',
         'border-radius: 50%',
-        'background: #F44336',
-        'border: 1.5px solid #111114',
-        'box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5)',
+        'background: #EF4444',
+        'border: 1.5px solid #FFFFFF',
+        'box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35)',
         'pointer-events: none',
         `display: ${isLocked ? 'block' : 'none'}`
       ].join('; ') + ';';
@@ -742,11 +799,11 @@ class FormDetector {
 
       button.addEventListener('mouseenter', () => {
         button.style.transform = 'scale(1.08)';
-        button.style.boxShadow = '0 2px 8px rgba(0, 0, 0, 0.45)';
+        button.style.boxShadow = '0 3px 10px rgba(0, 0, 0, 0.45)';
       });
       button.addEventListener('mouseleave', () => {
         button.style.transform = 'scale(1)';
-        button.style.boxShadow = '0 1px 4px rgba(0, 0, 0, 0.35)';
+        button.style.boxShadow = '0 2px 6px rgba(0, 0, 0, 0.32)';
       });
 
       button.addEventListener('click', (e) => {
@@ -818,6 +875,12 @@ class FormDetector {
     for (const [key] of this.detectedForms.entries()) {
       if (!key?.isConnected) this.detectedForms.delete(key);
     }
+    if (this.activePopover && this.activePopoverContext) {
+      const anchor = this.activePopoverContext.anchor;
+      if (!anchor || !anchor.isConnected || !this._isInputVisible(anchor)) {
+        this._closePopover();
+      }
+    }
   }
 
   _positionOverlay(input, overlay) {
@@ -843,6 +906,17 @@ class FormDetector {
         }
         this._positionOverlay(input, meta.overlay);
       }
+      if (this.activePopover && this.activePopoverContext) {
+        const anchor = this.activePopoverContext.anchor;
+        if (!anchor || !anchor.isConnected || !this._isInputVisible(anchor)) {
+          this._closePopover();
+          return;
+        }
+        const rect = anchor.getBoundingClientRect();
+        if (rect.bottom < 0 || rect.top > window.innerHeight) {
+          this._closePopover();
+        }
+      }
     });
   }
 
@@ -852,6 +926,27 @@ class FormDetector {
       this.activePopover = null;
       this.activePopoverContext = null;
     }
+  }
+
+  _onUrlChange() {
+    const url = window.location.href;
+    if (url === this._lastUrl) return;
+    this._lastUrl = url;
+    this._closePopover();
+    const hostChanged = window.location.hostname !== this._lastHost;
+    this._lastHost = window.location.hostname;
+    if (hostChanged) {
+      this._closeSaveBanner();
+      this._lastFilled = null;
+      if (chrome.runtime?.id) {
+        chrome.runtime.sendMessage({ type: 'clearPendingSave' }).catch(() => {});
+      }
+    }
+    this.dismissedTotpSecrets.clear();
+    document.querySelectorAll('.nexxpass-save-banner[data-nexxpass-kind="passkey"]').forEach(el => el.remove());
+    this._cleanupStaleOverlays();
+    this.scanForForms();
+    this._scheduleTotpSetupScan();
   }
 
   /**
@@ -896,32 +991,132 @@ class FormDetector {
     const isDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
     if (isDark) {
       return {
-        surface: 'rgba(17, 19, 28, 0.92)',
+        isDark: true,
+        surface: 'rgba(28, 32, 42, 0.96)',
+        card: 'rgba(46, 51, 64, 0.88)',
+        cardHover: 'rgba(58, 64, 80, 0.96)',
         header: 'rgba(255, 255, 255, 0.04)',
-        text: '#FFFFFF',
-        muted: 'rgba(255, 255, 255, 0.7)',
-        border: 'rgba(255, 255, 255, 0.14)',
-        hover: 'rgba(255, 255, 255, 0.09)',
-        primaryBg: '#FFFFFF',
-        primaryText: '#111114',
+        text: '#F5F7FA',
+        muted: 'rgba(245, 247, 250, 0.58)',
+        border: 'rgba(255, 255, 255, 0.11)',
+        hover: 'rgba(255, 255, 255, 0.08)',
+        accent: '#1A73FF',
+        accentSoft: 'rgba(26, 115, 255, 0.2)',
+        accentText: '#60A5FA',
+        primaryBg: '#1A73FF',
+        primaryText: '#FFFFFF',
         secondaryBg: 'rgba(255, 255, 255, 0.08)',
-        secondaryText: '#FFFFFF',
-        shadow: '0 16px 40px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.08)'
+        secondaryText: '#F5F7FA',
+        green: '#22C55E',
+        amber: '#F59E0B',
+        shadow: '0 18px 44px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.08)'
       };
     }
     return {
-      surface: 'rgba(255, 255, 255, 0.94)',
-      header: 'rgba(17, 17, 20, 0.035)',
-      text: '#111114',
-      muted: 'rgba(17, 17, 20, 0.65)',
-      border: 'rgba(17, 17, 20, 0.11)',
-      hover: 'rgba(17, 17, 20, 0.055)',
-      primaryBg: '#111114',
+      isDark: false,
+      surface: 'rgba(255, 255, 255, 0.96)',
+      card: 'rgba(255, 255, 255, 0.94)',
+      cardHover: 'rgba(243, 246, 255, 0.98)',
+      header: 'rgba(17, 24, 39, 0.03)',
+      text: '#111827',
+      muted: 'rgba(17, 24, 39, 0.56)',
+      border: 'rgba(17, 24, 39, 0.095)',
+      hover: 'rgba(17, 24, 39, 0.045)',
+      accent: '#0A63D6',
+      accentSoft: 'rgba(10, 99, 214, 0.12)',
+      accentText: '#0A63D6',
+      primaryBg: '#0A63D6',
       primaryText: '#FFFFFF',
-      secondaryBg: 'rgba(17, 17, 20, 0.06)',
-      secondaryText: '#111114',
-      shadow: '0 16px 40px rgba(17, 24, 39, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.9)'
+      secondaryBg: 'rgba(255, 255, 255, 0.92)',
+      secondaryText: '#111827',
+      green: '#16A34A',
+      amber: '#D97706',
+      shadow: '0 16px 40px rgba(17, 24, 39, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.95)'
     };
+  }
+
+  _pickAvatarColor(seedText, index = 0, kind = 'login') {
+    if (kind === 'card') return index % 2 === 0 ? '#B45309' : '#0E7490';
+    if (kind === 'totp') return '#15803D';
+    if (kind === 'identity') return '#0D9488';
+    const palette = ['#0A63D6', '#7C3AED', '#15803D', '#B45309', '#0D9488', '#DC2626'];
+    const hash = String(seedText || '').split('').reduce((acc, ch) => acc + ch.charCodeAt(0), index);
+    return palette[hash % palette.length];
+  }
+
+  _buildCircleAvatar(color, kind = 'login') {
+    const badge = document.createElement('span');
+    badge.style.cssText = `display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%; background: ${color}; color: #FFFFFF; flex: none;`;
+    if (kind === 'sparkle') {
+      badge.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>';
+    } else if (kind === 'card') {
+      badge.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2.5"/><line x1="2" y1="10" x2="22" y2="10"/></svg>';
+    } else if (kind === 'identity') {
+      badge.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>';
+    } else {
+      badge.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="12" r="3.5"/><path d="M12 12h9M18 12v3M21 12v2"/></svg>';
+    }
+    return badge;
+  }
+
+  _buildTotpRingChip(code, remaining, theme, interactive, onCopy) {
+    const formatted = String(code || '').length === 6
+      ? `${code.slice(0, 3)} ${code.slice(3)}`
+      : String(code || '');
+    const secs = Number.isFinite(remaining) ? remaining : (30 - (Math.floor(Date.now() / 1000) % 30));
+    const r = 7;
+    const circ = 2 * Math.PI * r;
+    const offset = circ * (1 - Math.max(0, Math.min(30, secs)) / 30);
+
+    const wrap = document.createElement('span');
+    wrap.style.cssText = `display: inline-flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 8px; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; color: ${theme.text}; flex: none;`;
+    wrap.innerHTML = `
+      <svg width="17" height="17" viewBox="0 0 18 18" style="transform: rotate(-90deg); flex: none;">
+        <circle cx="9" cy="9" r="${r}" fill="none" stroke="${theme.border}" stroke-width="2.2"/>
+        <circle cx="9" cy="9" r="${r}" fill="none" stroke="${theme.accent}" stroke-width="2.2" stroke-linecap="round"
+          stroke-dasharray="${circ.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"/>
+      </svg>
+      <span>${formatted}</span>
+    `;
+
+    if (interactive && onCopy) {
+      wrap.title = 'Click to copy 2FA code';
+      wrap.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onCopy();
+        const textNode = wrap.querySelector('span');
+        if (textNode) {
+          textNode.textContent = '✓ Copied';
+          textNode.style.color = theme.green;
+          setTimeout(() => {
+            textNode.textContent = formatted;
+            textNode.style.color = theme.text;
+          }, 1300);
+        }
+      });
+    }
+    return wrap;
+  }
+
+  _generateQuickStrongPassword(length = 16) {
+    const upper = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const lower = 'abcdefghijklmnopqrstuvwxyz';
+    const digits = '0123456789';
+    const symbols = '!@#$%^&*?-_';
+    const pools = [upper, lower, digits, symbols];
+    const all = pools.join('');
+    const bytes = new Uint32Array(length);
+    crypto.getRandomValues(bytes);
+    const chars = [];
+    for (let i = 0; i < pools.length; i++) chars.push(pools[i][bytes[i] % pools[i].length]);
+    for (let i = chars.length; i < length; i++) chars.push(all[bytes[i] % all.length]);
+    for (let i = chars.length - 1; i > 0; i--) {
+      const r = new Uint32Array(1);
+      crypto.getRandomValues(r);
+      const j = r[0] % (i + 1);
+      [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+    return chars.join('');
   }
 
   _renderAutofillPopover(anchor, fields, response) {
@@ -934,83 +1129,128 @@ class FormDetector {
       response?.error?.code === 'VAULT_LOCKED' ||
       this.vaultStatus !== 'unlocked';
 
+    const popoverWidth = Math.max(280, Math.min(340, Math.round(rect.width)));
+    const rawLeft = Math.round(rect.left + window.scrollX);
+    const maxLeft = Math.max(8, Math.round(window.scrollX + window.innerWidth - popoverWidth - 12));
+    const clampedLeft = Math.max(8, Math.min(rawLeft, maxLeft));
+
     const popover = document.createElement('div');
     popover.className = 'nexxpass-autofill-popover';
     popover.style.cssText = [
       'all: initial',
       'position: absolute',
-      `left: ${Math.max(8, Math.round(rect.left + window.scrollX))}px`,
+      `left: ${clampedLeft}px`,
       `top: ${Math.round(rect.bottom + window.scrollY + 6)}px`,
-      'min-width: 260px',
-      'max-width: 340px',
+      `width: ${popoverWidth}px`,
       `background: ${theme.surface}`,
       `color: ${theme.text}`,
       `border: 1px solid ${theme.border}`,
       'border-radius: 18px',
-      'backdrop-filter: blur(18px)',
-      '-webkit-backdrop-filter: blur(18px)',
+      'backdrop-filter: blur(22px)',
+      '-webkit-backdrop-filter: blur(22px)',
       `box-shadow: ${theme.shadow}`,
-      'font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif',
+      'font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif',
       'font-size: 13px',
       'overflow: hidden',
       'z-index: 2147483647'
     ].join('; ') + ';';
 
-    // Header with lock state indicator
-    const header = document.createElement('div');
-    header.style.cssText = `display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; background: ${theme.header}; border-bottom: 1px solid ${theme.border}; font-weight: 600; color: ${theme.text};`;
+    const body = document.createElement('div');
+    body.style.cssText = 'padding: 8px; max-height: 280px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;';
 
-    const brandWrap = document.createElement('div');
-    brandWrap.style.cssText = 'display: flex; align-items: center; gap: 8px;';
-    const iconWrap = document.createElement('div');
-    iconWrap.style.cssText = 'position: relative; width: 20px; height: 20px;';
-    const icon = document.createElement('img');
-    icon.src = chrome.runtime.getURL('assets/icons/icon-48.png');
-    icon.alt = '';
-    icon.style.cssText = `width: 20px; height: 20px; border-radius: 50%; border: 1px solid ${theme.border}; display: block;`;
-    iconWrap.appendChild(icon);
+    // 0. Access Blocked State (Revoked / Approval Required / Disabled)
+    const accessCode = response?.error?.code || '';
+    if (
+      response?.accessBlocked ||
+      accessCode === 'EXTENSION_REVOKED' ||
+      accessCode === 'BROWSER_NOT_ALLOWED' ||
+      accessCode === 'APPROVAL_REQUIRED' ||
+      accessCode === 'EXTENSION_DISABLED'
+    ) {
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'display: flex; flex-direction: column; align-items: center; text-align: center; padding: 10px 8px 8px; gap: 8px;';
 
-    if (isLocked) {
-      const headerDot = document.createElement('span');
-      headerDot.style.cssText = 'position: absolute; top: -1px; right: -1px; width: 6px; height: 6px; border-radius: 50%; background: #F44336; border: 1.5px solid #111114;';
-      iconWrap.appendChild(headerDot);
+      const isDisabled = accessCode === 'EXTENSION_DISABLED';
+      const isApproval = accessCode === 'APPROVAL_REQUIRED';
+      const sealColor = isDisabled ? theme.amber : isApproval ? theme.accent : '#DC2626';
+
+      const seal = document.createElement('span');
+      seal.style.cssText = `display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 50%; background: ${sealColor}; color: #FFFFFF;`;
+      seal.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg>';
+      wrap.appendChild(seal);
+
+      const heading = document.createElement('div');
+      heading.style.cssText = `font-size: 13.5px; font-weight: 650; color: ${theme.text};`;
+      heading.textContent = isDisabled
+        ? 'Extension Support Off'
+        : isApproval
+          ? 'Approval Required'
+          : 'Access Revoked';
+      wrap.appendChild(heading);
+
+      const desc = document.createElement('div');
+      desc.style.cssText = `font-size: 11.5px; color: ${theme.muted}; line-height: 1.4;`;
+      desc.textContent = isDisabled
+        ? 'Browser extension support is off in NexxPass Settings → Browsers.'
+        : isApproval
+          ? 'This browser needs approval in NexxPass before autofilling.'
+          : "This browser's access was removed in NexxPass. Request access again or uninstall the extension.";
+      wrap.appendChild(desc);
+
+      if (!isDisabled) {
+        const reqBtn = document.createElement('button');
+        reqBtn.type = 'button';
+        reqBtn.textContent = 'Request Access';
+        reqBtn.style.cssText = `all: initial; cursor: pointer; width: 100%; box-sizing: border-box; padding: 8px 14px; border-radius: 999px; background: ${theme.primaryBg}; color: ${theme.primaryText}; font-family: inherit; font-size: 12.5px; font-weight: 600; text-align: center;`;
+        reqBtn.addEventListener('click', async () => {
+          reqBtn.textContent = 'Waiting for approval…';
+          reqBtn.style.opacity = '0.72';
+          const reqResp = await this._safeSendMessage({ type: 'requestAccess' });
+          if (reqResp?.success) {
+            await this._showAutofillMenu(fields, anchor);
+            return;
+          }
+          reqBtn.textContent = 'Request Access';
+          reqBtn.style.opacity = '1';
+          desc.textContent = reqResp?.error?.message || 'Access request was not approved.';
+        });
+        wrap.appendChild(reqBtn);
+      }
+
+      body.appendChild(wrap);
+      popover.appendChild(body);
+      document.body.appendChild(popover);
+      this.activePopover = popover;
+      return;
     }
 
-    const title = document.createElement('span');
-    const kindLabels = {
-      totp: 'NexxPass • 2FA Code',
-      card: 'NexxPass • Cards',
-      identity: 'NexxPass • Identity'
-    };
-    title.textContent = kindLabels[fields.formKind] || 'NexxPass';
-    brandWrap.appendChild(iconWrap);
-    brandWrap.appendChild(title);
-    header.appendChild(brandWrap);
-
-    const statusPill = document.createElement('span');
-    statusPill.style.cssText = `font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: ${isLocked ? 'rgba(244, 67, 54, 0.15)' : 'rgba(76, 175, 80, 0.15)'}; color: ${isLocked ? '#F44336' : '#4CAF50'};`;
-    statusPill.textContent = isLocked ? '● Locked' : '● Unlocked';
-    header.appendChild(statusPill);
-
-    popover.appendChild(header);
-
-    const body = document.createElement('div');
-    body.style.cssText = 'padding: 8px; max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px;';
-
-    // 1. Locked State UI: require explicit unlock before showing suggestions
+    // 1. Locked State UI (compact Liquid Glass lock card)
     if (isLocked) {
+      const lockWrap = document.createElement('div');
+      lockWrap.style.cssText = 'display: flex; flex-direction: column; align-items: center; text-align: center; padding: 10px 8px 8px; gap: 8px;';
+
+      const seal = document.createElement('span');
+      seal.style.cssText = `display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 50%; background: ${theme.accent}; color: #FFFFFF; box-shadow: 0 6px 16px rgba(10, 99, 214, 0.3);`;
+      seal.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+      lockWrap.appendChild(seal);
+
+      const lockTitle = document.createElement('div');
+      lockTitle.style.cssText = `font-size: 13.5px; font-weight: 650; color: ${theme.text};`;
+      lockTitle.textContent = 'NexxPass is locked';
+      lockWrap.appendChild(lockTitle);
+
       const lockInfo = document.createElement('div');
-      lockInfo.style.cssText = `padding: 6px 6px 8px; font-size: 12px; color: ${theme.muted}; line-height: 1.4;`;
-      lockInfo.textContent = 'Your NexxPass vault is locked. Unlock with Touch ID or your master password to view autofill suggestions.';
-      body.appendChild(lockInfo);
+      lockInfo.style.cssText = `font-size: 11.5px; color: ${theme.muted}; line-height: 1.4;`;
+      lockInfo.textContent = 'Unlock with Touch ID or your master password to autofill.';
+      lockWrap.appendChild(lockInfo);
 
       const unlockBtn = document.createElement('button');
       unlockBtn.type = 'button';
       unlockBtn.textContent = 'Unlock NexxPass';
-      unlockBtn.style.cssText = `all: initial; cursor: pointer; padding: 8px 14px; border-radius: 999px; background: ${theme.primaryBg}; color: ${theme.primaryText}; font-family: inherit; font-size: 12.5px; font-weight: 600; text-align: center;`;
+      unlockBtn.style.cssText = `all: initial; cursor: pointer; width: 100%; box-sizing: border-box; padding: 8px 14px; border-radius: 999px; background: ${theme.primaryBg}; color: ${theme.primaryText}; font-family: inherit; font-size: 12.5px; font-weight: 600; text-align: center; box-shadow: 0 4px 12px rgba(10, 99, 214, 0.28);`;
       unlockBtn.addEventListener('click', async () => {
         unlockBtn.textContent = 'Unlocking…';
-        unlockBtn.style.opacity = '0.7';
+        unlockBtn.style.opacity = '0.72';
         const unlockResp = await this._safeSendMessage({
           type: 'unlockVault',
           reason: 'inline_autofill_popover'
@@ -1023,7 +1263,7 @@ class FormDetector {
         }
 
         if (unlockResp?.error?.code === 'VAULT_LOCKED') {
-          lockInfo.textContent = 'Enter your master password in the NexxPass menu bar…';
+          lockInfo.textContent = 'Finish unlocking in the NexxPass menu bar…';
           const unlocked = await this._waitForVaultUnlock(25000);
           if (unlocked) {
             await this._safeSendMessage({ type: 'unlockVault', reason: 'inline_autofill_popover' });
@@ -1037,7 +1277,8 @@ class FormDetector {
         unlockBtn.style.opacity = '1';
         lockInfo.textContent = unlockResp?.error?.message || 'Vault remains locked.';
       });
-      body.appendChild(unlockBtn);
+      lockWrap.appendChild(unlockBtn);
+      body.appendChild(lockWrap);
 
       popover.appendChild(body);
       document.body.appendChild(popover);
@@ -1049,95 +1290,142 @@ class FormDetector {
     const credentials = Array.isArray(response?.credentials) ? response.credentials : [];
     let renderedCount = 0;
 
-    // 2. Render Passkeys section if available on Login forms
+    // 2. View 6 · Sign-up / New Password Suggestion
+    const isPasswordAnchor = anchor?.tagName === 'INPUT' && (anchor.getAttribute('type') || '').toLowerCase() === 'password';
+    const isNewPasswordField = isPasswordAnchor && (
+      (anchor.getAttribute('autocomplete') || '').toLowerCase().includes('new-password') ||
+      this._isAccountCreationForm(fields.form || anchor.form || this._closestDeep(anchor, 'form'))
+    );
+    if (isNewPasswordField && fields.formKind === 'login') {
+      renderedCount++;
+      const suggestedPw = this._generateQuickStrongPassword(16);
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.style.cssText = `all: initial; display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; padding: 9px 10px; border-radius: 13px; background: ${theme.card}; border: 1px solid ${theme.border}; cursor: pointer; color: ${theme.text}; font-family: inherit;`;
+      item.addEventListener('mouseenter', () => { item.style.background = theme.cardHover; });
+      item.addEventListener('mouseleave', () => { item.style.background = theme.card; });
+
+      item.appendChild(this._buildCircleAvatar(theme.accent, 'sparkle'));
+
+      const textCol = document.createElement('div');
+      textCol.style.cssText = 'display: flex; flex-direction: column; overflow: hidden; flex: 1;';
+      const primary = document.createElement('span');
+      primary.textContent = suggestedPw;
+      primary.style.cssText = `font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; font-weight: 600; color: ${theme.text}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;`;
+      const secondary = document.createElement('span');
+      secondary.textContent = 'Click to use · saved to NexxPass';
+      secondary.style.cssText = `font-size: 11px; color: ${theme.muted}; margin-top: 2px;`;
+      textCol.appendChild(primary);
+      textCol.appendChild(secondary);
+      item.appendChild(textCol);
+
+      item.addEventListener('click', () => {
+        this._closePopover();
+        const pwInputs = fields.passwordInputs?.length ? fields.passwordInputs : [anchor];
+        pwInputs.forEach((el) => this._setInputValue(el, suggestedPw));
+        navigator.clipboard.writeText(suggestedPw).catch(() => {});
+      });
+      body.appendChild(item);
+    }
+
+    // 3. Render Passkeys section if available on Login forms
     if (passkeys.length > 0 && (fields.formKind === 'login' || !fields.formKind)) {
-      for (const pk of passkeys) {
+      passkeys.forEach((pk, idx) => {
         renderedCount++;
         const item = document.createElement('button');
         item.type = 'button';
-        item.style.cssText = `all: initial; display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; cursor: pointer; color: ${theme.text}; font-family: inherit;`;
-        item.addEventListener('mouseenter', () => { item.style.background = theme.hover; });
-        item.addEventListener('mouseleave', () => { item.style.background = 'transparent'; });
+        item.style.cssText = `all: initial; display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; padding: 9px 10px; border-radius: 13px; background: ${theme.card}; border: 1px solid ${theme.border}; cursor: pointer; color: ${theme.text}; font-family: inherit;`;
+        item.addEventListener('mouseenter', () => { item.style.background = theme.cardHover; });
+        item.addEventListener('mouseleave', () => { item.style.background = theme.card; });
+
+        item.appendChild(this._buildCircleAvatar(this._pickAvatarColor(pk.userName || pk.rpId, idx, 'login'), 'login'));
 
         const left = document.createElement('div');
-        left.style.cssText = 'display: flex; flex-direction: column; overflow: hidden;';
+        left.style.cssText = 'display: flex; flex-direction: column; overflow: hidden; flex: 1;';
         const primary = document.createElement('span');
         primary.textContent = pk.userDisplayName || pk.userName || pk.rpName || window.location.hostname;
         primary.style.cssText = `font-size: 13px; font-weight: 600; color: ${theme.text}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;`;
         const secondary = document.createElement('span');
-        secondary.textContent = `Passkey • ${pk.userName || pk.rpId}`;
+        secondary.textContent = `Passkey · ${pk.userName || pk.rpId}`;
         secondary.style.cssText = `font-size: 11px; color: ${theme.muted}; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;`;
         left.appendChild(primary);
         left.appendChild(secondary);
+        item.appendChild(left);
 
         const badge = document.createElement('span');
         badge.textContent = 'Passkey';
-        badge.style.cssText = `font-size: 10.5px; font-weight: 600; padding: 3px 8px; border-radius: 999px; background: ${theme.secondaryBg}; border: 1px solid ${theme.border}; color: ${theme.text}; flex: none;`;
-
-        item.appendChild(left);
+        badge.style.cssText = `font-size: 10.5px; font-weight: 600; padding: 3px 8px; border-radius: 999px; background: ${theme.accentSoft}; color: ${theme.accentText}; flex: none;`;
         item.appendChild(badge);
+
         item.addEventListener('click', () => {
           this._closePopover();
           this._signInWithPasskeyFromPopover(pk, fields);
         });
         body.appendChild(item);
-      }
+      });
     }
 
-    // 3. Render Matching Credentials (Logins, 2FA TOTP, Cards, Identities)
+    // 4. Render Matching Credentials (Logins, View 7 Cards, View 8 2FA, Identities)
     if (response?.success && credentials.length > 0) {
-      for (const cred of credentials) {
+      credentials.forEach((cred, idx) => {
         renderedCount++;
+        const kind = fields.formKind === 'totp'
+          ? 'totp'
+          : cred.recordType === 'card'
+            ? 'card'
+            : cred.recordType === 'identity'
+              ? 'identity'
+              : 'login';
+
         const item = document.createElement('button');
         item.type = 'button';
-        item.style.cssText = `all: initial; display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; cursor: pointer; color: ${theme.text}; font-family: inherit;`;
-        item.addEventListener('mouseenter', () => { item.style.background = theme.hover; });
-        item.addEventListener('mouseleave', () => { item.style.background = 'transparent'; });
+        item.style.cssText = `all: initial; display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; padding: 9px 10px; border-radius: 13px; background: ${theme.card}; border: 1px solid ${theme.border}; cursor: pointer; color: ${theme.text}; font-family: inherit;`;
+        item.addEventListener('mouseenter', () => { item.style.background = theme.cardHover; });
+        item.addEventListener('mouseleave', () => { item.style.background = theme.card; });
+
+        item.appendChild(this._buildCircleAvatar(this._pickAvatarColor(cred.title || cred.domain, idx, kind), kind));
 
         const left = document.createElement('div');
-        left.style.cssText = 'display: flex; flex-direction: column; overflow: hidden;';
+        left.style.cssText = 'display: flex; flex-direction: column; overflow: hidden; flex: 1;';
 
         const primary = document.createElement('span');
-        primary.textContent = cred.title || cred.domain || window.location.hostname;
-        primary.style.cssText = `font-size: 13px; font-weight: 600; color: ${theme.text}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;`;
-
         const secondary = document.createElement('span');
-        const subParts = [];
-        if (cred.username) subParts.push(cred.username);
-        else if (cred.cardBrand) subParts.push(cred.cardBrand);
-        else if (cred.recordType === 'card') subParts.push('Payment Card');
-        else if (cred.recordType === 'identity') subParts.push('Identity');
-        secondary.textContent = subParts.join(' • ');
+
+        if (kind === 'totp') {
+          primary.textContent = cred.title || cred.domain || window.location.hostname;
+          secondary.textContent = 'Click to fill';
+        } else if (kind === 'card') {
+          primary.textContent = cred.title || cred.cardBrand || 'Payment Card';
+          const exp = cred.expMonth && cred.expYear
+            ? `Expires ${String(cred.expMonth).padStart(2, '0')}/${String(cred.expYear).slice(-2)}`
+            : (cred.cardholderName || 'Payment Card');
+          secondary.textContent = exp;
+        } else if (kind === 'identity') {
+          primary.textContent = cred.title || cred.fullName || 'Identity';
+          secondary.textContent = cred.email || cred.streetAddress || 'Identity';
+        } else {
+          // Login row matches Browser extension · Chrome & Firefox.png (username bold, Site · Folder below)
+          primary.textContent = cred.username || cred.title || cred.domain || window.location.hostname;
+          const siteLabel = cred.title || cred.domain || window.location.hostname;
+          secondary.textContent = cred.folderName ? `${siteLabel} · ${cred.folderName}` : siteLabel;
+        }
+
+        primary.style.cssText = `font-size: 13px; font-weight: 600; color: ${theme.text}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;`;
         secondary.style.cssText = `font-size: 11px; color: ${theme.muted}; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;`;
 
         left.appendChild(primary);
         if (secondary.textContent) left.appendChild(secondary);
         item.appendChild(left);
 
-        // Live 2FA Authenticator OTP badge if available
-        if (cred.totpCode) {
-          const formattedCode = cred.totpCode.length === 6
-            ? `${cred.totpCode.slice(0, 3)} ${cred.totpCode.slice(3)}`
-            : cred.totpCode;
-          const otpBadge = document.createElement('span');
-          otpBadge.title = fields.formKind === 'totp'
-            ? 'Click to fill 2FA code'
-            : 'Click to copy/fill 2FA code';
-          otpBadge.textContent = cred.totpRemaining
-            ? `${formattedCode} (${cred.totpRemaining}s)`
-            : formattedCode;
-          otpBadge.style.cssText = `font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 6px; background: ${theme.secondaryBg}; border: 1px solid ${theme.border}; color: ${theme.text}; flex: none;`;
-          otpBadge.addEventListener('click', (e) => {
-            if (fields.formKind !== 'totp') {
-              e.stopPropagation();
-              navigator.clipboard.writeText(cred.totpCode).catch(() => {});
-              otpBadge.textContent = '✓ Copied';
-              setTimeout(() => {
-                otpBadge.textContent = formattedCode;
-              }, 1200);
-            }
-          });
-          item.appendChild(otpBadge);
+        if (cred.totpCode && fields.formKind === 'totp') {
+          const ringChip = this._buildTotpRingChip(
+            cred.totpCode,
+            cred.totpRemaining,
+            theme,
+            false,
+            null
+          );
+          item.appendChild(ringChip);
         }
 
         item.addEventListener('click', () => {
@@ -1149,25 +1437,32 @@ class FormDetector {
           }
         });
         body.appendChild(item);
-      }
+      });
     }
 
-    // Also offer recently autofilled TOTP if on a 2FA screen and no direct domain match returned
+    // Fallback recent TOTP on 2FA screens (View 8)
     if (fields.formKind === 'totp' && renderedCount === 0) {
       const recentTotp = this._getRecentTotpForDomain(window.location.hostname);
       if (recentTotp?.code) {
         renderedCount++;
         const item = document.createElement('button');
         item.type = 'button';
-        item.style.cssText = `all: initial; display: flex; align-items: center; justify-content: space-between; width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; cursor: pointer; color: ${theme.text}; font-family: inherit;`;
-        const label = document.createElement('span');
-        label.textContent = `Fill 2FA for ${recentTotp.username || window.location.hostname}`;
-        label.style.cssText = 'font-size: 12.5px; font-weight: 600;';
-        const codeSpan = document.createElement('span');
-        codeSpan.textContent = recentTotp.code;
-        codeSpan.style.cssText = `font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; font-weight: 700; padding: 2px 6px; border-radius: 6px; background: ${theme.secondaryBg};`;
-        item.appendChild(label);
-        item.appendChild(codeSpan);
+        item.style.cssText = `all: initial; display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; padding: 9px 10px; border-radius: 13px; background: ${theme.card}; border: 1px solid ${theme.border}; cursor: pointer; color: ${theme.text}; font-family: inherit;`;
+        item.appendChild(this._buildCircleAvatar('#15803D', 'totp'));
+
+        const left = document.createElement('div');
+        left.style.cssText = 'display: flex; flex-direction: column; overflow: hidden; flex: 1;';
+        const primary = document.createElement('span');
+        primary.textContent = recentTotp.username || window.location.hostname;
+        primary.style.cssText = `font-size: 13px; font-weight: 600; color: ${theme.text};`;
+        const secondary = document.createElement('span');
+        secondary.textContent = 'Click to fill';
+        secondary.style.cssText = `font-size: 11px; color: ${theme.muted}; margin-top: 2px;`;
+        left.appendChild(primary);
+        left.appendChild(secondary);
+        item.appendChild(left);
+        item.appendChild(this._buildTotpRingChip(recentTotp.code, null, theme, false));
+
         item.addEventListener('click', () => {
           this._closePopover();
           this._fillOtpInputs(fields.otpInputs, recentTotp.code);
@@ -1178,14 +1473,14 @@ class FormDetector {
 
     if (renderedCount === 0) {
       const msg = document.createElement('div');
-      msg.style.cssText = `padding: 10px; font-size: 12px; color: ${theme.muted}; line-height: 1.4;`;
+      msg.style.cssText = `padding: 10px; font-size: 12px; color: ${theme.muted}; line-height: 1.4; text-align: center;`;
       const emptyLabel = fields.formKind === 'totp'
-        ? `No 2FA authenticator codes found for ${window.location.hostname}.`
+        ? `No 2FA codes found for ${window.location.hostname}.`
         : fields.formKind === 'card'
           ? 'No saved payment cards found in NexxPass.'
           : fields.formKind === 'identity'
             ? 'No saved identities found in NexxPass.'
-            : `No saved credentials found for ${window.location.hostname}.`;
+            : `No saved logins for ${window.location.hostname}.`;
       msg.textContent = response?.success
         ? emptyLabel
         : (response?.error?.message || 'Unlock NexxPass desktop app to autofill.');
@@ -1258,6 +1553,74 @@ class FormDetector {
   }
 
   /**
+   * Resolve both the username and password inputs together so selecting a credential
+   * from either field fills the entire login form in one action (including SPAs without <form>).
+   */
+  _resolveLoginFillTargets(fields) {
+    let usernameEl = (fields?.usernameInputs || []).find(
+      (el) => el?.isConnected && this._isInputVisible(el)
+    ) || null;
+    let passwordEl = (fields?.passwordInputs || []).find(
+      (el) => el?.isConnected && this._isInputVisible(el)
+    ) || null;
+
+    const anchor = usernameEl || passwordEl || this._getActiveElementDeep();
+    const formEl =
+      fields?.form ||
+      anchor?.form ||
+      (anchor ? this._closestDeep(anchor, 'form') : null) ||
+      null;
+    const scopeEl =
+      formEl ||
+      (anchor ? this._closestDeep(anchor, 'fieldset, [role="form"], section, main') : null) ||
+      document;
+
+    if (!passwordEl) {
+      const findPasswordIn = (root) => {
+        const candidates = this._querySelectorAllDeep('input[type="password"]', root).filter(
+          (el) => this._isInputVisible(el) && !this._isOtpInput(el)
+        );
+        if (candidates.length === 0) return null;
+        if (usernameEl) {
+          const allInRoot = this._querySelectorAllDeep('input', root);
+          const uIdx = allInRoot.indexOf(usernameEl);
+          if (uIdx >= 0) {
+            const afterUser = candidates.find((pw) => allInRoot.indexOf(pw) > uIdx);
+            if (afterUser) return afterUser;
+          }
+        }
+        return candidates[0];
+      };
+      passwordEl = findPasswordIn(scopeEl) || (scopeEl !== document ? findPasswordIn(document) : null);
+    }
+
+    if (!usernameEl && passwordEl) {
+      const findUsernameIn = (root) => {
+        const allInputs = this._querySelectorAllDeep('input', root);
+        const pIdx = allInputs.indexOf(passwordEl);
+        const limit = pIdx >= 0 ? pIdx : allInputs.length;
+        for (let i = limit - 1; i >= 0; i--) {
+          const el = allInputs[i];
+          if (
+            this._isInputVisible(el) &&
+            this._isUsernameCandidate(el, {
+              hasPasswordField: true,
+              loginContext: this._hasLoginFormContext(formEl),
+              isAccountCreationForm: this._isAccountCreationForm(formEl)
+            })
+          ) {
+            return el;
+          }
+        }
+        return null;
+      };
+      usernameEl = findUsernameIn(scopeEl) || (scopeEl !== document ? findUsernameIn(document) : null);
+    }
+
+    return { usernameEl, passwordEl, scopeEl };
+  }
+
+  /**
    * Fill form fields with credential data (Login, Authenticator OTP, Card, Identity, and Custom Fields)
    */
   async _fillFormWithCredential(fields, credentialId) {
@@ -1302,12 +1665,14 @@ class FormDetector {
         return;
       }
 
-      if (fields.usernameInputs?.length > 0 && username) {
-        this._setInputValue(fields.usernameInputs[0], username);
+      const { usernameEl, passwordEl, scopeEl } = this._resolveLoginFillTargets(fields);
+
+      if (usernameEl && username) {
+        this._setInputValue(usernameEl, username);
       }
 
-      if (fields.passwordInputs?.length > 0 && password) {
-        this._setInputValue(fields.passwordInputs[0], password);
+      if (passwordEl && password) {
+        this._setInputValue(passwordEl, password);
       }
 
       // Fill any OTP input present on the same form, and cache/copy TOTP for post-login 2FA screens
@@ -1317,19 +1682,20 @@ class FormDetector {
         if (fields.otpInputs?.length > 0) {
           this._fillOtpInputs(fields.otpInputs, totpCode);
         } else {
-          const inlineOtp = this._querySelectorAllDeep('input', fields.form || document).find(
+          const inlineOtp = this._querySelectorAllDeep('input', scopeEl || document).find(
             el => this._isInputVisible(el) && this._isOtpInput(el)
           );
           if (inlineOtp) {
             this._setInputValue(inlineOtp, totpCode);
           }
         }
-        navigator.clipboard.writeText(totpCode).catch(() => {});
       }
 
       // Fill custom fields into matching inputs in the form
       if (Array.isArray(customFields) && customFields.length > 0) {
-        this._fillCustomFields(fields.form || document, customFields, [
+        this._fillCustomFields(scopeEl || document, customFields, [
+          ...(usernameEl ? [usernameEl] : []),
+          ...(passwordEl ? [passwordEl] : []),
           ...(fields.usernameInputs || []),
           ...(fields.passwordInputs || [])
         ]);
@@ -1482,10 +1848,22 @@ class FormDetector {
       return;
     }
     if (btn.form) return; // Handled by submit event
-    const container = this._closestDeep(btn, 'form, div, section, main') || btn.getRootNode?.() || document.body;
-    if (container) {
-      this._onFormSubmit(container);
-    }
+    const label = `${btn.textContent || ''} ${btn.value || ''} ${btn.getAttribute('aria-label') || ''}`.trim().toLowerCase();
+    if (/\b(show|hide|reveal|toggle|copy|paste|clear|reset|print|share|download|forgot|cancel|close|back|more)\b/.test(label)) return;
+    if (/\b(show|hide|reveal)\b/.test(label)) return;
+    const container = this._closestDeep(btn, 'form, [role="form"], fieldset, section, main, div') || btn.getRootNode?.() || document.body;
+    if (!container) return;
+    const inputs = this._querySelectorAllDeep('input', container).filter(el => !el.disabled && el.type !== 'hidden');
+    const hasSecretField = inputs.some(el =>
+      el.type === 'password' || this._isCardInput(el) || this._isOtpInput(el)
+    );
+    const identitySignals = inputs.filter(el =>
+      /street|address|zip|postal|first[-_\s]?name|last[-_\s]?name|given[-_\s]?name|family[-_\s]?name/.test(
+        `${el.name || ''} ${el.id || ''} ${el.getAttribute('autocomplete') || ''}`.toLowerCase()
+      )
+    ).length;
+    if (!hasSecretField && identitySignals < 2) return;
+    this._onFormSubmit(container);
   }
 
   async _onFormSubmit(root) {
@@ -1506,11 +1884,27 @@ class FormDetector {
       return;
     }
 
+    const signature = [
+      capture.recordType,
+      capture.domain,
+      capture.username || '',
+      capture.totpSecret || '',
+      (capture.password || '').length
+    ].join('|');
+    const now = Date.now();
+    if (signature === this._lastPromptSignature && now - this._lastPromptAt < 2000) return;
+    this._lastPromptSignature = signature;
+    this._lastPromptAt = now;
+
+    const seq = ++this._captureSeq;
+    const startHost = window.location.hostname;
     const resp = await this._safeSendMessage({
       type: 'capturePendingSave',
       capture
     });
     if (resp?.error?.code === 'CONTEXT_INVALIDATED' || resp?.alreadySaved) return;
+    if (seq !== this._captureSeq) return;
+    if (window.location.hostname !== startHost) return;
     this._renderSaveBanner(capture, resp?.matchedCredential || null);
   }
 
@@ -1677,8 +2071,7 @@ class FormDetector {
   }
 
   async _scanForTotpSetupSecrets() {
-    if (document.querySelector('.nexxpass-save-banner')) return;
-
+    if (document.querySelector('.nexxpass-save-banner[data-nexxpass-kind="passkey"]')) return;
     // 1. Direct otpauth:// links or elements on page (including Shadow DOM)
     const otpLink = this._querySelectorDeep('a[href^="otpauth://totp/"], a[href^="otpauth://"]');
     if (otpLink?.href && !this.dismissedTotpSecrets.has(otpLink.href)) {
@@ -1732,7 +2125,8 @@ class FormDetector {
   }
 
   async _promptSaveTotpSecret(totpSecret) {
-    this.dismissedTotpSecrets.add(totpSecret);
+    if (this.dismissedTotpSecrets.has(totpSecret) || this._pendingTotpSecret === totpSecret) return;
+    this._pendingTotpSecret = totpSecret;
     let account = this._getCachedStepUsername() || '';
     let issuer = window.location.hostname;
 
@@ -1766,92 +2160,131 @@ class FormDetector {
       type: 'capturePendingSave',
       capture
     });
+    this._pendingTotpSecret = null;
     if (resp?.error?.code === 'CONTEXT_INVALIDATED') return;
-    this._renderSaveBanner(capture, resp?.matchedCredential || null);
+    const shown = await this._renderSaveBanner(capture, resp?.matchedCredential || null);
+    if (shown) this.dismissedTotpSecrets.add(totpSecret);
+  }
+
+  _removeSaveBannerDom() {
+    document.querySelectorAll('.nexxpass-save-banner[data-nexxpass-kind="save"]').forEach(el => el.remove());
   }
 
   _closeSaveBanner() {
-    document.querySelectorAll('.nexxpass-save-banner').forEach(el => el.remove());
+    this._bannerToken = (this._bannerToken || 0) + 1;
+    if (this._bannerDismissTimer) {
+      clearTimeout(this._bannerDismissTimer);
+      this._bannerDismissTimer = null;
+    }
+    this._removeSaveBannerDom();
   }
 
-  _renderSaveBanner(capture, matchedCredential) {
-    this._closeSaveBanner();
+  async _isNeverSaveDomain(domain) {
+    const clean = (domain || '').toLowerCase().replace(/^www\./, '');
+    if (!clean || typeof chrome === 'undefined' || !chrome.storage?.local) return false;
+    try {
+      const res = await chrome.storage.local.get('nxpNeverSaveDomains');
+      const list = Array.isArray(res?.nxpNeverSaveDomains) ? res.nxpNeverSaveDomains : [];
+      return list.includes(clean);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async _addNeverSaveDomain(domain) {
+    const clean = (domain || '').toLowerCase().replace(/^www\./, '');
+    if (!clean || typeof chrome === 'undefined' || !chrome.storage?.local) return;
+    try {
+      const res = await chrome.storage.local.get('nxpNeverSaveDomains');
+      const list = Array.isArray(res?.nxpNeverSaveDomains) ? res.nxpNeverSaveDomains : [];
+      if (!list.includes(clean)) {
+        list.push(clean);
+        await chrome.storage.local.set({ nxpNeverSaveDomains: list });
+      }
+    } catch (_) {}
+  }
+
+  _scorePasswordSegments(pw) {
+    if (!pw) return 1;
+    let score = 1;
+    if (pw.length >= 8) score++;
+    if (pw.length >= 12) score++;
+    if (/[a-z]/.test(pw) && /[A-Z]/.test(pw)) score++;
+    if (/[0-9]/.test(pw) && /[^A-Za-z0-9]/.test(pw)) score++;
+    return Math.min(5, score);
+  }
+
+  async _renderSaveBanner(capture, matchedCredential) {
+    const token = (this._bannerToken = (this._bannerToken || 0) + 1);
+    if (await this._isNeverSaveDomain(capture?.domain)) {
+      return false;
+    }
+    if (token !== this._bannerToken) return false;
+    if (!document.body) return false;
+    this._removeSaveBannerDom();
+    if (this._bannerDismissTimer) {
+      clearTimeout(this._bannerDismissTimer);
+      this._bannerDismissTimer = null;
+    }
     const theme = this._getThemeTokens();
+    const isTotpCapture = capture.recordType === 'authenticator' || Boolean(capture.totpSecret && !capture.password);
+    const domainClean = (capture.domain || window.location.hostname || '').replace(/^www\./i, '');
 
     const banner = document.createElement('div');
     banner.className = 'nexxpass-save-banner';
+    banner.dataset.nexxpassKind = 'save';
     banner.style.cssText = [
       'all: initial',
       'position: fixed',
       'top: 16px',
       'right: 16px',
-      'width: 320px',
+      'width: 316px',
       `background: ${theme.surface}`,
       `color: ${theme.text}`,
       `border: 1px solid ${theme.border}`,
-      'border-radius: 20px',
-      'backdrop-filter: blur(18px)',
-      '-webkit-backdrop-filter: blur(18px)',
+      'border-radius: 22px',
+      'backdrop-filter: blur(22px)',
+      '-webkit-backdrop-filter: blur(22px)',
       `box-shadow: ${theme.shadow}`,
-      'font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif',
+      'font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif',
       'font-size: 13px',
       'padding: 16px',
+      'display: flex',
+      'flex-direction: column',
+      'gap: 11px',
       'z-index: 2147483647'
     ].join('; ') + ';';
 
-    const header = document.createElement('div');
-    header.style.cssText = 'display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px;';
-
-    const titleWrap = document.createElement('div');
-    titleWrap.style.cssText = `display: flex; align-items: center; gap: 8px; font-weight: 600; color: ${theme.text};`;
-    const icon = document.createElement('img');
-    icon.src = chrome.runtime.getURL('assets/icons/icon-48.png');
-    icon.alt = '';
-    icon.style.cssText = `width: 20px; height: 20px; border-radius: 50%; border: 1px solid ${theme.border};`;
-
-    const isTotpCapture = capture.recordType === 'authenticator' || Boolean(capture.totpSecret && !capture.password);
-    const typeLabel = isTotpCapture
-      ? '2FA authenticator'
-      : capture.recordType === 'card'
-        ? 'card'
-        : capture.recordType === 'identity'
-          ? 'identity'
-          : 'login';
-
-    const heading = document.createElement('span');
-    heading.textContent = matchedCredential
-      ? (isTotpCapture
-          ? `Attach 2FA to ${capture.domain}?`
-          : `Update ${typeLabel} for ${capture.domain}?`)
-      : `Save ${typeLabel} for ${capture.domain}?`;
-
-    titleWrap.appendChild(icon);
-    titleWrap.appendChild(heading);
-
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.textContent = '×';
-    closeBtn.style.cssText = `all: initial; cursor: pointer; color: ${theme.muted}; font-size: 18px; line-height: 1; padding: 2px 6px;`;
-    closeBtn.addEventListener('click', () => {
+    const dismiss = () => {
       this._closeSaveBanner();
       if (chrome.runtime?.id) {
         chrome.runtime.sendMessage({ type: 'clearPendingSave' }).catch(() => {});
       }
-    });
+    };
 
-    header.appendChild(titleWrap);
-    header.appendChild(closeBtn);
+    // Header (Title + domain subtitle)
+    const header = document.createElement('div');
+    header.style.cssText = 'display: flex; flex-direction: column; gap: 2px;';
+    const heading = document.createElement('div');
+    heading.style.cssText = `font-size: 15px; font-weight: 650; letter-spacing: -0.25px; color: ${theme.text};`;
+    heading.textContent = matchedCredential
+      ? (isTotpCapture ? 'Attach 2FA code?' : 'Update saved password?')
+      : (isTotpCapture
+          ? 'Save 2FA authenticator?'
+          : capture.recordType === 'card'
+            ? 'Save this card?'
+            : capture.recordType === 'identity'
+              ? 'Save this identity?'
+              : 'Save this login?');
+    const domainSub = document.createElement('div');
+    domainSub.style.cssText = `font-size: 12px; color: ${theme.muted};`;
+    domainSub.textContent = domainClean;
+    header.appendChild(heading);
+    header.appendChild(domainSub);
     banner.appendChild(header);
 
-    const subtitle = document.createElement('div');
-    subtitle.style.cssText = `font-size: 12px; color: ${theme.muted}; margin-bottom: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;`;
-    subtitle.textContent = matchedCredential
-      ? `Account: ${matchedCredential.username || matchedCredential.title}`
-      : (capture.username || capture.fullName || capture.cardholderName || capture.title || capture.domain);
-    banner.appendChild(subtitle);
-
-    const actions = document.createElement('div');
-    actions.style.cssText = 'display: flex; gap: 8px; justify-content: flex-end;';
+    const statusLine = document.createElement('div');
+    statusLine.style.cssText = `display: none; font-size: 12px; color: ${theme.amber};`;
 
     const sendSave = async (existingId = null) => {
       if (!chrome.runtime?.id) return;
@@ -1867,40 +2300,161 @@ class FormDetector {
           await chrome.runtime.sendMessage({ type: 'clearPendingSave' }).catch(() => {});
           this._closeSaveBanner();
         } else {
-          subtitle.textContent = resp?.error?.message || 'Could not save to NexxPass.';
-          subtitle.style.color = '#FF9800';
+          statusLine.textContent = resp?.error?.message || 'Could not save to NexxPass.';
+          statusLine.style.display = 'block';
         }
       } catch (err) {
-        subtitle.textContent = err.message || 'Could not save to NexxPass.';
-        subtitle.style.color = '#FF9800';
+        statusLine.textContent = err.message || 'Could not save to NexxPass.';
+        statusLine.style.display = 'block';
       }
     };
 
     if (matchedCredential) {
-      const saveNewBtn = document.createElement('button');
-      saveNewBtn.type = 'button';
-      saveNewBtn.textContent = 'Save as New';
-      saveNewBtn.style.cssText = `all: initial; cursor: pointer; padding: 7px 12px; border-radius: 999px; background: ${theme.secondaryBg}; border: 1px solid ${theme.border}; color: ${theme.secondaryText}; font-size: 12px; font-weight: 500;`;
-      saveNewBtn.addEventListener('click', () => sendSave(null));
-      actions.appendChild(saveNewBtn);
+      // View 5 · Update saved password
+      const existingCard = document.createElement('div');
+      existingCard.style.cssText = `display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 14px; background: ${theme.card}; border: 1px solid ${theme.border};`;
+      existingCard.appendChild(this._buildCircleAvatar(theme.accent, 'login'));
+      const infoCol = document.createElement('div');
+      infoCol.style.cssText = 'display: flex; flex-direction: column; overflow: hidden; flex: 1;';
+      const itemTitle = document.createElement('span');
+      itemTitle.textContent = matchedCredential.title || domainClean;
+      itemTitle.style.cssText = `font-size: 13px; font-weight: 600; color: ${theme.text}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;`;
+      const itemUser = document.createElement('span');
+      itemUser.textContent = matchedCredential.username || capture.username || '';
+      itemUser.style.cssText = `font-size: 11.5px; color: ${theme.muted}; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;`;
+      infoCol.appendChild(itemTitle);
+      if (itemUser.textContent) infoCol.appendChild(itemUser);
+      existingCard.appendChild(infoCol);
+      banner.appendChild(existingCard);
 
+      if (capture.password) {
+        const pwCard = document.createElement('div');
+        pwCard.style.cssText = `display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 14px; background: ${theme.card}; border: 1px solid ${theme.border};`;
+        const pwRow = document.createElement('div');
+        pwRow.style.cssText = 'display: flex; align-items: center; justify-content: space-between; gap: 10px;';
+        const newLbl = document.createElement('span');
+        newLbl.textContent = 'New';
+        newLbl.style.cssText = `font-size: 12px; color: ${theme.muted};`;
+        const dots = document.createElement('span');
+        dots.textContent = '•'.repeat(Math.min(12, Math.max(8, capture.password.length)));
+        dots.style.cssText = `font-size: 13px; letter-spacing: 1.5px; color: ${theme.text};`;
+        pwRow.appendChild(newLbl);
+        pwRow.appendChild(dots);
+        pwCard.appendChild(pwRow);
+
+        const segCount = this._scorePasswordSegments(capture.password);
+        const segColor = segCount >= 4 ? theme.green : segCount >= 3 ? theme.amber : '#EF4444';
+        const bar = document.createElement('div');
+        bar.style.cssText = 'display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px;';
+        for (let i = 0; i < 5; i++) {
+          const seg = document.createElement('span');
+          seg.style.cssText = `height: 3.5px; border-radius: 999px; background: ${i < segCount ? segColor : theme.border};`;
+          bar.appendChild(seg);
+        }
+        pwCard.appendChild(bar);
+        banner.appendChild(pwCard);
+      }
+
+      banner.appendChild(statusLine);
+
+      const actions = document.createElement('div');
+      actions.style.cssText = 'display: flex; gap: 8px;';
       const updateBtn = document.createElement('button');
       updateBtn.type = 'button';
       updateBtn.textContent = isTotpCapture ? 'Attach 2FA' : 'Update';
-      updateBtn.style.cssText = `all: initial; cursor: pointer; padding: 7px 14px; border-radius: 999px; background: ${theme.primaryBg}; color: ${theme.primaryText}; font-size: 12px; font-weight: 600;`;
+      updateBtn.style.cssText = `all: initial; flex: 1; cursor: pointer; padding: 9px 14px; border-radius: 999px; background: ${theme.primaryBg}; color: ${theme.primaryText}; font-family: inherit; font-size: 13px; font-weight: 600; text-align: center; box-shadow: 0 4px 12px rgba(10, 99, 214, 0.28);`;
       updateBtn.addEventListener('click', () => sendSave(matchedCredential.id));
+
+      const saveNewBtn = document.createElement('button');
+      saveNewBtn.type = 'button';
+      saveNewBtn.textContent = 'Save as new';
+      saveNewBtn.style.cssText = `all: initial; cursor: pointer; padding: 9px 14px; border-radius: 999px; background: ${theme.secondaryBg}; border: 1px solid ${theme.border}; color: ${theme.secondaryText}; font-family: inherit; font-size: 13px; font-weight: 550; text-align: center;`;
+      saveNewBtn.addEventListener('click', () => sendSave(null));
+
       actions.appendChild(updateBtn);
+      actions.appendChild(saveNewBtn);
+      banner.appendChild(actions);
+
+      const notNowLink = document.createElement('button');
+      notNowLink.type = 'button';
+      notNowLink.textContent = 'Not now';
+      notNowLink.style.cssText = `all: initial; cursor: pointer; align-self: center; font-family: inherit; font-size: 12px; color: ${theme.muted}; text-decoration: underline; text-underline-offset: 2px;`;
+      notNowLink.addEventListener('click', dismiss);
+      banner.appendChild(notNowLink);
     } else {
+      // View 4 · Save new login / card / identity
+      const detailsCard = document.createElement('div');
+      detailsCard.style.cssText = `display: flex; flex-direction: column; gap: 8px; padding: 11px 12px; border-radius: 14px; background: ${theme.card}; border: 1px solid ${theme.border};`;
+
+      const addRow = (label, valueEl) => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display: flex; align-items: center; gap: 10px;';
+        const lbl = document.createElement('span');
+        lbl.textContent = label;
+        lbl.style.cssText = `width: 68px; flex: none; font-size: 12px; color: ${theme.muted};`;
+        row.appendChild(lbl);
+        row.appendChild(valueEl);
+        detailsCard.appendChild(row);
+      };
+
+      const valStyle = `font-size: 12.5px; font-weight: 500; color: ${theme.text}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;`;
+      const primaryVal = document.createElement('span');
+      primaryVal.style.cssText = valStyle;
+      primaryVal.textContent = capture.username || capture.cardholderName || capture.fullName || capture.title || domainClean;
+      addRow(capture.recordType === 'card' ? 'Card' : capture.recordType === 'identity' ? 'Name' : 'Username', primaryVal);
+
+      if (capture.password) {
+        const pwVal = document.createElement('span');
+        pwVal.style.cssText = `${valStyle} letter-spacing: 1.5px;`;
+        pwVal.textContent = '•'.repeat(Math.min(10, Math.max(8, capture.password.length)));
+        addRow('Password', pwVal);
+      }
+
+      const folderPill = document.createElement('span');
+      folderPill.textContent = 'Personal';
+      folderPill.style.cssText = `font-size: 11.5px; font-weight: 600; padding: 2px 10px; border-radius: 999px; background: ${theme.accentSoft}; color: ${theme.accentText};`;
+      addRow('Folder', folderPill);
+
+      banner.appendChild(detailsCard);
+      banner.appendChild(statusLine);
+
+      const actions = document.createElement('div');
+      actions.style.cssText = 'display: flex; gap: 8px;';
       const saveBtn = document.createElement('button');
       saveBtn.type = 'button';
       saveBtn.textContent = 'Save';
-      saveBtn.style.cssText = `all: initial; cursor: pointer; padding: 7px 14px; border-radius: 999px; background: ${theme.primaryBg}; color: ${theme.primaryText}; font-size: 12px; font-weight: 600;`;
+      saveBtn.style.cssText = `all: initial; flex: 1; cursor: pointer; padding: 9px 14px; border-radius: 999px; background: ${theme.primaryBg}; color: ${theme.primaryText}; font-family: inherit; font-size: 13px; font-weight: 600; text-align: center; box-shadow: 0 4px 12px rgba(10, 99, 214, 0.28);`;
       saveBtn.addEventListener('click', () => sendSave(null));
+
+      const notNowBtn = document.createElement('button');
+      notNowBtn.type = 'button';
+      notNowBtn.textContent = 'Not now';
+      notNowBtn.style.cssText = `all: initial; cursor: pointer; padding: 9px 16px; border-radius: 999px; background: ${theme.secondaryBg}; border: 1px solid ${theme.border}; color: ${theme.secondaryText}; font-family: inherit; font-size: 13px; font-weight: 550; text-align: center;`;
+      notNowBtn.addEventListener('click', dismiss);
+
       actions.appendChild(saveBtn);
+      actions.appendChild(notNowBtn);
+      banner.appendChild(actions);
+
+      const neverLink = document.createElement('button');
+      neverLink.type = 'button';
+      neverLink.textContent = 'Never for this site';
+      neverLink.style.cssText = `all: initial; cursor: pointer; align-self: center; font-family: inherit; font-size: 12px; color: ${theme.muted}; text-decoration: underline; text-underline-offset: 2px;`;
+      neverLink.addEventListener('click', async () => {
+        await this._addNeverSaveDomain(domainClean);
+        dismiss();
+      });
+      banner.appendChild(neverLink);
     }
 
-    banner.appendChild(actions);
     document.body.appendChild(banner);
+    // Auto-hide after a while. Keep the pending save: a slow unlock must not
+    // lose the prompt. Refresh or the next page load can show it again.
+    this._bannerDismissTimer = setTimeout(() => {
+      this._bannerDismissTimer = null;
+      if (banner.isConnected) this._removeSaveBannerDom();
+    }, 45000);
+    return true;
   }
 
   async _onWebAuthnMessage(event) {
@@ -1993,6 +2547,7 @@ class FormDetector {
 
     const banner = document.createElement('div');
     banner.className = 'nexxpass-save-banner';
+    banner.dataset.nexxpassKind = 'passkey';
     banner.style.cssText = [
       'all: initial',
       'position: fixed',
@@ -2075,6 +2630,7 @@ class FormDetector {
 
     const banner = document.createElement('div');
     banner.className = 'nexxpass-save-banner';
+    banner.dataset.nexxpassKind = 'passkey';
     banner.style.cssText = [
       'all: initial',
       'position: fixed',
@@ -2260,6 +2816,10 @@ class FormDetector {
    */
   _setupMutationObserver() {
     this.mutationObserver = new MutationObserver((mutations) => {
+      if (window.location.href !== this._lastUrl) {
+        this._onUrlChange();
+        return;
+      }
       let shouldRescan = false;
 
       for (const mutation of mutations) {
@@ -2335,7 +2895,13 @@ class FormDetector {
     window.removeEventListener('scroll', this._boundReposition, { capture: true });
     window.removeEventListener('resize', this._boundReposition);
     window.removeEventListener('focus', this._boundWindowFocus);
+    window.removeEventListener('keydown', this._boundKeyDown, true);
+    window.removeEventListener('popstate', this._boundPopState);
+    window.removeEventListener('hashchange', this._boundPopState);
+    document.removeEventListener('visibilitychange', this._boundVisibility);
+    document.removeEventListener('focusin', this._boundFocusIn, true);
     document.removeEventListener('click', this._boundOutsideClick, true);
+    clearTimeout(this._bannerDismissTimer);
     this._closePopover();
     document.querySelectorAll('.nexxpass-autofill-overlay').forEach(el => el.remove());
     this.overlays.clear();

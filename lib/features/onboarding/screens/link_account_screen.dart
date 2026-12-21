@@ -22,6 +22,7 @@ import '../../../services/vault_service.dart';
 import '../../../widgets/ambient_auth_backdrop.dart';
 import '../../../widgets/filled_button_spinner.dart';
 import '../../../widgets/desktop_title_bar.dart';
+import '../../../widgets/macos_ui_ref_kit.dart';
 import '../../settings/widgets/settings_frosted_widgets.dart';
 import '../../vault/providers/vault_provider.dart';
 import '../../authentication/providers/auth_provider.dart';
@@ -1046,7 +1047,295 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     final isDark = theme.brightness == Brightness.dark;
     final primaryBlack = isDark ? Colors.white : const Color(0xFF111114);
 
-    final isMacOS = !kIsWeb && Platform.isMacOS;
+    final isMacOS =
+        !kIsWeb &&
+        (Platform.isMacOS || theme.platform == TargetPlatform.macOS);
+
+    if (isMacOS) {
+      final accent = MacosUiTokens.accent(isDark);
+      return Scaffold(
+        backgroundColor:
+            isDark ? const Color(0xFF0B0C12) : const Color(0xFFF7F8FC),
+        extendBodyBehindAppBar: true,
+        appBar: const DesktopTitleBar(
+          title: 'Existing Account',
+          transparent: true,
+        ),
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            AmbientAuthBackdrop(isDark: isDark),
+            SafeArea(
+              child: Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 20,
+                  ),
+                  child: FrostedAuthCard(
+                    maxWidth: 540,
+                    padding: const EdgeInsets.fromLTRB(30, 26, 30, 26),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const MacosStepProgressBar(
+                          currentStep: 2,
+                          totalSteps: 3,
+                        ),
+                        const SizedBox(height: 18),
+                        Text(
+                          'Pair with Active Device',
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.4,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Pair this Mac with a device that already has your vault.',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontSize: 13.5,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        // Side-by-side QR + live pairing instructions (Setup 2 · Join sync chain.png)
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(18),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.08),
+                                    blurRadius: 12,
+                                    offset: const Offset(0, 4),
+                                  ),
+                                ],
+                              ),
+                              child: _pairingUri.isNotEmpty
+                                  ? QrImageView(
+                                      data: _pairingUri,
+                                      version: QrVersions.auto,
+                                      size: 160,
+                                      backgroundColor: Colors.white,
+                                    )
+                                  : const SizedBox(
+                                      width: 160,
+                                      height: 160,
+                                      child: Center(
+                                        child: CircularProgressIndicator(),
+                                      ),
+                                    ),
+                            ),
+                            const SizedBox(width: 20),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    'Scan from your other device',
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 14.5,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    'Open NexxPass → Settings → Sync → Scan QR to Pair Device, then scan this code.',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                      height: 1.4,
+                                      fontSize: 12.5,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 14),
+                                  if (_activeSasCode != null &&
+                                      _pendingEncryptedPayload == null) ...[
+                                    Text(
+                                      '${_activeSasCode!.substring(0, 3)}  ${_activeSasCode!.substring(3, 6)}',
+                                      style: TextStyle(
+                                        fontSize: 22,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: 2.5,
+                                        color: accent,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'Waiting for confirmation on active device…',
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: theme
+                                                .colorScheme
+                                                .onSurfaceVariant,
+                                          ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    TextButton.icon(
+                                      onPressed: _cancelPendingPairing,
+                                      style: TextButton.styleFrom(
+                                        padding: EdgeInsets.zero,
+                                        minimumSize: Size.zero,
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      icon: const Icon(
+                                        Icons.close_rounded,
+                                        size: 15,
+                                      ),
+                                      label: const Text('Cancel'),
+                                    ),
+                                  ] else if (_pendingEncryptedPayload !=
+                                      null) ...[
+                                    FilledButton.icon(
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor: accent,
+                                        foregroundColor: Colors.white,
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            999,
+                                          ),
+                                        ),
+                                      ),
+                                      icon: const Icon(
+                                        Icons.lock_open_rounded,
+                                        size: 16,
+                                      ),
+                                      label: const Text(
+                                        'Enter Master Password',
+                                      ),
+                                      onPressed: () => _handlePendingPayload(
+                                        _pendingEncryptedPayload!,
+                                      ),
+                                    ),
+                                  ] else ...[
+                                    Row(
+                                      children: [
+                                        Icon(
+                                          Icons.wifi_tethering_rounded,
+                                          size: 15,
+                                          color: accent,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Expanded(
+                                          child: Text(
+                                            'Waiting for the other device…',
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w500,
+                                              color: accent,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 20),
+                        Divider(
+                          height: 1,
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.08)
+                              : Colors.black.withValues(alpha: 0.08),
+                        ),
+                        const SizedBox(height: 14),
+                        Row(
+                          children: [
+                            Container(
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: isDark
+                                    ? Colors.white.withValues(alpha: 0.10)
+                                    : const Color(0xFF5F6368),
+                              ),
+                              child: const Icon(
+                                Icons.description_outlined,
+                                color: Colors.white,
+                                size: 18,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Text(
+                                    'Import Recovery File',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 13.5,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Restore from an encrypted .nxprec backup instead of pairing',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            OutlinedButton(
+                              onPressed: _isProcessing
+                                  ? null
+                                  : _importRecoveryFile,
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 10,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                              ),
+                              child: const Text('Choose file…'),
+                            ),
+                          ],
+                        ),
+                        if (Navigator.of(context).canPop()) ...[
+                          const SizedBox(height: 18),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: OutlinedButton(
+                              onPressed: () => Navigator.of(context).maybePop(),
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 20,
+                                  vertical: 12,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                              ),
+                              child: const Text('Back'),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     return Scaffold(
       backgroundColor:

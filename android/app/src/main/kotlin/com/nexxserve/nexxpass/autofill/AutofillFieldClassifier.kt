@@ -210,7 +210,11 @@ internal object AutofillFieldClassifier {
 
     private val EMAIL_HINT_FRAGMENTS = listOf("email")
 
-    private val OTP_HINT_FRAGMENTS = listOf("onetimecode", "otp", "totp", "2facode", "smscode")
+    private val OTP_HINT_FRAGMENTS = listOf(
+        "onetimecode", "otp", "totp", "2facode", "smscode",
+        "verificationcode", "mfacode", "twofactor", "twofa", "authcode",
+        "securitycode", "authenticatorcode", "confirmationcode", "emailcode"
+    )
 
     fun hintsLookLikePassword(hints: Array<out String>?): Boolean = hints
         ?.any { hint -> PASSWORD_HINT_FRAGMENTS.any { normaliseHint(hint).contains(it) } } == true
@@ -254,7 +258,20 @@ internal object AutofillFieldClassifier {
      * / `account` / `user` are words only a credential form uses.
      */
     private val LOGIN_IDENTIFIER_TOKENS =
-        listOf("user", "login", "identifier", "account")
+        listOf("username", "userid", "userlogin", "login", "signin", "identifier")
+
+    /**
+     * Words that turn a lone "username" / "account" box into a profile, settings
+     * or banking field rather than a login identifier.  A "change username"
+     * box, a display-name field and an account-number field must never invite
+     * a saved login into them.
+     */
+    private val LOGIN_IDENTIFIER_REJECT = listOf(
+        "change", "new", "current", "display", "profile", "nickname",
+        "recipient", "accountnumber", "accountno", "iban", "routing",
+        "holder", "company", "organization", "newsletter", "contact",
+        "subject", "message", "invite", "search"
+    )
 
     /**
      * True when an id, hint or content description names a login identifier.
@@ -266,7 +283,14 @@ internal object AutofillFieldClassifier {
         if (value.isNullOrBlank()) return false
         val compact = value.lowercase().filter { it.isLetterOrDigit() }
         if (compact.isEmpty()) return false
-        return LOGIN_IDENTIFIER_TOKENS.any { compact.contains(it) }
+        if (LOGIN_IDENTIFIER_REJECT.any { compact.contains(it) }) return false
+        if (LOGIN_IDENTIFIER_TOKENS.any { compact.contains(it) }) return true
+        if (compact == "user") return true
+        return compact == "account" ||
+            compact == "accountemail" ||
+            compact == "accountid" ||
+            compact == "accountname" ||
+            compact == "accountusername"
     }
 
     /**

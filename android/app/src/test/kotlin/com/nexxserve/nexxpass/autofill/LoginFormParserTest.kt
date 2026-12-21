@@ -52,6 +52,7 @@ class LoginFormParserTest {
         idEntry: String? = null,
         hint: String? = null,
         contentDescription: String? = null,
+        visibleLabel: String? = null,
         htmlType: String? = null,
         htmlName: String? = null,
         htmlId: String? = null,
@@ -66,6 +67,7 @@ class LoginFormParserTest {
         idEntry = idEntry,
         hint = hint,
         contentDescription = contentDescription,
+        visibleLabel = visibleLabel,
         htmlType = htmlType,
         htmlName = htmlName,
         htmlId = htmlId,
@@ -353,7 +355,7 @@ class LoginFormParserTest {
      * saved password into the signup boxes. The focused form must win.
      */
     @Test
-    fun `the focused form wins when a page has several forms`() {
+    fun `a signup form is never offered a saved login even when it has focus`() {
         val selection = LoginFormParser.selectForm(
             listOf(
                 field("login_user", inputType = T.text(T.TEXT_NORMAL), htmlName = "username", path = listOf(0, 0, 0)),
@@ -363,10 +365,47 @@ class LoginFormParserTest {
                 field("signup_confirm", inputType = T.text(T.TEXT_PASSWORD), path = listOf(0, 1, 2)),
             )
         )
-        assertNotNull(selection)
-        assertEquals(listOf("signup_pass", "signup_confirm"), selection!!.passwordKeys)
-        assertEquals(listOf("signup_email"), selection.usernameKeys)
-        assertTrue("login form must be excluded", selection.selectedKeys.none { it.startsWith("login_") })
+        // Two password boxes in one container means signup, not login.
+        assertNull(selection)
+    }
+
+    @Test
+    fun `a new-password field is never classified as a login password`() {
+        val roles = LoginFormParser.rolesFor(
+            listOf(
+                field("user", inputType = T.text(T.TEXT_NORMAL), htmlName = "username"),
+                field("new_pass", inputType = T.text(T.TEXT_PASSWORD), htmlName = "new_password"),
+            )
+        )
+        assertEquals(LoginFormParser.Role.USERNAME, roles[0])
+        assertEquals(LoginFormParser.Role.IGNORE, roles[1])
+        assertNull(LoginFormParser.select(listOf(
+            field("user", inputType = T.text(T.TEXT_NORMAL), htmlName = "username"),
+            field("new_pass", inputType = T.text(T.TEXT_PASSWORD), htmlName = "new_password"),
+        )))
+    }
+
+    @Test
+    fun `otp wording in labels and descriptions is ignored as a credential field`() {
+        for (field in listOf(
+            field("c1", inputType = T.text(T.TEXT_NORMAL), hint = "Verification code"),
+            field("c2", inputType = T.text(T.TEXT_NORMAL), htmlName = "verification_code"),
+            field("c3", inputType = T.text(T.TEXT_NORMAL), visibleLabel = "Two-factor code"),
+            field("c4", inputType = T.text(T.TEXT_NORMAL), contentDescription = "Authenticator code"),
+        )) {
+            assertEquals(LoginFormParser.Role.IGNORE, LoginFormParser.classify(field))
+        }
+    }
+
+    @Test
+    fun `profile and account number fields are not lone login identifiers`() {
+        for (idEntry in listOf("change_username", "display_name", "account_number", "nickname", "profile_user")) {
+            assertNull(
+                LoginFormParser.select(
+                    listOf(field("f", inputType = T.text(T.TEXT_EMAIL_ADDRESS), idEntry = idEntry, focused = true))
+                )
+            )
+        }
     }
 
     @Test
@@ -534,6 +573,8 @@ class LoginFormParserTest {
         assertEquals(LoginFormParser.Role.PASSWORD, roles[0])
         assertEquals(LoginFormParser.Role.TEXT, roles[1])
 
+        // A screen with a confirm-password box is a signup form, so no saved
+        // login is offered for it.
         val selection = LoginFormParser.select(
             listOf(
                 field("user", inputType = T.text(T.TEXT_NORMAL), htmlName = "username"),
@@ -541,7 +582,7 @@ class LoginFormParserTest {
                 field("confirm", inputType = T.text(T.TEXT_NORMAL), hint = "Confirm password"),
             )
         )
-        assertEquals(listOf("pass"), selection!!.passwordKeys)
+        assertNull(selection)
     }
 
     @Test

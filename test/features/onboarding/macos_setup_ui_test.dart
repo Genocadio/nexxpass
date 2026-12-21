@@ -147,8 +147,8 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 150));
 
-    // New Account -> Back to Onboarding
-    await tester.tap(find.text('New Account'));
+    // New Account (selected by default) -> Continue -> Back to Onboarding
+    await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
     expect(find.text('Choose a master password'), findsOneWidget);
     expect(find.byTooltip('Back'), findsOneWidget);
@@ -157,8 +157,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Existing Account'), findsOneWidget);
 
-    // Existing Account -> Back to Onboarding
+    // Select Existing Account -> Continue -> Back to Onboarding
     await tester.tap(find.text('Existing Account'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
     expect(find.text('Pair with Active Device'), findsOneWidget);
     expect(find.byTooltip('Back'), findsOneWidget);

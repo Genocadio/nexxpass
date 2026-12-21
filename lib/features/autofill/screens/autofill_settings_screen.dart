@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../widgets/floating_pill_header.dart';
+import '../../../widgets/macos_ui_ref_kit.dart';
+import '../../settings/providers/settings_provider.dart';
 import '../providers/autofill_providers.dart';
 
 /// Settings screen for AutoFill & Passkeys integration.
@@ -124,6 +126,86 @@ class _AutofillSettingsScreenState
     }
   }
 
+  Widget _buildMacosUiRefAutofill(
+    BuildContext context, {
+    required bool active,
+    required bool fillEnabled,
+    required bool inlineSuggestions,
+  }) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final accent = MacosUiTokens.accent(isDark);
+    final allowInsecure = ref.watch(allowInsecureCapturesProvider);
+
+    return Material(
+      color: Colors.transparent,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(36, 16, 36, 28),
+        children: [
+          Text(
+            'AutoFill',
+            style: theme.textTheme.headlineSmall?.copyWith(
+              fontSize: 24,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.3,
+            ),
+          ),
+          const MacosSectionLabel('macOS AutoFill'),
+          MacosSettingsCard(
+            children: [
+              MacosSettingsRow(
+                title: 'Use NexxPass for AutoFill',
+                subtitle: active
+                    ? 'Enabled in System Settings › AutoFill & Passwords'
+                    : 'Enable in System Settings › AutoFill & Passwords',
+                trailing: MacosGlassPillButton(
+                  label: 'Open System Settings',
+                  onPressed: _openSettings,
+                ),
+              ),
+              MacosSettingsRow(
+                title: 'Passwords & passkeys',
+                trailing: CupertinoSwitch(
+                  value: fillEnabled,
+                  activeTrackColor: accent,
+                  onChanged: _handleToggleFill,
+                ),
+              ),
+              MacosSettingsRow(
+                title: 'Show inline suggestions',
+                subtitle: 'Key button inside login fields',
+                isLast: true,
+                trailing: CupertinoSwitch(
+                  value: inlineSuggestions,
+                  activeTrackColor: accent,
+                  onChanged: _setInlineSuggestions,
+                ),
+              ),
+            ],
+          ),
+          const MacosSectionLabel('Behavior'),
+          MacosSettingsCard(
+            children: [
+              MacosSettingsRow(
+                title: 'Allow insecure HTTP captures',
+                subtitle:
+                    'Off blocks saving or autofilling on unencrypted http:// sites',
+                isLast: true,
+                trailing: CupertinoSwitch(
+                  value: allowInsecure,
+                  activeTrackColor: accent,
+                  onChanged: (v) =>
+                      ref.read(allowInsecureCapturesProvider.notifier).state =
+                          v,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -140,6 +222,15 @@ class _AutofillSettingsScreenState
       AsyncData(:final value) => value,
       _ => false,
     };
+
+    if (isMac && !widget.showAppBar) {
+      return _buildMacosUiRefAutofill(
+        context,
+        active: active,
+        fillEnabled: fillEnabled,
+        inlineSuggestions: inlineSuggestions,
+      );
+    }
 
     final Widget body;
 

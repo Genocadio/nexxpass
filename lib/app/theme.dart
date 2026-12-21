@@ -111,25 +111,29 @@ class AppTheme {
 
       dialogTheme: DialogThemeData(
         backgroundColor: isDark
-            ? const Color(0xFF16161B).withValues(alpha: 0.94)
-            : Colors.white.withValues(alpha: 0.95),
-        elevation: isDark ? 0 : 8,
-        shadowColor: Colors.black.withValues(alpha: isDark ? 0.40 : 0.08),
+            ? const Color(0xFF181C2C).withValues(alpha: 0.96)
+            : Colors.white.withValues(alpha: 0.96),
+        barrierColor: Colors.black.withValues(alpha: isDark ? 0.42 : 0.20),
+        elevation: isDark ? 0 : 14,
+        shadowColor: Colors.black.withValues(alpha: isDark ? 0.50 : 0.16),
         surfaceTintColor: Colors.transparent,
+        clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(28),
           side: BorderSide(
             color: isDark
-                ? Colors.white.withValues(alpha: 0.12)
+                ? Colors.white.withValues(alpha: 0.14)
                 : Colors.black.withValues(alpha: 0.08),
-            width: 1.2,
+            width: 1.0,
           ),
         ),
-        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-        constraints: const BoxConstraints(maxWidth: 420),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        actionsPadding: const EdgeInsets.fromLTRB(22, 4, 22, 20),
+        constraints: const BoxConstraints(maxWidth: 440),
         titleTextStyle: TextStyle(
-          fontWeight: FontWeight.bold,
+          fontWeight: FontWeight.w700,
           fontSize: 18,
+          letterSpacing: -0.25,
           color: scheme.onSurface,
         ),
       ),
@@ -146,22 +150,27 @@ class AppTheme {
       ),
 
       // Inputs: soft pill-rounded `xl` (20) on mobile matching the dashboard
-      // and dock; on macOS native, 8px rounding with subtle native border.
+      // and dock; on macOS, 14px rounded Liquid Glass inputs.
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
+        fillColor: isMacOS
+            ? (isDark
+                  ? Colors.white.withValues(alpha: 0.06)
+                  : Colors.black.withValues(alpha: 0.04))
+            : null,
         contentPadding: isMacOS
-            ? null
+            ? const EdgeInsets.symmetric(horizontal: 14, vertical: 13)
             : const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
         border: isMacOS
-            ? OutlineInputBorder(borderRadius: BorderRadius.circular(8))
+            ? OutlineInputBorder(borderRadius: BorderRadius.circular(14))
             : AppShapes.input,
         enabledBorder: isMacOS
             ? OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(14),
                 borderSide: BorderSide(
                   color: isDark
                       ? Colors.white.withValues(alpha: 0.12)
-                      : Colors.black.withValues(alpha: 0.12),
+                      : Colors.black.withValues(alpha: 0.10),
                 ),
               )
             : OutlineInputBorder(
@@ -173,45 +182,65 @@ class AppTheme {
                 ),
               ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: isMacOS ? BorderRadius.circular(8) : AppRadius.radiusXl,
+          borderRadius:
+              isMacOS ? BorderRadius.circular(14) : AppRadius.radiusXl,
           borderSide: BorderSide(
             color: scheme.primary,
-            width: isMacOS ? 2.0 : 1.8,
+            width: isMacOS ? 1.8 : 1.8,
           ),
         ),
-        errorBorder: AppShapes.inputError(scheme),
-        focusedErrorBorder: AppShapes.inputErrorFocused(scheme),
-        disabledBorder: AppShapes.inputDisabled(scheme),
+        errorBorder: isMacOS
+            ? OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide(color: scheme.error),
+              )
+            : AppShapes.inputError(scheme),
+        focusedErrorBorder: isMacOS
+            ? OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide(color: scheme.error, width: 1.8),
+              )
+            : AppShapes.inputErrorFocused(scheme),
+        disabledBorder: isMacOS
+            ? OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide(
+                  color: scheme.onSurface.withValues(alpha: 0.10),
+                ),
+              )
+            : AppShapes.inputDisabled(scheme),
       ),
 
-      // Buttons: on macOS, refined 8px rounded rectangle push buttons.
-      // On mobile, stadium pill buttons.
+      // Buttons: stadium capsule pills on both macOS Liquid Glass and mobile.
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          shape: isMacOS
-              ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))
-              : AppShapes.button,
+          shape: isMacOS ? const StadiumBorder() : AppShapes.button,
           backgroundColor: scheme.primary,
           foregroundColor: scheme.onPrimary,
+          padding: isMacOS
+              ? const EdgeInsets.symmetric(horizontal: 18, vertical: 11)
+              : null,
           elevation: isMacOS ? 0 : null,
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          shape: isMacOS
-              ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))
-              : AppShapes.button,
+          shape: isMacOS ? const StadiumBorder() : AppShapes.button,
           backgroundColor: scheme.primary,
           foregroundColor: scheme.onPrimary,
+          padding: isMacOS
+              ? const EdgeInsets.symmetric(horizontal: 18, vertical: 11)
+              : null,
           elevation: isMacOS ? 0 : null,
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          shape: isMacOS
-              ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))
-              : AppShapes.button,
+          shape: isMacOS ? const StadiumBorder() : AppShapes.button,
           foregroundColor: scheme.primary,
+          padding: isMacOS
+              ? const EdgeInsets.symmetric(horizontal: 18, vertical: 11)
+              : null,
           side: BorderSide(
             color: isMonochrome
                 ? (isDark
@@ -223,10 +252,11 @@ class AppTheme {
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          shape: isMacOS
-              ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))
-              : AppShapes.button,
+          shape: isMacOS ? const StadiumBorder() : AppShapes.button,
           foregroundColor: scheme.primary,
+          padding: isMacOS
+              ? const EdgeInsets.symmetric(horizontal: 16, vertical: 10)
+              : null,
         ),
       ),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
@@ -276,10 +306,67 @@ class AppTheme {
         color: scheme.primary,
       ),
 
-      // Overlays: dialogs, menus and sheets are `lg`/`xl`.
+      // Overlays: dialogs, menus and sheets use rounded Liquid Glass surfaces.
       popupMenuTheme: PopupMenuThemeData(
-        shape: AppShapes.overlay,
-        color: scheme.surfaceContainerLow,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.14)
+                : Colors.black.withValues(alpha: 0.08),
+          ),
+        ),
+        color: isDark
+            ? const Color(0xFF181C2C).withValues(alpha: 0.96)
+            : Colors.white.withValues(alpha: 0.96),
+        surfaceTintColor: Colors.transparent,
+        elevation: isDark ? 8 : 10,
+        shadowColor: Colors.black.withValues(alpha: isDark ? 0.45 : 0.16),
+        menuPadding: const EdgeInsets.symmetric(vertical: 6),
+      ),
+      menuTheme: MenuThemeData(
+        style: MenuStyle(
+          backgroundColor: WidgetStatePropertyAll(
+            isDark
+                ? const Color(0xFF181C2C).withValues(alpha: 0.96)
+                : Colors.white.withValues(alpha: 0.96),
+          ),
+          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+          elevation: WidgetStatePropertyAll(isDark ? 8 : 10),
+          shadowColor: WidgetStatePropertyAll(
+            Colors.black.withValues(alpha: isDark ? 0.45 : 0.16),
+          ),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.14)
+                    : Colors.black.withValues(alpha: 0.08),
+              ),
+            ),
+          ),
+        ),
+      ),
+      dropdownMenuTheme: DropdownMenuThemeData(
+        menuStyle: MenuStyle(
+          backgroundColor: WidgetStatePropertyAll(
+            isDark
+                ? const Color(0xFF181C2C).withValues(alpha: 0.96)
+                : Colors.white.withValues(alpha: 0.96),
+          ),
+          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.14)
+                    : Colors.black.withValues(alpha: 0.08),
+              ),
+            ),
+          ),
+        ),
       ),
       bottomNavigationBarTheme: const BottomNavigationBarThemeData(
         backgroundColor: Colors.transparent,

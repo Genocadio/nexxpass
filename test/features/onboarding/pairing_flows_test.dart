@@ -166,7 +166,9 @@ void main() {
       String? observedInviteId;
       final spyServer = _SpyPairingSyncClient(
         inner: server,
-        onPollInvite: (id) => observedInviteId = id,
+        onPollInvite: (id) {
+          observedInviteId ??= id;
+        },
       );
 
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -177,6 +179,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      // Persistent inline QR panel is removed; Pairing QR opens on demand via Show Pairing QR Code.
+      expect(find.text('Add a device'), findsNothing);
       expect(find.text('Show Pairing QR Code'), findsOneWidget);
       await tester.tap(find.text('Show Pairing QR Code'));
       await tester.pump();
@@ -185,7 +189,12 @@ void main() {
       // No Master Password dialog is needed to display the pairing QR!
       expect(find.text('Pair New Device'), findsOneWidget);
       expect(find.text('Waiting for new device to scan...'), findsOneWidget);
-      final qrWidget = tester.widget<QrImageView>(find.byType(QrImageView));
+      final qrWidget = tester.widget<QrImageView>(
+        find.descendant(
+          of: find.byType(Dialog),
+          matching: find.byType(QrImageView),
+        ),
+      );
       expect(qrWidget.semanticsLabel, 'Interactive device pairing QR code');
 
       await tester.pump(const Duration(milliseconds: 1600));

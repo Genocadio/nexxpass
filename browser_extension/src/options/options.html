@@ -4,16 +4,18 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>NexxPass Extension Settings</title>
+  <link rel="icon" href="../../assets/icons/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="../../assets/icons/favicon.ico" sizes="any">
   <link rel="stylesheet" href="options.css">
 </head>
 <body>
   <div class="page">
     <header class="page-header">
       <div class="brand">
-        <img src="../../assets/icons/icon-48.png" width="32" height="32" alt="">
+        <img class="brand-icon" src="../../assets/icons/icon-48.png" width="42" height="42" alt="NexxPass">
         <div>
-          <h1>NexxPass Extension Settings</h1>
-          <p>Configure browser integration and default password manager behavior</p>
+          <h1>NexxPass Extension</h1>
+          <p>Browser integration, autofill behavior, and desktop connection</p>
         </div>
       </div>
     </header>
@@ -22,31 +24,42 @@
       <section class="card">
         <div class="card-row">
           <div class="card-copy">
-            <h2>Set as default password manager for the browser</h2>
+            <h2>Default Browser Password Manager</h2>
             <p>
               Disables the browser's built-in password saving prompt so NexxPass handles
               saving and autofilling credentials without duplicate popups.
             </p>
-            <p class="status-note" id="defaultManagerStatus">Checking browser setting...</p>
+            <p class="status-note" id="defaultManagerStatus">Checking browser setting…</p>
           </div>
-          <label class="switch" aria-label="Set as default password manager for the browser">
+          <label class="switch" aria-label="Set NexxPass as default browser password manager">
             <input type="checkbox" id="defaultManagerToggle">
             <span class="slider"></span>
           </label>
         </div>
         <div class="card-actions">
-          <button class="btn btn-secondary" id="openBrowserPasswordSettings">Open Browser Password Settings</button>
+          <button type="button" class="btn btn-glass" id="openBrowserPasswordSettings">Open Browser Password Settings</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-row">
+          <div class="card-copy">
+            <h2>Desktop App Connection</h2>
+            <p id="connectionStatusText">Checking connection to NexxPass desktop app…</p>
+          </div>
+          <span class="status-pill" id="connectionPill">Checking</span>
+        </div>
+        <div class="card-actions">
+          <button type="button" class="btn btn-primary" id="testConnectionBtn">Check Connection</button>
         </div>
       </section>
 
       <section class="card">
         <div class="card-copy">
-          <h2>Connection Status</h2>
-          <p id="connectionStatusText">Checking connection to NexxPass desktop app...</p>
+          <h2>Never-Save Sites</h2>
+          <p>Sites where you chose "Never for this site" will not show save-login prompts.</p>
         </div>
-        <div class="card-actions">
-          <button class="btn btn-secondary" id="testConnectionBtn">Check Connection</button>
-        </div>
+        <div id="neverSaveList" class="domain-list"></div>
       </section>
     </main>
   </div>

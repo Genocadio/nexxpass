@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
@@ -5,6 +6,7 @@ import '../../../services/vault_service.dart';
 import '../../../widgets/ambient_auth_backdrop.dart';
 import '../../../widgets/app_logo.dart';
 import '../../../widgets/desktop_title_bar.dart';
+import '../../../widgets/macos_ui_ref_kit.dart';
 
 /// Onboarding screen — shown on first launch or when no vault exists.
 class OnboardingScreen extends StatefulWidget {
@@ -16,6 +18,7 @@ class OnboardingScreen extends StatefulWidget {
 
 class _OnboardingScreenState extends State<OnboardingScreen> {
   bool _checking = true;
+  bool _createSelected = true;
 
   @override
   void initState() {
@@ -45,6 +48,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final isMacOS = !kIsWeb && theme.platform == TargetPlatform.macOS;
     final scaffoldBg =
         isDark ? const Color(0xFF0B0C12) : const Color(0xFFF7F8FC);
 
@@ -58,6 +62,128 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           children: [
             AmbientAuthBackdrop(isDark: isDark),
             const Center(child: CircularProgressIndicator()),
+          ],
+        ),
+      );
+    }
+
+    if (isMacOS) {
+      final accent = MacosUiTokens.accent(isDark);
+      return Scaffold(
+        backgroundColor: scaffoldBg,
+        extendBodyBehindAppBar: true,
+        appBar: const DesktopTitleBar(title: 'NexxPass', transparent: true),
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            AmbientAuthBackdrop(isDark: isDark),
+            SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 16,
+                ),
+                child: Center(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.center,
+                    child: SizedBox(
+                      width: 500,
+                      child: FrostedAuthCard(
+                        maxWidth: 500,
+                        padding: const EdgeInsets.fromLTRB(30, 26, 30, 26),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const MacosStepProgressBar(
+                              currentStep: 1,
+                              totalSteps: 3,
+                            ),
+                            const SizedBox(height: 18),
+                            Row(
+                              children: [
+                                const AppLogo(size: 36),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    'Welcome to NexxPass',
+                                    style: theme.textTheme.headlineSmall
+                                        ?.copyWith(
+                                          fontWeight: FontWeight.w700,
+                                          letterSpacing: -0.4,
+                                        ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Your passwords, protected. Start fresh on this Mac, or connect to a vault you already use.',
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                                fontSize: 13.5,
+                              ),
+                            ),
+                            const SizedBox(height: 22),
+                            MacosSelectionCard(
+                              icon: Icons.add_rounded,
+                              title: 'New Account',
+                              subtitle:
+                                  'Set a master password and start a new vault',
+                              selected: _createSelected,
+                              onTap: () =>
+                                  setState(() => _createSelected = true),
+                            ),
+                            const SizedBox(height: 12),
+                            MacosSelectionCard(
+                              icon: Icons.cloud_outlined,
+                              title: 'Existing Account',
+                              subtitle:
+                                  'Pair with another device or import a recovery file',
+                              selected: !_createSelected,
+                              onTap: () =>
+                                  setState(() => _createSelected = false),
+                            ),
+                            const SizedBox(height: 22),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                FilledButton(
+                                  onPressed: () => context.push(
+                                    _createSelected
+                                        ? '/create-vault'
+                                        : '/link-account',
+                                  ),
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: accent,
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 26,
+                                      vertical: 14,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                  ),
+                                  child: const Text(
+                                    'Continue',
+                                    style: TextStyle(
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ],
         ),
       );

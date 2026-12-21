@@ -18,6 +18,7 @@ import 'sync_client.dart';
 import 'sync_conflict_service.dart';
 import 'sync_crypto.dart';
 import 'sync_duplicate_cleanup.dart';
+import 'sync_folder_dedup.dart';
 import 'sync_outbox.dart';
 import 'sync_protocol_error.dart';
 import 'sync_version_store.dart';
@@ -252,6 +253,7 @@ class SyncEngine {
   bool _forceFullSnapshot = false;
   bool _localDuplicateCleanupDone = false;
   bool _localUnsyncedReconcileDone = false;
+  bool _folderDedupDone = false;
   int _suppressLocalEnqueueCount = 0;
 
   Set<String> _serverCapabilities = const <String>{};
@@ -532,6 +534,191 @@ class SyncEngine {
       }
       SyncCrypto.instance.clearMemoryCaches();
       return false;
+    }
+  }
+
+  static rust.Record _copyRecordWithFolder(
+    rust.Record record,
+    String folderUuid,
+  ) {
+    return rust.Record(
+      uuid: record.uuid,
+      title: record.title,
+      username: record.username,
+      password: record.password,
+      url: record.url,
+      totpSecret: record.totpSecret,
+      uris: record.uris,
+      notes: record.notes,
+      tags: record.tags,
+      favorite: record.favorite,
+      archived: record.archived,
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+      recordType: record.recordType,
+      login: record.login,
+      secureNote: record.secureNote,
+      card: record.card,
+      identity: record.identity,
+      sshKey: record.sshKey,
+      wifi: record.wifi,
+      database: record.database,
+      apiCredential: record.apiCredential,
+      passkey: record.passkey,
+      customFields: record.customFields,
+      securityQuestions: record.securityQuestions,
+      passwordHistory: record.passwordHistory,
+      linkedRecords: record.linkedRecords,
+      folderUuid: folderUuid,
+      attachments: record.attachments,
+      trashedAt: record.trashedAt,
+    );
+  }
+
+  /// Self-heals duplicate sibling folders (same normalized name and parent),
+  /// deterministically merging them into a single canonical folder across all
+  /// synced devices.
+  ///
+  /// Records and child folders are re-parented to the canonical winner *before*
+  /// duplicate folders are deleted (so `delete_folder` never trashes live
+  /// records). Synced duplicates (`version > 0`) enqueue signed folder
+  /// tombstones so every paired device converges cleanly.
+  Future<int> deduplicateFolders({bool force = false}) async {
+    if (!force && _folderDedupDone) return 0;
+    if (!VaultService.instance.isUnlocked()) return 0;
+    _folderDedupDone = true;
+    try {
+      final folders = await VaultService.instance.listFolders();
+      if (folders.length < 2) return 0;
+
+      final syncedUuids = <String>{
+        for (final f in folders)
+          if (SyncVersionStore.instance.getVersion(f.uuid) > 0) f.uuid,
+      };
+      final plan = planFolderDeduplication(
+        folders.map(
+          (f) => FolderDedupEntry(
+            uuid: f.uuid,
+            name: f.name,
+            parentUuid: f.parentUuid,
+            favorite: f.favorite,
+          ),
+        ),
+        syncedUuids: syncedUuids,
+      );
+      if (!plan.hasChanges) return 0;
+
+      // 1. Re-parent live records from duplicate folders to canonical winners.
+      var reparentedRecords = 0;
+      final records = await VaultService.instance.listRecords();
+      for (final item in records) {
+        final targetFolder = plan.mergedToCanonical[item.folderUuid];
+        if (targetFolder == null) continue;
+        try {
+          final full = await VaultService.instance.getRecord(item.uuid);
+          final updated = _copyRecordWithFolder(full, targetFolder);
+          await runWithoutLocalEnqueue(
+            () => VaultService.instance.updateRecord(updated),
+          );
+          await enqueueLocalMutation(uuid: item.uuid, isDeleted: false);
+          reparentedRecords++;
+        } catch (e) {
+          debugPrint(
+            '[SyncEngine] Could not reparent record ${item.uuid} to folder $targetFolder: $e',
+          );
+        }
+      }
+
+      // 2. Re-parent surviving child folders to their canonical parent.
+      final folderByUuid = <String, rust.Folder>{
+        for (final f in folders) f.uuid: f,
+      };
+      var reparentedFolders = 0;
+      for (final entry in plan.reparentFolders.entries) {
+        final folder = folderByUuid[entry.key];
+        if (folder == null) continue;
+        try {
+          await runWithoutLocalEnqueue(
+            () => VaultService.instance.updateFolder(
+              uuid: folder.uuid,
+              name: folder.name,
+              parentUuid: entry.value,
+            ),
+          );
+          await enqueueFolderMutation(uuid: folder.uuid, isDeleted: false);
+          reparentedFolders++;
+        } catch (e) {
+          debugPrint(
+            '[SyncEngine] Could not reparent child folder ${folder.uuid} to ${entry.value}: $e',
+          );
+        }
+      }
+
+      // 3. Preserve default-folder star if any merged duplicate was starred.
+      for (final canonicalUuid in plan.promoteFavoriteUuids) {
+        try {
+          await runWithoutLocalEnqueue(
+            () => VaultService.instance.setFolderFavorite(
+              uuid: canonicalUuid,
+              favorite: true,
+            ),
+          );
+          await enqueueFolderMutation(uuid: canonicalUuid, isDeleted: false);
+        } catch (e) {
+          debugPrint(
+            '[SyncEngine] Could not promote favorite on canonical folder $canonicalUuid: $e',
+          );
+        }
+      }
+
+      // 4. Delete now-empty duplicate folders (deepest-first).
+      var deletedLocal = 0;
+      var deletedSynced = 0;
+      final staleLocalOutboxOps = <String>[];
+      final pendingOutbox = SettingsStore.syncEnabled
+          ? await _outbox.getPending()
+          : const <SyncMutation>[];
+
+      for (final dupUuid in plan.deleteUuids) {
+        final isSynced = SyncVersionStore.instance.getVersion(dupUuid) > 0;
+        try {
+          await runWithoutLocalEnqueue(
+            () => VaultService.instance.deleteFolder(dupUuid),
+          );
+          if (isSynced) {
+            await enqueueFolderMutation(uuid: dupUuid, isDeleted: true);
+            deletedSynced++;
+          } else {
+            for (final m in pendingOutbox) {
+              if (m.itemId == dupUuid && m.op == 'put') {
+                staleLocalOutboxOps.add(m.operationId);
+              }
+            }
+            deletedLocal++;
+          }
+        } catch (e) {
+          debugPrint(
+            '[SyncEngine] Could not delete duplicate folder $dupUuid: $e',
+          );
+        }
+      }
+
+      if (staleLocalOutboxOps.isNotEmpty) {
+        await _outbox.acknowledge(staleLocalOutboxOps);
+      }
+
+      final totalDeleted = deletedLocal + deletedSynced;
+      if (totalDeleted > 0) {
+        syncRevisionNotifier.value++;
+        perfLog(
+          'sync.folder.dedup deleted_local=$deletedLocal deleted_synced=$deletedSynced reparented_records=$reparentedRecords reparented_folders=$reparentedFolders',
+        );
+      }
+      return totalDeleted;
+    } catch (e) {
+      _folderDedupDone = false;
+      debugPrint('[SyncEngine] Folder deduplication failed: $e');
+      return 0;
     }
   }
 
@@ -825,6 +1012,9 @@ class SyncEngine {
   /// the user explicitly requested sync. Errors/offline are still surfaced.
   Future<void> triggerSync({bool silent = true}) async {
     if (!SettingsStore.syncEnabled) {
+      if (VaultService.instance.isUnlocked()) {
+        await deduplicateFolders();
+      }
       stateNotifier.value = SyncState.idle;
       return;
     }
@@ -981,12 +1171,14 @@ class SyncEngine {
           // any legacy server-side conflict copies are tombstoned immediately.
           if (pulledCount > 0) {
             _localDuplicateCleanupDone = false;
+            _folderDedupDone = false;
           }
 
           // Self-heal AFTER pull (so SyncVersionStore has authoritative server
           // versions) and BEFORE push (so tombstones for legacy server-side
-          // conflict copies and puts for stranded local originals flush in
-          // this same sync cycle).
+          // duplicate folders/conflict copies and puts for re-parented or
+          // stranded local originals flush in this same sync cycle).
+          await deduplicateFolders();
           await _cleanupLocalDuplicateConflicts();
           await _reconcileUnsyncedLocalItems();
 
@@ -1115,6 +1307,7 @@ class SyncEngine {
   /// (for example after a bulk vault import) and schedules a debounced sync.
   void requestLocalReconcile() {
     _localUnsyncedReconcileDone = false;
+    _folderDedupDone = false;
     notifyLocalChange();
   }
 

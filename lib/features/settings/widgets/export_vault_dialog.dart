@@ -190,17 +190,18 @@ class _ExportVaultDialogState extends State<ExportVaultDialog> {
     final titleColor = scheme.onSurface;
 
     return AlertDialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      clipBehavior: Clip.antiAlias,
       backgroundColor: isDark
-          ? const Color(0xFF16161B).withValues(alpha: 0.94)
+          ? const Color(0xFF181C2C).withValues(alpha: 0.96)
           : Colors.white.withValues(alpha: 0.96),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(28),
         side: BorderSide(
           color: isDark
-              ? Colors.white.withValues(alpha: 0.12)
+              ? Colors.white.withValues(alpha: 0.14)
               : Colors.black.withValues(alpha: 0.08),
-          width: 1.2,
+          width: 1.0,
         ),
       ),
       title: Column(

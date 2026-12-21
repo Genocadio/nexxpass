@@ -286,29 +286,37 @@ class BrowserExtensionManager {
     return browsers
   }
 
-  /// Revoke access for a specific browser extension (clears registration, allowed flag, and session)
+  /// Revoke access for a specific browser extension (clears registration, allowed flag, and session,
+  /// and marks the browser as revoked so it stops auto-re-requesting until the user explicitly requests access).
   func revokeBrowserAccess(extensionId: String, browser: String? = nil) {
     let defaults = UserDefaults.standard
     var allowedExtensions = defaults.array(forKey: "NexxPass_AllowedExtensions") as? [String] ?? []
     allowedExtensions.removeAll { $0 == extensionId }
     defaults.set(allowedExtensions, forKey: "NexxPass_AllowedExtensions")
 
+    var revokedBrowserKey: String? = nil
     if let browserKey = browser?.lowercased(), !browserKey.isEmpty {
       defaults.set(false, forKey: Self.browserAllowedKey(browserKey))
+      defaults.set(true, forKey: Self.browserRevokedKey(browserKey))
       defaults.removeObject(forKey: Self.browserIdKey(browserKey))
       defaults.removeObject(forKey: Self.browserPairingHashKey(browserKey))
       activeSessions.removeValue(forKey: browserKey)
+      sessionDeniedBrowsers.insert(browserKey)
+      revokedBrowserKey = browserKey
     } else {
       for key in ["chrome", "firefox", "edge", "safari", "brave", "chromium"] {
         if let id = defaults.string(forKey: Self.browserIdKey(key)), id == extensionId {
           defaults.set(false, forKey: Self.browserAllowedKey(key))
+          defaults.set(true, forKey: Self.browserRevokedKey(key))
           defaults.removeObject(forKey: Self.browserIdKey(key))
           defaults.removeObject(forKey: Self.browserPairingHashKey(key))
           activeSessions.removeValue(forKey: key)
+          sessionDeniedBrowsers.insert(key)
+          revokedBrowserKey = key
         }
       }
     }
-    platformChannel?.invokeMethod("revokeBrowserExtensionSession", arguments: nil)
+    platformChannel?.invokeMethod("revokeBrowserExtensionSession", arguments: revokedBrowserKey)
     registerNativeHost()
   }
 
@@ -317,23 +325,13 @@ class BrowserExtensionManager {
     return UserDefaults.standard.bool(forKey: "NexxPass_AllowAllBrowsers")
   }
 
+  /// Updates ONLY the connection policy without wiping existing allowed browser sessions.
   func setAllowAllBrowsers(_ allowAll: Bool) {
     UserDefaults.standard.set(allowAll, forKey: "NexxPass_AllowAllBrowsers")
-    if !allowAll {
-      let knownBrowsers = ["chrome", "firefox", "edge", "safari", "brave", "chromium"]
-      let allKeys = Set(knownBrowsers).union(activeSessions.keys.map { $0.lowercased() })
-      for key in allKeys {
-        UserDefaults.standard.set(false, forKey: Self.browserAllowedKey(key))
-        UserDefaults.standard.removeObject(forKey: Self.browserPairingHashKey(key))
-      }
-      UserDefaults.standard.removeObject(forKey: "NexxPass_AllowedExtensions")
-      platformChannel?.invokeMethod("revokeBrowserExtensionSession", arguments: nil)
-    }
     registerNativeHost()
   }
 
   func isBrowserAllowed(_ browserKey: String) -> Bool {
-    if getAllowAllBrowsers() { return true }
     return UserDefaults.standard.bool(forKey: Self.browserAllowedKey(browserKey.lowercased()))
   }
 
@@ -341,11 +339,13 @@ class BrowserExtensionManager {
     let key = browser.lowercased()
     UserDefaults.standard.set(allowed, forKey: Self.browserAllowedKey(key))
     if allowed {
+      UserDefaults.standard.set(false, forKey: Self.browserRevokedKey(key))
       sessionDeniedBrowsers.remove(key)
     } else {
+      UserDefaults.standard.set(true, forKey: Self.browserRevokedKey(key))
       UserDefaults.standard.removeObject(forKey: Self.browserPairingHashKey(key))
       sessionDeniedBrowsers.insert(key)
-      platformChannel?.invokeMethod("revokeBrowserExtensionSession", arguments: nil)
+      platformChannel?.invokeMethod("revokeBrowserExtensionSession", arguments: key)
     }
     registerNativeHost()
   }
@@ -395,6 +395,14 @@ class BrowserExtensionManager {
 
   private static func browserAllowedKey(_ key: String) -> String {
     "NexxPass_BrowserAllowed_\(key)"
+  }
+
+  private static func browserRevokedKey(_ key: String) -> String {
+    "NexxPass_BrowserRevoked_\(key)"
+  }
+
+  private static func browserPromptedKey(_ key: String) -> String {
+    "NexxPass_BrowserPrompted_\(key)"
   }
 
   private static func browserPairingHashKey(_ key: String) -> String {
@@ -490,36 +498,133 @@ class BrowserExtensionManager {
       return
     }
 
-    // Track per-browser session differentiation
-    if callerBrowser != "unknown" {
+    let defaults = UserDefaults.standard
+    let allowAll = getAllowAllBrowsers()
+    let allowed = defaults.bool(forKey: Self.browserAllowedKey(callerBrowser))
+    let revoked = defaults.bool(forKey: Self.browserRevokedKey(callerBrowser)) || sessionDeniedBrowsers.contains(callerBrowser)
+
+    // Explicit user-initiated access request from the extension UI ("Request Access" button)
+    if action == "requestAccess" {
+      guard callerBrowser != "unknown" else {
+        postNativeHostResponse(
+          requestId: requestId,
+          obj: makeErrorPayload(id: messageId, code: "BROWSER_NOT_ALLOWED", message: "Unrecognized browser cannot request access.")
+        )
+        return
+      }
+      defaults.set(false, forKey: Self.browserRevokedKey(callerBrowser))
+      sessionDeniedBrowsers.remove(callerBrowser)
+
+      if allowAll {
+        defaults.set(true, forKey: Self.browserAllowedKey(callerBrowser))
+        let extIdToSave = callerExtensionId.isEmpty
+          ? ((callerBrowser == "firefox" || callerBrowser == "zen") ? Self.defaultFirefoxExtensionId : Self.defaultChromiumExtensionId)
+          : callerExtensionId
+        defaults.set(extIdToSave, forKey: Self.browserIdKey(callerBrowser))
+        if let pairHash = incomingPairing?.hash {
+          defaults.set(pairHash, forKey: Self.browserPairingHashKey(callerBrowser))
+        }
+        if !callerTeamId.isEmpty {
+          defaults.set(callerTeamId, forKey: Self.browserTeamIdKey(callerBrowser))
+        }
+        registerNativeHost()
+        postNativeHostResponse(
+          requestId: requestId,
+          obj: [
+            "version": "1.0",
+            "id": messageId,
+            "success": true,
+            "data": ["accessState": "allowed"],
+            "timestamp": Int64(Date().timeIntervalSince1970 * 1000)
+          ]
+        )
+        return
+      }
+
+      var queue = pendingApprovals[callerBrowser] ?? []
+      queue.append((requestId: requestId, messageId: messageId, json: json, extensionId: callerExtensionId, sessionId: callerSessionId))
+      pendingApprovals[callerBrowser] = queue
+      if !activeApprovalBrowsers.contains(callerBrowser) {
+        activeApprovalBrowsers.insert(callerBrowser)
+        DispatchQueue.main.async { [weak self] in
+          self?.promptBrowserApproval(
+            for: callerBrowser,
+            displayNameOverride: callerDisplayName,
+            bundleId: callerBundleId,
+            teamId: callerTeamId,
+            extensionId: callerExtensionId,
+            pairingHash: incomingPairing?.hash,
+            pairingFingerprint: incomingPairing?.fingerprint
+          )
+        }
+      }
+      return
+    }
+
+    // Track per-browser session differentiation for allowed browsers
+    if callerBrowser != "unknown" && !revoked {
       let nowIso = ISO8601DateFormatter().string(from: Date())
       activeSessions[callerBrowser] = (sessionId: callerSessionId, lastConnected: nowIso)
       recordRequest(extensionId: callerBrowser)
     }
 
-    // Enforce browser policy: Allow all vs Only allowed/registered browsers (KeePass-style approval prompt)
-    if !getAllowAllBrowsers() && action != "ping" {
-      let allowed = UserDefaults.standard.bool(forKey: Self.browserAllowedKey(callerBrowser))
-      let registeredId = UserDefaults.standard.string(forKey: Self.browserIdKey(callerBrowser)) ?? ""
-      let idMatches = registeredId.isEmpty || callerExtensionId.isEmpty || registeredId == callerExtensionId
-      let savedPairingHash = UserDefaults.standard.string(forKey: Self.browserPairingHashKey(callerBrowser)) ?? ""
-      let pairingMatches = savedPairingHash.isEmpty || incomingPairing == nil || savedPairingHash == incomingPairing?.hash
-      let savedTeamId = UserDefaults.standard.string(forKey: Self.browserTeamIdKey(callerBrowser)) ?? ""
-      let teamMatches = savedTeamId.isEmpty || callerTeamId.isEmpty || savedTeamId == callerTeamId
-
-      if callerBrowser == "unknown" || sessionDeniedBrowsers.contains(callerBrowser) || (allowed && (!idMatches || !pairingMatches || !teamMatches)) {
-        postNativeHostResponse(
-          requestId: requestId,
-          obj: makeErrorPayload(
-            id: messageId,
-            code: "BROWSER_NOT_ALLOWED",
-            message: "Browser '\(callerBrowser)' is not allowed or its pairing token does not match."
-          )
+    if callerBrowser == "unknown" {
+      postNativeHostResponse(
+        requestId: requestId,
+        obj: makeErrorPayload(
+          id: messageId,
+          code: "BROWSER_NOT_ALLOWED",
+          message: "Unrecognized browser is not allowed to connect."
         )
-        return
-      }
+      )
+      return
+    }
 
-      if !allowed {
+    // Revoked browsers stay revoked without auto-re-requesting until user explicitly clicks "Request Access"
+    if revoked {
+      postNativeHostResponse(
+        requestId: requestId,
+        obj: makeErrorPayload(
+          id: messageId,
+          code: "EXTENSION_REVOKED",
+          message: "Access for this browser was revoked in NexxPass settings."
+        )
+      )
+      return
+    }
+
+    if !allowed {
+      if allowAll {
+        // Auto-allow and persist session so switching policies later preserves configured browsers
+        defaults.set(true, forKey: Self.browserAllowedKey(callerBrowser))
+        let extIdToSave = callerExtensionId.isEmpty
+          ? ((callerBrowser == "firefox" || callerBrowser == "zen") ? Self.defaultFirefoxExtensionId : Self.defaultChromiumExtensionId)
+          : callerExtensionId
+        defaults.set(extIdToSave, forKey: Self.browserIdKey(callerBrowser))
+        if let pairHash = incomingPairing?.hash {
+          defaults.set(pairHash, forKey: Self.browserPairingHashKey(callerBrowser))
+        }
+        if !callerTeamId.isEmpty {
+          defaults.set(callerTeamId, forKey: Self.browserTeamIdKey(callerBrowser))
+        }
+        registerNativeHost()
+      } else {
+        // 'Ask each time': prompt once on brand-new browser install; afterwards report APPROVAL_REQUIRED
+        // so the extension shows its state cleanly instead of spamming prompts.
+        let alreadyPrompted = defaults.bool(forKey: Self.browserPromptedKey(callerBrowser))
+        if alreadyPrompted {
+          postNativeHostResponse(
+            requestId: requestId,
+            obj: makeErrorPayload(
+              id: messageId,
+              code: "APPROVAL_REQUIRED",
+              message: "This browser needs approval in NexxPass to connect."
+            )
+          )
+          return
+        }
+
+        defaults.set(true, forKey: Self.browserPromptedKey(callerBrowser))
         var queue = pendingApprovals[callerBrowser] ?? []
         queue.append((requestId: requestId, messageId: messageId, json: json, extensionId: callerExtensionId, sessionId: callerSessionId))
         pendingApprovals[callerBrowser] = queue
@@ -539,17 +644,35 @@ class BrowserExtensionManager {
           }
         }
         return
-      } else {
-        if savedPairingHash.isEmpty, let pairHash = incomingPairing?.hash {
-          UserDefaults.standard.set(pairHash, forKey: Self.browserPairingHashKey(callerBrowser))
-        }
-        if savedTeamId.isEmpty, !callerTeamId.isEmpty {
-          UserDefaults.standard.set(callerTeamId, forKey: Self.browserTeamIdKey(callerBrowser))
-        }
+      }
+    } else {
+      let registeredId = defaults.string(forKey: Self.browserIdKey(callerBrowser)) ?? ""
+      let idMatches = registeredId.isEmpty || callerExtensionId.isEmpty || registeredId == callerExtensionId
+      let savedPairingHash = defaults.string(forKey: Self.browserPairingHashKey(callerBrowser)) ?? ""
+      let pairingMatches = savedPairingHash.isEmpty || incomingPairing == nil || savedPairingHash == incomingPairing?.hash
+      let savedTeamId = defaults.string(forKey: Self.browserTeamIdKey(callerBrowser)) ?? ""
+      let teamMatches = savedTeamId.isEmpty || callerTeamId.isEmpty || savedTeamId == callerTeamId
+
+      if !idMatches || !pairingMatches || !teamMatches {
+        postNativeHostResponse(
+          requestId: requestId,
+          obj: makeErrorPayload(
+            id: messageId,
+            code: "EXTENSION_REVOKED",
+            message: "Browser pairing session is no longer valid. Request access again in NexxPass."
+          )
+        )
+        return
+      }
+      if savedPairingHash.isEmpty, let pairHash = incomingPairing?.hash {
+        defaults.set(pairHash, forKey: Self.browserPairingHashKey(callerBrowser))
+      }
+      if savedTeamId.isEmpty, !callerTeamId.isEmpty {
+        defaults.set(callerTeamId, forKey: Self.browserTeamIdKey(callerBrowser))
       }
     }
 
-    forwardToFlutterChannel(requestId: requestId, messageId: messageId, action: action, json: json)
+    forwardToFlutterChannel(requestId: requestId, messageId: messageId, action: action, callerBrowser: callerBrowser, json: json)
   }
 
   private func promptBrowserApproval(
@@ -608,6 +731,8 @@ class BrowserExtensionManager {
     let queued = pendingApprovals.removeValue(forKey: browserKey) ?? []
     if approved {
       UserDefaults.standard.set(true, forKey: Self.browserAllowedKey(browserKey))
+      UserDefaults.standard.set(false, forKey: Self.browserRevokedKey(browserKey))
+      UserDefaults.standard.set(true, forKey: Self.browserPromptedKey(browserKey))
       let extIdToSave = extensionId.isEmpty
         ? ((browserKey == "firefox" || browserKey == "zen") ? Self.defaultFirefoxExtensionId : Self.defaultChromiumExtensionId)
         : extensionId
@@ -622,15 +747,31 @@ class BrowserExtensionManager {
       registerNativeHost()
       for item in queued {
         let action = (item.json["action"] as? String) ?? ""
-        forwardToFlutterChannel(
-          requestId: item.requestId,
-          messageId: item.messageId,
-          action: action,
-          json: item.json
-        )
+        if action == "requestAccess" {
+          postNativeHostResponse(
+            requestId: item.requestId,
+            obj: [
+              "version": "1.0",
+              "id": item.messageId,
+              "success": true,
+              "data": ["accessState": "allowed"],
+              "timestamp": Int64(Date().timeIntervalSince1970 * 1000)
+            ]
+          )
+        } else {
+          forwardToFlutterChannel(
+            requestId: item.requestId,
+            messageId: item.messageId,
+            action: action,
+            callerBrowser: browserKey,
+            json: item.json
+          )
+        }
       }
     } else {
       UserDefaults.standard.set(false, forKey: Self.browserAllowedKey(browserKey))
+      UserDefaults.standard.set(true, forKey: Self.browserRevokedKey(browserKey))
+      UserDefaults.standard.set(true, forKey: Self.browserPromptedKey(browserKey))
       UserDefaults.standard.removeObject(forKey: Self.browserPairingHashKey(browserKey))
       UserDefaults.standard.removeObject(forKey: Self.browserTeamIdKey(browserKey))
       sessionDeniedBrowsers.insert(browserKey)
@@ -639,8 +780,8 @@ class BrowserExtensionManager {
           requestId: item.requestId,
           obj: makeErrorPayload(
             id: item.messageId,
-            code: "BROWSER_NOT_ALLOWED",
-            message: "Connection from '\(displayName)' was denied by user."
+            code: "EXTENSION_REVOKED",
+            message: "Access for '\(displayName)' was denied."
           )
         )
       }
@@ -651,10 +792,13 @@ class BrowserExtensionManager {
     requestId: String,
     messageId: String,
     action: String,
+    callerBrowser: String,
     json: [String: Any]
   ) {
+    var enriched = json
+    enriched["_callerBrowser"] = callerBrowser
     if let channel = platformChannel {
-      channel.invokeMethod("onBrowserExtensionRequest", arguments: json) { [weak self] reply in
+      channel.invokeMethod("onBrowserExtensionRequest", arguments: enriched) { [weak self] reply in
         guard let self = self else { return }
         if let replyDict = reply as? [String: Any] {
           self.postNativeHostResponse(requestId: requestId, obj: replyDict)

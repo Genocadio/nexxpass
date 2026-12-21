@@ -14,6 +14,7 @@ import '../../../widgets/filled_button_spinner.dart';
 import '../../../widgets/app_logo.dart';
 import '../../../widgets/floating_pill_header.dart';
 import '../../../widgets/desktop_title_bar.dart';
+import '../../../widgets/macos_ui_ref_kit.dart';
 import '../../vault/providers/vault_provider.dart';
 import '../providers/auth_provider.dart';
 
@@ -185,20 +186,23 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final isLoading = ref.watch(authLoadingProvider);
-    final isMacOS = !kIsWeb && Platform.isMacOS;
+    final isMacOS =
+        !kIsWeb &&
+        (Platform.isMacOS || theme.platform == TargetPlatform.macOS);
+    final accent = MacosUiTokens.accent(isDark);
 
     InputDecoration authFieldDecoration({
       required String label,
       required bool obscure,
       required VoidCallback onToggleObscure,
     }) {
-      final radius = BorderRadius.circular(isMacOS ? 10 : 20);
+      final radius = BorderRadius.circular(isMacOS ? 999 : 20);
       final idleBorder = OutlineInputBorder(
         borderRadius: radius,
         borderSide: BorderSide(
           color: isDark
               ? Colors.white.withValues(alpha: 0.14)
-              : Colors.black.withValues(alpha: 0.10),
+              : Colors.black.withValues(alpha: 0.12),
           width: 1.0,
         ),
       );
@@ -207,26 +211,237 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
         filled: true,
         fillColor: isDark
             ? const Color(0xFF0E101A).withValues(alpha: 0.72)
-            : const Color(0xFFF4F6FA).withValues(alpha: 0.90),
+            : Colors.white.withValues(alpha: 0.92),
         contentPadding: isMacOS
-            ? const EdgeInsets.symmetric(horizontal: 14, vertical: 14)
+            ? const EdgeInsets.symmetric(horizontal: 18, vertical: 14)
             : const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
         border: idleBorder,
         enabledBorder: idleBorder,
         focusedBorder: OutlineInputBorder(
           borderRadius: radius,
           borderSide: BorderSide(
-            color: theme.colorScheme.primary,
-            width: 2.0,
+            color: isMacOS ? accent : theme.colorScheme.primary,
+            width: 1.8,
           ),
         ),
-        suffixIcon: IconButton(
-          icon: Icon(
-            obscure ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-            size: 20,
-            color: theme.colorScheme.onSurfaceVariant,
+        suffixIcon: Padding(
+          padding: EdgeInsets.only(right: isMacOS ? 6 : 0),
+          child: IconButton(
+            icon: Icon(
+              obscure
+                  ? Icons.visibility_off_outlined
+                  : Icons.visibility_outlined,
+              size: 20,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            onPressed: onToggleObscure,
           ),
-          onPressed: onToggleObscure,
+        ),
+      );
+    }
+
+    if (isMacOS) {
+      return Scaffold(
+        backgroundColor:
+            isDark ? const Color(0xFF0B0C12) : const Color(0xFFF7F8FC),
+        extendBodyBehindAppBar: true,
+        appBar: const DesktopTitleBar(title: 'Create Vault', transparent: true),
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            AmbientAuthBackdrop(isDark: isDark),
+            SafeArea(
+              child: Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 20,
+                  ),
+                  child: FrostedAuthCard(
+                    maxWidth: 500,
+                    padding: const EdgeInsets.fromLTRB(30, 26, 30, 26),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const MacosStepProgressBar(
+                          currentStep: 2,
+                          totalSteps: 3,
+                        ),
+                        const SizedBox(height: 18),
+                        Text(
+                          'Choose a master password',
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.4,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'It encrypts your vault on this Mac. If you forget it, your data cannot be recovered.',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontSize: 13.5,
+                            height: 1.4,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        TextField(
+                          controller: _passwordController,
+                          obscureText: _obscurePassword,
+                          textInputAction: TextInputAction.next,
+                          onChanged: _onPasswordChanged,
+                          decoration: authFieldDecoration(
+                            label: 'Master password',
+                            obscure: _obscurePassword,
+                            onToggleObscure: () => setState(
+                              () => _obscurePassword = !_obscurePassword,
+                            ),
+                          ),
+                        ),
+                        if (_strengthScore >= 0) ...[
+                          const SizedBox(height: 10),
+                          MacosStrengthSegments(
+                            score: _strengthScore,
+                            crackTime: _strengthCrackTime,
+                          ),
+                          if (_strengthFeedback != null &&
+                              _strengthFeedback!.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              _strengthFeedback!,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ],
+                        const SizedBox(height: 14),
+                        TextField(
+                          controller: _confirmController,
+                          obscureText: _obscureConfirm,
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) {
+                            if (!isLoading) _createVault();
+                          },
+                          decoration: authFieldDecoration(
+                            label: 'Confirm master password',
+                            obscure: _obscureConfirm,
+                            onToggleObscure: () => setState(
+                              () => _obscureConfirm = !_obscureConfirm,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        // Compact zero-knowledge warning acknowledgement
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.errorContainer
+                                .withValues(alpha: isDark ? 0.38 : 0.65),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: theme.colorScheme.error
+                                  .withValues(alpha: 0.25),
+                            ),
+                          ),
+                          child: Material(
+                            type: MaterialType.transparency,
+                            child: CheckboxListTile(
+                              value: _warningAcknowledged,
+                              onChanged: (v) => setState(
+                                () => _warningAcknowledged = v ?? false,
+                              ),
+                              title: Text(
+                                'Important: If you forget this password, your data cannot be recovered.',
+                                style: TextStyle(
+                                  color: theme.colorScheme.onErrorContainer,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w500,
+                                  height: 1.35,
+                                ),
+                              ),
+                              controlAffinity: ListTileControlAffinity.leading,
+                              contentPadding: EdgeInsets.zero,
+                              dense: true,
+                            ),
+                          ),
+                        ),
+                        if (_errorMessage != null) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            _errorMessage!,
+                            style: TextStyle(
+                              color: theme.colorScheme.error,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 22),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            if (Navigator.of(context).canPop())
+                              OutlinedButton(
+                                onPressed: isLoading
+                                    ? null
+                                    : () => Navigator.of(context).maybePop(),
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 20,
+                                    vertical: 13,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                ),
+                                child: const Text('Back'),
+                              )
+                            else
+                              const SizedBox.shrink(),
+                            FilledButton(
+                              onPressed: isLoading ? null : _createVault,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: accent,
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 26,
+                                  vertical: 13,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                              ),
+                              child: isLoading
+                                  ? const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        FilledButtonSpinner(size: 16),
+                                        SizedBox(width: 10),
+                                        Text('Creating vault…'),
+                                      ],
+                                    )
+                                  : const Text(
+                                      'Create Vault',
+                                      style: TextStyle(
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       );
     }

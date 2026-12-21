@@ -21,6 +21,7 @@ import '../../autofill/autofill_platform_service.dart';
 import '../../../widgets/ambient_auth_backdrop.dart';
 import '../../../widgets/app_logo.dart';
 import '../../../widgets/desktop_title_bar.dart';
+import '../../../widgets/macos_ui_ref_kit.dart';
 
 class UnlockScreen extends ConsumerStatefulWidget {
   const UnlockScreen({super.key});
@@ -357,7 +358,10 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final isMac = !kIsWeb && Platform.isMacOS;
+    final isMac =
+        !kIsWeb &&
+        (Platform.isMacOS || theme.platform == TargetPlatform.macOS);
+    final accent = isMac ? MacosUiTokens.accent(isDark) : theme.colorScheme.primary;
     final skipBlur = !kIsWeb && Platform.isAndroid;
     final isLoading = ref.watch(authLoadingProvider);
     final hasText = _passwordController.text.isNotEmpty;
@@ -377,16 +381,18 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
         : isLoading
         ? 'Unlocking vault…'
         : canUseBiometrics
-        ? 'Biometric ready · Encrypted locally'
+        ? (isMac ? 'Empty field uses Touch ID' : 'Biometric ready · Encrypted locally')
         : 'Vault locked · Encrypted locally';
 
     final cardSurface = Container(
-      constraints: const BoxConstraints(maxWidth: 400),
-      padding: const EdgeInsets.fromLTRB(24, 30, 24, 26),
+      constraints: BoxConstraints(maxWidth: isMac ? 380 : 400),
+      padding: isMac
+          ? const EdgeInsets.fromLTRB(32, 38, 32, 32)
+          : const EdgeInsets.fromLTRB(24, 30, 24, 26),
       decoration: BoxDecoration(
         color: isDark
             ? const Color(0xFF141622).withValues(alpha: skipBlur ? 0.90 : 0.72)
-            : Colors.white.withValues(alpha: skipBlur ? 0.94 : 0.84),
+            : Colors.white.withValues(alpha: skipBlur ? 0.94 : 0.78),
         borderRadius: BorderRadius.circular(28),
         border: Border.all(
           color: _unlockSucceeded
@@ -398,16 +404,10 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.08),
+            color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.10),
             blurRadius: skipBlur ? 18 : 34,
-            offset: const Offset(0, 14),
+            offset: const Offset(0, 12),
           ),
-          if (!isDark)
-            BoxShadow(
-              color: const Color(0xFF64748B).withValues(alpha: 0.07),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
         ],
       ),
       child: Column(
@@ -419,34 +419,57 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
             isLoading: isLoading,
             hasError: _errorMessage != null,
             unlocked: _unlockSucceeded,
-            primaryColor: theme.colorScheme.primary,
+            primaryColor: accent,
             errorColor: theme.colorScheme.error,
             breathAnimation: _breathController,
             spinAnimation: _spinController,
             shakeAnimation: _shakeController,
-            child: const AppLogo(size: 68),
+            child: isMac
+                ? Container(
+                    width: 68,
+                    height: 68,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: _unlockSucceeded
+                          ? const Color(0xFF22C55E)
+                          : accent,
+                    ),
+                    child: Icon(
+                      _unlockSucceeded
+                          ? Icons.lock_open_rounded
+                          : Icons.lock_outline_rounded,
+                      color: Colors.white,
+                      size: 30,
+                    ),
+                  )
+                : const AppLogo(size: 68),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
           Text(
-            'NexxPass',
+            isMac ? 'NexxPass is locked' : 'NexxPass',
             style: theme.textTheme.headlineMedium?.copyWith(
+              fontSize: isMac ? 20 : null,
               fontWeight: FontWeight.w700,
               letterSpacing: -0.4,
             ),
           ),
-          const SizedBox(height: 6),
-          Text(
-            statusSubtitle,
-            textAlign: TextAlign.center,
-            style: theme.textTheme.bodySmall?.copyWith(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w500,
-              color: _unlockSucceeded
-                  ? const Color(0xFF22C55E)
-                  : theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.85),
+          if (!isMac) ...[
+            const SizedBox(height: 6),
+            Text(
+              statusSubtitle,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                color: _unlockSucceeded
+                    ? const Color(0xFF22C55E)
+                    : theme.colorScheme.onSurfaceVariant.withValues(
+                        alpha: 0.85,
+                      ),
+              ),
             ),
-          ),
-          const SizedBox(height: 24),
+          ],
+          SizedBox(height: isMac ? 18 : 24),
           TextField(
             controller: _passwordController,
             obscureText: _obscurePassword,
@@ -454,38 +477,38 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
             onChanged: (_) => setState(() {}),
             onSubmitted: (_) => _unlock(),
             decoration: InputDecoration(
-              labelText: 'Master password',
-              hintText: isMac ? 'Enter master password' : null,
+              labelText: isMac ? null : 'Master password',
+              hintText: isMac ? 'Master password' : null,
               filled: true,
               fillColor: isDark
                   ? const Color(0xFF0E101A).withValues(alpha: 0.72)
-                  : const Color(0xFFF4F6FA).withValues(alpha: 0.90),
+                  : Colors.white.withValues(alpha: 0.86),
               contentPadding: isMac
-                  ? const EdgeInsets.symmetric(horizontal: 14, vertical: 14)
+                  ? const EdgeInsets.symmetric(horizontal: 18, vertical: 14)
                   : const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(isMac ? 10 : 24),
+                borderRadius: BorderRadius.circular(isMac ? 999 : 24),
                 borderSide: BorderSide(
                   color: isDark
                       ? Colors.white.withValues(alpha: 0.14)
-                      : Colors.black.withValues(alpha: 0.10),
+                      : Colors.black.withValues(alpha: 0.12),
                   width: 1.0,
                 ),
               ),
               enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(isMac ? 10 : 24),
+                borderRadius: BorderRadius.circular(isMac ? 999 : 24),
                 borderSide: BorderSide(
                   color: isDark
                       ? Colors.white.withValues(alpha: 0.14)
-                      : Colors.black.withValues(alpha: 0.10),
+                      : Colors.black.withValues(alpha: 0.12),
                   width: 1.0,
                 ),
               ),
               focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(isMac ? 10 : 24),
+                borderRadius: BorderRadius.circular(isMac ? 999 : 24),
                 borderSide: BorderSide(
-                  color: theme.colorScheme.primary,
-                  width: 2.0,
+                  color: accent,
+                  width: 1.8,
                 ),
               ),
               suffixIcon: Padding(
@@ -523,11 +546,9 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
                       )
                     else if (hasText)
                       Material(
-                        color: theme.colorScheme.primary,
+                        color: accent,
                         elevation: 2,
-                        shadowColor: theme.colorScheme.primary.withValues(
-                          alpha: 0.4,
-                        ),
+                        shadowColor: accent.withValues(alpha: 0.4),
                         shape: const CircleBorder(),
                         clipBehavior: Clip.antiAlias,
                         child: InkWell(
@@ -536,12 +557,14 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
                           child: Tooltip(
                             message: 'Unlock',
                             child: SizedBox(
-                              width: 40,
-                              height: 40,
+                              width: isMac ? 36 : 40,
+                              height: isMac ? 36 : 40,
                               child: Icon(
                                 Icons.arrow_forward_rounded,
-                                color: theme.colorScheme.onPrimary,
-                                size: 22,
+                                color: isMac
+                                    ? Colors.white
+                                    : theme.colorScheme.onPrimary,
+                                size: 20,
                               ),
                             ),
                           ),
@@ -549,11 +572,9 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
                       )
                     else if (canUseBiometrics)
                       Material(
-                        color: theme.colorScheme.primary,
+                        color: accent,
                         elevation: 2,
-                        shadowColor: theme.colorScheme.primary.withValues(
-                          alpha: 0.4,
-                        ),
+                        shadowColor: accent.withValues(alpha: 0.4),
                         shape: const CircleBorder(),
                         clipBehavior: Clip.antiAlias,
                         child: InkWell(
@@ -562,12 +583,14 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
                           child: Tooltip(
                             message: 'Unlock with biometrics',
                             child: SizedBox(
-                              width: 40,
-                              height: 40,
+                              width: isMac ? 36 : 40,
+                              height: isMac ? 36 : 40,
                               child: Icon(
                                 Icons.fingerprint_rounded,
-                                color: theme.colorScheme.onPrimary,
-                                size: 24,
+                                color: isMac
+                                    ? Colors.white
+                                    : theme.colorScheme.onPrimary,
+                                size: 22,
                               ),
                             ),
                           ),
@@ -601,6 +624,19 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
               'Deriving key…',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+          if (isMac) ...[
+            const SizedBox(height: 12),
+            Text(
+              statusSubtitle,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontSize: 12,
+                color: _unlockSucceeded
+                    ? const Color(0xFF22C55E)
+                    : theme.colorScheme.onSurfaceVariant,
               ),
             ),
           ],

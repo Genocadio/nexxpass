@@ -1,11 +1,37 @@
+/* NexxPass Browser Extension — Liquid Glass Options Page (Light & Dark) */
+
 :root {
-  --bg: #0B0C12;
-  --surface: rgba(255, 255, 255, 0.055);
-  --border: rgba(255, 255, 255, 0.11);
-  --text: #FFFFFF;
-  --muted: rgba(255, 255, 255, 0.68);
-  --accent: #FFFFFF;
-  --success: #4CAF50;
+  --canvas: linear-gradient(155deg, #D9E6FF 0%, #ECE2FF 52%, #FFE5DC 100%);
+  --surface: rgba(255, 255, 255, 0.78);
+  --surface-strong: rgba(255, 255, 255, 0.92);
+  --surface-subtle: rgba(17, 24, 39, 0.048);
+  --border: rgba(17, 24, 39, 0.09);
+  --border-strong: rgba(17, 24, 39, 0.14);
+  --ink: #111827;
+  --muted: rgba(17, 24, 39, 0.58);
+  --accent: #0A63D6;
+  --accent-hover: #0854B8;
+  --green: #16A34A;
+  --amber: #D97706;
+  --shadow: 0 12px 32px rgba(17, 24, 39, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: linear-gradient(155deg, #0D1224 0%, #171429 52%, #221526 100%);
+    --surface: rgba(34, 38, 50, 0.74);
+    --surface-strong: rgba(46, 51, 66, 0.86);
+    --surface-subtle: rgba(255, 255, 255, 0.065);
+    --border: rgba(255, 255, 255, 0.1);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --ink: #F5F7FA;
+    --muted: rgba(245, 247, 250, 0.58);
+    --accent: #1A73FF;
+    --accent-hover: #3B89FF;
+    --green: #22C55E;
+    --amber: #F59E0B;
+    --shadow: 0 16px 40px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  }
 }
 
 * {
@@ -16,42 +42,40 @@
 
 body {
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
-  background:
-    radial-gradient(480px 360px at 10% 0%, rgba(92, 118, 255, 0.14), transparent 70%),
-    radial-gradient(460px 360px at 92% 100%, rgba(139, 92, 246, 0.11), transparent 72%),
-    var(--bg);
-  color: var(--text);
+  background: var(--canvas);
+  color: var(--ink);
   min-block-size: 100dvh;
-  padding: 36px 20px;
+  padding: 40px 20px;
   -webkit-font-smoothing: antialiased;
 }
 
 .page {
-  max-inline-size: 640px;
+  max-inline-size: 620px;
   margin-inline: auto;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 20px;
 }
 
-.page-header .brand {
+.brand {
   display: flex;
   align-items: center;
   gap: 14px;
 }
 
-.page-header img {
+.brand-icon {
+  inline-size: 42px;
+  block-size: 42px;
   border-radius: 50%;
-  border: 1.5px solid rgba(255, 255, 255, 0.22);
-  background: #000000;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 6px 18px rgba(10, 99, 214, 0.28);
+  background: transparent;
   flex: none;
 }
 
 .page-header h1 {
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -0.3px;
+  font-size: 21px;
+  font-weight: 650;
+  letter-spacing: -0.35px;
 }
 
 .page-header p {
@@ -63,16 +87,16 @@ body {
 .cards {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 20px;
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  border-radius: 22px;
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  box-shadow: var(--shadow);
   padding: 20px;
   display: flex;
   flex-direction: column;
@@ -88,8 +112,9 @@ body {
 
 .card-copy h2 {
   font-size: 15px;
-  font-weight: 600;
-  margin-bottom: 6px;
+  font-weight: 650;
+  letter-spacing: -0.2px;
+  margin-bottom: 5px;
 }
 
 .card-copy p {
@@ -99,9 +124,32 @@ body {
 }
 
 .status-note {
-  margin-top: 8px !important;
+  margin-top: 8px;
   font-size: 12px !important;
-  color: var(--success) !important;
+  color: var(--green) !important;
+}
+
+.status-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  flex: none;
+}
+
+.status-pill.ok {
+  color: var(--green);
+  background: rgba(22, 163, 74, 0.12);
+  border-color: rgba(22, 163, 74, 0.25);
+}
+
+.status-pill.warn {
+  color: var(--amber);
+  background: rgba(217, 119, 6, 0.12);
+  border-color: rgba(217, 119, 6, 0.25);
 }
 
 .card-actions {
@@ -114,10 +162,11 @@ body {
   padding: 9px 18px;
   border-radius: 999px;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 550;
+  font-family: inherit;
   cursor: pointer;
-  border: none;
-  transition: background 160ms ease, border-color 160ms ease, transform 160ms ease;
+  border: 1px solid transparent;
+  transition: background 150ms ease, border-color 150ms ease, transform 150ms ease;
 }
 
 .btn:active {
@@ -125,24 +174,26 @@ body {
 }
 
 .btn-primary {
-  background: #FFFFFF;
-  color: #111114;
+  background: var(--accent);
+  color: #FFFFFF;
+  box-shadow: 0 4px 12px rgba(10, 99, 214, 0.28);
 }
 
 .btn-primary:hover {
-  background: rgba(255, 255, 255, 0.9);
+  background: var(--accent-hover);
 }
 
-.btn-secondary {
-  background: rgba(255, 255, 255, 0.07);
-  color: #FFFFFF;
-  border: 1px solid var(--border);
+.btn-glass {
+  background: var(--surface-strong);
+  color: var(--ink);
+  border-color: var(--border);
 }
 
-.btn-secondary:hover {
-  background: rgba(255, 255, 255, 0.12);
+.btn-glass:hover {
+  border-color: var(--border-strong);
 }
 
+/* Switch */
 .switch {
   position: relative;
   inline-size: 44px;
@@ -159,7 +210,7 @@ body {
 .slider {
   position: absolute;
   inset: 0;
-  background: rgba(255, 255, 255, 0.18);
+  background: var(--border-strong);
   border-radius: 999px;
   cursor: pointer;
   transition: background 160ms ease;
@@ -174,56 +225,43 @@ body {
   inset-inline-start: 3px;
   border-radius: 50%;
   background: #FFFFFF;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
   transition: transform 160ms ease;
 }
 
 .switch input:checked + .slider {
-  background: var(--success);
+  background: var(--accent);
 }
 
 .switch input:checked + .slider::before {
   transform: translateX(18px);
 }
 
-@media (prefers-color-scheme: light) {
-  :root {
-    --bg: #F5F7FC;
-    --surface: rgba(255, 255, 255, 0.84);
-    --border: rgba(17, 17, 20, 0.1);
-    --text: #111114;
-    --muted: rgba(17, 17, 20, 0.64);
-  }
+/* Never-Save Domain List */
+.domain-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
 
-  body {
-    background:
-      radial-gradient(480px 360px at 10% 0%, rgba(120, 152, 245, 0.16), transparent 72%),
-      radial-gradient(460px 360px at 92% 100%, rgba(160, 174, 214, 0.18), transparent 72%),
-      linear-gradient(180deg, #F7F8FC 0%, #EEF1F7 100%);
-  }
+.domain-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 14px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  font-size: 13px;
+}
 
-  .card {
-    box-shadow: 0 10px 28px rgba(17, 24, 39, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  }
+.domain-empty {
+  font-size: 12.5px;
+  color: var(--muted);
+}
 
-  .btn-primary {
-    background: #111114;
-    color: #FFFFFF;
-  }
-
-  .btn-primary:hover {
-    background: #232329;
-  }
-
-  .btn-secondary {
-    background: rgba(17, 17, 20, 0.05);
-    color: #111114;
-  }
-
-  .btn-secondary:hover {
-    background: rgba(17, 17, 20, 0.09);
-  }
-
-  .slider {
-    background: rgba(17, 17, 20, 0.22);
-  }
+.btn-sm {
+  padding: 5px 12px;
+  font-size: 12px;
 }

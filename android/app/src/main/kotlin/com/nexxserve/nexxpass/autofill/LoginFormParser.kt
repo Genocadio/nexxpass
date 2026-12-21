@@ -118,6 +118,7 @@ internal object LoginFormParser {
     fun selectForm(fields: List<FieldSnapshot>): LoginSelection? {
         if (fields.isEmpty()) return null
         if (fields.all { it.path.isEmpty() }) {
+            if (fields.any { isAccountSetupField(it) }) return null
             return select(fields)?.withSelectedKeys()
         }
 
@@ -127,6 +128,7 @@ internal object LoginFormParser {
             .map { fields[it].path }
         if (passwordPaths.isEmpty()) {
             // Two-step login: only the focused identifier, as in [select].
+            if (fields.any { isAccountSetupField(it) }) return null
             return select(fields)?.withSelectedKeys()
         }
 
@@ -136,14 +138,36 @@ internal object LoginFormParser {
         if (passwordParents.any { it.isEmpty() }) {
             // A password field sitting directly under the window root: there is
             // no container to group by, so keep the flat behaviour.
+            if (fields.any { isAccountSetupField(it) }) return null
             return select(fields)?.withSelectedKeys()
         }
 
-        val groupKeys = fields.map { groupKeyOf(it.path, passwordParents) }
-        val passwordGroups = groupKeys.filter { it.isNotEmpty() }.toSet()
-        if (passwordGroups.isEmpty()) return select(fields)?.withSelectedKeys()
-
+        val allGroupKeys = fields.map { groupKeyOf(it.path, passwordParents) }
+        val groupByPassword = fields.indices
+            .filter { roles[it] == Role.PASSWORD }
+            .groupBy { allGroupKeys[it] }
+        // Signup and change-password forms are not logins: two or more password
+        // boxes in one container, or a box whose own name says new/confirm/
+        // change password.  Offering a saved login there fills every box with
+        // the old password and is a false suggestion.
+        val setupGroups = groupByPassword
+            .filter { (_, indices) ->
+                indices.size >= 2 || indices.any { isAccountSetupField(fields[it]) }
+            }
+            .keys
         val focusedIndex = fields.indexOfFirst { it.isFocused }
+        if (focusedIndex >= 0 && allGroupKeys[focusedIndex] in setupGroups) return null
+
+        val loginPasswordPaths = fields.indices
+            .filter { roles[it] == Role.PASSWORD && allGroupKeys[it] !in setupGroups }
+            .map { fields[it].path }
+        if (loginPasswordPaths.isEmpty()) return null
+
+        val loginPasswordParents = loginPasswordPaths.map { it.dropLast(1) }
+        val groupKeys = fields.map { groupKeyOf(it.path, loginPasswordParents) }
+        val passwordGroups = groupKeys.filter { it.isNotEmpty() }.toSet()
+        if (passwordGroups.isEmpty()) return null
+
         val selectedKey = when {
             focusedIndex >= 0 && groupKeys[focusedIndex] in passwordGroups ->
                 groupKeys[focusedIndex]
@@ -224,6 +248,7 @@ internal object LoginFormParser {
      */
     private fun promotablePasswordTerm(field: FieldSnapshot): Boolean {
         if (isOtpIdentifier(field)) return false
+        if (isAccountSetupField(field)) return false
         if (looksLikeSearch(field)) return false
         if (field.autofillType != 0 && field.autofillType != TYPE_AUTOFILL_TEXT) return false
         if (AutofillFieldClassifier.isNonTextHtmlType(field.htmlType)) return false
@@ -268,6 +293,10 @@ internal object LoginFormParser {
 
     fun select(fields: List<FieldSnapshot>): LoginSelection? {
         if (fields.isEmpty()) return null
+        // A screen with a new/confirm/change password box is a signup or a
+        // password change, not a login. Offering a saved login there fills
+        // every password box with the old password.
+        if (fields.any { isAccountSetupField(it) }) return null
         val roles = rolesFor(fields)
         val passwords = keysWithRole(fields, roles, Role.PASSWORD)
         val usernames = keysWithRole(fields, roles, Role.USERNAME)
@@ -345,23 +374,23 @@ internal object LoginFormParser {
             AutofillFieldClassifier.looksLikeLoginIdentifier(field.htmlName) ||
             AutofillFieldClassifier.looksLikeLoginIdentifier(field.htmlId) ||
             AutofillFieldClassifier.looksLikeLoginIdentifier(field.hint) ||
-            AutofillFieldClassifier.looksLikeLoginIdentifier(field.contentDescription)
+            AutofillFieldClassifier.looksLikeLoginIdentifier(field.contentDescription) ||
+            AutofillFieldClassifier.looksLikeLoginIdentifier(field.visibleLabel)
 
     fun classify(field: FieldSnapshot): Role {
         if (shouldIgnore(field)) return Role.IGNORE
         if (AutofillFieldClassifier.hintsLookLikeOtp(field.autofillHints)) return Role.IGNORE
         if (isOtpIdentifier(field)) return Role.IGNORE
 
-        if (AutofillFieldClassifier.isPasswordInputType(field.inputType)) return Role.PASSWORD
-        if (AutofillFieldClassifier.hintsLookLikePassword(field.autofillHints)) return Role.PASSWORD
-        if (AutofillFieldClassifier.htmlLooksLikePassword(
-                field.htmlType, field.htmlName, field.htmlId, field.htmlAutocomplete
-            )
-        ) {
-            return Role.PASSWORD
-        }
-        if (AutofillFieldClassifier.looksLikePasswordIdentifier(field.idEntry)) {
-            return Role.PASSWORD
+        val passwordLike =
+            AutofillFieldClassifier.isPasswordInputType(field.inputType) ||
+                AutofillFieldClassifier.hintsLookLikePassword(field.autofillHints) ||
+                AutofillFieldClassifier.htmlLooksLikePassword(
+                    field.htmlType, field.htmlName, field.htmlId, field.htmlAutocomplete
+                ) ||
+                AutofillFieldClassifier.looksLikePasswordIdentifier(field.idEntry)
+        if (passwordLike) {
+            return if (isAccountSetupField(field)) Role.IGNORE else Role.PASSWORD
         }
 
         if (AutofillFieldClassifier.hintsLookLikeUsername(field.autofillHints) &&
@@ -427,8 +456,37 @@ internal object LoginFormParser {
     }
 
     private fun isOtpIdentifier(field: FieldSnapshot): Boolean {
-        val parts = listOfNotNull(field.idEntry, field.hint, field.htmlName, field.htmlId)
+        val parts = listOfNotNull(
+            field.idEntry, field.hint, field.htmlName, field.htmlId,
+            field.contentDescription, field.visibleLabel, field.htmlAutocomplete
+        )
         return parts.any { AutofillFieldClassifier.looksLikeOtpIdentifier(it) }
+    }
+
+    private val ACCOUNT_SETUP_PATTERN = Regex(
+        "(new[\\s_-]?password|new[\\s_-]?passcode|new[\\s_-]?pin|" +
+            "confirm[\\s_-]?password|confirm[\\s_-]?passcode|confirm[\\s_-]?pin|" +
+            "password[\\s_-]?(confirm|repeat|retype)|repeat[\\s_-]?password|" +
+            "retype[\\s_-]?password|create[\\s_-]?password|change[\\s_-]?password|" +
+            "old[\\s_-]?password|reset[\\s_-]?password|" +
+            "\\b(confirm|repeat|retype)\\b)"
+    )
+
+    /**
+     * True when a field belongs to a signup or change-password form.
+     *
+     * Such forms are never logins: no saved credential may be suggested or
+     * filled into them.  Only the field's own names are checked here; the
+     * form-level check in [selectForm] also catches a plain password plus a
+     * plain confirm box that carry no wording at all.
+     */
+    fun isAccountSetupField(field: FieldSnapshot): Boolean {
+        val text = listOfNotNull(
+            field.idEntry, field.hint, field.contentDescription, field.visibleLabel,
+            field.htmlName, field.htmlId, field.htmlAutocomplete
+        ).joinToString(" ").lowercase()
+        if (text.isEmpty()) return false
+        return ACCOUNT_SETUP_PATTERN.containsMatchIn(text)
     }
 
     private fun looksLikeUsernameId(idEntry: String?): Boolean {

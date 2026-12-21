@@ -1,16 +1,196 @@
 import 'dart:io';
 
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../services/system_theme_service.dart';
+import '../../../widgets/macos_ui_ref_kit.dart';
 import '../providers/settings_provider.dart';
 import '../widgets/settings_frosted_widgets.dart';
 
 class PreferencesSettingsScreen extends ConsumerWidget {
   final bool showAppBar;
   const PreferencesSettingsScreen({super.key, this.showAppBar = true});
+
+  Widget _buildMacosUiRefGeneral(BuildContext context, WidgetRef ref) {
+    final currentThemeMode = ref.watch(themeModeProvider);
+    final currentAccentSetting = ref.watch(accentColorSettingProvider);
+    final launchAtLogin = ref.watch(launchAtLoginProvider);
+    final keepInBackground = ref.watch(keepInBackgroundProvider);
+    final menuBarEnabled = ref.watch(menuBarEnabledProvider);
+    final websiteIcons = ref.watch(websiteIconsEnabledProvider);
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final accent = MacosUiTokens.accent(isDark);
+
+    const swatches = <(String, String, Color?)>[
+      ('system', 'Multicolor (System)', null),
+      ('blue', 'Blue', Color(0xFF0A63D6)),
+      ('purple', 'Purple', Color(0xFF8944AB)),
+      ('pink', 'Pink', Color(0xFFD4376E)),
+      ('red', 'Red', Color(0xFFD12F2F)),
+      ('orange', 'Orange', Color(0xFFD9730D)),
+      ('green', 'Green', Color(0xFF2F9E44)),
+      ('graphite', 'Graphite', Color(0xFF6B6B70)),
+    ];
+
+    return Material(
+      color: Colors.transparent,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(36, 16, 36, 28),
+        children: [
+          Text(
+            'General',
+            style: theme.textTheme.headlineSmall?.copyWith(
+              fontSize: 24,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.3,
+            ),
+          ),
+          const SizedBox(height: 16),
+          MacosSettingsCard(
+            children: [
+              MacosSettingsRow(
+                title: 'Appearance',
+                subtitle: 'Light, dark, or match macOS',
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    MacosChoiceChip(
+                      label: 'System',
+                      selected: currentThemeMode == ThemeMode.system,
+                      onTap: () => ref.read(themeModeProvider.notifier).state =
+                          ThemeMode.system,
+                    ),
+                    const SizedBox(width: 6),
+                    MacosChoiceChip(
+                      label: 'Light',
+                      selected: currentThemeMode == ThemeMode.light,
+                      onTap: () => ref.read(themeModeProvider.notifier).state =
+                          ThemeMode.light,
+                    ),
+                    const SizedBox(width: 6),
+                    MacosChoiceChip(
+                      label: 'Dark',
+                      selected: currentThemeMode == ThemeMode.dark,
+                      onTap: () => ref.read(themeModeProvider.notifier).state =
+                          ThemeMode.dark,
+                    ),
+                  ],
+                ),
+              ),
+              MacosSettingsRow(
+                title: 'Accent color',
+                subtitle: 'Matches macOS System Settings',
+                trailing: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final (key, label, color) in swatches)
+                      Tooltip(
+                        message: label,
+                        child: GestureDetector(
+                          onTap: () => ref
+                              .read(accentColorSettingProvider.notifier)
+                              .state = key,
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 140),
+                            width: 28,
+                            height: 28,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: color,
+                              gradient: color == null
+                                  ? const SweepGradient(
+                                      colors: [
+                                        Color(0xFFD12F2F),
+                                        Color(0xFFD9730D),
+                                        Color(0xFFC99A00),
+                                        Color(0xFF2F9E44),
+                                        Color(0xFF0A63D6),
+                                        Color(0xFF8944AB),
+                                        Color(0xFFD12F2F),
+                                      ],
+                                    )
+                                  : null,
+                              border: Border.all(
+                                color: currentAccentSetting == key
+                                    ? (isDark ? Colors.white : Colors.white)
+                                    : Colors.transparent,
+                                width: currentAccentSetting == key ? 3 : 0,
+                              ),
+                              boxShadow: currentAccentSetting == key
+                                  ? [
+                                      BoxShadow(
+                                        color: (color ?? accent).withValues(
+                                          alpha: 0.55,
+                                        ),
+                                        blurRadius: 6,
+                                        spreadRadius: 1,
+                                      ),
+                                    ]
+                                  : null,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              MacosSettingsRow(
+                title: 'Show website icons',
+                subtitle:
+                    'Off shows a plain item icon. Icons are cached on this Mac.',
+                trailing: CupertinoSwitch(
+                  value: websiteIcons,
+                  activeTrackColor: accent,
+                  onChanged: (v) =>
+                      ref.read(websiteIconsEnabledProvider.notifier).state = v,
+                ),
+              ),
+              MacosSettingsRow(
+                title: 'Show in menu bar',
+                trailing: CupertinoSwitch(
+                  value: menuBarEnabled,
+                  activeTrackColor: accent,
+                  onChanged: (v) async {
+                    ref.read(menuBarEnabledProvider.notifier).state = v;
+                    await SystemThemeService.setMenuBarEnabled(v);
+                  },
+                ),
+              ),
+              MacosSettingsRow(
+                title: 'Open at login',
+                trailing: CupertinoSwitch(
+                  value: launchAtLogin,
+                  activeTrackColor: accent,
+                  onChanged: (v) async {
+                    ref.read(launchAtLoginProvider.notifier).state = v;
+                    await SystemThemeService.setLaunchAtLogin(v);
+                  },
+                ),
+              ),
+              MacosSettingsRow(
+                title: 'Keep running in background',
+                subtitle: 'Stay active when the main window is closed',
+                isLast: true,
+                trailing: CupertinoSwitch(
+                  value: keepInBackground,
+                  activeTrackColor: accent,
+                  onChanged: (v) async {
+                    ref.read(keepInBackgroundProvider.notifier).state = v;
+                    await SystemThemeService.setKeepInBackground(v);
+                  },
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -23,6 +203,10 @@ class PreferencesSettingsScreen extends ConsumerWidget {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final isMacOS = !kIsWeb && Platform.isMacOS;
+
+    if (isMacOS && !showAppBar) {
+      return _buildMacosUiRefGeneral(context, ref);
+    }
 
     final body = ListView(
       padding: EdgeInsets.fromLTRB(

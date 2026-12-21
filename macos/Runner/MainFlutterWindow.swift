@@ -1719,6 +1719,44 @@ private final class MenuBarHoverCheckbox: NSButton {
   }
 }
 
+private final class MenuBarGlassPillView: NSView {
+  private var isDarkAppearance: Bool {
+    effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+  }
+
+  init(frame frameRect: NSRect, cornerRadius: CGFloat) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+    layer?.cornerRadius = cornerRadius
+    if #available(macOS 10.15, *) {
+      layer?.cornerCurve = .continuous
+    }
+    layer?.borderWidth = 0.9
+    updateColors()
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    updateColors()
+  }
+
+  private func updateColors() {
+    let dark = isDarkAppearance
+    let bg = dark
+      ? NSColor(srgbRed: 0.21, green: 0.22, blue: 0.26, alpha: 0.86)
+      : NSColor.white.withAlphaComponent(0.82)
+    let border = dark
+      ? NSColor.white.withAlphaComponent(0.14)
+      : NSColor.black.withAlphaComponent(0.10)
+    layer?.backgroundColor = bg.cgColor
+    layer?.borderColor = border.cgColor
+  }
+}
+
 private final class MenuBarClickableCardView: NSView {
   private var isHovered = false
   private var trackingAreaRef: NSTrackingArea?
@@ -1732,7 +1770,7 @@ private final class MenuBarClickableCardView: NSView {
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     wantsLayer = true
-    layer?.cornerRadius = 12
+    layer?.cornerRadius = 18
     if #available(macOS 10.15, *) {
       layer?.cornerCurve = .continuous
     }
@@ -1799,10 +1837,13 @@ private final class MenuBarClickableCardView: NSView {
     }
   }
 
-  func flashCopied() {
-    layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.8).cgColor
-    layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.14).cgColor
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+  private var isCopiedHighlight = false
+
+  func flashCopied(duration: TimeInterval = 1.6) {
+    isCopiedHighlight = true
+    updateColors()
+    DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
+      self?.isCopiedHighlight = false
       self?.updateColors()
     }
   }
@@ -1810,18 +1851,29 @@ private final class MenuBarClickableCardView: NSView {
   private func updateColors() {
     let dark = isDarkAppearance
     let hovering = isHovered && onClick != nil
+    if isCopiedHighlight {
+      let greenBg = dark
+        ? NSColor(srgbRed: 0.14, green: 0.27, blue: 0.21, alpha: 0.90)
+        : NSColor(srgbRed: 0.84, green: 0.93, blue: 0.87, alpha: 0.94)
+      let greenBorder = dark
+        ? NSColor(srgbRed: 0.20, green: 0.83, blue: 0.60, alpha: 0.45)
+        : NSColor(srgbRed: 0.10, green: 0.50, blue: 0.27, alpha: 0.35)
+      layer?.backgroundColor = greenBg.cgColor
+      layer?.borderColor = greenBorder.cgColor
+      return
+    }
     let bg = if dark {
       hovering
-        ? NSColor(srgbRed: 0.16, green: 0.16, blue: 0.21, alpha: 0.96)
-        : NSColor(srgbRed: 0.115, green: 0.115, blue: 0.15, alpha: 0.92)
+        ? NSColor(srgbRed: 0.24, green: 0.25, blue: 0.30, alpha: 0.92)
+        : NSColor(srgbRed: 0.19, green: 0.20, blue: 0.24, alpha: 0.82)
     } else {
       hovering
-        ? NSColor.white
-        : NSColor.white.withAlphaComponent(0.92)
+        ? NSColor.white.withAlphaComponent(0.95)
+        : NSColor.white.withAlphaComponent(0.76)
     }
     let border = dark
-      ? NSColor.white.withAlphaComponent(hovering ? 0.18 : 0.10)
-      : NSColor.black.withAlphaComponent(hovering ? 0.13 : 0.08)
+      ? NSColor.white.withAlphaComponent(hovering ? 0.16 : 0.10)
+      : NSColor.white.withAlphaComponent(hovering ? 0.95 : 0.78)
     layer?.backgroundColor = bg.cgColor
     layer?.borderColor = border.cgColor
   }
@@ -1847,31 +1899,32 @@ private final class MenuBarTotpRingView: NSView {
   override func draw(_ dirtyRect: NSRect) {
     super.draw(dirtyRect)
     let center = NSPoint(x: bounds.midX, y: bounds.midY)
-    let radius = min(bounds.width, bounds.height) * 0.5 - 1.5
+    let radius = min(bounds.width, bounds.height) * 0.5 - 2.0
     guard radius > 1 else { return }
 
-    // Background track circle
+    // Subtle track ring
     let track = NSBezierPath()
+    track.lineWidth = 2.2
     track.appendArc(withCenter: center, radius: radius, startAngle: 0, endAngle: 360)
-    NSColor.secondaryLabelColor.withAlphaComponent(0.22).setFill()
-    track.fill()
+    NSColor.secondaryLabelColor.withAlphaComponent(0.22).setStroke()
+    track.stroke()
 
-    // Filled pie wedge "eating out" clockwise from 12 o'clock (90 deg)
+    // Stroked progress arc clockwise from 12 o'clock
     let clamped = max(0.0, min(1.0, progress))
     if clamped > 0.005 {
       let endAngle = 90.0 - (clamped * 360.0)
-      let wedge = NSBezierPath()
-      wedge.move(to: center)
-      wedge.appendArc(withCenter: center, radius: radius, startAngle: 90.0, endAngle: endAngle, clockwise: true)
-      wedge.close()
-      ringColor.withAlphaComponent(0.85).setFill()
-      wedge.fill()
+      let arc = NSBezierPath()
+      arc.lineWidth = 2.2
+      arc.lineCapStyle = .round
+      arc.appendArc(withCenter: center, radius: radius, startAngle: 90.0, endAngle: endAngle, clockwise: true)
+      ringColor.setStroke()
+      arc.stroke()
     }
   }
 }
 
 private final class MenuBarTotpPillView: NSView {
-  private let ringView = MenuBarTotpRingView(frame: NSRect(x: 5, y: 3, width: 12, height: 12))
+  private let ringView = MenuBarTotpRingView(frame: NSRect(x: 4, y: 4, width: 16, height: 16))
   private let codeLabel = NSTextField(labelWithString: "••• •••")
   var onTap: (() -> Void)?
   private var isHovered = false
@@ -1880,17 +1933,17 @@ private final class MenuBarTotpPillView: NSView {
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     wantsLayer = true
-    layer?.cornerRadius = 6
+    layer?.cornerRadius = 12
     if #available(macOS 10.15, *) {
       layer?.cornerCurve = .continuous
     }
-    layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.10).cgColor
+    layer?.backgroundColor = NSColor.clear.cgColor
 
     addSubview(ringView)
 
-    codeLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .bold)
+    codeLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
     codeLabel.textColor = .labelColor
-    codeLabel.frame = NSRect(x: 20, y: 2, width: 54, height: 14)
+    codeLabel.frame = NSRect(x: 24, y: 4, width: 62, height: 16)
     addSubview(codeLabel)
     toolTip = "Click to copy 2FA code"
   }
@@ -1908,11 +1961,13 @@ private final class MenuBarTotpPillView: NSView {
     } else {
       codeLabel.stringValue = "••• •••"
     }
-    let color: NSColor = urgent ? .systemRed : .controlAccentColor
+    let color: NSColor = urgent ? .systemRed : NSColor(srgbRed: 0.04, green: 0.39, blue: 0.84, alpha: 1.0)
     ringView.ringColor = color
     ringView.progress = progress
     codeLabel.textColor = urgent ? .systemRed : .labelColor
-    layer?.backgroundColor = color.withAlphaComponent(isHovered ? 0.18 : 0.10).cgColor
+    layer?.backgroundColor = isHovered
+      ? NSColor.labelColor.withAlphaComponent(0.08).cgColor
+      : NSColor.clear.cgColor
   }
 
   override func updateTrackingAreas() {
@@ -1950,10 +2005,13 @@ private final class MenuBarTotpPillView: NSView {
   }
 }
 
-class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
+class MacOSQuickAccessViewController: NSViewController, NSTextFieldDelegate {
   private var addButton: MenuBarCircleButton!
-  private var openAppButton: MenuBarCircleButton!
-  private var searchField: NSSearchField!
+  private var openAppButton: MenuBarClickableCardView!
+  private var openAppLabel: NSTextField!
+  private var searchContainer: MenuBarGlassPillView!
+  private var searchField: NSTextField!
+  private var rowViewsByUuid: [String: (card: MenuBarClickableCardView, subtitleLabel: NSTextField, originalSubtitle: String)] = [:]
   private var listStackView: NSStackView!
   private var listDocumentView: MenuBarFlippedView!
   private var scrollView: NSScrollView!
@@ -2012,15 +2070,33 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
     root.blendingMode = .behindWindow
     root.state = .active
 
-    // 1. Search Bar at Top (Unlocked)
-    let search = NSSearchField(frame: NSRect(x: 16, y: 416, width: 328, height: 30))
-    search.placeholderString = "Search logins, usernames, domains…"
+    // 1. Top Pill Search Bar + Circular Lock Button (Unlocked)
+    let searchPill = MenuBarGlassPillView(
+      frame: NSRect(x: 16, y: 412, width: 286, height: 34),
+      cornerRadius: 17
+    )
+    if #available(macOS 11.0, *),
+       let searchImg = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Search") {
+      let iconView = NSImageView(frame: NSRect(x: 12, y: 9, width: 15, height: 15))
+      iconView.image = searchImg.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12.5, weight: .medium)) ?? searchImg
+      iconView.contentTintColor = .secondaryLabelColor
+      searchPill.addSubview(iconView)
+    }
+    self.searchContainer = searchPill
+    root.addSubview(searchPill)
+
+    let search = NSTextField(frame: NSRect(x: 32, y: 7, width: 242, height: 20))
+    search.placeholderString = "Search"
+    search.font = NSFont.systemFont(ofSize: 13)
+    search.isBordered = false
+    search.drawsBackground = false
+    search.focusRingType = .none
     search.delegate = self
     self.searchField = search
-    root.addSubview(search)
+    searchPill.addSubview(search)
 
     // 2. Scrollable Credentials List (Unlocked)
-    let scroll = NSScrollView(frame: NSRect(x: 16, y: 108, width: 328, height: 300))
+    let scroll = NSScrollView(frame: NSRect(x: 16, y: 118, width: 328, height: 284))
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = false
     scroll.autohidesScrollers = true
@@ -2119,57 +2195,46 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
     root.addSubview(addBox)
 
     // 4. Locked State View (Direct Password + Touch ID Unlock in Menu Bar)
-    let locked = NSView(frame: NSRect(x: 16, y: 146, width: 328, height: 214))
+    let locked = NSView(frame: NSRect(x: 16, y: 110, width: 328, height: 270))
     locked.wantsLayer = true
     locked.layer?.masksToBounds = true
 
-    let lockHeroBg = NSView(frame: NSRect(x: 140, y: 156, width: 48, height: 48))
+    let accentBlue = NSColor(srgbRed: 0.04, green: 0.39, blue: 0.84, alpha: 1.0)
+
+    let lockHeroBg = NSView(frame: NSRect(x: 136, y: 196, width: 56, height: 56))
     lockHeroBg.wantsLayer = true
-    lockHeroBg.layer?.cornerRadius = 24
-    lockHeroBg.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.14).cgColor
+    lockHeroBg.layer?.cornerRadius = 28
+    lockHeroBg.layer?.backgroundColor = accentBlue.cgColor
     if #available(macOS 11.0, *),
-       let lockHeroImg = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: "Vault Locked") {
-      let iv = NSImageView(frame: NSRect(x: 13, y: 13, width: 22, height: 22))
-      let config = NSImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
+       let lockHeroImg = NSImage(systemSymbolName: "lock", accessibilityDescription: "Vault Locked") {
+      let iv = NSImageView(frame: NSRect(x: 16, y: 16, width: 24, height: 24))
+      let config = NSImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
       iv.image = lockHeroImg.withSymbolConfiguration(config) ?? lockHeroImg
-      iv.contentTintColor = .controlAccentColor
+      iv.contentTintColor = .white
       lockHeroBg.addSubview(iv)
     }
     locked.addSubview(lockHeroBg)
 
-    let lockTitle = NSTextField(labelWithString: "Vault is Locked")
-    lockTitle.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+    let lockTitle = NSTextField(labelWithString: "NexxPass is locked")
+    lockTitle.font = NSFont.systemFont(ofSize: 17, weight: .bold)
     lockTitle.alignment = .center
-    lockTitle.frame = NSRect(x: 16, y: 128, width: 296, height: 20)
+    lockTitle.frame = NSRect(x: 12, y: 158, width: 304, height: 24)
     self.lockTitleLabel = lockTitle
     locked.addSubview(lockTitle)
 
-    let lockMsg = NSTextField(labelWithString: "Unlock with master password or Touch ID")
-    lockMsg.font = NSFont.systemFont(ofSize: 11.5, weight: .regular)
-    lockMsg.textColor = .secondaryLabelColor
-    lockMsg.alignment = .center
-    lockMsg.frame = NSRect(x: 16, y: 106, width: 296, height: 16)
-    self.lockSubtitleLabel = lockMsg
-    locked.addSubview(lockMsg)
-
-    let unlockBar = NSView(frame: NSRect(x: 20, y: 44, width: 288, height: 38))
-    unlockBar.wantsLayer = true
-    unlockBar.layer?.cornerRadius = 12
-    if #available(macOS 10.15, *) {
-      unlockBar.layer?.cornerCurve = .continuous
-    }
-    unlockBar.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.72).cgColor
-    unlockBar.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.45).cgColor
-    unlockBar.layer?.borderWidth = 0.85
+    let unlockBar = MenuBarGlassPillView(
+      frame: NSRect(x: 8, y: 100, width: 312, height: 42),
+      cornerRadius: 21
+    )
     self.unlockBarView = unlockBar
     locked.addSubview(unlockBar)
 
-    let pwField = NSSecureTextField(frame: NSRect(x: 12, y: 8, width: 234, height: 22))
+    let pwField = NSSecureTextField(frame: NSRect(x: 16, y: 10, width: 250, height: 22))
     pwField.placeholderString = "Master password"
     pwField.isBordered = false
     pwField.drawsBackground = false
     pwField.focusRingType = .none
-    pwField.font = NSFont.systemFont(ofSize: 13)
+    pwField.font = NSFont.systemFont(ofSize: 13.5)
     pwField.target = self
     pwField.action = #selector(handleMenuBarPasswordUnlock)
     pwField.delegate = self
@@ -2179,91 +2244,83 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
     let actionBtn = MenuBarCircleButton(
       symbolName: "touchid",
       fallbackTitle: "→",
-      size: 30,
-      pointSize: 13.5,
+      size: 34,
+      pointSize: 15,
       toolTip: "Unlock with Touch ID",
       target: self,
       action: #selector(handleMenuBarUnlockAction)
     )
-    actionBtn.frame = NSRect(x: 252, y: 4, width: 30, height: 30)
+    actionBtn.frame = NSRect(x: 274, y: 4, width: 34, height: 34)
     self.unlockActionButton = actionBtn
     unlockBar.addSubview(actionBtn)
+
+    let lockMsg = NSTextField(labelWithString: "Empty field uses Touch ID")
+    lockMsg.font = NSFont.systemFont(ofSize: 12, weight: .regular)
+    lockMsg.textColor = .secondaryLabelColor
+    lockMsg.alignment = .center
+    lockMsg.frame = NSRect(x: 12, y: 72, width: 304, height: 18)
+    self.lockSubtitleLabel = lockMsg
+    locked.addSubview(lockMsg)
 
     let setupBtn = NSButton(title: "Open NexxPass Setup", target: self, action: #selector(handleOpenMainApp))
     setupBtn.bezelStyle = .rounded
     setupBtn.keyEquivalent = "\r"
-    setupBtn.frame = NSRect(x: 44, y: 44, width: 240, height: 34)
+    setupBtn.frame = NSRect(x: 44, y: 104, width: 240, height: 34)
     setupBtn.isHidden = true
     self.openSetupButton = setupBtn
     locked.addSubview(setupBtn)
 
     let lockErr = NSTextField(labelWithString: "")
-    lockErr.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+    lockErr.font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
     lockErr.textColor = .systemRed
     lockErr.alignment = .center
     lockErr.lineBreakMode = .byTruncatingTail
-    lockErr.frame = NSRect(x: 16, y: 10, width: 296, height: 18)
+    lockErr.frame = NSRect(x: 12, y: 42, width: 304, height: 18)
     self.lockedStatusLabel = lockErr
     locked.addSubview(lockErr)
 
     self.lockedContainer = locked
     root.addSubview(locked)
 
-    // 5. Quick Password Generator Card (Compact 44px bar, shows "Click to copy" on hover)
+    // 5. Quick Password Generator Card (52px pill card with "Click to copy" + sparkles icon)
     loadGeneratorConfigFromDefaults()
 
-    let genCard = MenuBarClickableCardView(frame: NSRect(x: 16, y: 52, width: 328, height: 44))
+    let genCard = MenuBarClickableCardView(frame: NSRect(x: 16, y: 58, width: 328, height: 52))
     genCard.toolTip = "Click to copy password (automatically generates a new one after copy)"
-    genCard.clickableRegion = NSRect(x: 0, y: 0, width: 284, height: 44)
+    genCard.clickableRegion = NSRect(x: 0, y: 0, width: 282, height: 52)
     genCard.onClick = { [weak self] in
       self?.handleCopyGeneratedPassword()
     }
     self.generatorCard = genCard
 
-    let genHeader = NSView(frame: NSRect(x: 0, y: 0, width: 328, height: 44))
+    let genHeader = NSView(frame: NSRect(x: 0, y: 0, width: 328, height: 52))
     self.generatorHeaderView = genHeader
 
     let pwLabel = NSTextField(labelWithString: "")
-    pwLabel.font = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .semibold)
+    pwLabel.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .semibold)
     pwLabel.lineBreakMode = .byTruncatingMiddle
-    pwLabel.frame = NSRect(x: 12, y: 13, width: 268, height: 18)
+    pwLabel.frame = NSRect(x: 14, y: 26, width: 266, height: 18)
     self.generatorPasswordLabel = pwLabel
     genHeader.addSubview(pwLabel)
 
     let genHint = NSTextField(labelWithString: "Click to copy")
-    genHint.font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
-    genHint.textColor = .controlAccentColor
-    genHint.alignment = .right
-    genHint.isHidden = true
-    genHint.frame = NSRect(x: 182, y: 15, width: 102, height: 14)
+    genHint.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+    genHint.textColor = .secondaryLabelColor
+    genHint.alignment = .left
+    genHint.frame = NSRect(x: 14, y: 9, width: 266, height: 15)
     self.generatorHintLabel = genHint
     genHeader.addSubview(genHint)
 
-    func updateGeneratorHint(_ text: String?) {
-      if let text = text {
-        self.generatorHintLabel.stringValue = text
-        self.generatorHintLabel.isHidden = false
-        self.generatorPasswordLabel.frame = NSRect(x: 12, y: 13, width: 166, height: 18)
-      } else {
-        self.generatorHintLabel.isHidden = true
-        self.generatorPasswordLabel.frame = NSRect(x: 12, y: 13, width: 268, height: 18)
-      }
-    }
-
-    genCard.onHoverChanged = { hovering in
-      updateGeneratorHint(hovering ? "Click to copy" : nil)
-    }
-
     let configBtn = MenuBarCircleButton(
-      symbolName: "slider.horizontal.3",
-      fallbackTitle: "⚙",
-      size: 28,
-      pointSize: 12,
+      symbolName: "sparkles",
+      fallbackTitle: "✦",
+      size: 30,
+      pointSize: 13,
       toolTip: "Configure Generator",
       target: self,
       action: #selector(handleToggleGeneratorConfig)
     )
-    configBtn.frame = NSRect(x: 290, y: 8, width: 28, height: 28)
+    configBtn.frame = NSRect(x: 288, y: 11, width: 30, height: 30)
     self.generatorConfigButton = configBtn
     genHeader.addSubview(configBtn)
 
@@ -2304,8 +2361,8 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
       btn.font = NSFont.systemFont(ofSize: 11, weight: .medium)
       btn.state = checked ? .on : .off
       btn.toolTip = tooltip
-      btn.onHoverChanged = { hovering in
-        updateGeneratorHint(hovering ? hint : nil)
+      btn.onHoverChanged = { [weak self] hovering in
+        self?.generatorHintLabel.stringValue = hovering ? hint : "Click to copy"
       }
       btn.sizeToFit()
       return btn
@@ -2361,7 +2418,7 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
     genCard.addSubview(configContainer)
     root.addSubview(genCard)
 
-    // 6. Centered Bottom Action Bar (3 buttons: +, Lock, Open App)
+    // 6. Top-Right Circular Lock Button + Bottom Full-Width "Open NexxPass" Pill
     let addBtn = MenuBarCircleButton(
       symbolName: "plus",
       fallbackTitle: "+",
@@ -2371,35 +2428,36 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
       target: self,
       action: #selector(handleToggleAddEntry)
     )
-    addBtn.frame = NSRect(x: 126, y: 12, width: 28, height: 28)
+    addBtn.isHidden = true
     self.addButton = addBtn
     root.addSubview(addBtn)
 
     let lockBtn = MenuBarCircleButton(
-      symbolName: "lock.fill",
+      symbolName: "lock",
       fallbackTitle: "L",
-      size: 28,
-      pointSize: 12,
+      size: 34,
+      pointSize: 13.5,
       toolTip: "Lock Vault",
       target: self,
       action: #selector(handleLockVault)
     )
-    lockBtn.frame = NSRect(x: 166, y: 12, width: 28, height: 28)
+    lockBtn.frame = NSRect(x: 310, y: 412, width: 34, height: 34)
     self.lockButton = lockBtn
     root.addSubview(lockBtn)
 
-    let openAppBtn = MenuBarCircleButton(
-      symbolName: "arrow.up.forward.app",
-      fallbackTitle: "↗",
-      size: 28,
-      pointSize: 12.5,
-      toolTip: "Open NexxPass",
-      target: self,
-      action: #selector(handleOpenMainApp)
-    )
-    openAppBtn.frame = NSRect(x: 206, y: 12, width: 28, height: 28)
-    self.openAppButton = openAppBtn
-    root.addSubview(openAppBtn)
+    let openPill = MenuBarClickableCardView(frame: NSRect(x: 16, y: 12, width: 328, height: 38))
+    openPill.layer?.cornerRadius = 19
+    openPill.onClick = { [weak self] in
+      self?.handleOpenMainApp()
+    }
+    let openLbl = NSTextField(labelWithString: "Open NexxPass")
+    openLbl.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+    openLbl.alignment = .center
+    openLbl.frame = NSRect(x: 12, y: 10, width: 304, height: 18)
+    openPill.addSubview(openLbl)
+    self.openAppLabel = openLbl
+    self.openAppButton = openPill
+    root.addSubview(openPill)
 
     self.view = root
     regenerateQuickPassword()
@@ -2423,15 +2481,16 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
     guard isViewLoaded else { return }
     let agent = MacOSMenuBarAgent.shared
     if agent.isUnlocked {
-      addButton.isHidden = false
-      addButton.isEnabled = true
-      addButton.iconTintColor = isAddMode ? .controlAccentColor : .labelColor
+      addButton.isHidden = true
       scrollView.isHidden = isAddMode
+      searchContainer.isHidden = isAddMode
       searchField.isHidden = isAddMode
+      lockButton.isHidden = false
+      lockButton.isEnabled = true
+      generatorCard.isHidden = false
       addEntryContainer.isHidden = !isAddMode
       lockedContainer.isHidden = true
       searchField.isEnabled = !isAddMode
-      lockButton.isEnabled = true
       if !isAddMode {
         applySearchFilter()
         refreshMenuBarTotps(force: true)
@@ -2442,11 +2501,13 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
     } else if !agent.hasVault {
       isAddMode = false
       addButton.isHidden = true
-      addButton.isEnabled = false
       addEntryContainer.isHidden = true
       stopTotpTimer()
       scrollView.isHidden = true
+      searchContainer.isHidden = true
       searchField.isHidden = true
+      lockButton.isHidden = true
+      generatorCard.isHidden = true
       lockedContainer.isHidden = false
       searchField.isEnabled = false
       lockButton.isEnabled = false
@@ -2461,16 +2522,18 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
     } else {
       isAddMode = false
       addButton.isHidden = true
-      addButton.isEnabled = false
       addEntryContainer.isHidden = true
       stopTotpTimer()
       scrollView.isHidden = true
+      searchContainer.isHidden = true
       searchField.isHidden = true
+      lockButton.isHidden = true
+      generatorCard.isHidden = true
       lockedContainer.isHidden = false
       searchField.isEnabled = false
       lockButton.isEnabled = false
 
-      lockTitleLabel.stringValue = "Vault is Locked"
+      lockTitleLabel.stringValue = "NexxPass is locked"
       unlockBarView.isHidden = false
       passwordField.isHidden = false
       unlockActionButton.isHidden = false
@@ -2479,7 +2542,7 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
 
       let showTouchId = MacOSBiometricHandler.shared.canUseTouchID
       lockSubtitleLabel.stringValue = showTouchId
-        ? "Enter master password or use Touch ID"
+        ? "Empty field uses Touch ID"
         : "Enter your master password to unlock"
       updateMenuBarUnlockActionButton()
     }
@@ -2502,6 +2565,7 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
 
   private func rebuildRows() {
     totpPillsByUuid.removeAll()
+    rowViewsByUuid.removeAll()
     for sub in listStackView.arrangedSubviews {
       listStackView.removeArrangedSubview(sub)
       sub.removeFromSuperview()
@@ -2514,92 +2578,81 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
       emptyLabel.alignment = .center
       emptyLabel.translatesAutoresizingMaskIntoConstraints = false
       NSLayoutConstraint.activate([
-        emptyLabel.widthAnchor.constraint(equalToConstant: 320),
+        emptyLabel.widthAnchor.constraint(equalToConstant: 328),
         emptyLabel.heightAnchor.constraint(equalToConstant: 40)
       ])
       listStackView.addArrangedSubview(emptyLabel)
-      listDocumentView.frame = NSRect(x: 0, y: 0, width: 328, height: 212)
+      listDocumentView.frame = NSRect(x: 0, y: 0, width: 328, height: 284)
       return
     }
+
+    let palette: [NSColor] = [
+      NSColor(srgbRed: 0.04, green: 0.39, blue: 0.84, alpha: 1.0), // Blue
+      NSColor(srgbRed: 0.48, green: 0.25, blue: 0.75, alpha: 1.0), // Purple
+      NSColor(srgbRed: 0.10, green: 0.50, blue: 0.27, alpha: 1.0), // Green
+      NSColor(srgbRed: 0.71, green: 0.33, blue: 0.04, alpha: 1.0), // Amber
+      NSColor(srgbRed: 0.37, green: 0.37, blue: 0.39, alpha: 1.0)  // Slate
+    ]
 
     let visibleItems = Array(filteredItems.prefix(30))
     var totalHeight: CGFloat = 0
     for (index, item) in visibleItems.enumerated() {
-      let rowHeight: CGFloat = item.hasTotp ? 64 : 52
-      totalHeight += rowHeight + 6
+      let rowHeight: CGFloat = 58
+      totalHeight += rowHeight + 8
 
-      let row = MenuBarClickableCardView(frame: NSRect(x: 0, y: 0, width: 320, height: rowHeight))
-      row.clickableRegion = NSRect(x: 0, y: 0, width: item.hasTotp ? 212 : 246, height: rowHeight)
+      let row = MenuBarClickableCardView(frame: NSRect(x: 0, y: 0, width: 328, height: rowHeight))
+      row.clickableRegion = NSRect(x: 0, y: 0, width: item.hasTotp ? 228 : 328, height: rowHeight)
       row.onClick = { [weak self] in
         self?.copyPasswordForIndex(index)
       }
 
-      // Leading type icon or monogram badge
-      let avatar = NSView(frame: NSRect(x: 10, y: (rowHeight - 32) * 0.5, width: 32, height: 32))
+      // Leading 34x34 solid colored circle icon matching Menu bar app.png / dark.png
+      let avatar = NSView(frame: NSRect(x: 12, y: (rowHeight - 34) * 0.5, width: 34, height: 34))
       avatar.wantsLayer = true
-      avatar.layer?.cornerRadius = 16
+      avatar.layer?.cornerRadius = 17
       let isCard = item.recordType == "card"
       let isPasskeyOnly = item.recordType == "passkey"
       let isAuth = item.recordType == "authenticator"
+      let isNote = item.recordType == "secure_note"
+      let colorIndex = abs(item.title.hashValue) % palette.count
       let badgeColor: NSColor = isCard
-        ? .systemTeal
-        : (isPasskeyOnly || item.hasPasskey ? .systemPurple : (isAuth ? .systemIndigo : .controlAccentColor))
-      avatar.layer?.backgroundColor = badgeColor.withAlphaComponent(0.15).cgColor
+        ? palette[3]
+        : (isNote ? palette[4] : palette[colorIndex])
+      avatar.layer?.backgroundColor = badgeColor.cgColor
 
-      let leadingSymbol: String? = isCard
-        ? "creditcard.fill"
-        : (isPasskeyOnly ? "person.badge.key.fill" : (isAuth ? "clock.badge.checkmark" : nil))
-      if #available(macOS 11.0, *), let sym = leadingSymbol,
-         let img = NSImage(systemSymbolName: sym, accessibilityDescription: nil) {
-        let iv = NSImageView(frame: NSRect(x: 8, y: 8, width: 16, height: 16))
-        iv.image = img.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)) ?? img
-        iv.contentTintColor = badgeColor
+      let symbolName = isCard
+        ? "creditcard"
+        : (isPasskeyOnly ? "person.badge.key" : (isAuth ? "clock" : (isNote ? "doc.text" : "key.horizontal")))
+      if #available(macOS 11.0, *),
+         let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) {
+        let iv = NSImageView(frame: NSRect(x: 8, y: 8, width: 18, height: 18))
+        iv.image = img.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13.5, weight: .semibold)) ?? img
+        iv.contentTintColor = .white
         avatar.addSubview(iv)
-      } else {
-        let initial = String(item.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)).uppercased()
-        let avatarLabel = NSTextField(labelWithString: initial.isEmpty ? "•" : initial)
-        avatarLabel.font = NSFont.systemFont(ofSize: 13, weight: .bold)
-        avatarLabel.textColor = .controlAccentColor
-        avatarLabel.alignment = .center
-        avatarLabel.frame = NSRect(x: 0, y: 7, width: 32, height: 18)
-        avatar.addSubview(avatarLabel)
       }
       row.addSubview(avatar)
 
-      let hasTypeBadge = item.hasPasskey || isCard
-      let baseTextWidth: CGFloat = item.hasTotp ? 158 : 192
-      let titleWidth: CGFloat = hasTypeBadge ? (baseTextWidth - 18) : baseTextWidth
-      let titleY: CGFloat = item.hasTotp ? 41 : 27
-      let subY: CGFloat = item.hasTotp ? 25 : 9
-
-      let titleText = item.favorite ? "★ \(item.title)" : item.title
-      let titleField = NSTextField(labelWithString: titleText)
-      titleField.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+      let textWidth: CGFloat = item.hasTotp ? 168 : 262
+      let titleField = NSTextField(labelWithString: item.title)
+      titleField.font = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
       titleField.lineBreakMode = .byTruncatingTail
-      titleField.frame = NSRect(x: 50, y: titleY, width: titleWidth, height: 16)
+      titleField.frame = NSRect(x: 56, y: 31, width: textWidth, height: 18)
       row.addSubview(titleField)
 
-      if #available(macOS 11.0, *), hasTypeBadge {
-        let iconName = isCard ? "creditcard.fill" : "person.badge.key.fill"
-        if let badgeImg = NSImage(systemSymbolName: iconName, accessibilityDescription: isCard ? "Card" : "Passkey") {
-          let badgeView = NSImageView(frame: NSRect(x: 50 + titleWidth + 2, y: titleY + 2, width: 13, height: 13))
-          badgeView.image = badgeImg.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold)) ?? badgeImg
-          badgeView.contentTintColor = isCard ? .systemTeal : .systemPurple
-          badgeView.toolTip = isCard ? "Payment Card" : "Passkey"
-          row.addSubview(badgeView)
-        }
-      }
-
-      let subText = item.username.isEmpty ? (isCard && !item.cardBrand.isEmpty ? item.cardBrand : item.domain) : item.username
+      let subText = item.username.isEmpty
+        ? (isCard && !item.cardBrand.isEmpty ? item.cardBrand : item.domain)
+        : item.username
       let subField = NSTextField(labelWithString: subText)
-      subField.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+      subField.font = NSFont.systemFont(ofSize: 11.5, weight: .regular)
       subField.textColor = .secondaryLabelColor
       subField.lineBreakMode = .byTruncatingTail
-      subField.frame = NSRect(x: 50, y: subY, width: baseTextWidth, height: 15)
+      subField.frame = NSRect(x: 56, y: 12, width: textWidth, height: 16)
       row.addSubview(subField)
 
+      rowViewsByUuid[item.uuid] = (card: row, subtitleLabel: subField, originalSubtitle: subText)
+
       if item.hasTotp {
-        let pill = MenuBarTotpPillView(frame: NSRect(x: 50, y: 5, width: 82, height: 18))
+        let pill = MenuBarTotpPillView(frame: NSRect(x: 230, y: (rowHeight - 24) * 0.5, width: 90, height: 24))
         pill.onTap = { [weak self] in
           self?.copyCachedOrResolveTotp(item: item)
         }
@@ -2608,83 +2661,15 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
         updateTotpPill(pill, uuid: item.uuid)
       }
 
-      let btnY = (rowHeight - 28) * 0.5
-      if item.hasTotp {
-        let userBtn = MenuBarCircleButton(
-          symbolName: "person",
-          fallbackTitle: "U",
-          size: 28,
-          pointSize: 11.5,
-          toolTip: "Copy Username",
-          target: self,
-          action: #selector(handleCopyUsername(_:))
-        )
-        userBtn.tag = index
-        userBtn.frame = NSRect(x: 216, y: btnY, width: 28, height: 28)
-        row.addSubview(userBtn)
-
-        let passBtn = MenuBarCircleButton(
-          symbolName: "key.fill",
-          fallbackTitle: "P",
-          size: 28,
-          pointSize: 11.5,
-          toolTip: "Copy Password (Concealed)",
-          target: self,
-          action: #selector(handleCopyPassword(_:))
-        )
-        passBtn.tag = index
-        passBtn.frame = NSRect(x: 250, y: btnY, width: 28, height: 28)
-        row.addSubview(passBtn)
-
-        let totpBtn = MenuBarCircleButton(
-          symbolName: "clock",
-          fallbackTitle: "2F",
-          size: 28,
-          pointSize: 11.5,
-          toolTip: "Copy 2FA Code",
-          target: self,
-          action: #selector(handleCopyTotp(_:))
-        )
-        totpBtn.tag = index
-        totpBtn.frame = NSRect(x: 284, y: btnY, width: 28, height: 28)
-        row.addSubview(totpBtn)
-      } else {
-        let userBtn = MenuBarCircleButton(
-          symbolName: "person",
-          fallbackTitle: "U",
-          size: 28,
-          pointSize: 11.5,
-          toolTip: "Copy Username",
-          target: self,
-          action: #selector(handleCopyUsername(_:))
-        )
-        userBtn.tag = index
-        userBtn.frame = NSRect(x: 250, y: btnY, width: 28, height: 28)
-        row.addSubview(userBtn)
-
-        let passBtn = MenuBarCircleButton(
-          symbolName: "key.fill",
-          fallbackTitle: "P",
-          size: 28,
-          pointSize: 11.5,
-          toolTip: "Copy Password (Concealed)",
-          target: self,
-          action: #selector(handleCopyPassword(_:))
-        )
-        passBtn.tag = index
-        passBtn.frame = NSRect(x: 284, y: btnY, width: 28, height: 28)
-        row.addSubview(passBtn)
-      }
-
       row.translatesAutoresizingMaskIntoConstraints = false
       NSLayoutConstraint.activate([
-        row.widthAnchor.constraint(equalToConstant: 320),
+        row.widthAnchor.constraint(equalToConstant: 328),
         row.heightAnchor.constraint(equalToConstant: rowHeight)
       ])
       listStackView.addArrangedSubview(row)
     }
 
-    let contentHeight = max(212, totalHeight)
+    let contentHeight = max(284, totalHeight + 8)
     listDocumentView.frame = NSRect(x: 0, y: 0, width: 328, height: contentHeight)
   }
 
@@ -2722,15 +2707,14 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
 
   private func applyGeneratorExpandLayout(animated: Bool = false) {
     let extra: CGFloat = isGeneratorExpanded ? 62 : 0
-    let cardHeight: CGFloat = 44 + extra
+    let cardHeight: CGFloat = 52 + extra
     let headerY: CGFloat = extra
-    let scrollY: CGFloat = 108 + extra
-    let scrollHeight: CGFloat = 300 - extra
-    let addY: CGFloat = isGeneratorExpanded ? 170 : 126
-    let lockedY: CGFloat = isGeneratorExpanded ? 186 : 146
+    let scrollY: CGFloat = 118 + extra
+    let scrollHeight: CGFloat = 284 - extra
+    let addY: CGFloat = isGeneratorExpanded ? 176 : 126
 
     generatorConfigContainer.isHidden = !isGeneratorExpanded
-    generatorCard.clickableRegion = NSRect(x: 0, y: headerY, width: 284, height: 44)
+    generatorCard.clickableRegion = NSRect(x: 0, y: headerY, width: 282, height: 52)
     generatorConfigButton.iconTintColor = isGeneratorExpanded ? .controlAccentColor : .labelColor
     generatorConfigButton.toolTip = isGeneratorExpanded
       ? "Minimize Generator Settings"
@@ -2740,18 +2724,16 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
       NSAnimationContext.runAnimationGroup { ctx in
         ctx.duration = 0.16
         ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        generatorCard.animator().frame = NSRect(x: 16, y: 52, width: 328, height: cardHeight)
-        generatorHeaderView.animator().frame = NSRect(x: 0, y: headerY, width: 328, height: 44)
+        generatorCard.animator().frame = NSRect(x: 16, y: 58, width: 328, height: cardHeight)
+        generatorHeaderView.animator().frame = NSRect(x: 0, y: headerY, width: 328, height: 52)
         scrollView.animator().frame = NSRect(x: 16, y: scrollY, width: 328, height: scrollHeight)
         addEntryContainer.animator().frame = NSRect(x: 16, y: addY, width: 328, height: 254)
-        lockedContainer.animator().frame = NSRect(x: 16, y: lockedY, width: 328, height: 214)
       }
     } else {
-      generatorCard.frame = NSRect(x: 16, y: 52, width: 328, height: cardHeight)
-      generatorHeaderView.frame = NSRect(x: 0, y: headerY, width: 328, height: 44)
+      generatorCard.frame = NSRect(x: 16, y: 58, width: 328, height: cardHeight)
+      generatorHeaderView.frame = NSRect(x: 0, y: headerY, width: 328, height: 52)
       scrollView.frame = NSRect(x: 16, y: scrollY, width: 328, height: scrollHeight)
       addEntryContainer.frame = NSRect(x: 16, y: addY, width: 328, height: 254)
-      lockedContainer.frame = NSRect(x: 16, y: lockedY, width: 328, height: 214)
     }
   }
 
@@ -2936,12 +2918,25 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
     return currentStep > fetchedStep
   }
 
+  private func flashRowCopied(uuid: String, message: String) {
+    guard let rowInfo = rowViewsByUuid[uuid] else { return }
+    rowInfo.card.flashCopied(duration: 1.8)
+    rowInfo.subtitleLabel.stringValue = message
+    rowInfo.subtitleLabel.textColor = .systemGreen
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
+      guard let current = self?.rowViewsByUuid[uuid] else { return }
+      current.subtitleLabel.stringValue = current.originalSubtitle
+      current.subtitleLabel.textColor = .secondaryLabelColor
+    }
+  }
+
   private func copyCachedOrResolveTotp(item: MenuBarCredentialItem) {
     if let cached = totpCache[item.uuid], !cached.code.isEmpty {
       MacOSPlatformChannelHandler.shared.copyConcealed(
         text: cached.code,
         autoClearSeconds: 30.0
       )
+      flashRowCopied(uuid: item.uuid, message: "✓ 2FA code copied")
       showFeedback("✓ Copied 2FA code: \(cached.code)")
       return
     }
@@ -2956,6 +2951,7 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
           text: totp,
           autoClearSeconds: 30.0
         )
+        self.flashRowCopied(uuid: item.uuid, message: "✓ 2FA code copied")
         self.showFeedback("✓ Copied 2FA code: \(totp)")
       }
     }
@@ -3094,7 +3090,17 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
           text: pw,
           autoClearSeconds: 30.0
         )
-        self.showFeedback("✓ Copied password for \(item.title) (30s)")
+        if let rowInfo = self.rowViewsByUuid[item.uuid] {
+          rowInfo.card.flashCopied(duration: 1.8)
+          rowInfo.subtitleLabel.stringValue = "✓ Password copied"
+          rowInfo.subtitleLabel.textColor = .systemGreen
+          DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
+            guard let current = self?.rowViewsByUuid[item.uuid] else { return }
+            current.subtitleLabel.stringValue = current.originalSubtitle
+            current.subtitleLabel.textColor = .secondaryLabelColor
+          }
+        }
+        self.showFeedback("✓ Password copied")
       }
     }
   }
@@ -3178,20 +3184,17 @@ class MacOSQuickAccessViewController: NSViewController, NSSearchFieldDelegate {
   private func updateMenuBarUnlockActionButton() {
     let hasText = !passwordField.stringValue.isEmpty
     let useBiometric = !hasText && MacOSBiometricHandler.shared.canUseTouchID
+    let accentBlue = NSColor(srgbRed: 0.04, green: 0.39, blue: 0.84, alpha: 1.0)
     if useBiometric {
-      unlockActionButton.normalBackgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.14)
-      unlockActionButton.hoverBackgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.24)
-      unlockActionButton.iconTintColor = .controlAccentColor
-      unlockActionButton.setSymbol("touchid", fallback: "ID", pointSize: 14, toolTip: "Unlock with Touch ID")
+      unlockActionButton.normalBackgroundColor = accentBlue
+      unlockActionButton.hoverBackgroundColor = accentBlue.withAlphaComponent(0.88)
+      unlockActionButton.iconTintColor = .white
+      unlockActionButton.setSymbol("touchid", fallback: "ID", pointSize: 15, toolTip: "Unlock with Touch ID")
     } else {
-      unlockActionButton.normalBackgroundColor = hasText
-        ? NSColor.controlAccentColor
-        : NSColor.labelColor.withAlphaComponent(0.08)
-      unlockActionButton.hoverBackgroundColor = hasText
-        ? NSColor.controlAccentColor.withAlphaComponent(0.88)
-        : NSColor.labelColor.withAlphaComponent(0.15)
-      unlockActionButton.iconTintColor = hasText ? .white : .secondaryLabelColor
-      unlockActionButton.setSymbol("arrow.right", fallback: "→", pointSize: 13, toolTip: "Unlock")
+      unlockActionButton.normalBackgroundColor = accentBlue
+      unlockActionButton.hoverBackgroundColor = accentBlue.withAlphaComponent(0.88)
+      unlockActionButton.iconTintColor = .white
+      unlockActionButton.setSymbol("arrow.right", fallback: "→", pointSize: 14, toolTip: "Unlock")
     }
   }
 

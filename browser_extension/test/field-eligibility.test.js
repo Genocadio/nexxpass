@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const {
   isLoginPasswordCandidate,
+  isOtpCandidate,
   isSearchOrComboboxControl,
   isUsernameCandidate
 } = require('../src/content/field-eligibility');
@@ -105,3 +106,18 @@ assert.equal(isLoginPasswordCandidate(input({ type: 'password', autocomplete: 'c
 assert.equal(isLoginPasswordCandidate(input({ type: 'password', autocomplete: 'new-password' })), false);
 assert.equal(isLoginPasswordCandidate(input({ type: 'password', name: 'confirm_password' })), false);
 assert.equal(isLoginPasswordCandidate(input({ type: 'password' }), { isAccountCreationForm: true }), false);
+assert.equal(isLoginPasswordCandidate(input({ type: 'password', name: 'old_password' })), false);
+assert.equal(isLoginPasswordCandidate(input({ type: 'password', name: 'change_password' })), false);
+
+// Extra username false-positive guards
+assert.equal(isUsernameCandidate(input({ name: 'display_name' }), { hasPasswordField: true }), false);
+assert.equal(isUsernameCandidate(input({ name: 'new_username' }), { hasPasswordField: true }), false);
+
+// OTP detection guards
+assert.equal(isOtpCandidate(input({ autocomplete: 'one-time-code', name: 'code' })), true);
+assert.equal(isOtpCandidate(input({ name: 'otp' })), true);
+assert.equal(isOtpCandidate(input({ name: 'card_cvc', placeholder: 'CVC' })), false);
+assert.equal(isOtpCandidate(input({ name: 'device_passcode' })), false);
+assert.equal(isOtpCandidate(input({ name: 'zip_code' })), false);
+assert.equal(isOtpCandidate(input({ name: 'user' })), false);
+assert.equal(isLoginPasswordCandidate(input({ type: 'password', name: 'verify_otp' })), false);

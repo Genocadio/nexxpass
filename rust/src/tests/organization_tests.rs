@@ -199,6 +199,18 @@ mod tests {
             Err(NexxError::StorageError(_))
         ));
 
+        // Duplicate sibling names (case/whitespace-insensitive) return the
+        // existing folder UUID instead of minting a duplicate folder.
+        let personal_dup = add_folder("  personal  ".to_string(), None).expect("personal dup");
+        assert_eq!(personal_dup, personal);
+        assert_eq!(list_folders().expect("list").len(), 3);
+
+        // Same name under a different parent is still allowed.
+        let nested_work =
+            add_folder("Work".to_string(), Some(personal.clone())).expect("nested work");
+        assert_ne!(nested_work, work);
+        assert_eq!(list_folders().expect("list").len(), 4);
+
         lock_vault().expect("lock");
     }
 

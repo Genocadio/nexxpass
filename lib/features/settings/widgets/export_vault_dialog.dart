@@ -131,7 +131,10 @@ class _ExportVaultDialogState extends State<ExportVaultDialog> {
           dialogTitle: 'Save Vault Export',
           fileName: defaultFileName,
           type: FileType.any,
-          bytes: payloadBytes,
+          // file_picker's macOS implementation rejects `bytes`; on desktop we
+          // write the payload to the returned path below. Android/iOS require
+          // bytes because they save through SAF / the system file picker.
+          bytes: (Platform.isAndroid || Platform.isIOS) ? payloadBytes : null,
         );
 
         // On desktop platforms, ensure bytes are written if FilePicker only returned a path.

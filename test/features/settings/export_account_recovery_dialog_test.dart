@@ -1,5 +1,7 @@
+import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexxpass/core/constants/settings_store.dart';
@@ -159,4 +161,89 @@ void main() {
       expect(recoveryData.serverUrl, 'https://pass.nexxserve.dev');
     },
   );
+
+  testWidgets(
+    'ExportAccountRecoveryDialog saves on macOS without passing bytes to FilePicker',
+    (tester) async {
+      final tempDir = await tester.runAsync(
+        () => Directory.systemTemp.createTemp('nexxpass_recovery_export_'),
+      );
+      addTearDown(() => tempDir!.deleteSync(recursive: true));
+      final savedPath = '${tempDir!.path}/recovery.nxprec';
+
+      final picker = _MacOSFilePickerFake(savedPath: savedPath);
+      FilePicker.platform = picker;
+
+      await tester.pumpWidget(
+        buildTestApp(const ExportAccountRecoveryDialog()),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open Dialog'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const Key('recovery_master_password_field')),
+        masterPassword,
+      );
+      await tester.pumpAndSettle();
+
+      await tester.runAsync(() async {
+        await tester.tap(
+          find.byKey(const Key('recovery_export_submit_button')),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      });
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'Export failed: Unsupported operation: Bytes are not supported on macOS',
+        ),
+        findsNothing,
+      );
+      expect(picker.saveFileCalls, 1);
+      expect(picker.receivedBytes, isNull);
+      expect(picker.lastFileName, startsWith('nexxpass_account_recovery_'));
+
+      final written = File(savedPath).readAsBytesSync();
+      expect(written.length, greaterThan(60));
+      final recoveryData = await tester.runAsync(
+        () => AccountRecoveryService.instance.importEncryptedRecovery(
+          fileBytes: written,
+          masterPassword: masterPassword,
+        ),
+      );
+      expect(recoveryData!.accountId, 'test-account-id');
+    },
+  );
+}
+
+/// Mirrors file_picker's macOS saveFile contract: it rejects [bytes] and only
+/// returns a path (the caller is responsible for writing the file).
+class _MacOSFilePickerFake extends FilePicker {
+  _MacOSFilePickerFake({required this.savedPath});
+
+  final String savedPath;
+  int saveFileCalls = 0;
+  Uint8List? receivedBytes;
+  String? lastFileName;
+
+  @override
+  Future<String?> saveFile({
+    String? dialogTitle,
+    String? fileName,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Uint8List? bytes,
+    bool lockParentWindow = false,
+  }) async {
+    saveFileCalls++;
+    lastFileName = fileName;
+    receivedBytes = bytes;
+    if (bytes != null) {
+      throw UnsupportedError('Bytes are not supported on macOS');
+    }
+    return savedPath;
+  }
 }

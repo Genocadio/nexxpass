@@ -690,9 +690,7 @@ These features have code in place but need further integration or testing.
 
 ---
 
-## ❌ Not Implemented
-
-These features are designed but not yet built.
+## Sync, recovery, extension and desktop
 
 ### Vault Sync (Protocol v1 — Implemented)
 - Zero-Knowledge End-to-End Encrypted sync engine (`SyncEngine`, `SyncClient`, `SyncCrypto`)
@@ -712,27 +710,20 @@ These features are designed but not yet built.
 - Legacy Format Versions 1 and 2 use PBKDF2-HMAC-SHA256 and remain importable
 - Size-bounded import guard (10 MiB limit)
 
-### Autofill Browser Integration
-- No browser extension (WebExtension) and no desktop support
-- Android AutofillService handles browsers through the framework: URL-domain
-  matching in the bridge, compat packages (`maxLongVersionCode`) for
-  Edge/Samsung/Opera/Brave/Firefox/Chrome url-bars, and a "Search NexxPass" row
-  that always leads into the vault
-- **Chrome 149 verified on the emulator**: the third-party opt-in
-  (*Chrome → Settings → Passwords and Autofill → Autofill settings →
-  Autofill using another service*, which restarts Chrome) was enabled by hand
-  and fill / save were then driven end-to-end
-- **`/autofill` settings screen exists** — it reports the OS-level provider
-  status with a jump into Android's own autofill settings, the in-app "suggest
-  credentials in other apps" toggle, the Keyboard / Below-field suggestion-style
-  switcher, and a "how matching works" explainer (**Still missing:** the
-  onboarding card that walks the user through Chrome's third-party toggle, and
-  the Bitwarden-style health check — review P1-3 / P1-7)
+### Browser extension and desktop (Implemented)
+- Browser extension for Chromium browsers and Firefox 142+: fill, save,
+  suggestions (logins, identities, cards), password generation on sign-up,
+  passkeys through a page-world WebAuthn hook; talks to the macOS app through
+  the native messaging host (`docs/BROWSER_EXTENSION_INTEGRATION.md`)
+- macOS app: menu bar quick access, Touch ID, concealed clipboard; native
+  AutoFill needs a paid Apple Developer account (`docs/macos-no-devlicense.md`)
+- Android browsers keep working through the framework: URL-domain matching,
+  compat packages for url-bars, Chrome's *Autofill using another service*
+  opt-in
 
-### iOS / Desktop
-- Android only
-- Flutter code is structured for future platform additions
-- BiometricUnlockService has an abstract interface for future iOS implementation
+### Not implemented
+- iOS, Windows and Linux apps
+- macOS native AutoFill without a developer account (see above)
 
 ---
 

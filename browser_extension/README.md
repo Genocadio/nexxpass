@@ -67,7 +67,7 @@ A secure browser extension for Chrome and Firefox that integrates with the NexxP
 
 ### Prerequisites
 - Node.js 16+ and npm
-- Chrome 90+ or Firefox 88+
+- Chrome 90+ or Firefox 142+
 - NexxPass desktop app installed and running
 
 ### Setup

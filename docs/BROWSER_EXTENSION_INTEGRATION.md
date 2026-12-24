@@ -1,13 +1,62 @@
 # Browser Extension Integration Guide
 
-This document explains how to integrate the NexxPass browser extension with the NexxPass desktop application via native messaging.
+How the NexxPass browser extension talks to the desktop app, and how to load
+it during development.
+
+## Current implementation
+
+- **Native host**: `nexxpass_native_host`, written in Swift
+  (`macos/NativeMessagingHost/nexxpass_native_host.swift`), built by
+  `macos/build_native_host.sh` into `NexxPass.app/Contents/MacOS/` with no
+  entitlements. The app writes the host manifest into each browser's
+  `NativeMessagingHosts/` folder.
+- **Caller check**: the host identifies the parent browser. Known browsers are
+  pinned by bundle ID and Apple Team ID; any other browser is shown to the
+  user and pinned on approval (trust on first use). Pairing state is kept per
+  browser.
+- **Channel**: the extension (`browser_extension/src/lib/native-messaging.js`)
+  opens an ephemeral X25519 ECDH + HKDF-SHA256 + AES-256-GCM channel per
+  session; its keys are non-extractable Web Crypto keys. Requests are also
+  HMAC-SHA256 signed.
+- **Relay**: the host forwards each request to the running app over an
+  authenticated Unix domain socket and starts the app in menu-bar mode if it
+  is not running.
+- macOS signing and entitlement details: `docs/macos-no-devlicense.md`.
+
+## Development
+
+```bash
+cd browser_extension
+npm ci                 # dev tooling only (TypeScript for the type check, web-ext)
+npm test               # unit tests
+npm run typecheck      # JSDoc type check
+npm run test:e2e       # content-script end-to-end checks
+npm run build          # Chromium package; build-firefox for Firefox
+```
+
+Load it unpacked:
+
+- **Chrome / Edge / Brave**: `chrome://extensions` → Developer mode → Load
+  unpacked → the `browser_extension/` folder.
+- **Firefox (142 or newer)**: `about:debugging#/runtime/this-firefox` → Load
+  Temporary Add-on → `browser_extension/manifest.json`.
+
+The manifest declares both `background.service_worker` (used by Chromium) and
+`background.scripts` (used by Firefox, which ignores the service worker key);
+keep both. The desktop app must be running for anything that needs the vault.
+
+## Original design notes
+
+The sections below are the original integration plan. The HMAC request format
+still applies; the plan for a Rust host and the checklist predate the Swift
+host and the encrypted channel described above.
 
 ## Overview
 
 The browser extension communicates with the NexxPass desktop app through the Chrome/Firefox **native messaging API**. This requires:
 
 1. **Extension Side** (completed): Sends signed JSON messages via `chrome.runtime.sendNativeMessage()`
-2. **Native Host Side** (TO IMPLEMENT): Listens on stdin, validates signatures, relays to Rust core via FFI
+2. **Native Host Side** (implemented in Swift, see above): Listens on stdin, validates the caller, relays to the app
 
 ## Integration Checklist
 

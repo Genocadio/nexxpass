@@ -16,7 +16,7 @@ Welcome! This is your guide to understanding, using, and extending the NexxPass 
 | [QUICKSTART.md](QUICKSTART.md) | Get running in 5 min | Everyone | 5 min |
 | [README.md](README.md) | Complete user guide | Users & devs | 20 min |
 | [IMPLEMENTATION_SUMMARY.md](IMPLEMENTATION_SUMMARY.md) | What's done & next | Project managers | 10 min |
-| [BROWSER_EXTENSION_STATUS.md](../BROWSER_EXTENSION_STATUS.md) | Phase 1 completion status | Stakeholders | 10 min |
+| [docs/status.md](../docs/status.md) | Project feature status | Everyone | 10 min |
 
 ### Technical Deep Dives
 | Document | Purpose | Audience | Time |

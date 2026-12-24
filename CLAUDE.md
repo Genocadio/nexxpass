@@ -101,21 +101,20 @@ Before deleting **any** symbol, file, method channel, or dependency, run this ch
   - `CLAUDE.md` — this engineering/agent guide.
 - All technical documentation lives in `docs/` with clear, evergreen filenames (one doc per topic, no duplicates).
 
-### Root Doc Consolidation Cleanup
-The repo root currently holds **19 overlapping historical status/summary files** (`BROWSER_EXTENSION_*.md`, `EXTENSION_*.md`, `DEVELOPER_HANDOFF.md`, `DEVELOPMENT_ROADMAP.md`, `DOCUMENTS_CREATED_TODAY.md`, `FEATURES_REQUIRING_DEV_LICENSE.md`, `FIREFOX_COMPATIBILITY_FIX.md`, `MACOS_AND_PASSKEYS_GUIDE.md`, `MACOS_BROWSER_EXTENSION_SETTINGS*.md`, `MACOS_BUILD_FIXES.md`, `QUICK_START_EXTENSION.md`, `README_CURRENT_STATUS.md`, `SUMMARY_TODAY_CHANGES.md`, `TODAY_WORK_SUMMARY.md`).
-When cleaning up documentation:
-1. Audit each root `.md` file for any still-accurate setup, troubleshooting, or design facts not yet in `docs/`.
-2. Fold surviving facts into the canonical doc:
-   - Overview & quick start → `README.md`
-   - Architecture & file layout → `docs/architecture.md`
-   - Crypto & vault format → `docs/crypto-spec.md`, `docs/vault-format.md`
-   - Browser extension setup & protocol → `docs/BROWSER_EXTENSION_INTEGRATION.md`
-   - macOS dev-cert boundary & `.appex` build → `docs/macos-no-devlicense.md`
-   - Android autofill & passkeys → `docs/autofill-review.md`
-   - Credential transfer (CXP/CXF) → `docs/credential-transfer.md`
-   - Sync protocol → `docs/zero-knowledge-sync-server-plan.md` (kept aligned with `../NexxPassSync/README.md`)
-   - Current project status / roadmap → `docs/status.md`
-3. Delete the redundant root `.md` files and fix any broken links in `README.md` and `docs/`.
+### Root Doc Consolidation
+The 19 historical status/summary files that used to sit in the repository
+root were audited and removed; their surviving facts now live in `README.md`,
+`docs/macos-no-devlicense.md`, `docs/BROWSER_EXTENSION_INTEGRATION.md` and
+`docs/status.md`. Where facts belong:
+- Overview & quick start → `README.md`
+- Architecture & file layout → `docs/architecture.md`
+- Crypto & vault format → `docs/crypto-spec.md`, `docs/vault-format.md`
+- Browser extension setup & protocol → `docs/BROWSER_EXTENSION_INTEGRATION.md`
+- macOS dev-cert boundary & `.appex` build → `docs/macos-no-devlicense.md`
+- Android autofill & passkeys → `docs/autofill-review.md`
+- Credential transfer (CXP/CXF) → `docs/credential-transfer.md`
+- Sync protocol → `docs/zero-knowledge-sync-server-plan.md` (identical copy in `../NexxPassSync/`)
+- Current project status / roadmap → `docs/status.md`
 
 ---
 

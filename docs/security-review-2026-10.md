@@ -254,7 +254,7 @@ Passing JVM tests do not cover any finding above: A1/A2 live in Dart and an Acti
 
 ## Zero-Knowledge Sync Server Review (`NexxPassSync`) — 2026-10-30
 
-Scope: Full source code under [`/Users/nexx/projects/nexxserve/NexxPassSync`](/Users/nexx/projects/nexxserve/NexxPassSync), including all Axum handlers, SQL migrations (`0001` through `0012`), OpenAPI 3.1 specification, integration tests, and vector test suites.
+Scope: Full source code under [`/Users/nexx/projects/nexxserve/NexxPassSync`](../../NexxPassSync), including all Axum handlers, SQL migrations (`0001` through `0012`), OpenAPI 3.1 specification, integration tests, and vector test suites.
 
 ### Server Architecture & Alignment with Android
 

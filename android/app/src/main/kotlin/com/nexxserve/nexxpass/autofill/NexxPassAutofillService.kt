@@ -238,8 +238,6 @@ class NexxPassAutofillService : AutofillService() {
         }
     }
 
-    private fun pendingIntentFlags(): Int = authenticatingPendingIntentFlags()
-
     // ── Service lifecycle ───────────────────────────────────────────────────
     //
     // The framework unbinds and destroys this service whenever it decides the
@@ -394,7 +392,7 @@ class NexxPassAutofillService : AutofillService() {
                 action = ACTION_UNLOCK_FOR_AUTOFILL
                 putExtra(AutofillLaunchGuard.EXTRA_TOKEN, token)
             }
-            val flags = pendingIntentFlags()
+            val flags = authenticatingPendingIntentFlags()
             val sender = PendingIntent.getActivity(this, token.hashCode(), authIntent, flags).intentSender
 
             val responseBuilder = FillResponse.Builder()

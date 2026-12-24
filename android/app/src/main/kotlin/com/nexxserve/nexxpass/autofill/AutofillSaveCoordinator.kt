@@ -461,14 +461,12 @@ internal class AutofillSaveCoordinator(service: Context) : ContextWrapper(servic
                 this,
                 token.hashCode(),
                 intent,
-                pendingIntentFlags()
+                authenticatingPendingIntentFlags()
             ).intentSender
         } catch (_: Exception) {
             null
         }
     }
-
-    private fun pendingIntentFlags(): Int = authenticatingPendingIntentFlags()
 
     /**
      * Shows [SaveConfirmActivity] for one captured credential and answers
@@ -516,7 +514,7 @@ internal class AutofillSaveCoordinator(service: Context) : ContextWrapper(servic
                 this,
                 token.hashCode(),
                 intent,
-                pendingIntentFlags()
+                authenticatingPendingIntentFlags()
             ).intentSender
         } catch (_: Exception) {
             null
@@ -575,7 +573,7 @@ internal class AutofillSaveCoordinator(service: Context) : ContextWrapper(servic
                 this,
                 token.hashCode(),
                 intent,
-                pendingIntentFlags()
+                authenticatingPendingIntentFlags()
             ).intentSender
         } catch (_: Exception) {
             null

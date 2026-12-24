@@ -1,5 +1,6 @@
 package com.nexxserve.nexxpass.passkey
 
+import com.nexxserve.nexxpass.autofill.AutofillEngineManager
 import android.app.KeyguardManager
 import android.graphics.drawable.Icon
 import android.os.Build
@@ -28,7 +29,6 @@ import androidx.credentials.provider.CredentialProviderService
 import androidx.credentials.provider.ProviderClearCredentialStateRequest
 import androidx.credentials.provider.PublicKeyCredentialEntry
 import com.nexxserve.nexxpass.R
-import com.nexxserve.nexxpass.autofill.NexxPassAutofillService
 import org.json.JSONObject
 
 /**
@@ -51,7 +51,7 @@ import org.json.JSONObject
  *
  * The vault session (and therefore the Rust bridge) lives in the main Flutter
  * engine's isolate, shared process-wide. We reach it through the same
- * [NexxPassAutofillService.obtainEngine] + bridge the autofill service uses.
+ * [AutofillEngineManager.obtainEngine] + bridge the autofill service uses.
  * When the vault is locked we do not unlock here — we hand back an
  * [AuthenticationAction] whose PendingIntent brings MainActivity up, lets
  * Flutter run its unlock UI, and answers the begin-get with credential
@@ -287,8 +287,8 @@ class NexxPassCredentialProviderService : CredentialProviderService() {
 
     /** Whether the shared vault session is unlocked, via the Dart bridge. */
     private fun isVaultUnlocked(): Boolean {
-        val engine = NexxPassAutofillService.obtainEngine(this) ?: return false
-        val result = NexxPassAutofillService.queryBridge(
+        val engine = AutofillEngineManager.obtainEngine(this) ?: return false
+        val result = AutofillEngineManager.queryBridge(
             engine,
             "isUnlocked",
             null,
@@ -305,8 +305,8 @@ class NexxPassCredentialProviderService : CredentialProviderService() {
         rpId: String,
         requestJson: String? = null,
     ): List<PasskeyDescriptorView>? {
-        val engine = NexxPassAutofillService.obtainEngine(this) ?: return null
-        val raw = NexxPassAutofillService.queryBridge(
+        val engine = AutofillEngineManager.obtainEngine(this) ?: return null
+        val raw = AutofillEngineManager.queryBridge(
             engine,
             METHOD_DISCOVER_PASSKEYS,
             mapOf<String, Any?>(

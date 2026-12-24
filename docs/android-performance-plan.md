@@ -171,15 +171,18 @@ single-threaded without spawning competing worker threads on 2 GB devices. Good.
 
 ### 3.5 Autofill & sync
 
-- Up to **5 sequential blocking bridge round-trips per fill** in
-  `NexxPassAutofillService.kt`: `isUnlocked` (`:2975`), then `fillForPackage`
-  (`:575,781,866`), and then inside the dataset loop (`:630-635,740`, `:818-821`, `:901-909,969`)
-  a separate synchronous `fetchPassword` / `fetchCard` / `fetchIdentity` call for each
-  matched record (up to `MAX_DROPDOWN_DATASETS = 3`), or `generatePassword` (`:653`) when no
-  records match. Each call blocks the worker thread on a `CountDownLatch` while hopping
-  across the main looper (`queryBridgeSync` at `:485-518`).
-- One shared background engine cached and released on trim/15 min idle (`:234-265`).
-- `onTrimMemory` at `NexxPassAutofillService.kt:2316-2324` triggers at
+- Up to **5 sequential blocking bridge round-trips per fill**: `isUnlocked`
+  (`NexxPassAutofillService.handleFill`), then `fillForPackage` in the
+  `build*FillResponseForStructure` functions (`AutofillDatasetBuilder.kt`,
+  `AutofillCardDatasetBuilder.kt`, `AutofillIdentityDatasetBuilder.kt`), and then
+  inside the dataset loop a separate synchronous `fetchPassword` / `fetchCard` /
+  `fetchIdentity` call for each matched record (up to `MAX_DROPDOWN_DATASETS = 3`), or
+  `generatePassword` when no records match. Each call blocks the worker thread on a
+  `CountDownLatch` while hopping across the main looper
+  (`AutofillEngineManager.queryBridgeSync`).
+- One shared background engine cached and released on trim/15 min idle
+  (`AutofillEngineManager`).
+- `onTrimMemory` in `NexxPassAutofillService.kt` triggers at
   `level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW`, which releases the background
   engine **while the app is still running** — a source of cold-start churn on low-RAM devices.
 - Accessibility path is already capped at 512 nodes on a background worker (A6 fix).
@@ -232,8 +235,8 @@ single-threaded without spawning competing worker threads on 2 GB devices. Good.
 | P1-3 | Reuse envelopes loaded in `verify_vault_integrity()` for cache warming; avoid eager AEAD decryption of all attachment blobs at unlock (keep manifest BLAKE3 verification, verify attachment AEAD on open) | `core.rs:1704,1730,2095-2110,6842-6855` | All tamper tests pass; first autofill and `/vault` load stay under budget without double SQLite read |
 | P1-4 | Paginated/limited list API; stop cloning full cached list | `core.rs:2114-2140`, `database/mod.rs:521-531` | UI pagination design needed |
 | P1-5 | Tighten R8 keeps; add `strip="symbols"`, `lto="thin"`, `codegen-units=1` to release profile | `proguard-rules.pro:41-64`, `Cargo.toml` | Full release-device smoke test of autofill, passkeys, biometrics |
-| P1-6 | Release autofill engine only at `TRIM_MEMORY_MODERATE/COMPLETE` | `NexxPassAutofillService.kt:2316-2324` | No memory regression on 2 GB devices |
-| P1-7 | Batch autofill secret retrieval (or include top-3 dataset values in `fillForPackage`) to cut 5 sequential bridge hops down to ≤2 | `NexxPassAutofillService.kt:575,630-635,740,818-821,901-909,969` | Secrets only returned when unlocked and limited to capped top datasets; match & fill behaviour identical |
+| P1-6 | Release autofill engine only at `TRIM_MEMORY_MODERATE/COMPLETE` | `NexxPassAutofillService.onTrimMemory` | No memory regression on 2 GB devices |
+| P1-7 | Batch autofill secret retrieval (or include top-3 dataset values in `fillForPackage`) to cut 5 sequential bridge hops down to ≤2 | `AutofillDatasetBuilder.kt`, `AutofillCardDatasetBuilder.kt`, `AutofillIdentityDatasetBuilder.kt` (fill responses and datasets) | Secrets only returned when unlocked and limited to capped top datasets; match & fill behaviour identical |
 
 ### P2 — larger decisions
 

@@ -89,8 +89,8 @@ class AutofillSearchActivity : AppCompatActivity() {
     private var engine: FlutterEngine? = null
     private var usernameIds: List<AutofillId> = emptyList()
     private var passwordIds: List<AutofillId> = emptyList()
-    private var cardTargets: Map<AutofillId, NexxPassAutofillService.Companion.CardTarget>? = null
-    private var identityTargets: Map<AutofillId, NexxPassAutofillService.Companion.IdentityTarget>? = null
+    private var cardTargets: Map<AutofillId, CardTarget>? = null
+    private var identityTargets: Map<AutofillId, IdentityTarget>? = null
     private var formKind: String = "login"
     private var searchDomain: String = ""
 
@@ -236,11 +236,11 @@ class AutofillSearchActivity : AppCompatActivity() {
             formKind = intent.getStringExtra(NexxPassAutofillService.EXTRA_SEARCH_FORM_KIND)
                 ?.takeIf { it == "card" || it == "identity" } ?: "login"
 
-            val form = structure?.let { NexxPassAutofillService.parseForm(it) }
-            cardTargets = (form as? NexxPassAutofillService.Companion.ParsedForm.Card)?.parsed?.targets
+            val form = structure?.let { AutofillStructureParser.parseForm(it) }
+            cardTargets = (form as? ParsedForm.Card)?.parsed?.targets
             identityTargets =
-                (form as? NexxPassAutofillService.Companion.ParsedForm.Identity)?.parsed?.targets
-            val login = (form as? NexxPassAutofillService.Companion.ParsedForm.Login)?.parsed
+                (form as? ParsedForm.Identity)?.parsed?.targets
+            val login = (form as? ParsedForm.Login)?.parsed
             if (login != null) {
                 usernameIds = login.usernameIds
                 passwordIds = login.passwordIds
@@ -312,9 +312,9 @@ class AutofillSearchActivity : AppCompatActivity() {
         emptyView.visibility = View.GONE
         executor.execute {
             try {
-                val obtained = NexxPassAutofillService.obtainEngine(
+                val obtained = AutofillEngineManager.obtainEngine(
                     this,
-                    NexxPassAutofillService.UNLOCK_ENGINE_READY_TIMEOUT_MS
+                    AutofillEngineManager.UNLOCK_ENGINE_READY_TIMEOUT_MS
                 )
                 if (obtained == null) {
                     post {
@@ -325,7 +325,7 @@ class AutofillSearchActivity : AppCompatActivity() {
                 }
                 engine = obtained
                 val unlocked =
-                    NexxPassAutofillService.queryBridge(obtained, "isUnlocked", null) as? Boolean
+                    AutofillEngineManager.queryBridge(obtained, "isUnlocked", null) as? Boolean
                         ?: false
                 if (!unlocked) {
                     post {
@@ -334,7 +334,7 @@ class AutofillSearchActivity : AppCompatActivity() {
                     }
                     return@execute
                 }
-                val raw = NexxPassAutofillService.queryBridge(obtained, "listRecords", null)
+                val raw = AutofillEngineManager.queryBridge(obtained, "listRecords", null)
                 // The bridge returns every record; keep only the kind this form
                 // accepts so a username is never shown next to a card number.
                 val wantedType = when (formKind) {
@@ -383,7 +383,7 @@ class AutofillSearchActivity : AppCompatActivity() {
         executor.execute {
             try {
                 val unlocked =
-                    NexxPassAutofillService.queryBridge(selectedEngine, "isUnlocked", null) as? Boolean
+                    AutofillEngineManager.queryBridge(selectedEngine, "isUnlocked", null) as? Boolean
                         ?: false
                 if (!unlocked) {
                     post { showLocked() }
@@ -397,30 +397,30 @@ class AutofillSearchActivity : AppCompatActivity() {
                 val identityFields = identityTargets
                 val dataset = when {
                     formKind == "card" && targets != null ->
-                        NexxPassAutofillService.buildCardDataset(
+                        AutofillCardDatasetBuilder.buildCardDataset(
                             this,
                             inlineSpec = null,
                             engine = selectedEngine,
                             record = record,
-                            card = NexxPassAutofillService.Companion.ParsedCard(
+                            card = ParsedCard(
                                 targets = targets,
                                 numberIds = targets.keys.toList(),
                                 optionalIds = emptyList(),
                             ),
                         )
                     formKind == "identity" && identityFields != null ->
-                        NexxPassAutofillService.buildIdentityDataset(
+                        AutofillIdentityDatasetBuilder.buildIdentityDataset(
                             this,
                             inlineSpec = null,
                             engine = selectedEngine,
                             record = record,
-                            identity = NexxPassAutofillService.Companion.ParsedIdentity(
+                            identity = ParsedIdentity(
                                 targets = identityFields,
                                 optionalIds = emptyList(),
                             ),
                         )
                     else ->
-                        NexxPassAutofillService.buildDataset(
+                        AutofillDatasetBuilder.buildDataset(
                             this,
                             inlineSpec = null,
                             engine = selectedEngine,
@@ -436,7 +436,7 @@ class AutofillSearchActivity : AppCompatActivity() {
                 val pickedUuid = record["uuid"]
                 if (dataset != null && pickedUuid != null) {
                     try {
-                        val reply = NexxPassAutofillService.queryBridge(
+                        val reply = AutofillEngineManager.queryBridge(
                             selectedEngine,
                             "pickedRecord",
                             mapOf(
@@ -510,7 +510,7 @@ class AutofillSearchActivity : AppCompatActivity() {
     private fun fillViaAccessibility(engine: FlutterEngine, record: Map<String, String>) {
         val uuid = record["uuid"] ?: return
         val values: Map<String, String> = if (formKind == "card") {
-            val card = NexxPassAutofillService.fetchCard(engine, uuid) ?: return
+            val card = AutofillCardDatasetBuilder.fetchCard(engine, uuid) ?: return
             // A combined `MMYY` is what a single expiry field wants; the split
             // values are what separate month/year fields want. Only non-empty
             // ones are offered, so a card with no code leaves that field alone.
@@ -525,7 +525,7 @@ class AutofillSearchActivity : AppCompatActivity() {
                 "cardCode" to card.digits("code"),
             ).filterValues { it.isNotEmpty() }
         } else {
-            val password = NexxPassAutofillService.fetchPassword(engine, uuid) ?: return
+            val password = AutofillDatasetBuilder.fetchPassword(engine, uuid) ?: return
             val filled = mutableMapOf<String, String>()
             record["username"]?.takeIf { it.isNotEmpty() }?.let { filled["username"] = it }
             if (password.isNotEmpty()) filled["password"] = password

@@ -52,7 +52,7 @@ class SaveFolderActivity : Activity() {
          *
          * Deliberately carries no launch flags: an activity-to-activity start
          * joins the current task as-is, while a service-context start adds
-         * `NEW_TASK` itself (see `NexxPassAutofillService.launchSaveFolder`),
+         * `NEW_TASK` itself (see `AutofillSaveCoordinator.launchSaveFolder`),
          * matching how the save-and-unlock prompt is launched.
          */
         private const val KEY_VALIDATED = "com.nexxserve.nexxpass.KEY_VALIDATED"
@@ -63,7 +63,7 @@ class SaveFolderActivity : Activity() {
          *
          * Deliberately carries no launch flags: an activity-to-activity start
          * joins the current task as-is, while a service-context start adds
-         * `NEW_TASK` itself (see `NexxPassAutofillService.launchSaveFolder`),
+         * `NEW_TASK` itself (see `AutofillSaveCoordinator.launchSaveFolder`),
          * matching how the save-and-unlock prompt is launched.
          */
         fun newIntent(
@@ -213,9 +213,9 @@ class SaveFolderActivity : Activity() {
     }
 
     private fun writeDecision(item: JSONObject, folderUuid: String): Boolean = try {
-        val engine = NexxPassAutofillService.obtainEngine(
+        val engine = AutofillEngineManager.obtainEngine(
             this,
-            NexxPassAutofillService.UNLOCK_ENGINE_READY_TIMEOUT_MS
+            AutofillEngineManager.UNLOCK_ENGINE_READY_TIMEOUT_MS
         ) ?: return false
         // Pass the echoed capture through verbatim (card number, expiry,
         // identity fields, …) so a queued card replays as the same card.
@@ -233,11 +233,11 @@ class SaveFolderActivity : Activity() {
         // No `action`: the bridge re-detects collisions on this retry. If a
         // record for the same site appeared while the picker was open, the
         // user gets the update/new choice instead of a silent duplicate.
-        val result = NexxPassAutofillService.queryBridge(
+        val result = AutofillEngineManager.queryBridge(
             engine,
             "saveCredential",
             args,
-            NexxPassAutofillService.PASSWORD_TIMEOUT_MS
+            AutofillEngineManager.PASSWORD_TIMEOUT_MS
         )
         val map = result as? Map<*, *>
         if (map?.get("needsConfirmation") == true) {

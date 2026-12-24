@@ -33,7 +33,7 @@ class AutofillAuthActivity : FragmentActivity() {
         activity = this,
         executor = executor,
         engineProvider = { obtainEngine() },
-        bridgeTimeoutMs = NexxPassAutofillService.UNLOCK_TIMEOUT_MS,
+        bridgeTimeoutMs = AutofillEngineManager.UNLOCK_TIMEOUT_MS,
     )
 
     /**
@@ -43,9 +43,9 @@ class AutofillAuthActivity : FragmentActivity() {
      * right — this flow cannot do anything at all without the bridge, and the
      * user is already looking at a dialog while it comes up.
      */
-    private fun obtainEngine(): FlutterEngine? = NexxPassAutofillService.obtainEngine(
+    private fun obtainEngine(): FlutterEngine? = AutofillEngineManager.obtainEngine(
         this,
-        NexxPassAutofillService.UNLOCK_ENGINE_READY_TIMEOUT_MS
+        AutofillEngineManager.UNLOCK_ENGINE_READY_TIMEOUT_MS
     )
 
     /**
@@ -182,7 +182,7 @@ class AutofillAuthActivity : FragmentActivity() {
                     null
                 }
             } else null
-            unlockedResponse = NexxPassAutofillService.buildFillResponseForStructure(
+            unlockedResponse = AutofillDatasetBuilder.buildFillResponseForStructure(
                 this, structure, inlineRequest, engine, AutofillSession.isCompatMode
             )
         }
@@ -249,9 +249,9 @@ class AutofillAuthActivity : FragmentActivity() {
                 if (args == null) continue // unparseable entry: nothing to recover
 
                 val result = try {
-                    NexxPassAutofillService.queryBridge(
+                    AutofillEngineManager.queryBridge(
                         engine, "saveCredential", args,
-                        NexxPassAutofillService.PASSWORD_TIMEOUT_MS
+                        AutofillEngineManager.PASSWORD_TIMEOUT_MS
                     )
                 } catch (_: Exception) {
                     null
@@ -321,7 +321,7 @@ class AutofillAuthActivity : FragmentActivity() {
         if (args["card"] == true || args["identity"] == true) return
         val domain = (args["domain"] as? String)?.takeIf { it.isNotEmpty() } ?: return
         val id = uuid?.takeIf { it.isNotEmpty() } ?: return
-        AutofillRecencyStore.noteUsed(this, NexxPassAutofillService.cleanDomain(domain), id)
+        AutofillRecencyStore.noteUsed(this, AutofillValueExtractor.cleanDomain(domain), id)
     }
 
     private fun finishCanceled() {

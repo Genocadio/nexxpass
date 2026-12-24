@@ -111,7 +111,7 @@ internal class VaultUnlockCascade(
             }
 
             if (!verifyOnly) {
-                val unlocked = NexxPassAutofillService.queryBridge(engine, "isUnlocked", null) as? Boolean ?: false
+                val unlocked = AutofillEngineManager.queryBridge(engine, "isUnlocked", null) as? Boolean ?: false
                 if (unlocked) {
                     wrapped.onUnlocked()
                     return@execute
@@ -180,7 +180,7 @@ internal class VaultUnlockCascade(
                             }
                             val secret = successCipher.doFinal(material.wrappedSecret)
                             val unlocked = engineProvider()?.let {
-                                NexxPassAutofillService.queryBridge(
+                                AutofillEngineManager.queryBridge(
                                     it,
                                     "unlockBiometric",
                                     mapOf("secret" to secret),
@@ -285,7 +285,7 @@ internal class VaultUnlockCascade(
             try {
                 val engine = engineProvider()
                 val result = if (engine != null) {
-                    NexxPassAutofillService.queryBridge(
+                    AutofillEngineManager.queryBridge(
                         engine,
                         if (verifyOnly) "verifyMasterPassword" else "unlockWithPassword",
                         mapOf("password" to password),
@@ -323,7 +323,7 @@ internal class VaultUnlockCascade(
 
     private fun loadBiometricMaterial(engine: FlutterEngine): BiometricMaterial? {
         return try {
-            val authInfoRaw = NexxPassAutofillService.queryBridge(engine, "getBiometricAuthInfo", null)
+            val authInfoRaw = AutofillEngineManager.queryBridge(engine, "getBiometricAuthInfo", null)
             if (authInfoRaw !is Map<*, *>) return null
 
             val iv = extractByteArray(authInfoRaw["iv"]) ?: return null

@@ -71,12 +71,12 @@ class AutofillPickActivity : FragmentActivity() {
         activity = this,
         executor = executor,
         engineProvider = { engine() },
-        bridgeTimeoutMs = NexxPassAutofillService.UNLOCK_TIMEOUT_MS,
+        bridgeTimeoutMs = AutofillEngineManager.UNLOCK_TIMEOUT_MS,
     )
 
-    private fun engine(): FlutterEngine? = NexxPassAutofillService.obtainEngine(
+    private fun engine(): FlutterEngine? = AutofillEngineManager.obtainEngine(
         this,
-        NexxPassAutofillService.UNLOCK_ENGINE_READY_TIMEOUT_MS,
+        AutofillEngineManager.UNLOCK_ENGINE_READY_TIMEOUT_MS,
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -105,7 +105,7 @@ class AutofillPickActivity : FragmentActivity() {
                     finishCanceled()
                     return@execute
                 }
-                val unlocked = NexxPassAutofillService.queryBridge(engine, "isUnlocked", null) as? Boolean
+                val unlocked = AutofillEngineManager.queryBridge(engine, "isUnlocked", null) as? Boolean
                     ?: false
                 if (unlocked) {
                     complete(engine, pick, structure)
@@ -153,7 +153,7 @@ class AutofillPickActivity : FragmentActivity() {
         var totp: String? = null
         var clearAfterMs = 0L
         try {
-            val reply = NexxPassAutofillService.queryBridge(
+            val reply = AutofillEngineManager.queryBridge(
                 engine,
                 "pickedRecord",
                 mapOf(
@@ -199,18 +199,18 @@ class AutofillPickActivity : FragmentActivity() {
         pick: AutofillPickGuard.Pick,
         structure: AssistStructure,
     ): Dataset? {
-        val form = NexxPassAutofillService.parseForm(structure) ?: return null
+        val form = AutofillStructureParser.parseForm(structure) ?: return null
         val record = pick.record()
         return when {
-            pick.kind == AutofillPickGuard.KIND_LOGIN && form is NexxPassAutofillService.Companion.ParsedForm.Login ->
-                NexxPassAutofillService.buildDataset(
+            pick.kind == AutofillPickGuard.KIND_LOGIN && form is ParsedForm.Login ->
+                AutofillDatasetBuilder.buildDataset(
                     this, null, engine, record, form.parsed.usernameIds, form.parsed.passwordIds,
                 )
-            pick.kind == AutofillPickGuard.KIND_CARD && form is NexxPassAutofillService.Companion.ParsedForm.Card ->
-                NexxPassAutofillService.buildCardDataset(this, null, engine, record, form.parsed)
+            pick.kind == AutofillPickGuard.KIND_CARD && form is ParsedForm.Card ->
+                AutofillCardDatasetBuilder.buildCardDataset(this, null, engine, record, form.parsed)
             pick.kind == AutofillPickGuard.KIND_IDENTITY &&
-                form is NexxPassAutofillService.Companion.ParsedForm.Identity ->
-                NexxPassAutofillService.buildIdentityDataset(this, null, engine, record, form.parsed)
+                form is ParsedForm.Identity ->
+                AutofillIdentityDatasetBuilder.buildIdentityDataset(this, null, engine, record, form.parsed)
             else -> {
                 Log.w(TAG, "form on screen is ${form.formKind}, row was ${pick.kind}: not filling")
                 null

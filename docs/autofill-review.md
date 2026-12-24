@@ -169,7 +169,7 @@ has no public-suffix knowledge, so:
 ### P0-2 — One password fills *every* password field on the screen
 
 `parseLogin` returns all password keys and `buildDataset`
-(`NexxPassAutofillService.kt:344`) calls `setValue(id, password)` for **each**
+(`AutofillDatasetBuilder.kt`) calls `setValue(id, password)` for **each**
 of them and the same username for every username field. On a page containing a
 login form *and* a signup form, or a change-password form (`old`, `new`,
 `confirm`), all fields receive the saved password. Bitwarden/1Password fill the
@@ -188,7 +188,7 @@ focused field's form group only.
 
 ### P0-3 — `getWebScheme()` is API 28, called unguarded in a service that runs on API 26
 
-`findWebDomain` (`NexxPassAutofillService.kt:609`) reads `node.webScheme`.
+`findWebDomain` (`AutofillValueExtractor.kt`) reads `node.webScheme`.
 That getter was added in **API 28** (verified against Google's 27→28 API diff);
 `onFillRequest` calls `extractDomain` outside any `try/catch` and the service is
 `@RequiresApi(O)`. The merged debug manifest declares `minSdkVersion="24"`, so

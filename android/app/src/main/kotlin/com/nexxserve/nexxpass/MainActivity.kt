@@ -1,5 +1,7 @@
 package com.nexxserve.nexxpass
 
+import com.nexxserve.nexxpass.autofill.AutofillEngineManager
+import com.nexxserve.nexxpass.autofill.AutofillPrefs
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -44,7 +46,6 @@ import androidx.credentials.providerevents.transfer.ProviderImportCredentialsRes
 import androidx.credentials.providerevents.transfer.RegisterExportRequest
 import androidx.credentials.providerevents.transfer.RegisterExportResponse
 import com.nexxserve.nexxpass.autofill.AutofillSession
-import com.nexxserve.nexxpass.autofill.NexxPassAutofillService
 import com.nexxserve.nexxpass.passkey.NexxPassCredentialProviderService
 import com.nexxserve.nexxpass.passkey.PasskeyCompletionManager
 import com.nexxserve.nexxpass.passkey.PasskeyFlow
@@ -592,37 +593,37 @@ class MainActivity : FlutterFragmentActivity() {
                     onFailure = { result.error("denied", "Autofill query failed", null) }
                 )
                 "isFillEnabled" -> result.success(autofillPrefs.getBoolean(
-                    NexxPassAutofillService.PREF_FILL_ENABLED, true
+                    AutofillPrefs.PREF_FILL_ENABLED, true
                 ))
                 "setFillEnabled" -> {
                     val enabled = call.argument<Boolean>("enabled") ?: true
                     autofillPrefs.edit()
-                        .putBoolean(NexxPassAutofillService.PREF_FILL_ENABLED, enabled)
+                        .putBoolean(AutofillPrefs.PREF_FILL_ENABLED, enabled)
                         .apply()
                     result.success(null)
                 }
                 "isSaveOffersEnabled" -> result.success(autofillPrefs.getBoolean(
-                    NexxPassAutofillService.PREF_SAVE_ENABLED, true
+                    AutofillPrefs.PREF_SAVE_ENABLED, true
                 ))
                 "setSaveOffersEnabled" -> {
                     val enabled = call.argument<Boolean>("enabled") ?: true
                     autofillPrefs.edit()
-                        .putBoolean(NexxPassAutofillService.PREF_SAVE_ENABLED, enabled)
+                        .putBoolean(AutofillPrefs.PREF_SAVE_ENABLED, enabled)
                         .apply()
                     result.success(null)
                 }
                 "isInlineSuggestions" -> result.success(autofillPrefs.getBoolean(
-                    NexxPassAutofillService.PREF_INLINE_SUGGESTIONS, true
+                    AutofillPrefs.PREF_INLINE_SUGGESTIONS, true
                 ))
                 "setInlineSuggestions" -> {
                     val enabled = call.argument<Boolean>("enabled") ?: true
                     autofillPrefs.edit()
-                        .putBoolean(NexxPassAutofillService.PREF_INLINE_SUGGESTIONS, enabled)
+                        .putBoolean(AutofillPrefs.PREF_INLINE_SUGGESTIONS, enabled)
                         .apply()
                     result.success(null)
                 }
                 "getExcludedPackages" -> {
-                    val list = NexxPassAutofillService.excludedPackages(this).sorted()
+                    val list = AutofillPrefs.excludedPackages(this).sorted()
                     result.success(list)
                 }
                 "setExcludedPackages" -> {
@@ -633,7 +634,7 @@ class MainActivity : FlutterFragmentActivity() {
                         }
                         .toSet()
                     autofillPrefs.edit()
-                        .putStringSet(NexxPassAutofillService.PREF_EXCLUDED_PACKAGES, normalized)
+                        .putStringSet(AutofillPrefs.PREF_EXCLUDED_PACKAGES, normalized)
                         .apply()
                     result.success(normalized.sorted())
                 }
@@ -856,20 +857,20 @@ class MainActivity : FlutterFragmentActivity() {
         // Share this engine with the AutofillService: it runs in the same
         // process and can reach the Rust bridge through this Dart isolate.
         FlutterEngineCache.getInstance().put(
-            NexxPassAutofillService.ENGINE_ID, flutterEngine
+            AutofillEngineManager.ENGINE_ID, flutterEngine
         )
     }
 
     override fun cleanUpFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         com.nexxserve.nexxpass.sync.BackgroundSync.detach()
-        FlutterEngineCache.getInstance().remove(NexxPassAutofillService.ENGINE_ID)
+        FlutterEngineCache.getInstance().remove(AutofillEngineManager.ENGINE_ID)
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
     // ── Autofill (Task 4) ────────────────────────────────────────────────────
 
     private val autofillPrefs: SharedPreferences by lazy {
-        getSharedPreferences(NexxPassAutofillService.PREF_FILE, Context.MODE_PRIVATE)
+        getSharedPreferences(AutofillPrefs.PREF_FILE, Context.MODE_PRIVATE)
     }
 
     /** Whether NexxPass is the device's active autofill provider. */

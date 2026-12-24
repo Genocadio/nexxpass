@@ -1,5 +1,6 @@
 package com.nexxserve.nexxpass.transfer
 
+import com.nexxserve.nexxpass.autofill.AutofillEngineManager
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
@@ -14,7 +15,6 @@ import androidx.credentials.providerevents.transfer.ProviderImportCredentialsReq
 import androidx.fragment.app.FragmentActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.nexxserve.nexxpass.R
-import com.nexxserve.nexxpass.autofill.NexxPassAutofillService
 import com.nexxserve.nexxpass.autofill.VaultUnlockCascade
 import io.flutter.embedding.engine.FlutterEngine
 import java.util.concurrent.Executors
@@ -55,12 +55,12 @@ class CredentialExportActivity : FragmentActivity() {
         activity = this,
         executor = executor,
         engineProvider = { obtainEngine() },
-        bridgeTimeoutMs = NexxPassAutofillService.UNLOCK_TIMEOUT_MS,
+        bridgeTimeoutMs = AutofillEngineManager.UNLOCK_TIMEOUT_MS,
     )
 
-    private fun obtainEngine(): FlutterEngine? = NexxPassAutofillService.obtainEngine(
+    private fun obtainEngine(): FlutterEngine? = AutofillEngineManager.obtainEngine(
         this,
-        NexxPassAutofillService.UNLOCK_ENGINE_READY_TIMEOUT_MS,
+        AutofillEngineManager.UNLOCK_ENGINE_READY_TIMEOUT_MS,
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -151,7 +151,7 @@ class CredentialExportActivity : FragmentActivity() {
                 val alreadyUnlocked = if (engine == null) {
                     false
                 } else {
-                    NexxPassAutofillService.queryBridge(engine, "isUnlocked", null)
+                    AutofillEngineManager.queryBridge(engine, "isUnlocked", null)
                         as? Boolean ?: false
                 }
                 runOnUiThread {
@@ -184,7 +184,7 @@ class CredentialExportActivity : FragmentActivity() {
         try {
             val engine = obtainEngine()
             val cxf = engine?.let {
-                NexxPassAutofillService.queryBridge(it, "buildCxfExport", null) as? String
+                AutofillEngineManager.queryBridge(it, "buildCxfExport", null) as? String
             }
             if (cxf.isNullOrEmpty()) {
                 Log.w(TAG, "export produced no CXF payload")

@@ -60,7 +60,7 @@ class SaveConfirmActivity : Activity() {
          * identity fields, …) so an "update" decision replays the same shape
          * the user captured — not a login-shaped subset of it.
          *
-         * Shared by [NexxPassAutofillService.onSaveRequest] (direct capture)
+         * Shared by [AutofillSaveCoordinator.handleSave] (direct capture)
          * and [AutofillAuthActivity.drainPendingSaves] (queued capture).
          */
         fun confirmationFor(args: Map<String, Any?>, existing: Map<*, *>?): JSONObject =
@@ -82,7 +82,7 @@ class SaveConfirmActivity : Activity() {
          *
          * Deliberately carries no launch flags: an activity-to-activity start
          * joins the current task as-is, while a service-context start adds
-         * `NEW_TASK` itself (see `NexxPassAutofillService.launchSaveConfirm`),
+         * `NEW_TASK` itself (see `AutofillSaveCoordinator.launchSaveConfirm`),
          * matching how the save-and-unlock prompt is launched.
          */
         private const val KEY_VALIDATED = "com.nexxserve.nexxpass.KEY_VALIDATED"
@@ -235,9 +235,9 @@ class SaveConfirmActivity : Activity() {
     }
 
     private fun writeDecision(item: JSONObject, action: String): Boolean = try {
-        val engine = NexxPassAutofillService.obtainEngine(
+        val engine = AutofillEngineManager.obtainEngine(
             this,
-            NexxPassAutofillService.UNLOCK_ENGINE_READY_TIMEOUT_MS
+            AutofillEngineManager.UNLOCK_ENGINE_READY_TIMEOUT_MS
         ) ?: return false
         // Pass the echoed capture through verbatim (card number, expiry,
         // identity fields, …) so an "update" decision merges what the user
@@ -255,11 +255,11 @@ class SaveConfirmActivity : Activity() {
             }
         }
         args["action"] = action
-        val result = NexxPassAutofillService.queryBridge(
+        val result = AutofillEngineManager.queryBridge(
             engine,
             "saveCredential",
             args,
-            NexxPassAutofillService.PASSWORD_TIMEOUT_MS
+            AutofillEngineManager.PASSWORD_TIMEOUT_MS
         )
         val map = result as? Map<*, *>
         if (map?.get("needsFolder") == true) {

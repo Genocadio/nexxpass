@@ -1,5 +1,6 @@
 package com.nexxserve.nexxpass.passkey
 
+import com.nexxserve.nexxpass.autofill.AutofillEngineManager
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -15,7 +16,6 @@ import androidx.fragment.app.FragmentActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.nexxserve.nexxpass.R
 import com.nexxserve.nexxpass.autofill.AutofillSession
-import com.nexxserve.nexxpass.autofill.NexxPassAutofillService
 import com.nexxserve.nexxpass.autofill.VaultUnlockCascade
 import io.flutter.embedding.engine.FlutterEngine
 import java.util.concurrent.Executors
@@ -53,12 +53,12 @@ class PasskeyTrampolineActivity : FragmentActivity() {
         activity = this,
         executor = executor,
         engineProvider = { obtainEngine() },
-        bridgeTimeoutMs = NexxPassAutofillService.UNLOCK_TIMEOUT_MS,
+        bridgeTimeoutMs = AutofillEngineManager.UNLOCK_TIMEOUT_MS,
     )
 
-    private fun obtainEngine(): FlutterEngine? = NexxPassAutofillService.obtainEngine(
+    private fun obtainEngine(): FlutterEngine? = AutofillEngineManager.obtainEngine(
         this,
-        NexxPassAutofillService.UNLOCK_ENGINE_READY_TIMEOUT_MS,
+        AutofillEngineManager.UNLOCK_ENGINE_READY_TIMEOUT_MS,
     )
 
     private var sessionAcquired = false
@@ -233,7 +233,7 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                     return@execute
                 }
 
-                val alreadyUnlocked = NexxPassAutofillService.queryBridge(
+                val alreadyUnlocked = AutofillEngineManager.queryBridge(
                     engine,
                     "isUnlocked",
                     null,
@@ -245,7 +245,7 @@ class PasskeyTrampolineActivity : FragmentActivity() {
 
                 when (req.flow) {
                     is PasskeyFlow.Create -> {
-                        val preflight = NexxPassAutofillService.queryBridge(
+                        val preflight = AutofillEngineManager.queryBridge(
                             engine,
                             "passkeyPreflightCreate",
                             mapOf("requestJson" to req.requestJson),
@@ -269,7 +269,7 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                             ?: "preferred"
                     }
                     is PasskeyFlow.GetAssertion -> {
-                        val preflight = NexxPassAutofillService.queryBridge(
+                        val preflight = AutofillEngineManager.queryBridge(
                             engine,
                             "passkeyPreflightAssertion",
                             mapOf("requestJson" to req.requestJson),
@@ -405,7 +405,7 @@ class PasskeyTrampolineActivity : FragmentActivity() {
 
             when (val flow = req.flow) {
                 is PasskeyFlow.Create -> {
-                    val preflight = NexxPassAutofillService.queryBridge(
+                    val preflight = AutofillEngineManager.queryBridge(
                         engine,
                         "passkeyPreflightCreate",
                         mapOf("requestJson" to req.requestJson),
@@ -448,11 +448,11 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                     if (req.clientDataHash != null) {
                         args["clientDataHash"] = req.clientDataHash
                     }
-                    val res = NexxPassAutofillService.queryBridge(
+                    val res = AutofillEngineManager.queryBridge(
                         engine,
                         "passkeyCompleteAssertion",
                         args,
-                        NexxPassAutofillService.UNLOCK_TIMEOUT_MS,
+                        AutofillEngineManager.UNLOCK_TIMEOUT_MS,
                     ) as? Map<*, *>
                     val ok = res?.get("ok") == true
                     val responseJson = res?.get("assertionResponseJson") as? String
@@ -469,14 +469,14 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                     }
                 }
                 is PasskeyFlow.GetUnlockRelay -> {
-                    val raw = NexxPassAutofillService.queryBridge(
+                    val raw = AutofillEngineManager.queryBridge(
                         engine,
                         "discoverPasskeysForRp",
                         mapOf(
                             "rpId" to req.rpId,
                             "requestJson" to req.requestJson,
                         ),
-                        NexxPassAutofillService.UNLOCK_TIMEOUT_MS,
+                        AutofillEngineManager.UNLOCK_TIMEOUT_MS,
                     )
                     val descriptors = (raw as? List<*>)?.mapNotNull { item ->
                         @Suppress("UNCHECKED_CAST")
@@ -569,7 +569,7 @@ class PasskeyTrampolineActivity : FragmentActivity() {
             } catch (_: Throwable) {
                 req.requestJson
             }
-            val res = NexxPassAutofillService.queryBridge(
+            val res = AutofillEngineManager.queryBridge(
                 engine,
                 "passkeyCompleteCreate",
                 mapOf(
@@ -578,7 +578,7 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                     "attachToRecordUuid" to (attachToRecordUuid ?: ""),
                     "userVerified" to userVerified,
                 ),
-                NexxPassAutofillService.UNLOCK_TIMEOUT_MS,
+                AutofillEngineManager.UNLOCK_TIMEOUT_MS,
             ) as? Map<*, *>
             val ok = res?.get("ok") == true
             val responseJson = res?.get("registrationResponseJson") as? String

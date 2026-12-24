@@ -1389,24 +1389,22 @@ class MacOSBiometricHandler {
       kSecUseDataProtectionKeychain as String: true,
       kSecValueData as String: keyData
     ]
-    if let ac = accessControl {
-      addQuery[kSecAttrAccessControl as String] = ac
-      addQuery[kSecUseAuthenticationContext as String] = context
-    }
+    addQuery[kSecUseAuthenticationContext as String] = context
 
-    var addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+    // Fail closed: the key is stored only behind Touch ID / user presence.
+    // Never retry without the access control — that would leave a key any
+    // process running as the user could read without authenticating.
+    guard let ac = accessControl else {
+      NSLog("[Biometric] Could not create keychain access control; enrollment refused")
+      return false
+    }
+    addQuery[kSecAttrAccessControl as String] = ac
+    let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
     if addStatus != errSecSuccess {
-      addQuery.removeValue(forKey: kSecAttrAccessControl as String)
-      addQuery.removeValue(forKey: kSecUseAuthenticationContext as String)
-      addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-      addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+      NSLog("[Biometric] Keychain write refused (OSStatus \(addStatus)); enrollment refused")
+      return false
     }
-
-    if addStatus == errSecSuccess {
-      return true
-    }
-
-    return false
+    return true
     #endif
   }
 

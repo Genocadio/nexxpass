@@ -37,9 +37,9 @@ class FloatingGlassIconButton extends StatelessWidget {
       height: 44,
       decoration: BoxDecoration(
         color: isDark
-            ? const Color(0xFF181824).withValues(alpha: skipBlur ? 0.94 : 0.82)
+            ? AppPalette.surfaceDark.withValues(alpha: skipBlur ? 0.94 : 0.82)
             : Colors.white.withValues(alpha: skipBlur ? 0.96 : 0.90),
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         border: Border.all(
           color: isDark
               ? Colors.white.withValues(alpha: 0.16)
@@ -66,7 +66,7 @@ class FloatingGlassIconButton extends StatelessWidget {
       ),
     );
     return ClipRRect(
-      borderRadius: BorderRadius.circular(22),
+      borderRadius: BorderRadius.circular(AppRadius.lg),
       child: skipBlur
           ? btn
           : BackdropFilter(
@@ -103,9 +103,9 @@ class FloatingHeaderPill extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 18),
       decoration: BoxDecoration(
         color: isDark
-            ? const Color(0xFF181824).withValues(alpha: skipBlur ? 0.94 : 0.82)
+            ? AppPalette.surfaceDark.withValues(alpha: skipBlur ? 0.94 : 0.82)
             : Colors.white.withValues(alpha: skipBlur ? 0.96 : 0.90),
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         border: Border.all(
           color: isDark
               ? Colors.white.withValues(alpha: 0.16)
@@ -146,7 +146,7 @@ class FloatingHeaderPill extends StatelessWidget {
     );
 
     return ClipRRect(
-      borderRadius: BorderRadius.circular(22),
+      borderRadius: BorderRadius.circular(AppRadius.lg),
       child: skipBlur
           ? pill
           : BackdropFilter(
@@ -207,10 +207,7 @@ class FloatingPillHeader extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
         child: Row(
           children: [
-            if (leftWidget != null) ...[
-              leftWidget,
-              const SizedBox(width: 8),
-            ],
+            if (leftWidget != null) ...[leftWidget, const SizedBox(width: 8)],
             Expanded(
               child: Center(
                 child: FloatingHeaderPill(
@@ -220,10 +217,7 @@ class FloatingPillHeader extends StatelessWidget {
                 ),
               ),
             ),
-            if (rightWidget != null) ...[
-              const SizedBox(width: 8),
-              rightWidget,
-            ],
+            if (rightWidget != null) ...[const SizedBox(width: 8), rightWidget],
           ],
         ),
       ),

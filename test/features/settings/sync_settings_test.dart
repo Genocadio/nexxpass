@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,6 +12,9 @@ import 'package:nexxpass/services/vault_service.dart';
 
 import '../../helpers/qr_scanner_fake.dart';
 import '../../helpers/vault_service_fake.dart';
+
+import 'package:nexxpass/core/utils/platform_ui.dart';
+import 'package:nexxpass/widgets/app_switch.dart';
 
 class FakeSyncClient extends SyncClient {
   List<SyncDeviceSession> devices = [];
@@ -101,10 +102,7 @@ void main() {
 
         expect(find.text('BACKUP & CLOUD SYNC'), findsOneWidget);
         expect(find.text('Backup & Sync'), findsOneWidget);
-        expect(
-          find.text('Local only • Vault is stored solely on this device'),
-          findsOneWidget,
-        );
+        expect(find.text('Local only'), findsOneWidget);
         expect(find.text('Sync Settings'), findsNothing);
       },
     );
@@ -127,7 +125,7 @@ void main() {
         await tester.pumpAndSettle();
 
         // Outer switch is gone
-        expect(find.byType(Switch), findsNothing);
+        expect(find.byType(AppSwitch), findsNothing);
         // Clean Sync Settings entry is shown
         expect(find.text('Sync Settings'), findsOneWidget);
         expect(find.text('Active • End-to-End Encrypted'), findsOneWidget);
@@ -199,7 +197,16 @@ void main() {
 
       expect(find.text('Enable Backup & Sync'), findsOneWidget);
       await tester.tap(find.text('Enable Backup & Sync'));
-      await tester.pumpAndSettle();
+      // Enabling does real async work (device keys, a first sync against
+      // the test binding's stub HTTP client, which answers 400): let it run
+      // on the real clock until the wizard closes.
+      await tester.runAsync(() async {
+        for (var i = 0; i < 100 && result == null; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      });
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
 
       expect(result, isTrue);
       expect(SettingsStore.syncEnabled, isTrue);
@@ -233,11 +240,11 @@ void main() {
         expect(find.text('Sync Now'), findsOneWidget);
         expect(find.text('Not synced yet'), findsOneWidget);
         expect(find.text('Scan QR to Pair Device'), findsOneWidget);
-        expect(find.text('Show Recovery QR Code'), findsOneWidget);
+        expect(find.text('Show Pairing QR Code'), findsOneWidget);
         expect(find.text('Export Account Recovery'), findsOneWidget);
         expect(find.text('CONNECTED DEVICES & SESSIONS'), findsOneWidget);
         expect(
-          find.text(!kIsWeb && Platform.isMacOS ? 'This Mac' : 'This Device'),
+          find.text(isMacOSUi ? 'This Mac' : 'This Device'),
           findsOneWidget,
         );
         expect(find.text('Current'), findsOneWidget);
@@ -251,15 +258,17 @@ void main() {
         await tester.pumpAndSettle();
         expect(fakeQr.scanCount, 1);
 
-        // 2. The desktop QR contains an encrypted recovery envelope that can
-        // be scanned and decrypted by a new device.
-        await tester.tap(find.text('Show Recovery QR Code'));
-        await tester.pumpAndSettle();
-        expect(find.text('Verify Master Password'), findsOneWidget);
-        await tester.enterText(find.byType(TextField).last, 'testpassword123');
+        // 2. The pairing QR waits for a new device to scan it. It polls
+        // until then, so pump frames rather than waiting to settle.
+        await tester.tap(find.text('Show Pairing QR Code'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text('Pair New Device'), findsOneWidget);
+        expect(find.text('Waiting for new device to scan...'), findsOneWidget);
         await tester.tap(find.text('Cancel'));
-        await tester.pumpAndSettle();
-        expect(find.text('Verify Master Password'), findsNothing);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('Pair New Device'), findsNothing);
 
         // 3. Test Turn Off Sync
         await tester.scrollUntilVisible(

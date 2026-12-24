@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:nexxpass/widgets/pairing_code.dart';
 import 'package:nexxpass/core/constants/settings_store.dart';
 import 'package:nexxpass/features/onboarding/screens/link_account_screen.dart';
 import 'package:nexxpass/features/settings/screens/sync_settings_screen.dart';
@@ -230,15 +231,20 @@ void main() {
       // showing the EXACT SAME 6-digit verification code!
       await tester.pump(const Duration(milliseconds: 1600));
       await tester.pump();
-      expect(find.text('Confirm New Device'), findsOneWidget);
+      expect(find.text('Confirm new device'), findsOneWidget);
+      // Three choices; only the real code approves.
+      expect(find.byType(PairingCodeView), findsNWidgets(3));
       expect(
-        find.text('${expectedSas.substring(0, 3)}  ${expectedSas.substring(3, 6)}'),
+        find.text(
+          '${expectedSas.substring(0, 3)} ${expectedSas.substring(3, 6)}',
+        ),
         findsOneWidget,
       );
 
-      // 4. User taps Approve on Desktop Source -> server approves & relays wrap.
+      // 4. User taps the matching code on Desktop Source -> server approves
+      // & relays wrap.
       await tester.runAsync(() async {
-        await tester.tap(find.text('Approve'));
+        await tester.tap(find.byKey(ValueKey('pairing-choice-$expectedSas')));
         await Future<void>.delayed(const Duration(milliseconds: 200));
       });
       await tester.pumpAndSettle();
@@ -321,10 +327,8 @@ void main() {
         routes: [
           GoRoute(
             path: '/link',
-            builder: (_, _) => LinkAccountScreen(
-              enablePolling: true,
-              syncClient: server,
-            ),
+            builder: (_, _) =>
+                LinkAccountScreen(enablePolling: true, syncClient: server),
           ),
           GoRoute(
             path: '/vault',

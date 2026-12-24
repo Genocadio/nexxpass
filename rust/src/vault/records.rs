@@ -477,6 +477,35 @@ pub struct PasskeyData {
     /// Transports reported to Relying Parties (e.g. `["internal"]`).
     #[serde(default = "default_passkey_transports")]
     pub transports: Vec<String>,
+    /// base64url 32-byte PRF (hmac-secret) secret used when the user was
+    /// verified; what sites' `prf` outputs are derived from (fido2.rs).
+    /// None for passkeys made before PRF support or imported without one.
+    /// Changing or losing it changes every key a site derived, so it is
+    /// carried over on every edit and travels with the record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prf_cred_with_uv: Option<String>,
+    /// The CTAP2 without-UV secret. Never answered (results need UV); kept
+    /// so an export carries the full hmac-secret pair.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prf_cred_without_uv: Option<String>,
+}
+
+impl PasskeyData {
+    /// Keeps `previous`'s PRF secrets when this is the same credential and
+    /// carries none itself: the app edits records through a projection
+    /// without them, and dropping one would break every site-derived key.
+    pub fn keep_prf_secrets_from(&mut self, previous: Option<&PasskeyData>) {
+        let Some(prev) = previous else { return };
+        if prev.credential_id != self.credential_id {
+            return;
+        }
+        if self.prf_cred_with_uv.is_none() {
+            self.prf_cred_with_uv = prev.prf_cred_with_uv.clone();
+        }
+        if self.prf_cred_without_uv.is_none() {
+            self.prf_cred_without_uv = prev.prf_cred_without_uv.clone();
+        }
+    }
 }
 
 fn default_passkey_transports() -> Vec<String> {

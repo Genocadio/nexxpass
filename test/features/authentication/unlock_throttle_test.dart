@@ -167,7 +167,7 @@ void main() {
 
       expect(tile, findsOneWidget);
       expect(
-        find.text('Each further failure doubles the wait, up to 15 min'),
+        find.text('Each miss doubles the wait, up to 15 min'),
         findsOneWidget,
       );
     });
@@ -194,7 +194,11 @@ void main() {
       // The write went to the vault, and the other knobs were preserved.
       final stored = await fakeVault.unlockPolicy();
       expect(stored.freeAttempts, 10);
-      expect(stored.baseDelaySecs, 1, reason: 'base delay must be carried over');
+      expect(
+        stored.baseDelaySecs,
+        1,
+        reason: 'base delay must be carried over',
+      );
       expect(stored.maxDelaySecs, 300);
     });
 

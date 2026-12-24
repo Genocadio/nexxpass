@@ -47,16 +47,12 @@ class ChannelPasskeyPlatformService extends PasskeyPlatformService {
       kPasskeyChannel.invokeMethod('completeGetEntries', {'entries': entries});
 
   @override
-  Future<void> completeGetAssertion(String responseJson) =>
-      kPasskeyChannel.invokeMethod('completeGetAssertion', {
-        'responseJson': responseJson,
-      });
+  Future<void> completeGetAssertion(String responseJson) => kPasskeyChannel
+      .invokeMethod('completeGetAssertion', {'responseJson': responseJson});
 
   @override
-  Future<void> completeCreate(String responseJson) =>
-      kPasskeyChannel.invokeMethod('completeCreate', {
-        'responseJson': responseJson,
-      });
+  Future<void> completeCreate(String responseJson) => kPasskeyChannel
+      .invokeMethod('completeCreate', {'responseJson': responseJson});
 
   @override
   Future<void> cancel() => kPasskeyChannel.invokeMethod('cancelPasskey');

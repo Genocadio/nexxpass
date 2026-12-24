@@ -108,5 +108,10 @@ class _RecoveryRustApiFake implements RustLibApi {
   }) async {}
 
   @override
+  Future<void> crateApiCoreSyncMetaSetSeedState({
+    required String seedState,
+  }) async {}
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

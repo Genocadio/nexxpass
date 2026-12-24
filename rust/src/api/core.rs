@@ -970,6 +970,10 @@ fn to_stored_passkey(data: &Option<PasskeyData>) -> Option<stored::PasskeyData> 
         } else {
             d.transports.clone()
         },
+        // Not in the app-facing projection; update_record carries the
+        // stored ones over (PasskeyData::keep_prf_secrets_from).
+        prf_cred_with_uv: None,
+        prf_cred_without_uv: None,
     })
 }
 
@@ -1171,7 +1175,7 @@ fn from_stored_password_history(
 fn primary_uri(uris: &[stored::RecordUri]) -> Option<String> {
     uris.iter()
         .map(|u| u.uri.as_str())
-        .find(|u| !u.is_empty() && !u.starts_with("androidapp://"))
+        .find(|u| !u.is_empty() && parse_app_uri(u).is_none())
         .map(str::to_string)
 }
 
@@ -2065,6 +2069,79 @@ fn warm_session_caches(session: &state::VaultSession, stored: &[StoredRecord]) {
     }
 }
 
+/// Keep the session's projections current after one record changed, instead
+/// of dropping them all: a cold cache makes the next list, trash count or
+/// autofill query decrypt the whole vault, which is what made the Recently
+/// Deleted card and screen lag behind a delete. `record` is the record as now
+/// stored, or `None` when it is gone. If any projection is cold they are all
+/// dropped (the next read warms them together); the health audit, which
+/// compares records with each other, is recomputed on its next read.
+fn apply_record_change(
+    session: &state::VaultSession,
+    uuid: &str,
+    record: Option<&RecordPlaintext>,
+) {
+    let warm = session.list_cache.lock().map(|g| g.is_some()).unwrap_or(false)
+        && session.trash_cache.lock().map(|g| g.is_some()).unwrap_or(false)
+        && session.autofill_cache.lock().map(|g| g.is_some()).unwrap_or(false)
+        && session.expiry_cache.lock().map(|g| g.is_some()).unwrap_or(false);
+    if !warm {
+        session.invalidate_projection_cache();
+        return;
+    }
+    let live = record.filter(|pt| pt.trashed_at.is_none());
+    let trashed = record.filter(|pt| pt.trashed_at.is_some());
+
+    fn upsert<T>(items: &mut Vec<T>, same: impl Fn(&T) -> bool, next: Option<T>) {
+        match (items.iter().position(same), next) {
+            (Some(i), Some(item)) => items[i] = item,
+            (Some(i), None) => {
+                items.remove(i);
+            }
+            (None, Some(item)) => items.push(item),
+            (None, None) => {}
+        }
+    }
+
+    if let Ok(mut guard) = session.list_cache.lock() {
+        if let Some(items) = guard.as_mut() {
+            upsert(items, |i| i.uuid == uuid, live.map(project_record_list_item));
+        }
+    }
+    if let Ok(mut guard) = session.trash_cache.lock() {
+        if let Some(items) = guard.as_mut() {
+            // A record trashed just now goes first: `trashed_at` has whole
+            // seconds, and the stable sort keeps it ahead of anything
+            // trashed in the same second.
+            match (items.iter().position(|i| i.uuid == uuid), trashed) {
+                (Some(i), Some(pt)) => items[i] = project_record_list_item(pt),
+                (Some(i), None) => {
+                    items.remove(i);
+                }
+                (None, Some(pt)) => items.insert(0, project_record_list_item(pt)),
+                (None, None) => {}
+            }
+            items.sort_by_key(|a| std::cmp::Reverse(a.trashed_at));
+        }
+    }
+    if let Ok(mut guard) = session.autofill_cache.lock() {
+        if let Some(items) = guard.as_mut() {
+            upsert(items, |i| i.uuid == uuid, live.map(project_autofill_item));
+        }
+    }
+    if let Ok(mut guard) = session.expiry_cache.lock() {
+        if let Some(items) = guard.as_mut() {
+            items.retain(|c| c.uuid != uuid);
+            if let Some(pt) = live {
+                items.extend(record_expiry_candidates(pt));
+            }
+        }
+    }
+    if let Ok(mut guard) = session.health_cache.lock() {
+        *guard = None;
+    }
+}
+
 fn update_passkey_cache_for_record(
     session: &state::VaultSession,
     record_uuid: &str,
@@ -2325,7 +2402,7 @@ pub fn add_record(record: NewRecord) -> Result<String, NexxError> {
                 index.insert(uuid.clone(), rid);
             }
             update_passkey_cache_for_record(session, &uuid, Some(&pt));
-            session.invalidate_projection_cache();
+            apply_record_change(session, &uuid, Some(&pt));
             return Ok(uuid);
         }
 
@@ -2387,7 +2464,10 @@ pub fn update_record(record: Record) -> Result<(), NexxError> {
             wifi: to_stored_wifi(&record.wifi),
             database: to_stored_database(&record.database),
             api_credential: to_stored_api_credential(&record.api_credential),
-            passkey: to_stored_passkey(&record.passkey),
+            passkey: to_stored_passkey(&record.passkey).map(|mut pk| {
+                pk.keep_prf_secrets_from(existing.plaintext.passkey.as_ref());
+                pk
+            }),
             custom_fields: to_stored_custom_fields(&record.custom_fields),
             security_questions: to_stored_security_questions(&record.security_questions),
             password_history: to_stored_password_history(&record.password_history),
@@ -2436,7 +2516,7 @@ pub fn update_record(record: Record) -> Result<(), NexxError> {
             &pt,
         )?;
         update_passkey_cache_for_record(session, &record.uuid, Some(&pt));
-        session.invalidate_projection_cache();
+        apply_record_change(session, &record.uuid, Some(&pt));
         Ok(())
     })
 }
@@ -2487,7 +2567,7 @@ pub fn update_record_tags(uuid: String, tags: Vec<String>) -> Result<(), NexxErr
             &pt,
         )?;
         update_passkey_cache_for_record(session, &uuid, Some(&pt));
-        session.invalidate_projection_cache();
+        apply_record_change(session, &uuid, Some(&pt));
         Ok(())
     })
 }
@@ -2575,7 +2655,8 @@ pub fn delete_record(uuid: String) -> Result<(), NexxError> {
                 index.remove(&uuid);
             }
             update_passkey_cache_for_record(session, &uuid, None);
-            session.invalidate_projection_cache();
+            apply_record_change(session, &uuid, None);
+            usage_forget_in(session, &conn, &uuid);
             return Ok(());
         }
 
@@ -2587,7 +2668,8 @@ pub fn delete_record(uuid: String) -> Result<(), NexxError> {
         })?;
 
         update_passkey_cache_for_record(session, &uuid, None);
-        session.invalidate_projection_cache();
+        apply_record_change(session, &uuid, None);
+        usage_forget_in(session, &conn, &uuid);
         Ok(())
     })
 }
@@ -3039,7 +3121,7 @@ pub fn add_attachment(
         pt.updated_at = now;
         rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
         tx.commit()?;
-        session.invalidate_projection_cache();
+        apply_record_change(session, &uuid, Some(&pt));
 
         Ok(AttachmentInfo {
             aid,
@@ -3112,7 +3194,7 @@ pub fn delete_attachment(uuid: String, aid: i64) -> Result<(), NexxError> {
         database::delete_attachment_row(&tx, aid)?;
         rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
         tx.commit()?;
-        session.invalidate_projection_cache();
+        apply_record_change(session, &uuid, Some(&pt));
         Ok(())
     })
 }
@@ -3157,7 +3239,7 @@ pub fn restore_record(uuid: String) -> Result<(), NexxError> {
         rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
         tx.commit()?;
         update_passkey_cache_for_record(session, &uuid, Some(&pt));
-        session.invalidate_projection_cache();
+        apply_record_change(session, &uuid, Some(&pt));
         Ok(())
     })
 }
@@ -3178,7 +3260,7 @@ fn set_record_trashed(uuid: String, trashed_at: Option<i64>) -> Result<(), NexxE
         rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
         tx.commit()?;
         update_passkey_cache_for_record(session, &uuid, Some(&pt));
-        session.invalidate_projection_cache();
+        apply_record_change(session, &uuid, Some(&pt));
         Ok(())
     })
 }
@@ -3231,6 +3313,20 @@ fn purge_expired_trash_with_envelopes(
 ) -> Result<u32, NexxError> {
     let cutoff = now_unix() - TRASH_RETENTION_SECONDS;
     let expired: Vec<String> = state::with_session(|session| {
+        // Opening Recently Deleted runs this first: with the trash projection
+        // warm, the deletion dates are already in memory and nothing needs
+        // decrypting.
+        if preloaded_v2_envelopes.is_none() {
+            if let Ok(guard) = session.trash_cache.lock() {
+                if let Some(items) = &*guard {
+                    return Ok(items
+                        .iter()
+                        .filter(|i| i.trashed_at.is_some_and(|t| t <= cutoff))
+                        .map(|i| i.uuid.clone())
+                        .collect());
+                }
+            }
+        }
         let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
         let header = VaultHeader::from_bytes(&header_bytes)?;
@@ -3257,11 +3353,12 @@ fn purge_expired_trash_with_envelopes(
     }
 
     let mut purged = 0u32;
+    // Each delete keeps the projections, the index and the passkey cache in
+    // step, so nothing has to be rebuilt afterwards.
     for uuid in expired {
         delete_record(uuid)?;
         purged += 1;
     }
-    state::invalidate_session_cache();
     Ok(purged)
 }
 
@@ -3861,8 +3958,19 @@ pub fn sync_outbox_get_pending() -> Result<Vec<SyncMutationItem>, NexxError> {
 
 pub fn sync_outbox_acknowledge(operation_ids: Vec<String>) -> Result<(), NexxError> {
     let path = db_path()?;
-    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
-    database::sync_outbox_acknowledge(&conn, &operation_ids)
+    let mut conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    let tx = conn.transaction()?;
+    // Once an item's pending edit is gone its merge base is stale. (A newer
+    // edit that replaced the row has its own operation id and keeps it.)
+    let items = database::sync_outbox_item_ids_for_operations(&tx, &operation_ids)?;
+    database::sync_outbox_acknowledge(&tx, &operation_ids)?;
+    for item_id in items {
+        if database::sync_outbox_get_for_item(&tx, &item_id)?.is_none() {
+            database::sync_base_remove(&tx, &item_id)?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 pub fn sync_outbox_clear() -> Result<(), NexxError> {
@@ -4149,7 +4257,7 @@ fn ensure_attachment_sync_ids_for_session(
     }
     if changed {
         let tx = conn.transaction()?;
-        rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &plaintext)?;
+        rewrite_record_v2_synced(&tx, &session.dek, &header_bytes, rid, &plaintext)?;
         tx.commit()?;
         session.invalidate_projection_cache();
     }
@@ -4392,7 +4500,7 @@ pub fn sync_import_attachment(
                 created_at,
             });
         }
-        rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &record_plaintext)?;
+        rewrite_record_v2_synced(&tx, &session.dek, &header_bytes, rid, &record_plaintext)?;
         tx.commit()?;
         session.invalidate_projection_cache();
         Ok(())
@@ -4465,7 +4573,7 @@ pub fn sync_clone_attachments(
             });
         }
         if !target_plaintext.attachments.is_empty() {
-            rewrite_record_v2(
+            rewrite_record_v2_synced(
                 &tx,
                 &session.dek,
                 &header_bytes,
@@ -4522,7 +4630,7 @@ pub fn sync_reconcile_attachments(
         for aid in removed {
             database::delete_attachment_row(&tx, aid)?;
         }
-        rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &record_plaintext)?;
+        rewrite_record_v2_synced(&tx, &session.dek, &header_bytes, rid, &record_plaintext)?;
         tx.commit()?;
         session.invalidate_projection_cache();
         Ok(())
@@ -4723,6 +4831,143 @@ pub fn sync_secrets_clear() -> Result<(), NexxError> {
     })
 }
 
+// ── Usage: which records are used, on this device only (vault/usage.rs) ──
+
+const USAGE_AAD: &[u8] = b"NexxPass/UsageStats/v1";
+const MAX_USAGE_BYTES: usize = 8 * 1024 * 1024;
+
+/// How much and how lately one record is used, for ordering suggestions.
+pub struct RecordUsage {
+    pub uuid: String,
+    /// Unix seconds of the last use.
+    pub last_used_at: i64,
+    /// Site of the last use, empty if it wasn't from a site.
+    pub last_host: String,
+    pub use_count: u32,
+    /// Often-and-lately score as of now: each use adds 1, halving monthly.
+    pub score: f64,
+}
+
+fn usage_conn(session: &VaultSession) -> Result<rusqlite::Connection, NexxError> {
+    database::open_db(
+        session
+            .db_path
+            .to_str()
+            .ok_or_else(|| NexxError::StorageError("Invalid vault path".into()))?,
+    )
+}
+
+fn usage_load(session: &VaultSession, conn: &rusqlite::Connection) -> Result<crate::vault::usage::UsageBook, NexxError> {
+    use crate::vault::usage::UsageBook;
+    let Some((nonce, ciphertext)) = database::usage_stats_get(conn)? else {
+        return Ok(UsageBook::new());
+    };
+    let Ok(nonce) = <[u8; 24]>::try_from(nonce) else {
+        return Ok(UsageBook::new());
+    };
+    // Unreadable (damaged) usage starts over: it only orders suggestions.
+    match decrypt_with_dek(&session.dek, &nonce, &ciphertext, USAGE_AAD) {
+        Ok(plain) if plain.len() <= MAX_USAGE_BYTES => Ok(UsageBook::from_bytes(&plain)),
+        _ => Ok(UsageBook::new()),
+    }
+}
+
+fn usage_store(
+    session: &VaultSession,
+    conn: &rusqlite::Connection,
+    book: &crate::vault::usage::UsageBook,
+) -> Result<(), NexxError> {
+    let plain = Zeroizing::new(
+        book.to_bytes()
+            .map_err(|e| NexxError::StorageError(format!("Usage encode failed: {e}")))?,
+    );
+    if plain.len() > MAX_USAGE_BYTES {
+        return Err(NexxError::StorageError("Usage book too large".into()));
+    }
+    let (nonce, ciphertext) = encrypt_with_dek(&session.dek, &plain, USAGE_AAD)?;
+    database::usage_stats_set(conn, &nonce, &ciphertext)
+}
+
+/// A record is gone for good: forget its usage. Best effort: usage only
+/// orders suggestions, so failing here must not fail the delete.
+fn usage_forget_in(session: &VaultSession, conn: &rusqlite::Connection, uuid: &str) {
+    if let Ok(mut book) = usage_load(session, conn) {
+        if book.forget(uuid) {
+            let _ = usage_store(session, conn, &book);
+        }
+    }
+}
+
+/// Notes one use of a record (filled, copied, opened, signed in with), from
+/// `host` when it came from a site. Never changes the record itself.
+pub fn usage_record(uuid: String, host: Option<String>) -> Result<(), NexxError> {
+    if !crate::vault::usage::valid_id(&uuid) {
+        return Err(NexxError::StorageError("Invalid record id".into()));
+    }
+    state::with_session(|session| {
+        let conn = usage_conn(session)?;
+        let mut book = usage_load(session, &conn)?;
+        book.record(&uuid, host.as_deref(), now_unix());
+        usage_store(session, &conn, &book)
+    })
+}
+
+/// Every used record with its score as of now, most used first.
+pub fn usage_list() -> Result<Vec<RecordUsage>, NexxError> {
+    state::with_session(|session| {
+        let conn = usage_conn(session)?;
+        let book = usage_load(session, &conn)?;
+        let now = now_unix();
+        let mut out: Vec<RecordUsage> = book
+            .entries
+            .iter()
+            .map(|(id, e)| RecordUsage {
+                uuid: id.clone(),
+                last_used_at: e.last_used_at,
+                last_host: e.last_host.clone(),
+                use_count: e.use_count,
+                score: crate::vault::usage::decay(e.score, e.score_at, now),
+            })
+            .collect();
+        out.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+        Ok(out)
+    })
+}
+
+/// Drops usage of records that no longer exist (purged from the trash).
+pub fn usage_prune(live_uuids: Vec<String>) -> Result<u32, NexxError> {
+    state::with_session(|session| {
+        let conn = usage_conn(session)?;
+        let mut book = usage_load(session, &conn)?;
+        let live: HashSet<String> = live_uuids.into_iter().collect();
+        let removed = book.retain_ids(&live);
+        if removed > 0 {
+            usage_store(session, &conn, &book)?;
+        }
+        Ok(removed as u32)
+    })
+}
+
+/// Forgets one record's usage.
+pub fn usage_forget(uuid: String) -> Result<(), NexxError> {
+    state::with_session(|session| {
+        let conn = usage_conn(session)?;
+        let mut book = usage_load(session, &conn)?;
+        if book.forget(&uuid) {
+            usage_store(session, &conn, &book)?;
+        }
+        Ok(())
+    })
+}
+
+/// "Clear usage history": suggestions go back to the vault's own order.
+pub fn usage_clear() -> Result<(), NexxError> {
+    state::with_session(|session| {
+        let conn = usage_conn(session)?;
+        database::usage_stats_clear(&conn)
+    })
+}
+
 /// Encrypt one existing vault record into its NPSSv1 blob without returning its
 /// decrypted JSON to Dart.
 pub fn sync_encrypt_record(
@@ -4834,6 +5079,87 @@ struct SyncFolderPayload {
     created_at: Option<i64>,
     #[serde(default)]
     updated_at: Option<i64>,
+}
+
+// ── Sync merge base and quarantine ───────────────────────────────────────
+
+const SYNC_BASE_AAD_PREFIX: &[u8] = b"NexxPass/SyncBase/v1:";
+
+fn sync_base_aad(item_id: &str) -> Vec<u8> {
+    let mut aad = SYNC_BASE_AAD_PREFIX.to_vec();
+    aad.extend_from_slice(item_id.as_bytes());
+    aad
+}
+
+/// Seal `pt` as the merge base of its record (DEK-encrypted, bound to its id).
+fn save_sync_base(
+    conn: &rusqlite::Connection,
+    dek: &[u8; 32],
+    pt: &RecordPlaintext,
+) -> Result<(), NexxError> {
+    let json = Zeroizing::new(serde_json::to_vec(pt)?);
+    let (nonce, ciphertext) = encrypt_with_dek(dek, &json, &sync_base_aad(&pt.uuid))?;
+    database::sync_base_save(conn, &pt.uuid, &nonce, &ciphertext)
+}
+
+fn load_sync_base(
+    conn: &rusqlite::Connection,
+    dek: &[u8; 32],
+    item_id: &str,
+) -> Result<Option<RecordPlaintext>, NexxError> {
+    let Some((nonce, ciphertext)) = database::sync_base_load(conn, item_id)? else {
+        return Ok(None);
+    };
+    let nonce: [u8; 24] = match nonce.as_slice().try_into() {
+        Ok(n) => n,
+        Err(_) => return Ok(None),
+    };
+    let Ok(json) = decrypt_with_dek(dek, &nonce, &ciphertext, &sync_base_aad(item_id)) else {
+        // An unreadable base only costs the merge its precision: without one,
+        // every difference is kept as a conflict copy.
+        return Ok(None);
+    };
+    let pt: RecordPlaintext = serde_json::from_slice(&json)?;
+    Ok((pt.uuid == item_id).then_some(pt))
+}
+
+/// Best effort: before the first local edit of a synced record, keep its
+/// current (last synced) plaintext as the merge base. A missing base is
+/// always safe (the merge then preserves both sides), so failures are ignored.
+fn capture_sync_base(
+    conn: &rusqlite::Connection,
+    dek: &[u8; 32],
+    header_bytes: &[u8],
+    rid: i64,
+    uuid: &str,
+) {
+    let result = (|| -> Result<(), NexxError> {
+        if uuid.is_empty()
+            || database::sync_version_get(conn, uuid)? <= 0
+            || database::sync_base_exists(conn, uuid)?
+        {
+            return Ok(());
+        }
+        let raw = database::load_envelope(conn, rid)?;
+        if raw.envelope.is_empty() {
+            return Ok(());
+        }
+        let current = decrypt_record_v2(dek, header_bytes, rid as u64, &raw.envelope)?;
+        if current.uuid != uuid {
+            return Ok(());
+        }
+        save_sync_base(conn, dek, &current)
+    })();
+    if let Err(_e) = result {
+        debug_eprintln!("[sync] could not capture merge base for {uuid}: {_e}");
+    }
+}
+
+/// Number of pulled items set aside because this device could not read them.
+pub fn sync_quarantine_count() -> Result<i64, NexxError> {
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    database::sync_quarantine_count(&conn)
 }
 
 /// Compare an authenticated remote item to its local record without returning
@@ -5027,153 +5353,434 @@ pub fn sync_materialize_conflict_copy(
     if kind.item_type.as_deref() == Some("folder") {
         return Ok(None);
     }
-    let mut remote: RecordPlaintext = serde_json::from_slice(&json)?;
+    let remote: RecordPlaintext = serde_json::from_slice(&json)?;
     if remote.uuid != item_id {
         return Err(NexxError::CryptoError(
             "Sync record UUID does not match its envelope".into(),
         ));
     }
     let suffix = title_suffix.trim().to_string();
-    let canonical_remote = conflict_copy_payload(&remote, &suffix)?;
     state::with_session(|session| {
         let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
         let header = VaultHeader::from_bytes(&header_bytes)?;
         require_v2(&header)?;
-        if !suffix.is_empty() {
-            for stored in load_all_decrypted(&conn, &header, &header_bytes, &session.dek)? {
-                let pt = &stored.plaintext;
-                if !pt.title.contains(&suffix) {
-                    continue;
-                }
-                if conflict_copy_payload(pt, &suffix)? == canonical_remote {
-                    session.invalidate_projection_cache();
-                    return Ok(Some(pt.uuid.clone()));
-                }
-            }
-        }
-        let now = now_unix();
-        let new_uuid = uuid::Uuid::new_v4().to_string();
-        remote.uuid = new_uuid.clone();
-        remote.created_at = now;
-        remote.updated_at = now;
-        remote.trashed_at = None;
-        remote.attachments.clear();
-        if !suffix.is_empty() {
-            let mut base_title = remote.title.trim().to_string();
-            while let Some(stripped) = base_title.strip_suffix(suffix.as_str()) {
-                base_title = stripped.trim().to_string();
-            }
-            remote.title = format!("{} {}", base_title, suffix);
-        }
-        if let Some(folder_uuid) = remote.folder_uuid.clone() {
-            let folders = load_folders_decrypted(&conn, &header_bytes, &session.dek)?;
-            if !folders.iter().any(|(_, f)| f.uuid == folder_uuid) {
-                remote.folder_uuid = None;
-            }
-        }
-        validate_record_payload(&remote)?;
         let tx = conn.transaction()?;
-        let rid = database::insert_envelope(&tx, &[])?;
-        rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &remote)?;
+        let uuid =
+            materialize_conflict_copy_in(&tx, session, &header, &header_bytes, remote, &suffix)?;
         tx.commit()?;
-        if let Ok(mut index) = session.record_index.lock() {
-            index.insert(new_uuid.clone(), rid);
-        }
         session.invalidate_projection_cache();
-        Ok(Some(new_uuid))
+        Ok(Some(uuid))
     })
 }
 
-type DecryptedSyncItems = (
-    Vec<RecordPlaintext>,
-    Vec<SyncFolderPayload>,
-    Vec<SyncPullRecord>,
-);
-
-/// Decrypts a pull page without touching SQLite. Plaintext stays inside Rust.
-fn decrypt_sync_items(
-    items: &[SyncPullItem],
-    account_id: Vec<u8>,
-    sync_keys: Vec<Vec<u8>>,
-) -> Result<DecryptedSyncItems, NexxError> {
-    let account_id = Zeroizing::new(account_id);
-    let sync_key_bytes: Vec<Zeroizing<Vec<u8>>> =
-        sync_keys.into_iter().map(Zeroizing::new).collect();
-    if items.len() > 250 || items.len() != sync_key_bytes.len() || account_id.len() != 32 {
-        return Err(NexxError::CryptoError("Invalid sync pull batch".into()));
+/// Insert `remote` as a local-only conflict copy with a fresh UUID inside the
+/// caller's transaction, or return the UUID of an identical existing copy.
+fn materialize_conflict_copy_in(
+    conn: &rusqlite::Connection,
+    session: &VaultSession,
+    header: &VaultHeader,
+    header_bytes: &[u8],
+    mut remote: RecordPlaintext,
+    suffix: &str,
+) -> Result<String, NexxError> {
+    let canonical_remote = conflict_copy_payload(&remote, suffix)?;
+    if !suffix.is_empty() {
+        for stored in load_all_decrypted(conn, header, header_bytes, &session.dek)? {
+            let pt = &stored.plaintext;
+            if !pt.title.contains(suffix) {
+                continue;
+            }
+            if conflict_copy_payload(pt, suffix)? == canonical_remote {
+                return Ok(pt.uuid.clone());
+            }
+        }
     }
-    let sync_keys: Vec<Zeroizing<[u8; 32]>> = sync_key_bytes
+    let now = now_unix();
+    let new_uuid = uuid::Uuid::new_v4().to_string();
+    remote.uuid = new_uuid.clone();
+    remote.created_at = now;
+    remote.updated_at = now;
+    remote.trashed_at = None;
+    remote.attachments.clear();
+    if !suffix.is_empty() {
+        let mut base_title = remote.title.trim().to_string();
+        while let Some(stripped) = base_title.strip_suffix(suffix) {
+            base_title = stripped.trim().to_string();
+        }
+        remote.title = format!("{} {}", base_title, suffix);
+    }
+    if let Some(folder_uuid) = remote.folder_uuid.clone() {
+        let folders = load_folders_decrypted(conn, header_bytes, &session.dek)?;
+        if !folders.iter().any(|(_, f)| f.uuid == folder_uuid) {
+            remote.folder_uuid = None;
+        }
+    }
+    validate_record_payload(&remote)?;
+    let rid = database::insert_envelope(conn, &[])?;
+    rewrite_record_v2_synced(conn, &session.dek, header_bytes, rid, &remote)?;
+    if let Ok(mut index) = session.record_index.lock() {
+        index.insert(new_uuid.clone(), rid);
+    }
+    Ok(new_uuid)
+}
+
+/// A pulled page after decryption, plaintext kept inside Rust.
+struct DecryptedSyncItems {
+    records: Vec<RecordPlaintext>,
+    /// Index into the page's items for each entry of `records`.
+    record_items: Vec<usize>,
+    folders: Vec<SyncFolderPayload>,
+    record_results: Vec<SyncPullRecord>,
+    /// Items that could not be read: (index into the page, reason).
+    quarantined: Vec<(usize, String)>,
+}
+
+fn parse_sync_keys(sync_keys: Vec<Vec<u8>>) -> Result<Vec<Zeroizing<[u8; 32]>>, NexxError> {
+    sync_keys
         .into_iter()
         .map(|key| {
+            let key = Zeroizing::new(key);
             let key: [u8; 32] = key
                 .as_slice()
                 .try_into()
                 .map_err(|_| NexxError::CryptoError("Invalid sync key length".into()))?;
             Ok(Zeroizing::new(key))
         })
-        .collect::<Result<_, NexxError>>()?;
+        .collect()
+}
 
-    let mut records = Vec::new();
-    let mut folders = Vec::new();
-    let mut record_results = Vec::new();
-    for (index, (item, sync_key)) in items.iter().zip(&sync_keys).enumerate() {
-        let json = decrypt_sync_item_json(
-            &item.item_id,
-            item.version,
-            item.key_version,
-            &item.blob,
-            &account_id,
-            sync_key,
-        )
-        .map_err(|error| {
-            NexxError::CryptoError(format!(
+enum ItemFailure {
+    /// The envelope did not authenticate under the key we hold.
+    Decrypt(NexxError),
+    /// It authenticated but the content is not a valid item.
+    Content(NexxError),
+}
+
+enum DecryptedItem {
+    Folder(SyncFolderPayload),
+    Record(Box<RecordPlaintext>, SyncPullRecord),
+}
+
+fn decrypt_one_sync_item(
+    item: &SyncPullItem,
+    account_id: &[u8],
+    sync_key: &[u8; 32],
+) -> Result<DecryptedItem, ItemFailure> {
+    let json = decrypt_sync_item_json(
+        &item.item_id,
+        item.version,
+        item.key_version,
+        &item.blob,
+        account_id,
+        sync_key,
+    )
+    .map_err(ItemFailure::Decrypt)?;
+    let content = |e: NexxError| ItemFailure::Content(e);
+    let kind: SyncItemKind = serde_json::from_slice(&json)
+        .map_err(NexxError::from)
+        .map_err(content)?;
+    if kind.item_type.as_deref() == Some("folder") {
+        let folder: SyncFolderPayload = serde_json::from_slice(&json)
+            .map_err(NexxError::from)
+            .map_err(content)?;
+        if folder.uuid != item.item_id {
+            return Err(content(NexxError::CryptoError(
+                "Sync folder UUID does not match its envelope".into(),
+            )));
+        }
+        return Ok(DecryptedItem::Folder(folder));
+    }
+    let record: RecordPlaintext = serde_json::from_slice(&json)
+        .map_err(NexxError::from)
+        .map_err(content)?;
+    if record.uuid != item.item_id {
+        return Err(content(NexxError::CryptoError(
+            "Sync record UUID does not match its envelope".into(),
+        )));
+    }
+    let attachments = record
+        .attachments
+        .iter()
+        .map(|attachment| {
+            Ok(SyncPullAttachment {
+                attachment_id: attachment.sync_id.clone(),
+                filename: attachment.filename.clone(),
+                mime: attachment.mime.clone(),
+                size: i64::try_from(attachment.size)
+                    .map_err(|_| NexxError::CryptoError("Invalid sync attachment size".into()))?,
+                created_at: attachment.created_at,
+            })
+        })
+        .collect::<Result<Vec<_>, NexxError>>()
+        .map_err(content)?;
+    let result = SyncPullRecord {
+        record_id: record.uuid.clone(),
+        attachments,
+    };
+    Ok(DecryptedItem::Record(Box::new(record), result))
+}
+
+/// Decrypts a pull page without touching SQLite. Plaintext stays inside Rust.
+///
+/// One unreadable item does not block the page: it is reported in
+/// `quarantined` and the rest import. The exception is a page in which
+/// *nothing* authenticates: that points at a wrong or missing sync key, not
+/// at one corrupt item, so the page fails and the cursor does not advance.
+fn decrypt_sync_items(
+    items: &[SyncPullItem],
+    account_id: &[u8],
+    sync_keys: &[Zeroizing<[u8; 32]>],
+) -> Result<DecryptedSyncItems, NexxError> {
+    if items.len() > 250 || items.len() != sync_keys.len() || account_id.len() != 32 {
+        return Err(NexxError::CryptoError("Invalid sync pull batch".into()));
+    }
+
+    let mut out = DecryptedSyncItems {
+        records: Vec::new(),
+        record_items: Vec::new(),
+        folders: Vec::new(),
+        record_results: Vec::new(),
+        quarantined: Vec::new(),
+    };
+    let mut first_decrypt_error: Option<NexxError> = None;
+    let mut any_authenticated = false;
+    for (index, (item, sync_key)) in items.iter().zip(sync_keys).enumerate() {
+        let describe = |error: &NexxError| {
+            format!(
                 "Sync batch item {} (version {}, key version {}): {error}",
                 index + 1,
                 item.version,
                 item.key_version
-            ))
-        })?;
-        let kind: SyncItemKind = serde_json::from_slice(&json)?;
-        if kind.item_type.as_deref() == Some("folder") {
-            let folder: SyncFolderPayload = serde_json::from_slice(&json)?;
-            if folder.uuid != item.item_id {
-                return Err(NexxError::CryptoError(
-                    "Sync folder UUID does not match its envelope".into(),
-                ));
+            )
+        };
+        match decrypt_one_sync_item(item, account_id, sync_key) {
+            Ok(DecryptedItem::Folder(folder)) => {
+                any_authenticated = true;
+                out.folders.push(folder);
             }
-            folders.push(folder);
-            continue;
+            Ok(DecryptedItem::Record(record, result)) => {
+                any_authenticated = true;
+                out.records.push(*record);
+                out.record_items.push(index);
+                out.record_results.push(result);
+            }
+            Err(ItemFailure::Content(error)) => {
+                any_authenticated = true;
+                out.quarantined.push((index, describe(&error)));
+            }
+            Err(ItemFailure::Decrypt(error)) => {
+                let reason = describe(&error);
+                if first_decrypt_error.is_none() {
+                    first_decrypt_error = Some(NexxError::CryptoError(reason.clone()));
+                }
+                out.quarantined.push((index, reason));
+            }
+        }
+    }
+    if !any_authenticated {
+        if let Some(error) = first_decrypt_error {
+            return Err(error);
+        }
+    }
+    Ok(out)
+}
+
+/// Keep unreadable items sealed in the quarantine table, and drop older
+/// quarantined versions of items that now read fine.
+fn record_quarantine(
+    conn: &rusqlite::Connection,
+    items: &[SyncPullItem],
+    decrypted: &DecryptedSyncItems,
+) -> Result<(), NexxError> {
+    let now = now_unix();
+    for (index, reason) in &decrypted.quarantined {
+        let item = &items[*index];
+        debug_eprintln!("[sync] quarantined {}: {reason}", item.item_id);
+        database::sync_quarantine_add(
+            conn,
+            &item.item_id,
+            item.version,
+            item.key_version,
+            &item.blob,
+            reason,
+            now,
+        )?;
+    }
+    for record in &decrypted.records {
+        database::sync_quarantine_remove_item(conn, &record.uuid)?;
+    }
+    for folder in &decrypted.folders {
+        database::sync_quarantine_remove_item(conn, &folder.uuid)?;
+    }
+    Ok(())
+}
+
+/// Reconcile pulled records with this device's unsynced edits before import.
+///
+/// For a record with a pending local `put`, the remote version is merged into
+/// the local one field by field ([`three_way_merge`]) against the merge base.
+/// When the local side contributes anything, the merged record is written
+/// locally, the outbox row is re-encrypted on top of the remote version (so
+/// the push is a fast-forward, not a conflict), the remote version becomes
+/// the new base, and the record is removed from the import list. A part both
+/// sides changed differently keeps the local value and the remote version is
+/// kept as a conflict copy. Nothing is dropped.
+///
+/// A pending local delete loses to a remote edit (the record comes back),
+/// which never loses data.
+///
+/// Records with no pending edit import as before and lose any stale base.
+fn reconcile_pulled_records_with_pending_edits(
+    items: &[SyncPullItem],
+    account_id: &[u8],
+    sync_keys: &[Zeroizing<[u8; 32]>],
+    decrypted: &mut DecryptedSyncItems,
+) -> Result<(), NexxError> {
+    use crate::vault::sync_merge::three_way_merge;
+
+    if decrypted.records.is_empty() {
+        return Ok(());
+    }
+    state::with_session(|session| {
+        let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let header_bytes = database::load_header(&conn)?;
+        let header = VaultHeader::from_bytes(&header_bytes)?;
+        if !header_is_v2(&header) {
+            return Ok(());
+        }
+        let tx = conn.transaction()?;
+        let mut keep_local: HashSet<String> = HashSet::new();
+        let mut adopt_remote_attachments: HashSet<String> = HashSet::new();
+        let mut wrote = false;
+        for (pos, remote) in decrypted.records.iter().enumerate() {
+            let item = &items[decrypted.record_items[pos]];
+            let Some(row) = database::sync_outbox_get_for_item(&tx, &remote.uuid)? else {
+                database::sync_base_remove(&tx, &remote.uuid)?;
+                continue;
+            };
+            if row.op != "put" {
+                database::sync_outbox_acknowledge(&tx, std::slice::from_ref(&row.operation_id))?;
+                database::sync_base_remove(&tx, &remote.uuid)?;
+                continue;
+            }
+            let local =
+                match load_plaintext_by_uuid(&tx, &header, &header_bytes, session, &remote.uuid) {
+                    Ok(local) => local,
+                    Err(NexxError::RecordNotFound) => {
+                        database::sync_base_remove(&tx, &remote.uuid)?;
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                };
+            let base = load_sync_base(&tx, &session.dek, &remote.uuid)?;
+            let outcome = three_way_merge(base.as_ref(), &local, remote)?;
+
+            let merged_json = serde_json::to_value(&outcome.merged)?;
+            let remote_json = serde_json::to_value(remote)?;
+            if !outcome.conflicted && merged_json == remote_json {
+                // The local edit adds nothing the remote version lacks: let
+                // the remote version import and retire the pending push.
+                database::sync_outbox_acknowledge(&tx, std::slice::from_ref(&row.operation_id))?;
+                database::sync_base_remove(&tx, &remote.uuid)?;
+                continue;
+            }
+
+            // Store the merge locally. Attachment refs must stay the local
+            // rows; a remote-only attachment change is adopted by the normal
+            // attachment pull afterwards.
+            let mut stored_pt = outcome.merged.clone();
+            stored_pt.attachments = local.attachments.clone();
+            validate_record_payload(&stored_pt)?;
+            let rid = session
+                .record_index
+                .lock()
+                .ok()
+                .and_then(|index| index.get(&remote.uuid).copied())
+                .ok_or(NexxError::RecordNotFound)?;
+            rewrite_record_v2_synced(&tx, &session.dek, &header_bytes, rid, &stored_pt)?;
+
+            if outcome.conflicted {
+                materialize_conflict_copy_in(
+                    &tx,
+                    session,
+                    &header,
+                    &header_bytes,
+                    remote.clone(),
+                    "(Conflicted Copy)",
+                )?;
+            }
+
+            // Re-encrypt the pending push on top of the remote version.
+            let item_uuid = uuid::Uuid::parse_str(&remote.uuid)
+                .map_err(|_| NexxError::CryptoError("Invalid sync item UUID".into()))?;
+            let next_version = u32::try_from(item.version + 1)
+                .map_err(|_| NexxError::CryptoError("Invalid sync item version".into()))?;
+            let key_version = u32::try_from(item.key_version)
+                .map_err(|_| NexxError::CryptoError("Invalid sync key version".into()))?;
+            let mut outgoing = outcome.merged.clone();
+            if !outcome.attachments_from_remote {
+                outgoing.attachments = local.attachments.clone();
+            }
+            let json = Zeroizing::new(serde_json::to_vec(&outgoing)?);
+            let blob = encrypt_sync_blob_payload(
+                account_id,
+                &item_uuid,
+                next_version,
+                key_version,
+                &sync_keys[decrypted.record_items[pos]],
+                &json,
+            )?;
+            database::sync_outbox_save(
+                &tx,
+                &database::SyncMutationRow {
+                    operation_id: uuid::Uuid::new_v4().to_string(),
+                    op: "put".to_string(),
+                    item_id: remote.uuid.clone(),
+                    base_version: item.version,
+                    key_version: item.key_version,
+                    blob: Some(blob),
+                    created_at: row.created_at,
+                },
+            )?;
+            // The remote version is now the common ancestor of the local edit.
+            save_sync_base(&tx, &session.dek, remote)?;
+
+            if outcome.attachments_from_remote {
+                adopt_remote_attachments.insert(remote.uuid.clone());
+            }
+            keep_local.insert(remote.uuid.clone());
+            wrote = true;
+        }
+        tx.commit()?;
+        if wrote {
+            session.invalidate_projection_cache();
         }
 
-        let record: RecordPlaintext = serde_json::from_slice(&json)?;
-        if record.uuid != item.item_id {
-            return Err(NexxError::CryptoError(
-                "Sync record UUID does not match its envelope".into(),
-            ));
+        if !keep_local.is_empty() {
+            let mut kept_records = Vec::with_capacity(decrypted.records.len());
+            let mut kept_items = Vec::with_capacity(decrypted.records.len());
+            for (record, index) in decrypted
+                .records
+                .drain(..)
+                .zip(decrypted.record_items.drain(..))
+            {
+                if !keep_local.contains(&record.uuid) {
+                    kept_records.push(record);
+                    kept_items.push(index);
+                }
+            }
+            decrypted.records = kept_records;
+            decrypted.record_items = kept_items;
+            // Only a remote-only attachment change still needs the pull to
+            // fetch and reconcile blobs for a merged record.
+            decrypted.record_results.retain(|r| {
+                !keep_local.contains(&r.record_id)
+                    || adopt_remote_attachments.contains(&r.record_id)
+            });
         }
-        let attachments = record
-            .attachments
-            .iter()
-            .map(|attachment| {
-                Ok(SyncPullAttachment {
-                    attachment_id: attachment.sync_id.clone(),
-                    filename: attachment.filename.clone(),
-                    mime: attachment.mime.clone(),
-                    size: i64::try_from(attachment.size).map_err(|_| {
-                        NexxError::CryptoError("Invalid sync attachment size".into())
-                    })?,
-                    created_at: attachment.created_at,
-                })
-            })
-            .collect::<Result<Vec<_>, NexxError>>()?;
-        record_results.push(SyncPullRecord {
-            record_id: record.uuid.clone(),
-            attachments,
-        });
-        records.push(record);
-    }
-    Ok((records, folders, record_results))
+        Ok(())
+    })
 }
 
 #[derive(serde::Serialize)]
@@ -5191,7 +5798,21 @@ pub fn sync_decrypt_and_import_batch(
     account_id: Vec<u8>,
     sync_keys: Vec<Vec<u8>>,
 ) -> Result<Vec<SyncPullRecord>, NexxError> {
-    let (records, folders, record_results) = decrypt_sync_items(&items, account_id, sync_keys)?;
+    let account_id = Zeroizing::new(account_id);
+    let sync_keys = parse_sync_keys(sync_keys)?;
+    let mut decrypted = decrypt_sync_items(&items, &account_id, &sync_keys)?;
+    {
+        let path = db_path()?;
+        let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+        record_quarantine(&conn, &items, &decrypted)?;
+    }
+    reconcile_pulled_records_with_pending_edits(&items, &account_id, &sync_keys, &mut decrypted)?;
+    let DecryptedSyncItems {
+        records,
+        folders,
+        record_results,
+        ..
+    } = decrypted;
     if records.is_empty() && folders.is_empty() {
         return Ok(record_results);
     }
@@ -5224,7 +5845,26 @@ pub fn sync_commit_pull_page(
     sync_keys: Vec<Vec<u8>>,
     commit: SyncPullPageCommit,
 ) -> Result<Vec<SyncPullRecord>, NexxError> {
-    let (records, folders, record_results) = decrypt_sync_items(&items, account_id, sync_keys)?;
+    let account_id = Zeroizing::new(account_id);
+    let sync_keys = parse_sync_keys(sync_keys)?;
+    let mut decrypted = decrypt_sync_items(&items, &account_id, &sync_keys)?;
+    {
+        // Quarantine first: if the import below fails the page is retried and
+        // the (idempotent) quarantine rows are simply rewritten.
+        let path = db_path()?;
+        let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+        record_quarantine(&conn, &items, &decrypted)?;
+    }
+    // Merge before import. If the process dies between the two, the page is
+    // pulled again and the merge is idempotent: the base is now the remote
+    // version and the local record already holds the merge.
+    reconcile_pulled_records_with_pending_edits(&items, &account_id, &sync_keys, &mut decrypted)?;
+    let DecryptedSyncItems {
+        records,
+        folders,
+        record_results,
+        ..
+    } = decrypted;
     if records.is_empty() && folders.is_empty() {
         // No vault rows to import, but the cursor still has to advance before
         // the page is ACKed. Use the same transaction as a normal import.
@@ -5688,7 +6328,11 @@ pub fn fill_records_for_domain(
     } else {
         normalise_domain(&domain)
     };
-    let pkg_lower = package.trim().to_lowercase();
+    // `package` is a bare package name, or the Android facet form
+    // `android://<cert digest>[,<digest>…]@<package>` when the caller read the
+    // app's signing certificates (see [`parse_app_caller`]).
+    let caller = parse_app_caller(&package);
+    let pkg_lower = caller.package.clone();
     let pkg_label = extract_package_label(&pkg_lower);
 
     // Which record types this form may be offered. The service decides from
@@ -5744,8 +6388,23 @@ pub fn fill_records_for_domain(
 
             // ── Per-URI matching (the primary path) ───────────────────────────
             let uris = &pt.uris;
+            // Once a record names this app's certificate, its bare package
+            // entries no longer speak for the app: only a caller signed with
+            // that certificate is the app.
+            let pinned_here = !pkg_lower.is_empty()
+                && uris.iter().any(|entry| {
+                    matches!(
+                        parse_app_uri(entry.value()),
+                        Some(AppUri::Pinned { ref package, .. }) if *package == pkg_lower
+                    )
+                });
             for entry in uris {
-                score = score.max(uri_entry_score(entry, &normalised_domain, &pkg_lower));
+                score = score.max(uri_entry_score(
+                    entry,
+                    &normalised_domain,
+                    &caller,
+                    pinned_here,
+                ));
             }
             let has_uri_deny = uris
                 .iter()
@@ -6079,19 +6738,6 @@ fn normalise_domain(input: &str) -> String {
         .to_string()
 }
 
-/// Registrable domain (eTLD+1) via the Public Suffix List.
-///
-/// `login.example.com` → `example.com`; `foo.github.io` → `foo.github.io`
-/// (`github.io` is itself a public suffix, so the two GitHub Pages sites have
-/// *different* registrable domains); IPs and single-label hosts → `None`.
-fn registrable_domain(host: &str) -> Option<String> {
-    let host = host.trim().trim_end_matches('.');
-    if host.is_empty() || !host.contains('.') {
-        return None;
-    }
-    psl::domain_str(host).map(|domain| domain.to_string())
-}
-
 /// Extract the primary domain label or application identifier.
 /// E.g. "auth.reddit.com" -> "reddit", "com.reddit.frontpage" -> "reddit", "netflix.com" -> "netflix".
 fn extract_domain_label(s: &str) -> String {
@@ -6416,6 +7062,18 @@ pub fn register_passkey(
 
         let out = crate::vault::fido2::perform_registration(&opts, &origin)?;
         let credential_id_b64u = crate::vault::fido2::b64u_encode(&out.credential_id);
+        // Every new passkey can answer PRF later, whether or not this site
+        // asked now: the secrets cost nothing and can't be added safely
+        // after the fact (two devices would mint different ones).
+        let prf_with_uv = zeroize::Zeroizing::new(crate::vault::fido2::generate_prf_secret());
+        let prf_without_uv = zeroize::Zeroizing::new(crate::vault::fido2::generate_prf_secret());
+        let uv_done = opts.user_verified && opts.user_verification != "discouraged";
+        let extension_results = crate::vault::fido2::creation_extension_results(
+            opts.prf.as_ref(),
+            &prf_with_uv,
+            &out.credential_id,
+            uv_done,
+        )?;
         let now = now_unix();
         let discoverable = matches!(opts.resident_key.as_str(), "required" | "preferred");
 
@@ -6431,14 +7089,17 @@ pub fn register_passkey(
             sign_count: 0,
             discoverable,
             transports: vec!["internal".to_string()],
+            prf_cred_with_uv: Some(crate::vault::fido2::b64u_encode(&prf_with_uv)),
+            prf_cred_without_uv: Some(crate::vault::fido2::b64u_encode(&prf_without_uv)),
         };
 
-        let response_json = crate::vault::fido2::registration_response_json(
+        let response_json = crate::vault::fido2::registration_response_json_with_extensions(
             &out.credential_id,
             &out.client_data_json,
             &out.attestation_object,
             &out.authenticator_data,
             Some(&out.public_key_spki),
+            extension_results,
         )?;
 
         let uuid = match record_uuid {
@@ -6593,12 +7254,26 @@ pub fn authenticate_passkey(
             .user_id
             .as_deref()
             .and_then(|id| crate::vault::fido2::b64u_decode(id).ok());
-        let response_json = crate::vault::fido2::assertion_response_json(
+        let prf_secret = pk
+            .prf_cred_with_uv
+            .as_deref()
+            .map(crate::vault::fido2::b64u_decode)
+            .transpose()?
+            .map(zeroize::Zeroizing::new);
+        let uv_done = opts.user_verified && opts.user_verification != "discouraged";
+        let extension_results = crate::vault::fido2::assertion_extension_results(
+            opts.prf.as_ref(),
+            prf_secret.as_deref().map(Vec::as_slice),
+            &credential_id_raw,
+            uv_done,
+        )?;
+        let response_json = crate::vault::fido2::assertion_response_json_with_extensions(
             &credential_id_raw,
             &out.client_data_json,
             &out.authenticator_data,
             &out.signature,
             user_handle.as_deref(),
+            extension_results,
         )?;
 
         // Persist the incremented counter (clone detection is the RP's job).
@@ -6632,9 +7307,6 @@ pub fn authenticate_passkey(
 const SCORE_EXACT_HOST: i32 = 100;
 /// Query and saved host are parent/child (`auth.github.com` ↔ `github.com`).
 const SCORE_HOST_FAMILY: i32 = 85;
-/// Same registrable domain (eTLD+1) but neither host contains the other —
-/// e.g. `login.example.co.uk` ↔ `www.example.co.uk`.
-const SCORE_REGISTRABLE: i32 = 75;
 /// A hostname-shaped title matches a URL query.
 const SCORE_TITLE_HOST: i32 = 60;
 /// A bare-word title matches the query's primary label (legacy records).
@@ -6661,12 +7333,122 @@ const SCORE_URI_REGEX: i32 = 90;
 /// A `Host` URI entry's host equals the queried host.
 const SCORE_URI_HOST: i32 = 88;
 
-/// True when a URI entry is an Android app identity (`androidapp://com.foo`).
-fn is_android_uri(uri: &str) -> bool {
-    uri.trim()
-        .to_ascii_lowercase()
-        .starts_with(ANDROID_APP_SCHEME)
+/// The Android facet scheme Google Password Manager and Chrome use:
+/// `android://<base64 SHA-256 of the signing certificate>@<package>`.
+const ANDROID_FACET_SCHEME: &str = "android://";
+
+/// An app, as a fill request names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AppCaller {
+    /// Lower-cased package name; empty for a website request.
+    pub package: String,
+    /// SHA-256 digests of the app's signing certificates (current signers and
+    /// their rotation history), when the caller could read them. `None` for a
+    /// bare package name: such a caller cannot prove which app it is.
+    pub certs: Option<Vec<Vec<u8>>>,
 }
+
+/// Read a request's app: a bare `com.example.app`, or
+/// `android://<digest>[,<digest>…]@com.example.app`.
+pub(crate) fn parse_app_caller(raw: &str) -> AppCaller {
+    let raw = raw.trim();
+    if let Some((certs, package)) = split_facet(raw) {
+        return AppCaller {
+            package,
+            certs: Some(
+                certs
+                    .split(',')
+                    .filter_map(decode_cert_digest)
+                    .collect(),
+            ),
+        };
+    }
+    AppCaller {
+        package: raw.to_lowercase(),
+        certs: None,
+    }
+}
+
+/// A stored app identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AppUri {
+    /// `androidapp://pkg`: any app with that package name.
+    Unpinned(String),
+    /// `android://<digest>@pkg`: only the app signed with that certificate.
+    /// An unreadable digest is kept as empty, and never matches.
+    Pinned { package: String, cert: Vec<u8> },
+}
+
+/// Parse a stored URI as an app identity; `None` for anything else.
+pub(crate) fn parse_app_uri(uri: &str) -> Option<AppUri> {
+    let uri = uri.trim();
+    let lower = uri.to_ascii_lowercase();
+    if lower.starts_with(ANDROID_APP_SCHEME) {
+        let package = package_part(&uri[ANDROID_APP_SCHEME.len()..]);
+        return (!package.is_empty()).then_some(AppUri::Unpinned(package));
+    }
+    if lower.starts_with(ANDROID_FACET_SCHEME) {
+        if let Some((cert, package)) = split_facet(uri) {
+            let cert = if cert.contains(',') {
+                Vec::new()
+            } else {
+                decode_cert_digest(cert).unwrap_or_default()
+            };
+            return (!package.is_empty()).then_some(AppUri::Pinned { package, cert });
+        }
+        let package = package_part(&uri[ANDROID_FACET_SCHEME.len()..]);
+        return (!package.is_empty()).then_some(AppUri::Unpinned(package));
+    }
+    None
+}
+
+/// `android://<certs>@<package>` → (certs, package); `None` without an `@`.
+fn split_facet(uri: &str) -> Option<(&str, String)> {
+    if !uri.to_ascii_lowercase().starts_with(ANDROID_FACET_SCHEME) {
+        return None;
+    }
+    let rest = &uri[ANDROID_FACET_SCHEME.len()..];
+    let (certs, package) = rest.split_once('@')?;
+    Some((certs, package_part(package)))
+}
+
+/// A package name out of a URI's authority: no path, query or port.
+fn package_part(rest: &str) -> String {
+    rest.split(['/', '?', '#', ':'])
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase()
+}
+
+/// A SHA-256 certificate digest in base64 (either alphabet, padded or not)
+/// or colon-separated hex. Anything that is not 32 bytes is refused.
+fn decode_cert_digest(raw: &str) -> Option<Vec<u8>> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let bytes = if raw.contains(':') {
+        raw.split(':')
+            .map(|h| u8::from_str_radix(h, 16).ok())
+            .collect::<Option<Vec<u8>>>()?
+    } else {
+        let normalised: String = raw
+            .trim_end_matches('=')
+            .chars()
+            .map(|c| match c {
+                '-' => '+',
+                '_' => '/',
+                c => c,
+            })
+            .collect();
+        base64::engine::general_purpose::STANDARD_NO_PAD
+            .decode(normalised)
+            .ok()?
+    };
+    (bytes.len() == 32).then_some(bytes)
+}
+
 
 /// Drop a leading `http(s)://` and any trailing slashes, changing nothing else.
 fn strip_scheme(value: &str) -> String {
@@ -6684,7 +7466,12 @@ fn strip_scheme(value: &str) -> String {
 /// deny: it scores 0 no matter what, and — because the caller treats *any*
 /// declared-URI mismatch as a disagreement — a record whose only entries are
 /// denials is never offered on that site.
-fn uri_entry_score(entry: &stored::RecordUri, domain: &str, package: &str) -> i32 {
+fn uri_entry_score(
+    entry: &stored::RecordUri,
+    domain: &str,
+    caller: &AppCaller,
+    pinned_here: bool,
+) -> i32 {
     use stored::UriMatchMode;
 
     // A denial is unconditional: it outranks every other entry on the record.
@@ -6700,15 +7487,26 @@ fn uri_entry_score(entry: &stored::RecordUri, domain: &str, package: &str) -> i3
     // An app identity only ever matches an app request (no domain), and a
     // website only ever matches a website request. Mixing them is the leak
     // that would otherwise let an app's credential follow the user onto the web.
-    if is_android_uri(uri) {
-        if !domain.is_empty() || package.is_empty() {
+    if let Some(app) = parse_app_uri(uri) {
+        if !domain.is_empty() || caller.package.is_empty() {
             return 0;
         }
-        let pkg = uri[ANDROID_APP_SCHEME.len()..].trim().to_ascii_lowercase();
-        if pkg.is_empty() {
-            return 0;
-        }
-        return if pkg == package { SCORE_EXACT_HOST } else { 0 };
+        let matches = match app {
+            // A bare package entry stands aside once the record pins this
+            // package to a certificate.
+            AppUri::Unpinned(pkg) => pkg == caller.package && !pinned_here,
+            // A pinned entry needs the caller's proof: a request that could
+            // not read the app's certificates does not get it.
+            AppUri::Pinned { package, cert } => {
+                package == caller.package
+                    && !cert.is_empty()
+                    && caller
+                        .certs
+                        .as_ref()
+                        .is_some_and(|certs| certs.iter().any(|c| *c == cert))
+            }
+        };
+        return if matches { SCORE_EXACT_HOST } else { 0 };
     }
 
     if domain.is_empty() {
@@ -7073,6 +7871,22 @@ fn attachment_manifest_entries(
 /// Used by every mutation that keeps the row id stable: edits, trash/restore,
 /// attachment add/remove, and folder reassignment.
 fn rewrite_record_v2(
+    conn: &rusqlite::Connection,
+    dek: &[u8; 32],
+    header_bytes: &[u8],
+    rid: i64,
+    pt: &RecordPlaintext,
+) -> Result<(), NexxError> {
+    // A local edit of a synced record: remember what it looked like when it
+    // was last synced, so a later pull can merge field by field against it.
+    capture_sync_base(conn, dek, header_bytes, rid, &pt.uuid);
+    rewrite_record_v2_synced(conn, dek, header_bytes, rid, pt)
+}
+
+/// `rewrite_record_v2` for writes that come from sync itself (pull imports,
+/// merges, attachment bookkeeping). These are not local edits, so they never
+/// capture a merge base.
+fn rewrite_record_v2_synced(
     conn: &rusqlite::Connection,
     dek: &[u8; 32],
     header_bytes: &[u8],
@@ -8037,10 +8851,7 @@ fn apply_import_inner(
                     .find(|(_, f)| f.uuid == folder.uuid)
                     .map(|(fid, f)| (Some(*fid), Some(f.created_at)))
                     .unwrap_or((None, None));
-                let created_at = folder
-                    .created_at
-                    .or(existing_created_at)
-                    .unwrap_or(now);
+                let created_at = folder.created_at.or(existing_created_at).unwrap_or(now);
                 let updated_at = folder.updated_at.unwrap_or(now);
                 if let Some(old_name) = existing
                     .iter()

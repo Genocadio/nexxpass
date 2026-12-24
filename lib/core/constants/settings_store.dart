@@ -30,6 +30,7 @@ class SettingsStore {
   static Future<void> Function(List<int>)? syncSecretsWriteOverride;
 
   static int get clipboardTimeout => _prefs?.getInt('clipboard_timeout') ?? 30;
+
   /// Sentinel for [autoLockTimeout]: stay unlocked until the OS/device locks.
   static const int autoLockOnDeviceLock = -2;
 
@@ -47,7 +48,7 @@ class SettingsStore {
   static bool get websiteIcons => _prefs?.getBool('website_icons') ?? false;
   static String get themeMode => _prefs?.getString('theme_mode') ?? 'system';
   static String get accentColorSetting =>
-      _prefs?.getString('accent_color_setting') ?? 'system';
+      _prefs?.getString('accent_color_setting') ?? 'monochrome';
   static bool get launchAtLogin => _prefs?.getBool('launch_at_login') ?? true;
   static bool get keepInBackground =>
       _prefs?.getBool('keep_in_background') ?? true;
@@ -57,6 +58,26 @@ class SettingsStore {
       _prefs?.getBool('desktop_sidebar_collapsed') ??
       _inMemoryDesktopSidebarCollapsed ??
       false;
+
+  // Remember which items are used (on this device only, sealed in the vault)
+  // to put the usual one first in suggestions. On by default, like the
+  // last-used ordering every password manager has; off forgets nothing by
+  // itself: "Clear usage history" does.
+  static bool get trackUsage => _prefs?.getBool('track_usage') ?? true;
+  static set trackUsage(bool v) => _prefs?.setBool('track_usage', v);
+
+  /// macOS: show vault notices as system notifications while NexxPass is in
+  /// the background.
+  static bool get systemNotices => _prefs?.getBool('system_notices') ?? true;
+  static set systemNotices(bool v) => _prefs?.setBool('system_notices', v);
+
+  // Android autofill: after a login with a 2FA key is filled, copy its
+  // current code (marked sensitive, cleared after [clipboardTimeout]), so the
+  // next screen's code box is one paste away. On by default, like Bitwarden.
+  static bool get autofillCopyTotp =>
+      _prefs?.getBool('autofill_copy_totp') ?? true;
+  static set autofillCopyTotp(bool v) =>
+      _prefs?.setBool('autofill_copy_totp', v);
 
   // Browser Extension: Default true (enabled on macOS).
   static bool get browserExtensionEnabled =>
@@ -85,9 +106,7 @@ class SettingsStore {
       try {
         final decoded = jsonDecode(raw);
         if (decoded is Map) {
-          return decoded.map(
-            (k, v) => MapEntry(k.toString(), v.toString()),
-          );
+          return decoded.map((k, v) => MapEntry(k.toString(), v.toString()));
         }
       } catch (_) {}
     }
@@ -184,6 +203,14 @@ class SettingsStore {
   static String? _inMemorySyncDevicePrivateKey;
   static String? _inMemorySyncIdentityPrivateKey;
   static String? _inMemorySyncVaultKey;
+
+  /// The key version of [_inMemorySyncVaultKey] (1 until a rotation).
+  static int? _inMemorySyncVaultKeyVersion;
+
+  /// During a key rotation: the target key and its version, held next to the
+  /// active key until the rotation completes.
+  static String? _inMemorySyncPendingKey;
+  static int? _inMemorySyncPendingKeyVersion;
   static bool? _inMemorySyncRegisteredOnServer;
   static int? _inMemorySyncLastSyncedAt;
   static int? _inMemorySyncWatermarkSeq;
@@ -242,10 +269,64 @@ class SettingsStore {
   static String get syncIdentityPrivateKey =>
       _inMemorySyncIdentityPrivateKey ?? '';
   static String get syncVaultKey => _inMemorySyncVaultKey ?? '';
+  static int get syncVaultKeyVersion => _inMemorySyncVaultKeyVersion ?? 1;
+  static String get syncPendingKey => _inMemorySyncPendingKey ?? '';
+  static int? get syncPendingKeyVersion =>
+      (_inMemorySyncPendingKey ?? '').isEmpty
+      ? null
+      : _inMemorySyncPendingKeyVersion;
+
+  /// Replaces the keyring atomically: active key + version, and the pending
+  /// rotation key (or none). Rolls back in memory if the vault write fails.
+  static Future<bool> setSyncKeyring({
+    required String activeKey,
+    required int activeVersion,
+    String? pendingKey,
+    int? pendingVersion,
+  }) async {
+    final previous = (
+      _inMemorySyncVaultKey,
+      _inMemorySyncVaultKeyVersion,
+      _inMemorySyncPendingKey,
+      _inMemorySyncPendingKeyVersion,
+    );
+    _inMemorySyncVaultKey = activeKey.isEmpty ? null : activeKey;
+    _inMemorySyncVaultKeyVersion = activeVersion;
+    _inMemorySyncPendingKey = (pendingKey ?? '').isEmpty ? null : pendingKey;
+    _inMemorySyncPendingKeyVersion = _inMemorySyncPendingKey == null
+        ? null
+        : pendingVersion;
+    try {
+      await _persistSyncSecrets();
+      return true;
+    } catch (e) {
+      _inMemorySyncVaultKey = previous.$1;
+      _inMemorySyncVaultKeyVersion = previous.$2;
+      _inMemorySyncPendingKey = previous.$3;
+      _inMemorySyncPendingKeyVersion = previous.$4;
+      debugPrint('[SettingsStore] Failed to persist the sync keyring: $e');
+      return false;
+    }
+  }
+
   static bool get syncRegisteredOnServer =>
       _prefs?.getBool('sync_registered_on_server') ??
       _inMemorySyncRegisteredOnServer ??
       false;
+
+  /// When the server's last offline lease runs out (server clock, unix s).
+  static int? get syncLeaseExpiresAt => _prefs?.getInt('sync_lease_expires_at');
+  static set syncLeaseExpiresAt(int? v) => v == null
+      ? _prefs?.remove('sync_lease_expires_at')
+      : _prefs?.setInt('sync_lease_expires_at', v);
+
+  /// Server clock minus this device's clock, in seconds, from the last
+  /// signed response; signed requests add it to their timestamp.
+  static int get syncClockOffsetSeconds =>
+      _prefs?.getInt('sync_clock_offset_s') ?? 0;
+  static set syncClockOffsetSeconds(int v) =>
+      _prefs?.setInt('sync_clock_offset_s', v);
+
   static int? get syncLastSyncedAt =>
       _inMemorySyncLastSyncedAt ?? _prefs?.getInt('sync_last_synced_at');
   static int get syncWatermarkSeq =>
@@ -287,9 +368,7 @@ class SettingsStore {
   static int get syncSeedTotal =>
       _prefs?.getInt('sync_seed_total') ?? _inMemorySyncSeedTotal ?? 0;
   static int get syncPullProgress =>
-      _inMemorySyncPullProgress ??
-      _prefs?.getInt('sync_pull_progress') ??
-      0;
+      _inMemorySyncPullProgress ?? _prefs?.getInt('sync_pull_progress') ?? 0;
   static int get syncPullTotal =>
       _prefs?.getInt('sync_pull_total') ?? _inMemorySyncPullTotal ?? 0;
   static String get syncPullContinuationToken =>
@@ -300,6 +379,12 @@ class SettingsStore {
       _prefs?.getString('sync_progress_stage') ??
       _inMemorySyncProgressStage ??
       'idle';
+
+  /// Pairing codes shown as emoji (true) or numbers (false).
+  static bool get pairingCodeEmoji =>
+      _prefs?.getBool('pairing_code_emoji') ?? false;
+  static set pairingCodeEmoji(bool v) =>
+      _prefs?.setBool('pairing_code_emoji', v);
 
   static set clipboardTimeout(int v) => _prefs?.setInt('clipboard_timeout', v);
   static set autoLockTimeout(int v) => _prefs?.setInt('auto_lock_timeout', v);
@@ -397,6 +482,17 @@ class SettingsStore {
     }
   }
 
+  /// Keyring fields, written only when they differ from a v1-only keyring
+  /// so vaults that never rotated keep their exact secrets shape.
+  static Map<String, String> _keyringSecrets() => {
+    if ((_inMemorySyncVaultKeyVersion ?? 1) != 1)
+      'vault_key_version': '${_inMemorySyncVaultKeyVersion ?? 1}',
+    if ((_inMemorySyncPendingKey ?? '').isNotEmpty) ...{
+      'pending_key': _inMemorySyncPendingKey!,
+      'pending_key_version': '${_inMemorySyncPendingKeyVersion ?? 0}',
+    },
+  };
+
   static Future<void> _persistSyncSecrets() async {
     final writeOverride = syncSecretsWriteOverride;
     if (writeOverride != null) {
@@ -404,6 +500,7 @@ class SettingsStore {
         'device_private_key': _inMemorySyncDevicePrivateKey ?? '',
         'identity_private_key': _inMemorySyncIdentityPrivateKey ?? '',
         'vault_key': _inMemorySyncVaultKey ?? '',
+        ..._keyringSecrets(),
       };
       await writeOverride(utf8.encode(jsonEncode(secrets)));
     } else if (!RustLib.instance.initialized) {
@@ -413,6 +510,7 @@ class SettingsStore {
         'device_private_key': _inMemorySyncDevicePrivateKey ?? '',
         'identity_private_key': _inMemorySyncIdentityPrivateKey ?? '',
         'vault_key': _inMemorySyncVaultKey ?? '',
+        ..._keyringSecrets(),
       };
       if (secrets.values.every((value) => value.isEmpty)) {
         await rust.syncSecretsClear();
@@ -493,13 +591,11 @@ class SettingsStore {
     syncInitialSeeded = value == SyncSeedState.done;
     if (RustLib.instance.initialized) {
       unawaited(
-        rust
-            .syncMetaSetSeedState(seedState: value.name)
-            .catchError((Object e) {
-              debugPrint(
-                '[SettingsStore] Failed to persist sync seed state to SQLite: $e',
-              );
-            }),
+        rust.syncMetaSetSeedState(seedState: value.name).catchError((Object e) {
+          debugPrint(
+            '[SettingsStore] Failed to persist sync seed state to SQLite: $e',
+          );
+        }),
       );
     }
   }
@@ -552,6 +648,14 @@ class SettingsStore {
 
   /// Load non-secret settings before [runApp]. Sync keys remain unavailable
   /// until [loadSecureKeys] is called after a successful vault unlock.
+  /// Loads the preferences only, for the autofill background engine: it
+  /// needs the person's choices (capture blocklist, usage, 2FA copy,
+  /// clipboard timeout) but must not run [init]'s sync-state migration,
+  /// which belongs to the app. No-op when already loaded.
+  static Future<void> initPrefsOnly() async {
+    _prefs ??= await SharedPreferences.getInstance();
+  }
+
   static Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
     final prefsWatermark = _prefs?.getInt('sync_watermark_seq');
@@ -583,7 +687,10 @@ class SettingsStore {
         _inMemorySyncWatermarkSeq = watermark;
         await _prefs?.setInt('sync_watermark_seq', watermark);
         _inMemorySyncPullProgress = snapshot.pullProgress.toInt();
-        await _prefs?.setInt('sync_pull_progress', snapshot.pullProgress.toInt());
+        await _prefs?.setInt(
+          'sync_pull_progress',
+          snapshot.pullProgress.toInt(),
+        );
         final token = snapshot.pullContinuationToken;
         _inMemorySyncPullContinuationToken = token.isEmpty ? null : token;
         if (token.isEmpty) {
@@ -622,6 +729,9 @@ class SettingsStore {
     _inMemorySyncDevicePrivateKey = null;
     _inMemorySyncIdentityPrivateKey = null;
     _inMemorySyncVaultKey = null;
+    _inMemorySyncVaultKeyVersion = null;
+    _inMemorySyncPendingKey = null;
+    _inMemorySyncPendingKeyVersion = null;
   }
 
   /// Loads DEK-encrypted sync secrets after vault unlock, migrating legacy
@@ -639,6 +749,14 @@ class SettingsStore {
       _inMemorySyncIdentityPrivateKey =
           payload['identity_private_key'] as String?;
       _inMemorySyncVaultKey = payload['vault_key'] as String?;
+      _inMemorySyncVaultKeyVersion = int.tryParse(
+        '${payload['vault_key_version'] ?? ''}',
+      );
+      final pending = payload['pending_key'] as String?;
+      _inMemorySyncPendingKey = (pending ?? '').isEmpty ? null : pending;
+      _inMemorySyncPendingKeyVersion = int.tryParse(
+        '${payload['pending_key_version'] ?? ''}',
+      );
       await _purgeLegacySyncSecrets();
       return;
     }
@@ -672,6 +790,9 @@ class SettingsStore {
     _inMemorySyncDevicePrivateKey = null;
     _inMemorySyncIdentityPrivateKey = null;
     _inMemorySyncVaultKey = null;
+    _inMemorySyncVaultKeyVersion = null;
+    _inMemorySyncPendingKey = null;
+    _inMemorySyncPendingKeyVersion = null;
     _inMemorySyncAccountId = null;
     _inMemorySyncDeviceId = null;
     _inMemorySyncEnabled = null;

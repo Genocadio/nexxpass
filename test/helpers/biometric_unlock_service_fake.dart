@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+
 import 'package:nexxpass/features/biometric/biometric_unlock_service.dart';
 
 /// A fake biometric prompt surface for widget tests.
@@ -7,10 +8,7 @@ import 'package:nexxpass/features/biometric/biometric_unlock_service.dart';
 /// Android channel. The sealed "secret" is stored in memory so the unlock
 /// path can be exercised end-to-end (Dart side only).
 class FakeBiometricUnlockService implements BiometricUnlockService {
-  FakeBiometricUnlockService({
-    this.available = true,
-    this.enrolled = false,
-  });
+  FakeBiometricUnlockService({this.available = true, this.enrolled = false});
 
   bool available;
   bool enrolled;
@@ -40,7 +38,7 @@ class FakeBiometricUnlockService implements BiometricUnlockService {
   Future<bool> isAvailable() async => available;
 
   @override
-  Future<bool> isEnrolled() async => true;
+  Future<bool> isEnrolled() async => enrolled;
 
   @override
   Future<BiometricSeal> enroll({
@@ -72,7 +70,8 @@ class FakeBiometricUnlockService implements BiometricUnlockService {
       enrolled = false;
       _sealedSecret = null;
       throw const BiometricInvalidatedException(
-          'Key was invalidated; re-enrol to continue.');
+        'Key was invalidated; re-enrol to continue.',
+      );
     }
     final sealed = _sealedSecret;
     if (sealed == null) {

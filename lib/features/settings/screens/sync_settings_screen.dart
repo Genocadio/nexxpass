@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
@@ -13,12 +12,20 @@ import '../../../services/qr_scanner.dart';
 import '../../../services/sync/sync_client.dart';
 import '../../../services/sync/sync_crypto.dart';
 import '../../../services/sync/sync_engine.dart';
+import '../../../services/sync/sync_protocol_error.dart';
+import '../../../services/sync/sync_lease.dart';
 import '../../../services/vault_service.dart';
 import '../../../widgets/macos_ui_ref_kit.dart';
 import '../../biometric/providers/biometric_providers.dart';
 import '../providers/settings_provider.dart';
 import '../widgets/export_account_recovery_dialog.dart';
 import '../widgets/settings_frosted_widgets.dart';
+import '../../../app/tokens.dart';
+import '../../../core/utils/platform_ui.dart';
+import '../../../widgets/app_toast.dart';
+import '../../../widgets/pairing_code.dart';
+import '../../../widgets/rounded_spinner.dart';
+import '../../../widgets/app_switch.dart';
 
 /// Central management screen for Cloud Sync, active pairings, and server configuration.
 ///
@@ -144,7 +151,8 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
       return true;
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        AppToast.snack(
+          context,
           const SnackBar(
             content: Text('Incorrect master password.'),
             behavior: SnackBarBehavior.floating,
@@ -205,10 +213,11 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
             await SyncEngine.instance.disableSyncKeepLocalVault();
             if (mounted) {
               ref.read(syncEnabledProvider.notifier).state = false;
-              ScaffoldMessenger.of(context).showSnackBar(
+              AppToast.snack(
+                context,
                 SnackBar(
                   content: Text(
-                    'Cloud Sync turned off. Your local vault is safe; server data is scheduled for permanent deletion in $graceDays days (recoverable via recovery file).',
+                    'Sync off. Server copy deleted in $graceDays days',
                   ),
                   behavior: SnackBarBehavior.floating,
                   duration: const Duration(seconds: 6),
@@ -224,7 +233,8 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
           return;
         }
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
+          AppToast.snack(
+            context,
             SnackBar(
               content: Text('Session "${device.deviceLabel}" revoked.'),
               behavior: SnackBarBehavior.floating,
@@ -234,7 +244,8 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
         await _loadDevices();
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
+          AppToast.snack(
+            context,
             SnackBar(
               content: Text('Failed to revoke session: $e'),
               behavior: SnackBarBehavior.floating,
@@ -303,11 +314,9 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
     if (_isSyncing) return;
     setState(() => _isSyncing = true);
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Syncing with server in background...'),
-        duration: Duration(seconds: 2),
-      ),
+    AppToast.snack(
+      context,
+      const SnackBar(content: Text('Syncing…'), duration: Duration(seconds: 2)),
     );
 
     await SyncEngine.instance.triggerSync(silent: false);
@@ -320,11 +329,10 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
   Future<bool> _ensureSyncReadyForPairing() async {
     if (!SettingsStore.syncEnabled) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        AppToast.snack(
+          context,
           const SnackBar(
-            content: Text(
-              'Set up Cloud Sync on this device before pairing another device.',
-            ),
+            content: Text('Set up sync here first'),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -339,11 +347,10 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
           SettingsStore.syncAccountId.isEmpty ||
           SettingsStore.syncVaultKey.isEmpty) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
+          AppToast.snack(
+            context,
             const SnackBar(
-              content: Text(
-                'Cloud Sync is not registered with the sync server yet. Please run Sync Now first.',
-              ),
+              content: Text('Not registered yet. Run Sync Now first'),
               behavior: SnackBarBehavior.floating,
             ),
           );
@@ -378,9 +385,10 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
 
         if (newDeviceId.isEmpty) {
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
+            AppToast.snack(
+              context,
               const SnackBar(
-                content: Text('Invalid pairing code: missing device ID.'),
+                content: Text('Invalid pairing code'),
                 behavior: SnackBarBehavior.floating,
               ),
             );
@@ -427,11 +435,10 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
         final incomingUrl = serverUrl.replaceAll(RegExp(r'/+$'), '');
         if (configuredUrl.isNotEmpty && configuredUrl != incomingUrl) {
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
+            AppToast.snack(
+              context,
               SnackBar(
-                content: Text(
-                  'Rejected pairing: server mismatch ($incomingUrl != $configuredUrl). Device must use its pre-configured server.',
-                ),
+                content: Text('Pairing refused: different server'),
                 backgroundColor: Theme.of(context).colorScheme.error,
               ),
             );
@@ -444,9 +451,10 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
       }
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        AppToast.snack(
+          context,
           const SnackBar(
-            content: Text('Device pairing registered! Starting sync...'),
+            content: Text('Device paired. Syncing…'),
             duration: Duration(seconds: 2),
           ),
         );
@@ -454,7 +462,8 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
       await SyncEngine.instance.triggerSync(silent: false);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        AppToast.snack(
+          context,
           SnackBar(content: Text('Failed to parse pairing code: $e')),
         );
       }
@@ -558,11 +567,10 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
       await SyncEngine.instance.disableSyncKeepLocalVault();
       if (mounted) {
         ref.read(syncEnabledProvider.notifier).state = false;
-        ScaffoldMessenger.of(context).showSnackBar(
+        AppToast.snack(
+          context,
           SnackBar(
-            content: Text(
-              'Cloud Sync turned off. Local vault kept. Server data is scheduled for permanent deletion in $graceDays days (you can still restore with your recovery file within $graceDays days).',
-            ),
+            content: Text('Sync off. Server copy deleted in $graceDays days'),
             behavior: SnackBarBehavior.floating,
             duration: const Duration(seconds: 6),
           ),
@@ -574,6 +582,77 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
     } else {
       await SyncEngine.instance.handleDeviceRevoked(wipeLocalVault: true);
     }
+  }
+
+  /// Rotates the account's sync key after a confirmation. Other devices
+  /// pick up the new key on their next sync; a revoked device never gets it.
+  Future<void> _confirmRotateSyncKey() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Change sync key?'),
+        content: const Text(
+          'Your synced data is re-encrypted with a new key. Your other '
+          'devices switch to it on their next sync. Remove a lost device '
+          'first, so it never gets the new key.',
+        ),
+        actionsAlignment: MainAxisAlignment.center,
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Change key'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final status = ValueNotifier<String>('Starting');
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          content: Row(
+            children: [
+              const RoundedSpinner(),
+              const SizedBox(width: 16),
+              Expanded(
+                child: ValueListenableBuilder<String>(
+                  valueListenable: status,
+                  builder: (_, value, _) => Text('$value…'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    String? error;
+    try {
+      await SyncEngine.instance.rotateSyncKey(
+        onProgress: (s) => status.value = s,
+      );
+    } catch (e) {
+      error = e is SyncProtocolError ? e.message : '$e';
+    }
+    if (!mounted) return;
+    Navigator.of(context, rootNavigator: true).pop();
+    AppToast.snack(
+      context,
+      SnackBar(
+        content: Text(
+          error == null
+              ? 'Sync key changed'
+              : 'Could not change the sync key: $error',
+        ),
+      ),
+    );
+    status.dispose();
   }
 
   @override
@@ -625,10 +704,10 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                         break;
                       case SyncState.offline:
                         subtitleText = 'Offline • Network unreachable';
-                        subtitleColor = Colors.orange;
+                        subtitleColor = AppColors.warningStrong;
                         badge = const SettingsIconBadge(
                           icon: Icons.cloud_off_rounded,
-                          color: Colors.orange,
+                          color: AppColors.warningStrong,
                         );
                         break;
                       case SyncState.error:
@@ -641,6 +720,19 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                         badge = SettingsIconBadge(
                           icon: Icons.error_outline_rounded,
                           color: theme.colorScheme.error,
+                        );
+                        break;
+                      case SyncState.idle when SyncLease.isExpired():
+                        // Over 7 days without reaching the server: still
+                        // usable, but changes and revocations from other
+                        // devices may be missing.
+                        subtitleText =
+                            'No contact with the server for over 7 days • '
+                            'Changes from other devices may be missing';
+                        subtitleColor = AppColors.warningStrong;
+                        badge = const SettingsIconBadge(
+                          icon: Icons.history_toggle_off_rounded,
+                          color: AppColors.warningStrong,
                         );
                         break;
                       case SyncState.idle:
@@ -682,7 +774,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                           ? const SizedBox(
                               width: 18,
                               height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
+                              child: RoundedSpinner(strokeWidth: 2),
                             )
                           : const Icon(Icons.chevron_right, size: 20),
                       onTap: syncState == SyncState.syncing || _isSyncing
@@ -743,6 +835,21 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                 trailing: const Icon(Icons.chevron_right, size: 20),
                 onTap: _showExportRecoveryDialog,
               ),
+              const Divider(height: 1, indent: 52),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const SettingsIconBadge(icon: Icons.key_rounded),
+                title: const Text(
+                  'Change sync key',
+                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
+                ),
+                subtitle: const Text(
+                  'Re-encrypt synced data with a new key, e.g. after losing a device',
+                  style: TextStyle(fontSize: 12),
+                ),
+                trailing: const Icon(Icons.chevron_right, size: 20),
+                onTap: _confirmRotateSyncKey,
+              ),
             ],
           ),
         ),
@@ -773,7 +880,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
         // Section 3: Turn Off Sync
         const SettingsSectionHeader(title: 'DISABLE SYNC'),
         FrostedSettingsCard(
-          child: SwitchListTile.adaptive(
+          child: AppSwitchListTile(
             contentPadding: EdgeInsets.zero,
             secondary: SettingsIconBadge(
               icon: Icons.cloud_off_outlined,
@@ -797,8 +904,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
     );
 
     final isMacOS =
-        !kIsWeb &&
-        (Platform.isMacOS || theme.platform == TargetPlatform.macOS);
+        !kIsWeb && (isMacOSUi || theme.platform == TargetPlatform.macOS);
 
     if (isMacOS && !widget.showAppBar) {
       final accent = MacosUiTokens.accent(isDark);
@@ -823,7 +929,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                 title: 'Sync across devices',
                 subtitle:
                     'End-to-end encrypted. Only your devices hold the keys.',
-                trailing: CupertinoSwitch(
+                trailing: AppSwitch(
                   value: true,
                   activeTrackColor: accent,
                   onChanged: (_) => _confirmTurnOffSync(),
@@ -832,8 +938,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
               ValueListenableBuilder<SyncState>(
                 valueListenable: SyncEngine.instance.stateNotifier,
                 builder: (context, syncState, _) {
-                  final syncing =
-                      syncState == SyncState.syncing || _isSyncing;
+                  final syncing = syncState == SyncState.syncing || _isSyncing;
                   final statusText = syncing
                       ? 'Syncing encrypted changes…'
                       : syncState == SyncState.offline
@@ -853,12 +958,19 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
               ),
               MacosSettingsRow(
                 title: 'Export recovery file',
-                subtitle:
-                    'Encrypted backup file protected by master password',
-                isLast: true,
+                subtitle: 'Encrypted backup file protected by master password',
                 trailing: MacosGlassPillButton(
                   label: 'Export…',
                   onPressed: _showExportRecoveryDialog,
+                ),
+              ),
+              MacosSettingsRow(
+                title: 'Change sync key',
+                subtitle: 'Re-encrypt synced data with a new key',
+                isLast: true,
+                trailing: MacosGlassPillButton(
+                  label: 'Change…',
+                  onPressed: _confirmRotateSyncKey,
                 ),
               ),
             ],
@@ -880,12 +992,17 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                   icon: const Icon(CupertinoIcons.plus, size: 14),
                   label: const Text(
                     'Add Device',
-                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   style: FilledButton.styleFrom(
                     backgroundColor: accent,
-                    foregroundColor: Colors.white,
-                    shape: const StadiumBorder(),
+                    foregroundColor: AppPalette.on(accent),
+                    shape: const RoundedRectangleBorder(
+                      borderRadius: AppRadius.radiusSm,
+                    ),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,
                       vertical: 8,
@@ -901,7 +1018,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                 ? const [
                     Padding(
                       padding: EdgeInsets.all(20),
-                      child: Center(child: CircularProgressIndicator()),
+                      child: Center(child: RoundedSpinner()),
                     ),
                   ]
                 : activeDevices.isEmpty
@@ -914,13 +1031,13 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                         width: 34,
                         height: 34,
                         decoration: BoxDecoration(
-                          shape: BoxShape.circle,
+                          borderRadius: AppRadius.radiusSm,
                           color: accent,
                         ),
-                        child: const Icon(
+                        child: Icon(
                           CupertinoIcons.desktopcomputer,
                           size: 16,
-                          color: Colors.white,
+                          color: AppPalette.on(accent),
                         ),
                       ),
                     ),
@@ -946,11 +1063,11 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                               width: 34,
                               height: 34,
                               decoration: BoxDecoration(
-                                shape: BoxShape.circle,
+                                borderRadius: AppRadius.radiusSm,
                                 color: isThisDevice
                                     ? accent
                                     : (isDark
-                                          ? const Color(0xFF3A3F52)
+                                          ? AppPalette.raisedDark
                                           : const Color(0xFF5F5F64)),
                               ),
                               child: Icon(
@@ -974,16 +1091,16 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
         ],
       );
 
-      return Material(
-        color: Colors.transparent,
-        child: leftColumn,
-      );
+      return Material(color: Colors.transparent, child: leftColumn);
     }
 
     final Widget responsiveBody = body;
 
     if (!widget.showAppBar) {
-      return Scaffold(backgroundColor: Colors.transparent, body: responsiveBody);
+      return Scaffold(
+        backgroundColor: Colors.transparent,
+        body: responsiveBody,
+      );
     }
 
     return Scaffold(
@@ -1001,7 +1118,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
           child: SizedBox(
             width: 22,
             height: 22,
-            child: CircularProgressIndicator(strokeWidth: 2),
+            child: RoundedSpinner(strokeWidth: 2),
           ),
         ),
       );
@@ -1014,7 +1131,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
     final visibleDevices = _devices.where((d) => !d.isRevoked).toList();
 
     if (visibleDevices.isEmpty) {
-      final isMac = !kIsWeb && Platform.isMacOS;
+      final isMac = isMacOSUi;
       return ListTile(
         contentPadding: EdgeInsets.zero,
         leading: SettingsIconBadge(
@@ -1034,15 +1151,15 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
         trailing: Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
           decoration: BoxDecoration(
-            color: Colors.green.withValues(alpha: 0.15),
-            borderRadius: BorderRadius.circular(8),
+            color: AppColors.success.withValues(alpha: 0.15),
+            borderRadius: BorderRadius.circular(AppRadius.sm),
           ),
           child: const Text(
             'Current',
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.bold,
-              color: Colors.green,
+              color: AppColors.success,
             ),
           ),
         ),
@@ -1080,8 +1197,8 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
         ? 'Up to date'
         : 'Behind';
     final syncStatusColor = switch (syncStatus) {
-      'Up to date' => Colors.green,
-      'Behind' => Colors.orange,
+      'Up to date' => AppColors.success,
+      'Behind' => AppColors.warningStrong,
       _ => Colors.grey,
     };
     final lastSyncAt = device.lastSeenAt ?? device.firstSyncAt;
@@ -1115,7 +1232,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(
                 color: Colors.grey.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(AppRadius.sm),
               ),
               child: const Text(
                 'Revoked',
@@ -1136,7 +1253,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                   ),
                   decoration: BoxDecoration(
                     color: syncStatusColor.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(AppRadius.sm),
                   ),
                   child: Text(
                     syncStatus,
@@ -1278,12 +1395,14 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
     });
 
     try {
-      final syncKey = SyncCrypto.instance.getSyncKey(keyVersion: 1);
+      final syncKey = SyncCrypto.instance.getSyncKey(
+        keyVersion: SyncCrypto.activeKeyVersion,
+      );
       final wrapBytes = await SyncCrypto.instance.wrapForDevice(
         syncKey: syncKey,
         deviceX25519Pub: SyncCrypto.decodeBase64Url(widget.deviceX25519Pub!),
         deviceId: widget.deviceId,
-        keyVersion: 1,
+        keyVersion: SyncCrypto.activeKeyVersion,
       );
       final wrapB64u = SyncCrypto.base64UrlNoPad(wrapBytes);
 
@@ -1294,7 +1413,7 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
         deviceEd25519Pub: widget.deviceEd25519Pub!,
         deviceX25519Pub: widget.deviceX25519Pub!,
         expiry: _expiresAt!,
-        activeKeyVersion: 1,
+        activeKeyVersion: SyncCrypto.activeKeyVersion,
         wrap: wrapB64u,
       );
 
@@ -1303,7 +1422,7 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
       final relayPayload = {
         'pairing_id': _pairingId!,
         'account_id': SyncCrypto.instance.accountIdBase64Url,
-        'key_version': 1,
+        'key_version': SyncCrypto.activeKeyVersion,
         'wrap': wrapB64u,
         if (directScan) 'direct_scan': true,
         if (identityPrivateKey.isNotEmpty)
@@ -1361,7 +1480,7 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
                       width: 90,
                       height: 90,
                       decoration: BoxDecoration(
-                        shape: BoxShape.circle,
+                        borderRadius: AppRadius.radiusSm,
                         color: theme.colorScheme.primary.withValues(
                           alpha: 0.10 + 0.12 * _animCtrl.value,
                         ),
@@ -1447,12 +1566,12 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
                   width: 64,
                   height: 64,
                   decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: Colors.green.withValues(alpha: 0.15),
+                    borderRadius: AppRadius.radiusSm,
+                    color: AppColors.success.withValues(alpha: 0.15),
                   ),
                   child: const Icon(
                     Icons.check_circle_rounded,
-                    color: Colors.green,
+                    color: AppColors.success,
                     size: 44,
                   ),
                 ),
@@ -1488,7 +1607,7 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
                   width: 64,
                   height: 64,
                   decoration: BoxDecoration(
-                    shape: BoxShape.circle,
+                    borderRadius: AppRadius.radiusSm,
                     color: theme.colorScheme.primary.withValues(alpha: 0.12),
                   ),
                   child: Icon(
@@ -1509,7 +1628,7 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
               ),
               const SizedBox(height: 6),
               Text(
-                'Compare this 6-digit verification code with the one shown on "${widget.deviceLabel}":',
+                'Pairing with "${widget.deviceLabel}"',
                 style: TextStyle(
                   fontSize: 13,
                   color: primaryBlack.withValues(alpha: 0.7),
@@ -1526,27 +1645,17 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
                   ),
                   decoration: BoxDecoration(
                     color: theme.colorScheme.primary.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(16),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
                     border: Border.all(
                       color: theme.colorScheme.primary.withValues(alpha: 0.25),
                       width: 1.5,
                     ),
                   ),
-                  child: Center(
-                    child: Text(
-                      '${_sasCode!.substring(0, 3)}  ${_sasCode!.substring(3, 6)}',
-                      style: TextStyle(
-                        fontSize: 34,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 4,
-                        color: theme.colorScheme.primary,
-                      ),
-                    ),
-                  ),
+                  child: Center(child: PairingCodeView(_sasCode!, size: 30)),
                 ),
               const SizedBox(height: 12),
               Text(
-                'Only approve if the 6-digit code matches exactly on both devices.',
+                'It shows the same code.',
                 style: TextStyle(
                   fontSize: 11,
                   color: primaryBlack.withValues(alpha: 0.5),
@@ -1650,7 +1759,7 @@ class _PairingMasterPasswordDialogState
                 onPressed: () => setState(() => _obscure = !_obscure),
               ),
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(AppRadius.md),
               ),
             ),
             onSubmitted: (_) {
@@ -1705,6 +1814,7 @@ class _PairingInviteQrDialogState extends State<_PairingInviteQrDialog> {
   bool _approving = false;
   bool _approved = false;
   String? _error;
+  bool _mismatch = false;
 
   @override
   void initState() {
@@ -1778,12 +1888,14 @@ class _PairingInviteQrDialogState extends State<_PairingInviteQrDialog> {
       final xPub = req['device_x25519_pub'] as String;
       final expiresAt = req['expires_at'] as String;
 
-      final syncKey = SyncCrypto.instance.getSyncKey(keyVersion: 1);
+      final syncKey = SyncCrypto.instance.getSyncKey(
+        keyVersion: SyncCrypto.activeKeyVersion,
+      );
       final wrapBytes = await SyncCrypto.instance.wrapForDevice(
         syncKey: syncKey,
         deviceX25519Pub: SyncCrypto.decodeBase64Url(xPub),
         deviceId: deviceId,
-        keyVersion: 1,
+        keyVersion: SyncCrypto.activeKeyVersion,
       );
       final wrapB64u = SyncCrypto.base64UrlNoPad(wrapBytes);
 
@@ -1794,7 +1906,7 @@ class _PairingInviteQrDialogState extends State<_PairingInviteQrDialog> {
         deviceEd25519Pub: edPub,
         deviceX25519Pub: xPub,
         expiry: expiresAt,
-        activeKeyVersion: 1,
+        activeKeyVersion: SyncCrypto.activeKeyVersion,
         wrap: wrapB64u,
       );
 
@@ -1803,7 +1915,7 @@ class _PairingInviteQrDialogState extends State<_PairingInviteQrDialog> {
       final relayPayload = {
         'pairing_id': pairingId,
         'account_id': SyncCrypto.instance.accountIdBase64Url,
-        'key_version': 1,
+        'key_version': SyncCrypto.activeKeyVersion,
         'wrap': wrapB64u,
         if (identityPrivateKey.isNotEmpty)
           'identity_private_key': identityPrivateKey,
@@ -1847,7 +1959,8 @@ class _PairingInviteQrDialogState extends State<_PairingInviteQrDialog> {
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 380),
-        child: Padding(
+        // Scrolls on a short window instead of cutting off the QR.
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1859,12 +1972,12 @@ class _PairingInviteQrDialogState extends State<_PairingInviteQrDialog> {
                     width: 64,
                     height: 64,
                     decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.green.withValues(alpha: 0.15),
+                      borderRadius: AppRadius.radiusSm,
+                      color: AppColors.success.withValues(alpha: 0.15),
                     ),
                     child: const Icon(
                       Icons.check_circle_rounded,
-                      color: Colors.green,
+                      color: AppColors.success,
                       size: 44,
                     ),
                   ),
@@ -1890,31 +2003,37 @@ class _PairingInviteQrDialogState extends State<_PairingInviteQrDialog> {
                   onPressed: () => Navigator.of(context).pop(),
                   child: const Text('Done'),
                 ),
-              ] else if (_incomingRequest != null) ...[
-                Center(
-                  child: Container(
-                    width: 60,
-                    height: 60,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: theme.colorScheme.primary.withValues(alpha: 0.12),
-                    ),
-                    child: Icon(
-                      Icons.security_rounded,
-                      color: theme.colorScheme.primary,
-                      size: 32,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
+              ] else if (_mismatch) ...[
                 const Text(
-                  'Confirm New Device',
+                  'Pairing cancelled',
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'The code did not match, so "$deviceLabel" was not added. '
+                  'If it was yours, start again on that device.',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: primaryBlack.withValues(alpha: 0.7),
+                    height: 1.35,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 20),
+                FilledButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Close'),
+                ),
+              ] else if (_incomingRequest != null) ...[
+                const Text(
+                  'Confirm new device',
                   style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  '"$deviceLabel" wants to join your sync chain. Verify this 6-digit code matches the new device:',
+                  'Tap the code shown on "$deviceLabel"',
                   style: TextStyle(
                     fontSize: 13,
                     color: primaryBlack.withValues(alpha: 0.7),
@@ -1924,31 +2043,31 @@ class _PairingInviteQrDialogState extends State<_PairingInviteQrDialog> {
                 ),
                 const SizedBox(height: 16),
                 if (_sasCode != null)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 14,
-                    ),
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.primary.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: theme.colorScheme.primary.withValues(alpha: 0.25),
-                        width: 1.5,
-                      ),
-                    ),
-                    child: Center(
-                      child: Text(
-                        '${_sasCode!.substring(0, 3)}  ${_sasCode!.substring(3, 6)}',
-                        style: TextStyle(
-                          fontSize: 32,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 4,
-                          color: theme.colorScheme.primary,
-                        ),
-                      ),
+                  AnimatedOpacity(
+                    duration: const Duration(milliseconds: 150),
+                    opacity: _approving ? 0.5 : 1,
+                    child: PairingCodeChoices(
+                      code: _sasCode!,
+                      enabled: !_approving,
+                      onPicked: (matched) {
+                        if (matched) {
+                          _approveIncoming();
+                        } else {
+                          setState(() => _mismatch = true);
+                        }
+                      },
                     ),
                   ),
+                if (_approving) ...[
+                  const SizedBox(height: 12),
+                  const Center(
+                    child: SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: RoundedSpinner(strokeWidth: 2),
+                    ),
+                  ),
+                ],
                 if (_error != null) ...[
                   const SizedBox(height: 12),
                   Text(
@@ -1960,34 +2079,6 @@ class _PairingInviteQrDialogState extends State<_PairingInviteQrDialog> {
                     textAlign: TextAlign.center,
                   ),
                 ],
-                const SizedBox(height: 20),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: _approving
-                            ? null
-                            : () => Navigator.of(context).pop(),
-                        child: const Text('Reject'),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: FilledButton(
-                        onPressed: _approving ? null : _approveIncoming,
-                        child: _approving
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Text('Approve'),
-                      ),
-                    ),
-                  ],
-                ),
               ] else ...[
                 const Row(
                   children: [
@@ -2019,7 +2110,7 @@ class _PairingInviteQrDialogState extends State<_PairingInviteQrDialog> {
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
+                      borderRadius: BorderRadius.circular(AppRadius.md),
                       boxShadow: [
                         BoxShadow(
                           color: Colors.black.withValues(alpha: 0.08),
@@ -2044,7 +2135,7 @@ class _PairingInviteQrDialogState extends State<_PairingInviteQrDialog> {
                     const SizedBox(
                       width: 14,
                       height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+                      child: RoundedSpinner(strokeWidth: 2),
                     ),
                     const SizedBox(width: 8),
                     Flexible(

@@ -26,7 +26,6 @@ import android.widget.TextView
 import com.nexxserve.nexxpass.R
 import io.flutter.embedding.engine.FlutterEngine
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 
 /**
  * Vault search shown from the autofill popup's "Search NexxPass" row.
@@ -75,7 +74,7 @@ class AutofillSearchActivity : AppCompatActivity() {
         }
     }
 
-    private val executor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val executor: ExecutorService = AutofillWorker.newExecutor("nexxpass-autofill-search")
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private lateinit var subtitleView: TextView
@@ -94,6 +93,10 @@ class AutofillSearchActivity : AppCompatActivity() {
     private var identityTargets: Map<AutofillId, NexxPassAutofillService.Companion.IdentityTarget>? = null
     private var formKind: String = "login"
     private var searchDomain: String = ""
+
+    /** The pin a pick adds when "Use in this app" is ticked; "" when not offered. */
+    private var rememberPin: String = ""
+    private var rememberBox: android.widget.CheckBox? = null
     private var lockedDialog: AlertDialog? = null
     private var isFilling: Boolean = false
 
@@ -177,9 +180,24 @@ class AutofillSearchActivity : AppCompatActivity() {
         } else {
             intent.getStringExtra(NexxPassAutofillService.EXTRA_SEARCH_PACKAGE).orEmpty()
         }
-        findViewById<View>(R.id.autofill_app_identity).bindAppIdentity(
-            AppIdentity.resolve(this, sourcePackage)
-        )
+        val sourceIdentity = AppIdentity.resolve(this, sourcePackage)
+        findViewById<View>(R.id.autofill_app_identity).bindAppIdentity(sourceIdentity)
+
+        // A login picked by hand for an app can be tied to that app, so the
+        // next time it is suggested straight away (and only to this app,
+        // signed as it is now). Not for a site: a browser is not the account.
+        if (noun == "login" && domain.isEmpty()) {
+            val app = AutofillMatchTarget.packageFor(
+                "", sourcePackage, AutofillMatchTarget.isBrowserPackage(this, sourcePackage)
+            )
+            rememberPin = AutofillMatchTarget.pinFacet(this, app)
+            if (rememberPin.isNotEmpty()) {
+                rememberBox = findViewById<android.widget.CheckBox>(R.id.autofill_search_remember).apply {
+                    text = "Use in ${sourceIdentity?.label ?: app} from now on"
+                    visibility = View.VISIBLE
+                }
+            }
+        }
 
         // Match the infinite-scrolling list's top padding to the actual
         // floating header height so the first card starts cleanly below it
@@ -361,6 +379,7 @@ class AutofillSearchActivity : AppCompatActivity() {
         if (isFilling) return
         isFilling = true
         subtitleView.text = "Filling…"
+        val appPin = if (rememberBox?.isChecked == true) rememberPin else ""
         executor.execute {
             try {
                 val unlocked =
@@ -410,6 +429,30 @@ class AutofillSearchActivity : AppCompatActivity() {
                             passwordIds = passwordIds
                         )
                 }
+                // A search pick is a use like any other: noted on this device,
+                // and a login's 2FA code copied (see AutofillPickActivity).
+                var totp: String? = null
+                var clearAfterMs = 0L
+                val pickedUuid = record["uuid"]
+                if (dataset != null && pickedUuid != null) {
+                    try {
+                        val reply = NexxPassAutofillService.queryBridge(
+                            selectedEngine,
+                            "pickedRecord",
+                            mapOf(
+                                "uuid" to pickedUuid,
+                                "domain" to searchDomain,
+                                "kind" to formKind,
+                                "appPin" to appPin,
+                                "appPinAdd" to true,
+                            ),
+                        ) as? Map<*, *>
+                        totp = (reply?.get("totp") as? String)?.takeIf { it.isNotEmpty() }
+                        clearAfterMs = (reply?.get("clearAfterMs") as? Number)?.toLong() ?: 0L
+                    } catch (_: Exception) {
+                        // An extra: the fill goes ahead without it.
+                    }
+                }
                 post {
                     if (dataset == null) {
                         isFilling = false
@@ -428,6 +471,12 @@ class AutofillSearchActivity : AppCompatActivity() {
                         record["uuid"]?.let { uuid ->
                             AutofillRecencyStore.noteUsed(this, searchDomain, uuid)
                         }
+                    }
+                    totp?.let { code ->
+                        AutofillClipboard.copySensitive(this, code, clearAfterMs)
+                        android.widget.Toast.makeText(
+                            applicationContext, "2FA code copied", android.widget.Toast.LENGTH_SHORT
+                        ).show()
                     }
                     setResult(
                         RESULT_OK,

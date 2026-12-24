@@ -18,7 +18,8 @@ void main() {
   setUp(() async {
     fakeVault = FakeVaultService(hasVault: true);
     await fakeVault.unlockVault(
-        Uint8List.fromList('testpassword123'.codeUnits));
+      Uint8List.fromList('testpassword123'.codeUnits),
+    );
     VaultService.instance = fakeVault;
     fakeTotp = FakeTotpService(codes: ['654321']);
     TotpService.instance = fakeTotp;
@@ -39,14 +40,16 @@ void main() {
       return null;
     });
     messenger.setMockMethodCallHandler(
-        const MethodChannel('com.nexxserve.nexxpass/platform'), (call) async {
-      if (call.method == 'setSensitiveClip') {
-        clipboardText = (call.arguments as Map)['text'] as String?;
-      } else if (call.method == 'clearSensitiveClip') {
-        clipboardText = '';
-      }
-      return null;
-    });
+      const MethodChannel('com.nexxserve.nexxpass/platform'),
+      (call) async {
+        if (call.method == 'setSensitiveClip') {
+          clipboardText = (call.arguments as Map)['text'] as String?;
+        } else if (call.method == 'clearSensitiveClip') {
+          clipboardText = '';
+        }
+        return null;
+      },
+    );
   });
 
   tearDown(() {
@@ -63,18 +66,21 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('a login with 2FA shows its live code alongside the password',
-      (tester) async {
-    final uuid = await fakeVault.addRecord(rust.NewRecord(
-      title: 'GitHub',
-      username: 'ada',
-      password: 'hunter2',
-      totpSecret: 'JBSWY3DPEHPK3PXP',
-      tags: const [],
-      recordType: rust.RecordType.login,
-      card: null,
-      uris: const [],
-    ));
+  testWidgets('a login with 2FA shows its live code alongside the password', (
+    tester,
+  ) async {
+    final uuid = await fakeVault.addRecord(
+      rust.NewRecord(
+        title: 'GitHub',
+        username: 'ada',
+        password: 'hunter2',
+        totpSecret: 'JBSWY3DPEHPK3PXP',
+        tags: const [],
+        recordType: rust.RecordType.login,
+        card: null,
+        uris: const [],
+      ),
+    );
 
     await pumpDetail(tester, uuid);
 
@@ -86,18 +92,21 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('an authenticator record leads with a large code, nothing else',
-      (tester) async {
-    final uuid = await fakeVault.addRecord(rust.NewRecord(
-      title: 'GitHub 2FA',
-      username: '',
-      password: '',
-      totpSecret: 'JBSWY3DPEHPK3PXP',
-      tags: const [],
-      recordType: rust.RecordType.authenticator,
-      card: null,
-      uris: const [],
-    ));
+  testWidgets('an authenticator record leads with a large code, nothing else', (
+    tester,
+  ) async {
+    final uuid = await fakeVault.addRecord(
+      rust.NewRecord(
+        title: 'GitHub 2FA',
+        username: '',
+        password: '',
+        totpSecret: 'JBSWY3DPEHPK3PXP',
+        tags: const [],
+        recordType: rust.RecordType.authenticator,
+        card: null,
+        uris: const [],
+      ),
+    );
 
     await pumpDetail(tester, uuid);
 
@@ -107,24 +116,26 @@ void main() {
     expect(find.text('Username'), findsNothing);
     expect(find.text('Password'), findsNothing);
     // Large presentation: the code is the subject of the screen.
-    final code = tester.widget<Text>(
-        find.text('654 321'));
+    final code = tester.widget<Text>(find.text('654 321'));
     expect(code.style!.fontSize, 34);
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('tapping the code copies it through the auto-clearing clipboard',
-      (tester) async {
-    final uuid = await fakeVault.addRecord(rust.NewRecord(
-      title: 'GitHub',
-      username: 'ada',
-      password: 'hunter2',
-      totpSecret: 'JBSWY3DPEHPK3PXP',
-      tags: const [],
-      recordType: rust.RecordType.login,
-      card: null,
-      uris: const [],
-    ));
+  testWidgets('tapping the code copies it through the auto-clearing clipboard', (
+    tester,
+  ) async {
+    final uuid = await fakeVault.addRecord(
+      rust.NewRecord(
+        title: 'GitHub',
+        username: 'ada',
+        password: 'hunter2',
+        totpSecret: 'JBSWY3DPEHPK3PXP',
+        tags: const [],
+        recordType: rust.RecordType.login,
+        card: null,
+        uris: const [],
+      ),
+    );
 
     await pumpDetail(tester, uuid);
 
@@ -142,17 +153,20 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('a record with no authenticator shows no code tile',
-      (tester) async {
-    final uuid = await fakeVault.addRecord(rust.NewRecord(
-      title: 'Plain',
-      username: 'ada',
-      password: 'hunter2',
-      tags: const [],
-      recordType: rust.RecordType.login,
-      card: null,
-      uris: const [],
-    ));
+  testWidgets('a record with no authenticator shows no code tile', (
+    tester,
+  ) async {
+    final uuid = await fakeVault.addRecord(
+      rust.NewRecord(
+        title: 'Plain',
+        username: 'ada',
+        password: 'hunter2',
+        tags: const [],
+        recordType: rust.RecordType.login,
+        card: null,
+        uris: const [],
+      ),
+    );
 
     await pumpDetail(tester, uuid);
 
@@ -161,17 +175,18 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('a login with no 2FA offers an "Add 2FA" action',
-      (tester) async {
-    final uuid = await fakeVault.addRecord(rust.NewRecord(
-      title: 'Plain',
-      username: 'ada',
-      password: 'hunter2',
-      tags: const [],
-      recordType: rust.RecordType.login,
-      card: null,
-      uris: const [],
-    ));
+  testWidgets('a login with no 2FA offers an "Add 2FA" action', (tester) async {
+    final uuid = await fakeVault.addRecord(
+      rust.NewRecord(
+        title: 'Plain',
+        username: 'ada',
+        password: 'hunter2',
+        tags: const [],
+        recordType: rust.RecordType.login,
+        card: null,
+        uris: const [],
+      ),
+    );
 
     await pumpDetail(tester, uuid);
 
@@ -183,18 +198,21 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('a login that already has 2FA is never offered it again',
-      (tester) async {
-    final uuid = await fakeVault.addRecord(rust.NewRecord(
-      title: 'GitHub',
-      username: 'ada',
-      password: 'hunter2',
-      totpSecret: 'JBSWY3DPEHPK3PXP',
-      tags: const [],
-      recordType: rust.RecordType.login,
-      card: null,
-      uris: const [],
-    ));
+  testWidgets('a login that already has 2FA is never offered it again', (
+    tester,
+  ) async {
+    final uuid = await fakeVault.addRecord(
+      rust.NewRecord(
+        title: 'GitHub',
+        username: 'ada',
+        password: 'hunter2',
+        totpSecret: 'JBSWY3DPEHPK3PXP',
+        tags: const [],
+        recordType: rust.RecordType.login,
+        card: null,
+        uris: const [],
+      ),
+    );
 
     await pumpDetail(tester, uuid);
 
@@ -204,22 +222,24 @@ void main() {
   });
 
   testWidgets('a card is never offered 2FA', (tester) async {
-    final uuid = await fakeVault.addRecord(rust.NewRecord(
-      title: 'Visa',
-      username: '',
-      password: '',
-      tags: const [],
-      recordType: rust.RecordType.card,
-      card: const rust.CardData(
-        cardholderName: 'ADA LOVELACE',
-        number: '4111111111111111',
-        expMonth: 3,
-        expYear: 2029,
-        code: '123',
-        brand: 'Visa',
+    final uuid = await fakeVault.addRecord(
+      rust.NewRecord(
+        title: 'Visa',
+        username: '',
+        password: '',
+        tags: const [],
+        recordType: rust.RecordType.card,
+        card: const rust.CardData(
+          cardholderName: 'ADA LOVELACE',
+          number: '4111111111111111',
+          expMonth: 3,
+          expYear: 2029,
+          code: '123',
+          brand: 'Visa',
+        ),
+        uris: const [],
       ),
-      uris: const [],
-    ));
+    );
 
     await pumpDetail(tester, uuid);
 

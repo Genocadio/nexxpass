@@ -1398,6 +1398,9 @@ fn bitwarden_passkey(login: &serde_json::Value) -> Option<PasskeyData> {
         sign_count,
         discoverable,
         transports: vec!["internal".to_string()],
+        // This format carries no PRF secrets; PRF stays off for the passkey.
+        prf_cred_with_uv: None,
+        prf_cred_without_uv: None,
     })
 }
 

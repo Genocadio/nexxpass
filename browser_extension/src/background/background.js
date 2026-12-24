@@ -15,6 +15,14 @@ if (typeof globalThis.nativeMessaging === 'undefined' && typeof importScripts ==
     console.error('[NexxPass Background] Failed to import native-messaging.js:', err);
   }
 }
+if (typeof globalThis.NexxPassSenderTrust === 'undefined' && typeof importScripts === 'function') {
+  try {
+    importScripts('../lib/sender-trust.js');
+  } catch (err) {
+    console.error('[NexxPass Background] Failed to import sender-trust.js:', err);
+  }
+}
+const Trust = globalThis.NexxPassSenderTrust;
 
 class BackgroundManager {
   constructor() {
@@ -39,6 +47,14 @@ class BackgroundManager {
     chrome.tabs.onRemoved.addListener((tabId) => {
       this.contextTabs.delete(tabId);
       this._clearPendingSave(tabId);
+      this._updateFillGrants((map) => Trust.clearTabGrants(map, tabId));
+    });
+
+    // A top-level navigation ends every grant the old page held.
+    chrome.tabs.onUpdated?.addListener((tabId, changeInfo) => {
+      if (changeInfo?.url) {
+        this._updateFillGrants((map) => Trust.clearTabGrants(map, tabId));
+      }
     });
 
     if (chrome.alarms?.onAlarm) {
@@ -49,7 +65,50 @@ class BackgroundManager {
       });
     }
 
+    // Manual fallback: right-click a field, or the keyboard shortcut.
+    if (chrome.contextMenus?.onClicked) {
+      chrome.runtime.onInstalled?.addListener(() => this._createContextMenus());
+      chrome.runtime.onStartup?.addListener(() => this._createContextMenus());
+      chrome.contextMenus.onClicked.addListener((info, tab) => this._onContextMenuClick(info, tab));
+    }
+    chrome.commands?.onCommand?.addListener((command, tab) => this._onCommand(command, tab));
+
     this._initialize();
+  }
+
+  _createContextMenus() {
+    const editable = { contexts: ['editable'], documentUrlPatterns: ['http://*/*', 'https://*/*'] };
+    chrome.contextMenus.removeAll(() => {
+      chrome.contextMenus.create({ id: 'nexxpass', title: chrome.i18n.getMessage('extName'), ...editable });
+      const item = (id, key) => chrome.contextMenus.create({
+        id, parentId: 'nexxpass', title: chrome.i18n.getMessage(key), ...editable
+      });
+      item('nexxpass:fill', 'ctxShowSuggestions');
+      chrome.contextMenus.create({ id: 'nexxpass:sep', parentId: 'nexxpass', type: 'separator', ...editable });
+      item('nexxpass:use-username', 'ctxUseAsUsername');
+      item('nexxpass:use-password', 'ctxUseAsPassword');
+      item('nexxpass:forget-fields', 'ctxForgetFields');
+    });
+  }
+
+  /** Sends the clicked menu item to the frame the user right-clicked in. */
+  _onContextMenuClick(info, tab) {
+    const action = String(info?.menuItemId || '').replace(/^nexxpass:/, '');
+    if (!tab?.id || !['fill', 'use-username', 'use-password', 'forget-fields'].includes(action)) return;
+    chrome.tabs.sendMessage(tab.id, { type: 'manualAction', action }, { frameId: info.frameId ?? 0 })
+      .catch(() => {});
+  }
+
+  /** The shortcut goes to every frame; only the one with focus acts on it. */
+  _onCommand(command, tab) {
+    if (command !== 'fill-focused-field') return;
+    const send = (tabId) => chrome.tabs.sendMessage(tabId, { type: 'manualAction', action: 'fill-focused' })
+      .catch(() => {});
+    if (tab?.id) {
+      send(tab.id);
+    } else {
+      chrome.tabs.query({ active: true, currentWindow: true }).then(([t]) => t?.id && send(t.id));
+    }
   }
 
   /**
@@ -146,7 +205,7 @@ class BackgroundManager {
 
       ctx.beginPath();
       ctx.arc(cx, cy, dotRadius, 0, Math.PI * 2);
-      ctx.fillStyle = '#F44336';
+      ctx.fillStyle = '#DC2626';
       ctx.fill();
 
       result[size] = ctx.getImageData(0, 0, size, size);
@@ -218,7 +277,21 @@ class BackgroundManager {
    * Handle messages from popup and content scripts
    */
   async _handleMessage(request, sender, sendResponse) {
-    console.log('[NexxPass Background] Message from', sender.url?.split('/').pop(), ':', request.type);
+    const fromExtensionPage = Trust.isExtensionPageSender(sender, chrome.runtime.getURL(''));
+    console.log('[NexxPass Background] Message:', request?.type, fromExtensionPage ? '(extension page)' : '(content)');
+
+    if (!fromExtensionPage && Trust.EXTENSION_PAGE_ONLY.has(request?.type)) {
+      sendResponse({
+        success: false,
+        error: { code: 'FORBIDDEN_SENDER', message: 'This request is only accepted from the NexxPass popup.' }
+      });
+      return;
+    }
+
+    // Content scripts never choose the site they act for: the browser says.
+    if (!fromExtensionPage && request && typeof request === 'object') {
+      request.domain = Trust.senderHost(sender);
+    }
 
     try {
       switch (request.type) {
@@ -227,7 +300,34 @@ class BackgroundManager {
           break;
 
         case 'capturePendingSave':
+          if (!request.domain) {
+            sendResponse({ success: false, error: { code: 'INVALID_ORIGIN', message: 'Unknown page origin.' } });
+            break;
+          }
+          if (request.capture && typeof request.capture === 'object') {
+            request.capture.domain = request.domain;
+            request.capture.url = Trust.senderPageUrl(sender)?.href || request.capture.url;
+          }
           await this._handleCapturePendingSave(sender.tab?.id, request, sendResponse);
+          break;
+
+        case 'openPopup':
+          // From the in-page menu's "Search vault…". Needs a browser that lets
+          // an extension open its popup (Chrome 127+); otherwise the menu
+          // tells the user to click the toolbar icon.
+          try {
+            await chrome.action.openPopup();
+            sendResponse({ success: true });
+          } catch (err) {
+            sendResponse({ success: false, error: { code: 'UNSUPPORTED', message: err?.message || 'Cannot open the popup.' } });
+          }
+          break;
+
+        case 'authorizeFill':
+          await this._updateFillGrants((map) =>
+            Trust.addGrants(map, request.tabId, Trust.ANY_FRAME, [request.credentialId], Date.now(), Trust.POPUP_GRANT_TTL_MS)
+          );
+          sendResponse({ success: true });
           break;
 
         case 'clearPendingSave':
@@ -284,11 +384,19 @@ class BackgroundManager {
           break;
 
         case 'getCredentialForFill':
-          await this._handleGetCredentialForFill(request, sendResponse);
+          if (fromExtensionPage) {
+            await this._handleGetCredentialForFill(request, sendResponse);
+          } else {
+            await this._handleContentFill(request, sender, sendResponse);
+          }
           break;
 
         case 'saveCredential':
-          await this._handleSaveCredential(request, sendResponse);
+          if (fromExtensionPage) {
+            await this._handleSaveCredential(request, sendResponse);
+          } else {
+            await this._handleContentSave(request, sender, sendResponse);
+          }
           break;
 
         case 'generatePassword':
@@ -300,6 +408,10 @@ class BackgroundManager {
           break;
 
         case 'showAutofillMenu':
+          if (!request.domain) {
+            sendResponse({ success: false, error: { code: 'INVALID_ORIGIN', message: 'Unknown page origin.' } });
+            break;
+          }
           await this._handleShowAutofillMenu(request, sender, sendResponse);
           break;
 
@@ -503,6 +615,10 @@ class BackgroundManager {
         await this._clearPendingSave(tabId);
         pendingSave = null;
       }
+      // Only offer it again on the site it was captured on.
+      if (pendingSave && pendingSave.capture?.domain !== request.domain) {
+        pendingSave = null;
+      }
     }
 
     // Refresh live vault status so the content script knows immediately whether to render the locked dot
@@ -576,9 +692,15 @@ class BackgroundManager {
         const creds = searchResp?.success ? (searchResp.data?.credentials || []) : [];
         if (creds.length > 0) {
           const submittedUser = (capture.username || '').trim().toLowerCase();
-          matchedCredential =
-            (submittedUser && creds.find(c => (c.username || '').trim().toLowerCase() === submittedUser)) ||
-            creds[0];
+          if (submittedUser) {
+            // A different username is a different account: offer "Save", not "Update".
+            matchedCredential = creds.find(c => (c.username || '').trim().toLowerCase() === submittedUser) || null;
+          } else if (!capture.generated && (creds.length === 1 || !capture.isPasswordChange)) {
+            // No username on the page (second step of a sign-in, or a change
+            // form): the site's login is the one being used or changed.
+            // A change form with several saved logins is ambiguous: save as new.
+            matchedCredential = creds[0];
+          }
 
           if (matchedCredential && capture.recordType === 'login' && !capture.totpSecret) {
             const fillResp = await this.nativeMessaging.fillCredential(
@@ -739,8 +861,11 @@ class BackgroundManager {
    */
   async _handleGetCredentialForFill(request, sendResponse) {
     try {
+      // Extension pages only (the popup): it may copy an entry on a page with no site.
       const { credentialId, domain } = request;
-      const response = await this.nativeMessaging.fillCredential(credentialId, domain);
+      const response = await this.nativeMessaging.fillCredential(credentialId, domain, {
+        unboundDomain: !domain
+      });
       
       // Clear password from memory after short delay
       if (response.success && response.data?.password) {
@@ -759,6 +884,118 @@ class BackgroundManager {
         }
       });
     }
+  }
+
+  async _getFillGrants() {
+    try {
+      const res = await chrome.storage.session?.get('fillGrants');
+      return res?.fillGrants || {};
+    } catch (_) {
+      return this._memoryFillGrants || {};
+    }
+  }
+
+  /** Serialised read-modify-write of the grant map (kept in session storage so it survives worker sleep). */
+  _updateFillGrants(mutate) {
+    this._grantQueue = (this._grantQueue || Promise.resolve()).then(async () => {
+      const next = mutate(await this._getFillGrants());
+      this._memoryFillGrants = next;
+      try {
+        await chrome.storage.session?.set({ fillGrants: next });
+      } catch (_) {
+        // memory copy above is the fallback
+      }
+    }).catch((err) => console.warn('[NexxPass Background] Fill grant update failed:', err?.message));
+    return this._grantQueue;
+  }
+
+  /**
+   * Handle: getCredentialForFill from a content script.
+   * Served only for an entry the extension just offered to this tab: the
+   * frame's own menu, or the user's pick in the popup.
+   */
+  async _handleContentFill(request, sender, sendResponse) {
+    const tabId = sender?.tab?.id;
+    const credentialId = typeof request.credentialId === 'string' ? request.credentialId : '';
+    if (!request.domain || tabId == null || !credentialId) {
+      sendResponse({ success: false, error: { code: 'INVALID_ORIGIN', message: 'Unknown page origin.' } });
+      return;
+    }
+    await this._grantQueue;
+    const grant = Trust.findGrant(await this._getFillGrants(), tabId, sender.frameId, credentialId, Date.now());
+    if (!grant) {
+      sendResponse({ success: false, error: { code: 'FILL_NOT_OFFERED', message: 'Pick this item from NexxPass to fill it.' } });
+      return;
+    }
+    try {
+      const response = await this.nativeMessaging.fillCredential(credentialId, request.domain);
+      const recordType = response?.data?.recordType;
+      // Cards and identities have no site binding, so a popup pick only fills
+      // them into frames of the page the user is looking at, not into a
+      // third-party frame embedded in it.
+      if (
+        response?.success &&
+        grant === 'tab' &&
+        (recordType === 'card' || recordType === 'identity') &&
+        !Trust.isSameOriginAsTop(sender)
+      ) {
+        sendResponse({ success: false, error: { code: 'CROSS_ORIGIN_FRAME', message: 'Not filled into an embedded frame.' } });
+        return;
+      }
+      if (response?.success) this._noteLastUsed(request.domain, credentialId);
+      sendResponse(response);
+    } catch (err) {
+      sendResponse({ success: false, error: { code: 'NATIVE_ERROR', message: err.message } });
+    }
+  }
+
+  /** Remembers the entry last filled on a site (this browser session only). */
+  async _noteLastUsed(host, credentialId) {
+    try {
+      const res = await chrome.storage.session?.get('lastUsedByHost');
+      const map = res?.lastUsedByHost || {};
+      map[host] = credentialId;
+      await chrome.storage.session?.set({ lastUsedByHost: map });
+    } catch (_) {
+      // ordering hint only
+    }
+  }
+
+  async _lastUsedFor(host) {
+    try {
+      const res = await chrome.storage.session?.get('lastUsedByHost');
+      return res?.lastUsedByHost?.[host] || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /**
+   * Handle: saveCredential from a content script's save banner.
+   * Saves what the background captured for this tab, for the sender's own
+   * site; the only existing entry it may update is the one it matched.
+   */
+  async _handleContentSave(request, sender, sendResponse) {
+    const tabId = sender?.tab?.id;
+    const pending = await this._getPendingSave(tabId);
+    if (!pending?.capture || !request.domain) {
+      sendResponse({ success: false, error: { code: 'NO_PENDING_SAVE', message: 'Nothing to save on this page.' } });
+      return;
+    }
+    if ((pending.capture.domain || '') !== request.domain) {
+      sendResponse({ success: false, error: { code: 'DOMAIN_MISMATCH', message: 'Save request does not match this page.' } });
+      return;
+    }
+    const payload = { ...pending.capture };
+    const requestedExisting = request.credentialData?.existingId;
+    if (requestedExisting) {
+      if (requestedExisting !== pending.matchedCredential?.id) {
+        sendResponse({ success: false, error: { code: 'INVALID_PARAMS', message: 'Cannot update that item from this page.' } });
+        return;
+      }
+      payload.existingId = requestedExisting;
+    }
+    await this._handleSaveCredential({ credentialData: payload }, sendResponse);
   }
 
   /**
@@ -892,6 +1129,20 @@ class BackgroundManager {
       }
 
       const credentials = searchResponse.data?.credentials || [];
+      // The entry used last on this site comes first; the app's ranking otherwise.
+      const lastUsed = await this._lastUsedFor(request.domain);
+      const lastIdx = lastUsed ? credentials.findIndex((c) => c?.id === lastUsed) : -1;
+      if (lastIdx > 0) credentials.unshift(...credentials.splice(lastIdx, 1));
+      await this._updateFillGrants((map) =>
+        Trust.addGrants(
+          map,
+          sender?.tab?.id,
+          sender?.frameId,
+          credentials.map((c) => c?.id),
+          Date.now(),
+          Trust.MENU_GRANT_TTL_MS
+        )
+      );
       let passkeys = [];
 
       if (formKind === 'login' || request.includePasskeys) {

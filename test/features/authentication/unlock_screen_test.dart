@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,6 +9,8 @@ import 'package:nexxpass/services/vault_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../helpers/vault_service_fake.dart';
+
+import 'package:nexxpass/core/utils/platform_ui.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -172,7 +172,7 @@ void main() {
     testWidgets('on macOS input box matches macOS rounded corner style', (
       tester,
     ) async {
-      final isMac = !kIsWeb && Platform.isMacOS;
+      final isMac = isMacOSUi;
       await tester.pumpWidget(
         ProviderScope(
           overrides: [

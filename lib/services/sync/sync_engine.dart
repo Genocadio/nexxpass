@@ -14,13 +14,16 @@ import '../../core/rust/errors.dart' as rust_errors;
 import '../../core/rust/frb_generated.dart';
 import '../../core/utils/perf_log.dart';
 import '../../services/vault_service.dart';
+import 'android_background_sync.dart';
 import 'sync_client.dart';
+import 'sync_live_events.dart';
 import 'sync_conflict_service.dart';
 import 'sync_crypto.dart';
 import 'sync_duplicate_cleanup.dart';
 import 'sync_folder_dedup.dart';
 import 'sync_outbox.dart';
 import 'sync_protocol_error.dart';
+import 'sync_rotation.dart';
 import 'sync_version_store.dart';
 
 enum SyncState { idle, syncing, offline, error }
@@ -88,10 +91,15 @@ String syncImportFailureMessage(Object error) {
 /// and acknowledgment loops without blocking UI threads.
 class SyncEngine {
   static final SyncEngine instance = SyncEngine._();
-  SyncEngine._() : _client = SyncClient();
+  SyncEngine._() : _client = SyncClient(), _liveAllowed = true;
 
   @visibleForTesting
-  SyncEngine.forTesting(SyncClient client) : _client = client;
+  SyncEngine.forTesting(SyncClient client, {bool liveEvents = false})
+    : _client = client,
+      _liveAllowed = liveEvents;
+
+  /// Off in tests unless asked for: a live connection needs a real server.
+  final bool _liveAllowed;
 
   final SyncClient _client;
   final SyncOutbox _outbox = SyncOutbox.instance;
@@ -282,6 +290,188 @@ class SyncEngine {
   int _attachmentBytesDownloaded = 0;
   Timer? _debounceTimer;
   Timer? _periodicTimer;
+  Timer? _liveDebounce;
+  bool _inForeground = true;
+  bool _syncRequestedWhileBusy = false;
+
+  late final SyncRotation _rotation = SyncRotation(_client);
+  DateTime? _lastRotationCheck;
+  Timer? _rotationHeartbeat;
+  bool _rotating = false;
+
+  /// Whether this device is rotating the sync key right now (for the UI).
+  bool get isRotatingKey => _rotating;
+
+  /// About once an hour, see whether a rotation started or finished on
+  /// another device. Items under a new key also trigger this, but a
+  /// completed rotation is otherwise invisible until then.
+  Future<void> _maybeCheckRotation() async {
+    if (!_liveAllowed || _rotating) return;
+    final last = _lastRotationCheck;
+    if (last != null &&
+        DateTime.now().difference(last) < const Duration(hours: 1)) {
+      return;
+    }
+    _lastRotationCheck = DateTime.now();
+    await _rotation.follow();
+  }
+
+  /// Rotates the account's sync key from this device: starts the rotation,
+  /// re-encrypts every synced item (live and in Recently Deleted, records
+  /// and folders) under the new key, and completes it. [onProgress] gets
+  /// short status lines for the UI. Safe to run again after a failure: it
+  /// resumes a rotation this device holds the key for.
+  Future<void> rotateSyncKey({
+    String mode = 'routine',
+    void Function(String status)? onProgress,
+  }) async {
+    if (_rotating) return;
+    if (!SettingsStore.syncEnabled || !VaultService.instance.isUnlocked()) {
+      throw StateError('Unlock the vault with sync on to rotate the key.');
+    }
+    _rotating = true;
+    try {
+      onProgress?.call('Syncing first');
+      await triggerSync(silent: false);
+      if (stateNotifier.value == SyncState.error) {
+        throw StateError(lastErrorNotifier.value ?? 'Sync failed.');
+      }
+
+      if (SyncCrypto.pendingKeyVersion == null) {
+        onProgress?.call('Creating the new key');
+        await _rotation.start(mode: mode);
+      } else {
+        // A rotation already holds a target key here: claim its lease if
+        // the owner went away, then carry on with the sweep.
+        try {
+          await _client.resumeRotation();
+        } catch (_) {
+          // Already the owner, or the lease is still live elsewhere.
+        }
+      }
+      _rotationHeartbeat?.cancel();
+      _rotationHeartbeat = Timer.periodic(const Duration(minutes: 5), (_) {
+        unawaited(
+          _client.heartbeatRotation().catchError((Object e) {
+            debugPrint('[SyncEngine] Rotation heartbeat failed: $e');
+            return <String, dynamic>{};
+          }),
+        );
+      });
+
+      onProgress?.call('Re-encrypting items');
+      final folders = await VaultService.instance.listFolders();
+      final records = await VaultService.instance.listRecords();
+      final trashed = await VaultService.instance.listTrashedRecords();
+      for (final folder in folders) {
+        await enqueueFolderMutation(uuid: folder.uuid, isDeleted: false);
+      }
+      for (final record in [...records, ...trashed]) {
+        await enqueueLocalMutation(uuid: record.uuid, isDeleted: false);
+      }
+
+      for (var attempt = 1; ; attempt++) {
+        onProgress?.call('Uploading');
+        await triggerSync(silent: false);
+        if (stateNotifier.value == SyncState.error) {
+          throw StateError(lastErrorNotifier.value ?? 'Sync failed.');
+        }
+        try {
+          onProgress?.call('Finishing');
+          await _client.completeRotation();
+          break;
+        } on SyncProtocolError catch (e) {
+          // A conflict means items remain under the old key (an edit raced
+          // the sweep); sync again and retry a few times.
+          if (e.code != SyncErrorCode.conflict || attempt >= 3) rethrow;
+        }
+      }
+      await _rotation.promotePending();
+      _lastRotationCheck = DateTime.now();
+      onProgress?.call('Done');
+    } finally {
+      _rotationHeartbeat?.cancel();
+      _rotationHeartbeat = null;
+      _rotating = false;
+    }
+  }
+
+  /// Set when the account key was rotated by another device (see
+  /// [SyncKeyRotatedError]); cleared by re-pairing or turning sync off.
+  bool _keyRotatedElsewhere = false;
+  int _periodicTicks = 0;
+
+  /// The live connection to the server's event stream (see
+  /// [SyncLiveEvents]); open while sync works, the app is in front and the
+  /// vault is unlocked.
+  late final SyncLiveEvents _live = SyncLiveEvents(
+    open: _client.openSyncEvents,
+    onEvent: _onLiveEvent,
+    onReconnected: () => unawaited(triggerSync(silent: true)),
+  );
+
+  /// WorkManager jobs on Android (see [AndroidBackgroundSync]).
+  late final AndroidBackgroundSync _background = AndroidBackgroundSync(
+    syncNow: _syncForBackgroundJob,
+    isAndroid: _liveAllowed ? null : false,
+  );
+
+  /// A background job's request: sync only if the keys are in memory.
+  Future<String> _syncForBackgroundJob() async {
+    if (!SettingsStore.syncEnabled || !VaultService.instance.isUnlocked()) {
+      return 'skipped';
+    }
+    await triggerSync(silent: true);
+    return switch (stateNotifier.value) {
+      SyncState.error || SyncState.offline => 'failed',
+      _ => 'synced',
+    };
+  }
+
+  /// Whether changes from other devices arrive live (for status UI/tests).
+  bool get liveEventsConnected => _live.isConnected;
+
+  void _onLiveEvent(SyncLiveEvent event) {
+    switch (event) {
+      case SyncLiveChanged(:final seq):
+        // Our own push also produces an event; once pulled past it, skip.
+        if (seq != null && seq <= SettingsStore.syncWatermarkSeq) return;
+      case SyncLiveRevoked():
+        break;
+    }
+    // A burst of commits (a batch from another device) becomes one pull.
+    _liveDebounce?.cancel();
+    _liveDebounce = Timer(const Duration(milliseconds: 400), () {
+      unawaited(triggerSync(silent: true));
+    });
+  }
+
+  /// Opens the live stream if everything it needs is in place; closes it
+  /// otherwise. Called after each sync and on lifecycle changes.
+  void _updateLiveEvents() {
+    final wanted =
+        _inForeground &&
+        SettingsStore.syncEnabled &&
+        SettingsStore.syncRegisteredOnServer &&
+        SettingsStore.syncDeviceId.isNotEmpty &&
+        VaultService.instance.isUnlocked() &&
+        _liveAllowed;
+    if (wanted) {
+      _live.start();
+    } else {
+      _live.stop();
+    }
+    _background.setPeriodic(
+      SettingsStore.syncEnabled && SettingsStore.syncRegisteredOnServer,
+    );
+  }
+
+  /// The vault locked: no live connection without the device key in memory.
+  void stopLiveEvents() {
+    _liveDebounce?.cancel();
+    _live.stop();
+  }
+
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
   AppLifecycleListener? _lifecycleListener;
   bool _initialized = false;
@@ -292,6 +482,8 @@ class SyncEngine {
   void initialize() {
     if (_initialized) return;
     _initialized = true;
+
+    _background.attach();
 
     // 0. Preload persistence caches
     unawaited(_outbox.init());
@@ -322,8 +514,15 @@ class SyncEngine {
       onPause: () {
         _periodicTimer?.cancel();
         _periodicTimer = null;
+        _inForeground = false;
+        _live.stop();
+        // Edits made just before switching apps still reach the server.
+        if (SettingsStore.syncEnabled && _outbox.pendingCount > 0) {
+          _background.syncSoon();
+        }
       },
       onResume: () {
+        _inForeground = true;
         _startPeriodicTimer();
         if (SettingsStore.syncEnabled && VaultService.instance.isUnlocked()) {
           debugPrint('[SyncEngine] App resumed, resuming sync check...');
@@ -344,6 +543,9 @@ class SyncEngine {
   void _startPeriodicTimer() {
     _periodicTimer?.cancel();
     _periodicTimer = Timer.periodic(const Duration(minutes: 5), (_) {
+      // With the live stream up, polling is only a safety net: every 15 min.
+      _periodicTicks++;
+      if (_live.isConnected && _periodicTicks % 3 != 0) return;
       if (SettingsStore.syncEnabled && VaultService.instance.isUnlocked()) {
         debugPrint('[SyncEngine] Periodic sync timer fired.');
         unawaited(triggerSync(silent: true));
@@ -356,6 +558,9 @@ class SyncEngine {
     _lifecycleListener?.dispose();
     _debounceTimer?.cancel();
     _periodicTimer?.cancel();
+    _rateLimitTimer?.cancel();
+    _rotationHeartbeat?.cancel();
+    stopLiveEvents();
     _initialized = false;
   }
 
@@ -386,6 +591,8 @@ class SyncEngine {
   /// database, and notifies the root app to reset to the setup screen.
   Future<void> handleDeviceRevoked({bool wipeLocalVault = true}) async {
     _debounceTimer?.cancel();
+    _keyRotatedElsewhere = false;
+    stopLiveEvents();
     SettingsStore.syncEnabled = false;
     SettingsStore.syncRegisteredOnServer = false;
     SettingsStore.syncSeedState = SyncSeedState.needed;
@@ -939,7 +1146,7 @@ class SyncEngine {
           jsonBytes: utf8.encode(jsonEncode(folderPayload)),
           itemId: folder.uuid,
           newItemVersion: 1,
-          keyVersion: 1,
+          keyVersion: SyncCrypto.writeKeyVersion,
         );
         mutations.add(
           SyncMutation(
@@ -947,7 +1154,7 @@ class SyncEngine {
             operationId: const Uuid().v4(),
             itemId: folder.uuid,
             baseVersion: 0,
-            keyVersion: 1,
+            keyVersion: SyncCrypto.writeKeyVersion,
             blob: blob,
           ),
         );
@@ -970,7 +1177,7 @@ class SyncEngine {
         final blob = await SyncCrypto.instance.encryptRecordBlob(
           itemId: record.uuid,
           newItemVersion: 1,
-          keyVersion: 1,
+          keyVersion: SyncCrypto.writeKeyVersion,
         );
         mutations.add(
           SyncMutation(
@@ -978,7 +1185,7 @@ class SyncEngine {
             operationId: const Uuid().v4(),
             itemId: record.uuid,
             baseVersion: 0,
-            keyVersion: 1,
+            keyVersion: SyncCrypto.writeKeyVersion,
             blob: blob,
           ),
         );
@@ -989,9 +1196,7 @@ class SyncEngine {
       }
 
       final enqueuedTotal =
-          unsyncedFolders.length +
-          unsyncedRecords.length -
-          skippedDuplicates;
+          unsyncedFolders.length + unsyncedRecords.length - skippedDuplicates;
       await flushChunk();
       if (enqueuedTotal > 0 || skippedDuplicates > 0) {
         perfLog(
@@ -1012,6 +1217,9 @@ class SyncEngine {
   /// the user explicitly requested sync. Errors/offline are still surfaced.
   Future<void> triggerSync({bool silent = true}) async {
     if (!SettingsStore.syncEnabled) {
+      stopLiveEvents();
+      _keyRotatedElsewhere = false;
+      _background.setPeriodic(false);
       if (VaultService.instance.isUnlocked()) {
         await deduplicateFolders();
       }
@@ -1031,8 +1239,17 @@ class SyncEngine {
       return;
     }
 
+    // Retrying cannot help until the device is paired again (which restarts
+    // the app's sync state); keep showing why instead of failing each poll.
+    if (_keyRotatedElsewhere) {
+      _setSyncError(SyncKeyRotatedError.userMessage);
+      return;
+    }
+
     if (_isBusy) {
       if (!silent) stateNotifier.value = SyncState.syncing;
+      // A live event during a sync must not be lost: run once more after.
+      _syncRequestedWhileBusy = true;
       return;
     }
     _isBusy = true;
@@ -1046,6 +1263,7 @@ class SyncEngine {
       stateNotifier.value = SyncState.idle;
     }
     var retriedAfterDeviceReEnrollment = false;
+    var followedRotation = false;
 
     try {
       while (true) {
@@ -1053,6 +1271,7 @@ class SyncEngine {
           debugPrint(
             '[SyncEngine] Sync starting (registered: ${SettingsStore.syncRegisteredOnServer}, account: ${SettingsStore.syncAccountId})',
           );
+          await _maybeCheckRotation();
           final syncStartedAt = Stopwatch()..start();
           _attachmentUploadCount = 0;
           _attachmentDownloadCount = 0;
@@ -1244,6 +1463,29 @@ class SyncEngine {
           );
           debugPrint('[SyncEngine] Sync cycle completed successfully.');
           return;
+        } on SyncKeyRotatedError catch (e) {
+          debugPrint('[SyncEngine] $e');
+          // Most often another device rotated the key: pick up this
+          // device's wrap of it and sync again, once.
+          if (!followedRotation) {
+            followedRotation = true;
+            try {
+              if (await _rotation.follow()) {
+                debugPrint('[SyncEngine] Followed a key rotation; retrying.');
+                continue;
+              }
+            } on SyncKeyRotatedError catch (followError) {
+              debugPrint('[SyncEngine] Cannot follow: $followError');
+            } catch (followError) {
+              debugPrint('[SyncEngine] Rotation check failed: $followError');
+              _setSyncError('Server error ($followError)');
+              return;
+            }
+          }
+          _keyRotatedElsewhere = true;
+          stopLiveEvents();
+          _setSyncError(SyncKeyRotatedError.userMessage);
+          return;
         } on SocketException catch (e) {
           debugPrint('[SyncEngine] Offline / network unreachable: $e');
           stateNotifier.value = SyncState.offline;
@@ -1265,6 +1507,13 @@ class SyncEngine {
           if (isDeviceRevokedOrUnauthorized(e)) {
             await handleDeviceRevoked();
             lastErrorNotifier.value = 'Device session revoked';
+            return;
+          }
+          if (syncErrorCode(e) == SyncErrorCode.rateLimited) {
+            // Not an error the person can act on: wait as asked, then retry.
+            _scheduleRateLimitRetry(
+              e is SyncProtocolError ? e.retryAfterSeconds : null,
+            );
             return;
           }
           if (!retriedAfterDeviceReEnrollment &&
@@ -1291,7 +1540,29 @@ class SyncEngine {
           stateNotifier.value != SyncState.error) {
         stateNotifier.value = SyncState.idle;
       }
+      _updateLiveEvents();
+      if (_syncRequestedWhileBusy) {
+        _syncRequestedWhileBusy = false;
+        if (stateNotifier.value == SyncState.idle) {
+          scheduleMicrotask(() => unawaited(triggerSync(silent: true)));
+        }
+      }
     }
+  }
+
+  Timer? _rateLimitTimer;
+
+  /// The server said "too many requests": stay quiet (no error banner) and
+  /// sync again once its window has passed. Bounded so a bad header can
+  /// neither spin nor park sync for long.
+  void _scheduleRateLimitRetry(int? retryAfterSeconds) {
+    final seconds = (retryAfterSeconds ?? 30).clamp(5, 600);
+    debugPrint('[SyncEngine] Rate limited; retrying in ${seconds}s.');
+    stateNotifier.value = SyncState.idle;
+    _rateLimitTimer?.cancel();
+    _rateLimitTimer = Timer(Duration(seconds: seconds), () {
+      unawaited(triggerSync(silent: true));
+    });
   }
 
   /// Debounced trigger for local changes (e.g. user created or edited a record).
@@ -1400,7 +1671,7 @@ class SyncEngine {
           jsonBytes: utf8.encode(jsonEncode(folderPayload)),
           itemId: uuid,
           newItemVersion: 1,
-          keyVersion: 1,
+          keyVersion: SyncCrypto.writeKeyVersion,
         );
         mutations.add(
           SyncMutation(
@@ -1408,7 +1679,7 @@ class SyncEngine {
             operationId: const Uuid().v4(),
             itemId: uuid,
             baseVersion: 0,
-            keyVersion: 1,
+            keyVersion: SyncCrypto.writeKeyVersion,
             blob: blob,
           ),
         );
@@ -1429,7 +1700,7 @@ class SyncEngine {
         final blob = await SyncCrypto.instance.encryptRecordBlob(
           itemId: uuid,
           newItemVersion: 1,
-          keyVersion: 1,
+          keyVersion: SyncCrypto.writeKeyVersion,
         );
         mutations.add(
           SyncMutation(
@@ -1437,7 +1708,7 @@ class SyncEngine {
             operationId: const Uuid().v4(),
             itemId: uuid,
             baseVersion: 0,
-            keyVersion: 1,
+            keyVersion: SyncCrypto.writeKeyVersion,
             blob: blob,
           ),
         );
@@ -1847,88 +2118,36 @@ class SyncEngine {
             appliedTombstones++;
           } else if (item.blob != null && item.blob!.isNotEmpty) {
             try {
-              final conflictingMutation = pendingLocalMutations
-                  .cast<SyncMutation?>()
-                  .firstWhere(
-                    (m) => m?.itemId == item.itemId,
-                    orElse: () => null,
-                  );
-
-              var skipRemoteOverride = false;
-              if (conflictingMutation != null) {
-                // Last-Write-Wins (newer overrides) — no conflict prompts or
-                // duplicate "(Conflicted Copy)" forks.
-                try {
-                  final remoteUpdatedMs =
-                      DateTime.tryParse(item.updatedAt)
-                          ?.millisecondsSinceEpoch ??
-                      0;
-                  int localUpdatedMs = 0;
-                  try {
-                    final localRecord = await VaultService.instance.getRecord(
-                      item.itemId,
-                    );
-                    localUpdatedMs = localRecord.updatedAt * 1000;
-                  } catch (_) {
-                    // Folder or missing local record: let remote win cleanly.
-                  }
-
-                  if (localUpdatedMs > remoteUpdatedMs + 1000 &&
-                      conflictingMutation.op == 'put') {
-                    // Local edit is strictly newer: rebase the pending local
-                    // mutation onto `item.version` and keep local data so the
-                    // push phase cleanly publishes the newer edit.
-                    final rebasedBlob = await SyncCrypto.instance
-                        .encryptRecordBlob(
-                          itemId: item.itemId,
-                          newItemVersion: item.version + 1,
-                          keyVersion: 1,
-                        );
-                    await _outbox.acknowledge([
-                      conflictingMutation.operationId,
-                    ]);
-                    await _outbox.enqueue(
-                      op: 'put',
-                      itemId: item.itemId,
-                      baseVersion: item.version,
-                      keyVersion: 1,
-                      blob: rebasedBlob,
-                    );
-                    versionUpdates[item.itemId] = (
-                      version: item.version,
-                      deleted: false,
-                    );
-                    skipRemoteOverride = true;
-                  } else {
-                    // Remote is newer (or equal): drop stale local mutation
-                    // and let the incoming remote version override cleanly.
-                    await _outbox.acknowledge([
-                      conflictingMutation.operationId,
-                    ]);
-                  }
-                } catch (lwwErr) {
-                  debugPrint(
-                    '[SyncEngine] LWW resolution fallback to remote for ${item.itemId}: $lwwErr',
-                  );
-                  await _outbox.acknowledge([conflictingMutation.operationId]);
-                }
-              }
-
-              if (!skipRemoteOverride) {
-                incomingItems.add(
-                  rust.SyncPullItem(
-                    itemId: item.itemId,
-                    version: item.version,
-                    keyVersion: item.keyVersion ?? 1,
-                    blob: item.blob!,
-                  ),
+              // A pending local edit of this item is NOT resolved here. Rust
+              // merges it with the remote version field by field at commit
+              // (sync_commit_pull_page): both sides' edits survive, a field
+              // changed differently on both sides keeps the local value and
+              // the remote version becomes a conflict copy, and the outbox
+              // row is rebased onto the remote version. The old whole-record,
+              // wall-clock last-write-wins here dropped one side's edit.
+              final itemKeyVersion = item.keyVersion;
+              if (itemKeyVersion != null &&
+                  itemKeyVersion != SyncCrypto.activeKeyVersion &&
+                  itemKeyVersion != SyncCrypto.pendingKeyVersion) {
+                throw SyncKeyRotatedError(
+                  seenKeyVersion: itemKeyVersion,
+                  heldKeyVersion: SyncCrypto.activeKeyVersion,
                 );
-                versionUpdates[item.itemId] = (
+              }
+              incomingItems.add(
+                rust.SyncPullItem(
+                  itemId: item.itemId,
                   version: item.version,
-                  deleted: false,
-                );
-              }
+                  keyVersion: item.keyVersion ?? SyncCrypto.activeKeyVersion,
+                  blob: item.blob!,
+                ),
+              );
+              versionUpdates[item.itemId] = (
+                version: item.version,
+                deleted: false,
+              );
             } catch (e) {
+              if (e is SyncKeyRotatedError) rethrow;
               debugPrint(
                 '[SyncEngine] Error validating remote item ${item.itemId}: $e',
               );
@@ -1966,6 +2185,9 @@ class SyncEngine {
               continuationToken: nextToken,
               pullProgress: nextProgress,
             );
+            // The commit may have rebased or retired pending outbox rows
+            // (pull-side merge); refresh the in-memory queue from SQLite.
+            await _outbox.reload();
             totalImported += importedRecords.length;
             debugPrint(
               '[SyncEngine] Successfully imported ${importedRecords.length} records into local vault.',
@@ -1994,6 +2216,7 @@ class SyncEngine {
               await _pullRecordAttachments(record.recordId, record.attachments);
             }
           } catch (e) {
+            if (e is SyncKeyRotatedError) rethrow;
             debugPrint(
               '[SyncEngine] Failed to import synced records or attachments: $e',
             );
@@ -2037,7 +2260,9 @@ class SyncEngine {
           var verified = localDigest == serverDigest;
           String? expectedMac;
           try {
-            final key = SyncCrypto.instance.getSyncKey(keyVersion: 1);
+            final key = SyncCrypto.instance.getSyncKey(
+              keyVersion: SyncCrypto.activeKeyVersion,
+            );
             try {
               expectedMac = SyncCrypto.checkpointMac(
                 seq: page.highWatermark,
@@ -2315,6 +2540,7 @@ class SyncEngine {
       final versionConflicts = <(SyncMutation, int?)>[];
       final goneConflicts = <(SyncMutation, int?)>[];
 
+      var keyRotated = false;
       for (final res in results) {
         final status = res['status'] as String?;
         final opId = res['operation_id'] as String?;
@@ -2364,8 +2590,15 @@ class SyncEngine {
           } else if ((status == 'item_deleted' || status == 'item_gone') &&
               mut != null) {
             goneConflicts.add((mut, version));
+          } else if (status == 'unsupported_key_version') {
+            keyRotated = true;
           }
         }
+      }
+      // The server refused our key version: the account key was rotated
+      // elsewhere. The refused edits stay in the outbox for after re-pairing.
+      if (keyRotated) {
+        throw SyncKeyRotatedError(heldKeyVersion: SyncCrypto.activeKeyVersion);
       }
 
       // A push assigns new server seqs but must never advance the pull
@@ -2523,14 +2756,16 @@ class SyncEngine {
 
     var remoteDeleted = remoteGone;
     String? remoteBlob;
-    int remoteKeyVersion = 1;
+    int remoteKeyVersion = SyncCrypto.activeKeyVersion;
     int remoteVersion = knownServerVer;
     if (!remoteDeleted) {
       try {
         final remote = await _client.getSyncItem(mut.itemId);
         remoteDeleted = remote['deleted'] as bool? ?? false;
         remoteVersion = (remote['version'] as num?)?.toInt() ?? knownServerVer;
-        remoteKeyVersion = (remote['key_version'] as num?)?.toInt() ?? 1;
+        remoteKeyVersion =
+            (remote['key_version'] as num?)?.toInt() ??
+            SyncCrypto.activeKeyVersion;
         remoteBlob = remote['blob'] as String?;
       } on HttpException catch (e) {
         if (syncErrorCode(e) == SyncErrorCode.httpError &&
@@ -2668,13 +2903,13 @@ class SyncEngine {
             jsonBytes: utf8.encode(jsonEncode(folderPayload)),
             itemId: mut.itemId,
             newItemVersion: knownServerVer + 1,
-            keyVersion: 1,
+            keyVersion: SyncCrypto.writeKeyVersion,
           );
           await _outbox.enqueue(
             op: 'put',
             itemId: mut.itemId,
             baseVersion: knownServerVer,
-            keyVersion: 1,
+            keyVersion: SyncCrypto.writeKeyVersion,
             blob: rebasedBlob,
           );
         }
@@ -2733,7 +2968,7 @@ class SyncEngine {
     final manifest = await _readAttachmentManifest(recordId);
     final crypto = SyncCrypto.instance;
     final accountId = crypto.accountId;
-    final syncKey = crypto.getSyncKey(keyVersion: 1);
+    final syncKey = crypto.getSyncKey(keyVersion: SyncCrypto.writeKeyVersion);
     final uploadedIds = <String>[];
 
     // Encrypt sequentially (local SQLite access) and upload in bounded chunks
@@ -2751,7 +2986,7 @@ class SyncEngine {
           aid: (attachment['aid'] as num).toInt(),
           attachmentId: attachmentId,
           accountId: accountId,
-          keyVersion: 1,
+          keyVersion: SyncCrypto.writeKeyVersion,
           syncKey: syncKey,
         );
         if (envelope.isEmpty ||
@@ -2769,7 +3004,7 @@ class SyncEngine {
             await _client.putAttachment(
               recordId: recordId,
               attachmentId: item.attachmentId,
-              keyVersion: 1,
+              keyVersion: SyncCrypto.writeKeyVersion,
               envelope: item.envelope,
             );
             _attachmentUploadCount++;
@@ -2963,13 +3198,13 @@ class SyncEngine {
         final blob = await SyncCrypto.instance.encryptRecordBlob(
           itemId: uuid,
           newItemVersion: nextVersion,
-          keyVersion: 1,
+          keyVersion: SyncCrypto.writeKeyVersion,
         );
         await recordMutation(
           op: 'put',
           itemId: uuid,
           baseVersion: baseVersion,
-          keyVersion: 1,
+          keyVersion: SyncCrypto.writeKeyVersion,
           blob: blob,
         );
       }
@@ -3022,13 +3257,13 @@ class SyncEngine {
           jsonBytes: jsonBytes,
           itemId: uuid,
           newItemVersion: nextVersion,
-          keyVersion: 1,
+          keyVersion: SyncCrypto.writeKeyVersion,
         );
         await recordMutation(
           op: 'put',
           itemId: uuid,
           baseVersion: baseVersion,
-          keyVersion: 1,
+          keyVersion: SyncCrypto.writeKeyVersion,
           blob: blob,
         );
       }

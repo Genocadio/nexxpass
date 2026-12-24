@@ -11,6 +11,8 @@ import '../../../core/errors/vault_errors.dart';
 import '../../../services/sync/account_recovery_service.dart';
 import '../../../services/vault_service.dart';
 import '../../../widgets/filled_button_spinner.dart';
+import '../../../app/tokens.dart';
+import '../../../widgets/app_toast.dart';
 
 /// Modal dialog for exporting an encrypted Account Recovery backup file (.nxprec).
 ///
@@ -24,10 +26,12 @@ class ExportAccountRecoveryDialog extends StatefulWidget {
   final Future<String?> Function(String fileName, Uint8List bytes)? onSaveFile;
 
   @override
-  State<ExportAccountRecoveryDialog> createState() => _ExportAccountRecoveryDialogState();
+  State<ExportAccountRecoveryDialog> createState() =>
+      _ExportAccountRecoveryDialogState();
 }
 
-class _ExportAccountRecoveryDialogState extends State<ExportAccountRecoveryDialog> {
+class _ExportAccountRecoveryDialogState
+    extends State<ExportAccountRecoveryDialog> {
   final TextEditingController _masterPassCtrl = TextEditingController();
   bool _obscurePass = true;
   bool _loading = false;
@@ -57,9 +61,8 @@ class _ExportAccountRecoveryDialogState extends State<ExportAccountRecoveryDialo
       final masterBytes = encodeMasterPassword(masterPass);
       await VaultService.instance.verifyMasterPassword(masterBytes);
 
-      final payloadBytes = await AccountRecoveryService.instance.exportEncryptedRecovery(
-        masterPassword: masterPass,
-      );
+      final payloadBytes = await AccountRecoveryService.instance
+          .exportEncryptedRecovery(masterPassword: masterPass);
 
       final now = DateTime.now();
       String pad(int n) => n.toString().padLeft(2, '0');
@@ -96,21 +99,11 @@ class _ExportAccountRecoveryDialogState extends State<ExportAccountRecoveryDialo
         return;
       }
 
-      final messenger = ScaffoldMessenger.of(context);
+      final overlay = Overlay.of(context, rootOverlay: true);
       Navigator.of(context).pop(true);
-      messenger.showSnackBar(
-        const SnackBar(
-          content: Row(
-            children: [
-              Icon(Icons.check_circle_outline, color: Colors.greenAccent),
-              SizedBox(width: 10),
-              Expanded(
-                child: Text('Account recovery backup (.nxprec) exported successfully.'),
-              ),
-            ],
-          ),
-          behavior: SnackBarBehavior.floating,
-        ),
+      AppToast.snackOn(
+        overlay,
+        const SnackBar(content: Text('Recovery backup exported')),
       );
     } on VaultError catch (e) {
       if (mounted) {
@@ -136,8 +129,7 @@ class _ExportAccountRecoveryDialogState extends State<ExportAccountRecoveryDialo
 
     return MacosGlassDialog(
       title: 'Export Account Recovery',
-      subtitle:
-          'Creates an encrypted, tamper-evident backup (.nxprec) of your sync credentials.',
+      subtitle: 'Creates an encrypted, tamper-evident backup (.nxprec) of your sync credentials.',
       icon: CupertinoIcons.shield_lefthalf_fill,
       maxWidth: 440,
       dismissibleWithEscape: !_loading,
@@ -166,10 +158,8 @@ class _ExportAccountRecoveryDialogState extends State<ExportAccountRecoveryDialo
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: scheme.primaryContainer.withValues(alpha: 0.35),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: scheme.primary.withValues(alpha: 0.2),
-              ),
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              border: Border.all(color: scheme.primary.withValues(alpha: 0.2)),
             ),
             child: Row(
               children: [
@@ -193,10 +183,8 @@ class _ExportAccountRecoveryDialogState extends State<ExportAccountRecoveryDialo
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
               decoration: BoxDecoration(
                 color: scheme.errorContainer.withValues(alpha: 0.7),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: scheme.error.withValues(alpha: 0.35),
-                ),
+                borderRadius: BorderRadius.circular(AppRadius.md),
+                border: Border.all(color: scheme.error.withValues(alpha: 0.35)),
               ),
               child: Text(
                 _errorMessage!,

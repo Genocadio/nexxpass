@@ -12,6 +12,26 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BiometricSecret`, `NexxPassExportPayload`, `StoredRecord`, `SyncFolderPayload`, `SyncImportPayload`, `SyncItemKind`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
+/// Notes one use of a record (filled, copied, opened, signed in with), from
+/// `host` when it came from a site. Never changes the record itself.
+Future<void> usageRecord({required String uuid, String? host}) =>
+    RustLib.instance.api.crateApiCoreUsageRecord(uuid: uuid, host: host);
+
+/// Every used record with its score as of now, most used first.
+Future<List<RecordUsage>> usageList() =>
+    RustLib.instance.api.crateApiCoreUsageList();
+
+/// Drops usage of records that no longer exist (purged from the trash).
+Future<int> usagePrune({required List<String> liveUuids}) =>
+    RustLib.instance.api.crateApiCoreUsagePrune(liveUuids: liveUuids);
+
+/// Forgets one record's usage.
+Future<void> usageForget({required String uuid}) =>
+    RustLib.instance.api.crateApiCoreUsageForget(uuid: uuid);
+
+/// "Clear usage history": suggestions go back to the vault's own order.
+Future<void> usageClear() => RustLib.instance.api.crateApiCoreUsageClear();
+
 /// Register (or update) the vault database path.
 Future<void> setDbPath({required String path}) =>
     RustLib.instance.api.crateApiCoreSetDbPath(path: path);
@@ -3575,4 +3595,46 @@ class WifiData {
           clientCertificateAttachmentUuid ==
               other.clientCertificateAttachmentUuid &&
           privateKeyAttachmentUuid == other.privateKeyAttachmentUuid;
+}
+
+/// How much and how lately one record is used, for ordering suggestions.
+class RecordUsage {
+  final String uuid;
+
+  /// Unix seconds of the last use.
+  final PlatformInt64 lastUsedAt;
+
+  /// Site of the last use, empty if it wasn't from a site.
+  final String lastHost;
+  final int useCount;
+
+  /// Often-and-lately score as of now: each use adds 1, halving monthly.
+  final double score;
+
+  const RecordUsage({
+    required this.uuid,
+    required this.lastUsedAt,
+    required this.lastHost,
+    required this.useCount,
+    required this.score,
+  });
+
+  @override
+  int get hashCode =>
+      uuid.hashCode ^
+      lastUsedAt.hashCode ^
+      lastHost.hashCode ^
+      useCount.hashCode ^
+      score.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RecordUsage &&
+          runtimeType == other.runtimeType &&
+          uuid == other.uuid &&
+          lastUsedAt == other.lastUsedAt &&
+          lastHost == other.lastHost &&
+          useCount == other.useCount &&
+          score == other.score;
 }

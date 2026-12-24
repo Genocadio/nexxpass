@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,6 +16,7 @@ import '../../../widgets/desktop_title_bar.dart';
 import '../../../widgets/macos_ui_ref_kit.dart';
 import '../../vault/providers/vault_provider.dart';
 import '../providers/auth_provider.dart';
+import '../../../core/utils/platform_ui.dart';
 
 class CreateVaultScreen extends ConsumerStatefulWidget {
   const CreateVaultScreen({super.key});
@@ -187,8 +187,7 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
     final isDark = theme.brightness == Brightness.dark;
     final isLoading = ref.watch(authLoadingProvider);
     final isMacOS =
-        !kIsWeb &&
-        (Platform.isMacOS || theme.platform == TargetPlatform.macOS);
+        !kIsWeb && (isMacOSUi || theme.platform == TargetPlatform.macOS);
     final accent = MacosUiTokens.accent(isDark);
 
     InputDecoration authFieldDecoration({
@@ -196,7 +195,7 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
       required bool obscure,
       required VoidCallback onToggleObscure,
     }) {
-      final radius = BorderRadius.circular(isMacOS ? 999 : 20);
+      final radius = AppRadius.radiusSm;
       final idleBorder = OutlineInputBorder(
         borderRadius: radius,
         borderSide: BorderSide(
@@ -210,7 +209,7 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
         labelText: label,
         filled: true,
         fillColor: isDark
-            ? const Color(0xFF0E101A).withValues(alpha: 0.72)
+            ? AppPalette.surfaceDark.withValues(alpha: 0.72)
             : Colors.white.withValues(alpha: 0.92),
         contentPadding: isMacOS
             ? const EdgeInsets.symmetric(horizontal: 18, vertical: 14)
@@ -242,8 +241,9 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
 
     if (isMacOS) {
       return Scaffold(
-        backgroundColor:
-            isDark ? const Color(0xFF0B0C12) : const Color(0xFFF7F8FC),
+        backgroundColor: isDark
+            ? AppPalette.canvasDark
+            : AppPalette.canvasLight,
         extendBodyBehindAppBar: true,
         appBar: const DesktopTitleBar(title: 'Create Vault', transparent: true),
         body: Stack(
@@ -340,12 +340,14 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
                             vertical: 8,
                           ),
                           decoration: BoxDecoration(
-                            color: theme.colorScheme.errorContainer
-                                .withValues(alpha: isDark ? 0.38 : 0.65),
-                            borderRadius: BorderRadius.circular(16),
+                            color: theme.colorScheme.errorContainer.withValues(
+                              alpha: isDark ? 0.38 : 0.65,
+                            ),
+                            borderRadius: BorderRadius.circular(AppRadius.md),
                             border: Border.all(
-                              color: theme.colorScheme.error
-                                  .withValues(alpha: 0.25),
+                              color: theme.colorScheme.error.withValues(
+                                alpha: 0.25,
+                              ),
                             ),
                           ),
                           child: Material(
@@ -396,7 +398,9 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
                                     vertical: 13,
                                   ),
                                   shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(999),
+                                    borderRadius: BorderRadius.circular(
+                                      AppRadius.sm,
+                                    ),
                                   ),
                                 ),
                                 child: const Text('Back'),
@@ -407,13 +411,15 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
                               onPressed: isLoading ? null : _createVault,
                               style: FilledButton.styleFrom(
                                 backgroundColor: accent,
-                                foregroundColor: Colors.white,
+                                foregroundColor: AppPalette.on(accent),
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 26,
                                   vertical: 13,
                                 ),
                                 shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(999),
+                                  borderRadius: BorderRadius.circular(
+                                    AppRadius.sm,
+                                  ),
                                 ),
                               ),
                               child: isLoading
@@ -447,8 +453,7 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
     }
 
     return Scaffold(
-      backgroundColor:
-          isDark ? const Color(0xFF0B0C12) : const Color(0xFFF7F8FC),
+      backgroundColor: isDark ? AppPalette.canvasDark : AppPalette.canvasLight,
       extendBodyBehindAppBar: true,
       appBar: isMacOS
           ? const DesktopTitleBar(title: 'Create Vault', transparent: true)
@@ -478,22 +483,22 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
                     children: [
                       Center(
                         child: Padding(
-                          padding: EdgeInsets.only(
-                            bottom: isMacOS ? 14 : 18,
-                          ),
+                          padding: EdgeInsets.only(bottom: isMacOS ? 14 : 18),
                           child: Container(
                             padding: const EdgeInsets.all(8),
                             decoration: BoxDecoration(
-                              shape: BoxShape.circle,
+                              borderRadius: AppRadius.radiusSm,
                               color: isDark
                                   ? Colors.white.withValues(alpha: 0.04)
-                                  : theme.colorScheme.primary
-                                      .withValues(alpha: 0.05),
+                                  : theme.colorScheme.primary.withValues(
+                                      alpha: 0.05,
+                                    ),
                               border: Border.all(
                                 color: isDark
                                     ? Colors.white.withValues(alpha: 0.12)
-                                    : theme.colorScheme.primary
-                                        .withValues(alpha: 0.14),
+                                    : theme.colorScheme.primary.withValues(
+                                        alpha: 0.14,
+                                      ),
                                 width: 1.2,
                               ),
                             ),
@@ -529,12 +534,14 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
                       Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
-                          color: theme.colorScheme.errorContainer
-                              .withValues(alpha: isDark ? 0.55 : 0.85),
-                          borderRadius: BorderRadius.circular(18),
+                          color: theme.colorScheme.errorContainer.withValues(
+                            alpha: isDark ? 0.55 : 0.85,
+                          ),
+                          borderRadius: BorderRadius.circular(AppRadius.md),
                           border: Border.all(
-                            color: theme.colorScheme.error
-                                .withValues(alpha: 0.28),
+                            color: theme.colorScheme.error.withValues(
+                              alpha: 0.28,
+                            ),
                           ),
                         ),
                         child: Column(
@@ -662,7 +669,7 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
                         style: FilledButton.styleFrom(
                           minimumSize: const Size(double.infinity, 50),
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(24),
+                            borderRadius: BorderRadius.circular(AppRadius.lg),
                           ),
                         ),
                         child: isLoading

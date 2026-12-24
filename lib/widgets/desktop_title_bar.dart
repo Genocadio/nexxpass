@@ -1,8 +1,8 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+
+import '../core/utils/platform_ui.dart';
 
 const MethodChannel _kMacWindowChannel = MethodChannel(
   'com.nexxserve.nexxpass/macos_window',
@@ -10,7 +10,7 @@ const MethodChannel _kMacWindowChannel = MethodChannel(
 
 /// Triggers macOS window dragging from a pointer/pan gesture.
 Future<void> dragMacWindow() async {
-  if (!kIsWeb && Platform.isMacOS) {
+  if (isMacOSUi) {
     try {
       await _kMacWindowChannel.invokeMethod('performWindowDrag');
     } catch (_) {}
@@ -19,7 +19,7 @@ Future<void> dragMacWindow() async {
 
 /// Toggles macOS window zoom/maximize.
 Future<void> zoomMacWindow() async {
-  if (!kIsWeb && Platform.isMacOS) {
+  if (isMacOSUi) {
     try {
       await _kMacWindowChannel.invokeMethod('zoom');
     } catch (_) {}
@@ -89,12 +89,11 @@ class DesktopTitleBar extends StatelessWidget implements PreferredSizeWidget {
   });
 
   @override
-  Size get preferredSize =>
-      (!kIsWeb && Platform.isMacOS) ? Size.fromHeight(height) : Size.zero;
+  Size get preferredSize => (isMacOSUi) ? Size.fromHeight(height) : Size.zero;
 
   @override
   Widget build(BuildContext context) {
-    if (kIsWeb || !Platform.isMacOS) {
+    if (!isMacOSUi) {
       return const SizedBox.shrink();
     }
 
@@ -114,9 +113,7 @@ class DesktopTitleBar extends StatelessWidget implements PreferredSizeWidget {
     return Container(
       height: height,
       decoration: BoxDecoration(
-        color: transparent
-            ? Colors.transparent
-            : theme.scaffoldBackgroundColor,
+        color: transparent ? Colors.transparent : theme.scaffoldBackgroundColor,
         border: showDivider
             ? Border(
                 bottom: BorderSide(

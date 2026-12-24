@@ -5,14 +5,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:nexxpass/app/router.dart';
 import 'package:nexxpass/core/constants/settings_store.dart';
-import 'package:nexxpass/core/rust/api/core.dart' as rust;
 import 'package:nexxpass/features/authentication/providers/auth_provider.dart';
 import 'package:nexxpass/features/vault/screens/vault_home_screen.dart';
-import 'package:nexxpass/widgets/desktop_sidebar_surface.dart';
 import 'package:nexxpass/services/system_theme_service.dart';
 import 'package:nexxpass/services/vault_service.dart';
 
 import '../../helpers/vault_service_fake.dart';
+
+/// Keyboard shortcuts, menu-bar commands and locking in the macOS shell.
+/// Every test runs as macOS, whatever machine runs the suite.
+final _macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -47,50 +49,40 @@ void main() {
     );
   }
 
-  testWidgets(
-    'Top bar Lock Button locks vault, clears session, and routes to /unlock',
-    (WidgetTester tester) async {
-      tester.view.physicalSize = const Size(1200, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-      });
+  Future<FakeVaultService> pumpShell(
+    WidgetTester tester, {
+    Size size = const Size(1200, 800),
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final fake = FakeVaultService(hasVault: true);
+    await fake.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
+    VaultService.instance = fake;
+    await tester.pumpWidget(buildTestApp());
+    await tester.pumpAndSettle();
+    return fake;
+  }
 
-      final fake = FakeVaultService(hasVault: true);
-      await fake.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
-      await fake.addRecord(
-        rust.NewRecord(
-          title: 'GitHub',
-          username: 'user@github.com',
-          password: 'password123',
-          tags: [],
-          recordType: rust.RecordType.login,
-          card: null,
-          uris: const <rust.RecordUri>[],
-        ),
-      );
-      VaultService.instance = fake;
+  Future<void> press(WidgetTester tester, LogicalKeyboardKey key) async {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.meta);
+    await tester.sendKeyEvent(key);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.meta);
+    await tester.pumpAndSettle();
+  }
 
-      await tester.pumpWidget(buildTestApp());
-      await tester.pumpAndSettle();
+  testWidgets('the sidebar Lock button locks and routes to /unlock', (
+    tester,
+  ) async {
+    final fake = await pumpShell(tester);
+    expect(fake.isUnlocked(), isTrue);
 
-      // Verify vault is initially unlocked
-      expect(fake.isUnlocked(), isTrue);
+    await tester.tap(find.byTooltip('Lock Vault'));
+    await tester.pumpAndSettle();
 
-      // Locate Lock Button on top bar (tooltip: 'Lock Vault (⌘L)')
-      final lockButtonFinder = find.byTooltip('Lock Vault (⌘L)');
-      expect(lockButtonFinder, findsOneWidget);
-
-      // Tap the Lock Button
-      await tester.tap(lockButtonFinder);
-      await tester.pumpAndSettle();
-
-      // Verify vault is now locked and user routed to /unlock
-      expect(fake.isUnlocked(), isFalse);
-      expect(find.text('Unlock Screen Mock'), findsOneWidget);
-    },
-  );
+    expect(fake.isUnlocked(), isFalse);
+    expect(find.text('Unlock Screen Mock'), findsOneWidget);
+  }, variant: _macOS);
 
   testWidgets('⌘L shortcut locks vault and navigates to /unlock', (
     WidgetTester tester,
@@ -120,41 +112,7 @@ void main() {
     // Verify locked and on unlock screen
     expect(fake.isUnlocked(), isFalse);
     expect(find.text('Unlock Screen Mock'), findsOneWidget);
-  });
-
-  testWidgets('⌘, shortcut toggles Settings view and Escape returns to Vault', (
-    WidgetTester tester,
-  ) async {
-    tester.view.physicalSize = const Size(1200, 800);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(() {
-      tester.view.resetPhysicalSize();
-      tester.view.resetDevicePixelRatio();
-    });
-
-    final fake = FakeVaultService(hasVault: true);
-    await fake.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
-    VaultService.instance = fake;
-
-    await tester.pumpWidget(buildTestApp());
-    await tester.pumpAndSettle();
-
-    // Press ⌘, to open Settings
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.meta);
-    await tester.sendKeyEvent(LogicalKeyboardKey.comma);
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.meta);
-    await tester.pumpAndSettle();
-
-    // Verify Settings breadcrumb or categories exist
-    expect(find.text('Settings'), findsWidgets);
-
-    // Press Escape to return to Vault
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pumpAndSettle();
-
-    // Verify back on Vault view
-    expect(find.byType(TextField), findsWidgets);
-  });
+  }, variant: _macOS);
 
   testWidgets('⌘F shortcut focuses search bar and ⌘\\ toggles sidebar', (
     WidgetTester tester,
@@ -197,222 +155,87 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.meta);
     await tester.pumpAndSettle();
     expect(SettingsStore.desktopSidebarCollapsed, isFalse);
-  });
+  }, variant: _macOS);
 
-  testWidgets('vault and settings use the shared desktop sidebar surface', (
-    WidgetTester tester,
+  testWidgets('⌘, opens Settings and Escape returns to the vault', (
+    tester,
   ) async {
-    tester.view.physicalSize = const Size(1200, 800);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(() {
-      tester.view.resetPhysicalSize();
-      tester.view.resetDevicePixelRatio();
-    });
+    await pumpShell(tester);
 
-    final fake = FakeVaultService(hasVault: true);
-    await fake.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
-    VaultService.instance = fake;
+    await press(tester, LogicalKeyboardKey.comma);
+    expect(find.text('Back to Vault'), findsOneWidget);
+    expect(find.text('Import & Export'), findsOneWidget);
 
-    await tester.pumpWidget(buildTestApp());
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
+    expect(find.text('Back to Vault'), findsNothing);
+    expect(find.text('All Items'), findsOneWidget);
+  }, variant: _macOS);
 
-    expect(find.byType(DesktopSidebarSurface), findsOneWidget);
-    expect(find.text('VAULT'), findsOneWidget);
+  testWidgets('Settings lists its categories and goes back to the vault', (
+    tester,
+  ) async {
+    await pumpShell(tester);
 
-    await tester.tap(find.byTooltip('Settings (⌘,)'));
+    await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
+    for (final c in ['General', 'Security', 'Sync', 'AutoFill', 'About']) {
+      expect(find.text(c), findsAtLeastNWidgets(1), reason: c);
+    }
 
-    expect(find.byType(DesktopSidebarSurface), findsOneWidget);
-    expect(find.text('SETTINGS'), findsOneWidget);
-    expect(find.text('AutoFill & Passkeys'), findsOneWidget);
-  });
+    await tester.tap(find.text('Back to Vault'));
+    await tester.pumpAndSettle();
+    expect(find.text('All Items'), findsOneWidget);
+  }, variant: _macOS);
 
-  testWidgets(
-    'collapsing desktop sidebars keeps a compact centered icon dock',
-    (WidgetTester tester) async {
-      tester.view.physicalSize = const Size(1200, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-      });
+  testWidgets('⌘\\ folds the sidebar to an icon rail and back', (tester) async {
+    SettingsStore.desktopSidebarCollapsed = false;
+    await pumpShell(tester);
 
-      SettingsStore.desktopSidebarCollapsed = false;
-      final fake = FakeVaultService(hasVault: true);
-      await fake.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
-      VaultService.instance = fake;
+    // Full sidebar: labelled items.
+    expect(find.text('All Items'), findsOneWidget);
+    expect(find.text('Password Monitor'), findsOneWidget);
 
-      await tester.pumpWidget(buildTestApp());
-      await tester.pumpAndSettle();
+    await press(tester, LogicalKeyboardKey.backslash);
+    // Rail: the same items, as icons named by their tooltips.
+    expect(find.text('All Items'), findsNothing);
+    expect(find.byTooltip('All Items'), findsOneWidget);
+    expect(find.byTooltip('Password Monitor'), findsOneWidget);
+    expect(find.byTooltip('Lock Vault'), findsOneWidget);
 
-      var sidebar = find.byType(DesktopSidebarSurface);
-      expect(tester.widget<DesktopSidebarSurface>(sidebar).width, 240);
-      expect(
-        find.descendant(
-          of: sidebar,
-          matching: find.byType(SingleChildScrollView),
-        ),
-        findsOneWidget,
-      );
-      final vaultMenuTop = tester.getRect(find.text('VAULT')).top;
-      final vaultMenuBottom = tester
-          .getRect(find.text('Security Health'))
-          .bottom;
-      expect((vaultMenuTop + vaultMenuBottom) / 2, closeTo(429, 24));
-      var allTile = find
-          .ancestor(
-            of: find.descendant(of: sidebar, matching: find.text('All')),
-            matching: find.byType(Container),
-          )
-          .first;
-      expect(
-        (tester.widget<Container>(allTile).decoration! as BoxDecoration)
-            .borderRadius,
-        BorderRadius.circular(10),
-      );
+    await press(tester, LogicalKeyboardKey.backslash);
+    expect(find.text('All Items'), findsOneWidget);
+  }, variant: _macOS);
 
-      await tester.tap(find.byTooltip('Collapse Sidebar (⌘\\)'));
-      await tester.pumpAndSettle();
+  testWidgets('a narrow window always uses the icon rail', (tester) async {
+    SettingsStore.desktopSidebarCollapsed = false;
+    await pumpShell(tester, size: const Size(800, 800));
 
-      sidebar = find.byType(DesktopSidebarSurface);
-      expect(tester.widget<DesktopSidebarSurface>(sidebar).width, 84);
-      expect(
-        find.descendant(
-          of: sidebar,
-          matching: find.byType(SingleChildScrollView),
-        ),
-        findsNothing,
-      );
-      expect(find.byTooltip('All'), findsOneWidget);
-      expect(find.byTooltip('Security Health'), findsOneWidget);
-      allTile = find
-          .descendant(
-            of: find.byTooltip('All'),
-            matching: find.byType(Container),
-          )
-          .first;
-      expect(
-        (tester.widget<Container>(allTile).decoration! as BoxDecoration)
-            .borderRadius,
-        BorderRadius.circular(999),
-      );
-      expect(find.byTooltip('Expand Sidebar (⌘\\)'), findsOneWidget);
+    expect(find.text('All Items'), findsNothing);
+    expect(find.byTooltip('All Items'), findsOneWidget);
+    expect(find.byTooltip('Settings'), findsOneWidget);
+  }, variant: _macOS);
 
-      await tester.tap(find.byTooltip('Settings (⌘,)'));
-      await tester.pumpAndSettle();
+  testWidgets('menu bar commands route views and lock the vault', (
+    tester,
+  ) async {
+    final fake = await pumpShell(tester);
 
-      sidebar = find.byType(DesktopSidebarSurface);
-      expect(tester.widget<DesktopSidebarSurface>(sidebar).width, 84);
-      expect(
-        find.descendant(
-          of: sidebar,
-          matching: find.byType(SingleChildScrollView),
-        ),
-        findsNothing,
-      );
-      expect(find.byTooltip('AutoFill & Passkeys'), findsOneWidget);
-      var securityMaterial = find
-          .descendant(
-            of: sidebar,
-            matching: find.byWidgetPredicate(
-              (widget) =>
-                  widget is Material &&
-                  widget.borderRadius == BorderRadius.circular(999),
-            ),
-          )
-          .first;
-      expect(
-        tester.widget<Material>(securityMaterial).borderRadius,
-        BorderRadius.circular(999),
-      );
+    SystemThemeService.dispatchMenuCommand('about');
+    await tester.pumpAndSettle();
+    expect(find.text('Zero-Knowledge Vault'), findsOneWidget);
 
-      await tester.tap(find.byTooltip('Expand Sidebar (⌘\\)'));
-      await tester.pumpAndSettle();
+    SystemThemeService.dispatchMenuCommand('import_data');
+    await tester.pumpAndSettle();
+    expect(find.text('Import data'), findsOneWidget);
 
-      sidebar = find.byType(DesktopSidebarSurface);
-      expect(tester.widget<DesktopSidebarSurface>(sidebar).width, 240);
-      expect(find.byTooltip('Collapse Sidebar (⌘\\)'), findsOneWidget);
-      expect(find.text('AutoFill & Passkeys'), findsOneWidget);
-      expect(
-        find.descendant(
-          of: sidebar,
-          matching: find.byType(SingleChildScrollView),
-        ),
-        findsOneWidget,
-      );
-      final settingsMenuTop = tester.getRect(find.text('SETTINGS')).top;
-      final settingsMenuBottom = tester
-          .getRect(find.text('About NexxPass'))
-          .bottom;
-      expect((settingsMenuTop + settingsMenuBottom) / 2, closeTo(429, 24));
-      securityMaterial = find
-          .descendant(
-            of: sidebar,
-            matching: find.byWidgetPredicate(
-              (widget) =>
-                  widget is Material &&
-                  widget.borderRadius == BorderRadius.circular(8),
-            ),
-          )
-          .first;
-      expect(
-        tester.widget<Material>(securityMaterial).borderRadius,
-        BorderRadius.circular(8),
-      );
+    SystemThemeService.dispatchMenuCommand('view_all');
+    await tester.pumpAndSettle();
+    expect(find.text('All Items'), findsOneWidget);
 
-      tester.view.physicalSize = const Size(800, 800);
-      await tester.pumpAndSettle();
-      sidebar = find.byType(DesktopSidebarSurface);
-      expect(tester.widget<DesktopSidebarSurface>(sidebar).width, 84);
-      expect(find.byTooltip('Collapse Sidebar (⌘\\)'), findsNothing);
-      expect(find.byTooltip('Expand Sidebar (⌘\\)'), findsNothing);
-      expect(
-        find.descendant(
-          of: sidebar,
-          matching: find.byType(SingleChildScrollView),
-        ),
-        findsNothing,
-      );
-    },
-  );
-
-  testWidgets(
-    'Native macOS Application Menu Bar commands route views and lock vault',
-    (WidgetTester tester) async {
-      tester.view.physicalSize = const Size(1200, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-      });
-
-      final fake = FakeVaultService(hasVault: true);
-      await fake.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
-      VaultService.instance = fake;
-
-      await tester.pumpWidget(buildTestApp());
-      await tester.pumpAndSettle();
-
-      // 1. Dispatch 'about' menu command -> opens Settings > About NexxPass
-      SystemThemeService.dispatchMenuCommand('about');
-      await tester.pumpAndSettle();
-      expect(find.text('About NexxPass'), findsWidgets);
-
-      // 2. Dispatch 'import_data' menu command -> switches to Import & Export
-      SystemThemeService.dispatchMenuCommand('import_data');
-      await tester.pumpAndSettle();
-      expect(find.text('Import & Export'), findsWidgets);
-
-      // 3. Dispatch 'view_all' -> returns to All Vault Items
-      SystemThemeService.dispatchMenuCommand('view_all');
-      await tester.pumpAndSettle();
-      expect(find.text('All'), findsWidgets);
-
-      // 4. Dispatch 'lock_vault' -> locks vault and routes to /unlock
-      SystemThemeService.dispatchMenuCommand('lock_vault');
-      await tester.pumpAndSettle();
-      expect(fake.isUnlocked(), isFalse);
-      expect(find.text('Unlock Screen Mock'), findsOneWidget);
-    },
-  );
+    SystemThemeService.dispatchMenuCommand('lock_vault');
+    await tester.pumpAndSettle();
+    expect(fake.isUnlocked(), isFalse);
+    expect(find.text('Unlock Screen Mock'), findsOneWidget);
+  }, variant: _macOS);
 }

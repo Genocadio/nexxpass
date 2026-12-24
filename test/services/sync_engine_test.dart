@@ -12,6 +12,7 @@ import 'package:nexxpass/services/sync/sync_client.dart';
 import 'package:nexxpass/services/sync/sync_conflict_service.dart';
 import 'package:nexxpass/services/sync/sync_crypto.dart';
 import 'package:nexxpass/services/sync/sync_engine.dart';
+import 'package:nexxpass/services/sync/sync_protocol_error.dart';
 import 'package:nexxpass/services/sync/sync_outbox.dart';
 import 'package:nexxpass/services/sync/sync_version_store.dart';
 import 'package:nexxpass/services/vault_service.dart';
@@ -417,6 +418,41 @@ void main() {
       expect(SyncVersionStore.instance.getVersion(itemId), 18);
     });
 
+    test('an item under a newer key asks for re-pairing, once', () async {
+      final previousIdentityKey = SettingsStore.syncIdentityPrivateKey;
+      addTearDown(
+        () => SettingsStore.syncIdentityPrivateKey = previousIdentityKey,
+      );
+      SettingsStore.syncIdentityPrivateKey = SyncCrypto.base64UrlNoPad(
+        List<int>.filled(32, 7),
+      );
+      SettingsStore.syncEnabled = true;
+      SettingsStore.syncRegisteredOnServer = true;
+      SettingsStore.syncInitialSeeded = true;
+      SettingsStore.syncWatermarkSeq = 0;
+      final client = _RotatedKeySyncClient();
+
+      final engine = SyncEngine.forTesting(client);
+      await engine.triggerSync();
+
+      expect(engine.currentState, SyncState.error);
+      expect(engine.lastErrorNotifier.value, SyncKeyRotatedError.userMessage);
+      expect(client.ackCalls, 0, reason: 'nothing under the new key is acked');
+      expect(client.accountMeCalls, 1, reason: 'it tried to follow first');
+
+      // Later polls do not hammer the server; they keep saying why.
+      await engine.triggerSync();
+      expect(client.pullCalls, 1);
+      expect(engine.lastErrorNotifier.value, SyncKeyRotatedError.userMessage);
+
+      // Turning sync off (or re-pairing) clears it.
+      SettingsStore.syncEnabled = false;
+      await engine.triggerSync();
+      SettingsStore.syncEnabled = true;
+      await engine.triggerSync();
+      expect(client.pullCalls, 2);
+    });
+
     test('continues and acknowledges empty full-snapshot pages', () async {
       final client = _EmptyFirstPageSyncClient();
       SettingsStore.syncEnabled = true;
@@ -668,52 +704,52 @@ void main() {
       expect(engine.currentState, SyncState.idle);
     });
 
-    test(
-      'push conflict keeps the local record, acks the outbox, and records a conflict',
-      () async {
-        final previousVault = VaultService.instance;
-        final vault = _ConflictTestVaultService();
-        final password = Uint8List.fromList(utf8.encode('testpassword123'));
-        await vault.createVault(password);
-        await vault.unlockVault(password);
-        final recordId = await vault.addRecord(
-          rust.NewRecord(
-            title: 'Local title',
-            username: '',
-            password: '',
-            uris: const [],
-            recordType: rust.RecordType.login,
-          ),
-        );
-        VaultService.instance = vault;
-        addTearDown(() async {
-          VaultService.instance = previousVault;
-          await SyncConflictStore.instance.dismissConflict(recordId);
-        });
+    test('push conflict keeps the local record, acks the outbox, and records a conflict', () async {
+      final previousVault = VaultService.instance;
+      final vault = _ConflictTestVaultService();
+      final password = Uint8List.fromList(utf8.encode('testpassword123'));
+      await vault.createVault(password);
+      await vault.unlockVault(password);
+      final recordId = await vault.addRecord(
+        rust.NewRecord(
+          title: 'Local title',
+          username: '',
+          password: '',
+          uris: const [],
+          recordType: rust.RecordType.login,
+        ),
+      );
+      VaultService.instance = vault;
+      addTearDown(() async {
+        VaultService.instance = previousVault;
+        await SyncConflictStore.instance.dismissConflict(recordId);
+      });
 
-        SettingsStore.syncEnabled = true;
-        SettingsStore.syncRegisteredOnServer = true;
-        SettingsStore.syncInitialSeeded = true;
-        SettingsStore.syncWatermarkSeq = 10;
-        await SyncOutbox.instance.enqueue(
-          op: 'put',
-          itemId: recordId,
-          baseVersion: 1,
-          keyVersion: 1,
-          blob: 'local-blob',
-        );
+      SettingsStore.syncEnabled = true;
+      SettingsStore.syncRegisteredOnServer = true;
+      SettingsStore.syncInitialSeeded = true;
+      SettingsStore.syncWatermarkSeq = 10;
+      await SyncOutbox.instance.enqueue(
+        op: 'put',
+        itemId: recordId,
+        baseVersion: 1,
+        keyVersion: 1,
+        blob: 'local-blob',
+      );
 
-        final client = _PushConflictSyncClient();
-        final engine = SyncEngine.forTesting(client);
-        await engine.triggerSync();
+      final client = _PushConflictSyncClient();
+      final engine = SyncEngine.forTesting(client);
+      await engine.triggerSync();
 
-        expect(engine.currentState, SyncState.idle);
-        expect((await vault.getRecord(recordId)).title, 'Local title');
-        expect(SyncConflictStore.instance.hasConflict(recordId), isTrue);
-        expect(SyncConflictStore.instance.getConflict(recordId)?.remoteVersion, 2);
-        expect(await SyncOutbox.instance.getPending(), isEmpty);
-      },
-    );
+      expect(engine.currentState, SyncState.idle);
+      expect((await vault.getRecord(recordId)).title, 'Local title');
+      expect(SyncConflictStore.instance.hasConflict(recordId), isTrue);
+      expect(
+        SyncConflictStore.instance.getConflict(recordId)?.remoteVersion,
+        2,
+      );
+      expect(await SyncOutbox.instance.getPending(), isEmpty);
+    });
 
     test('SyncVersionStore enforces monotonic max-version guard', () async {
       const id = '11111111-2222-4333-8444-555555555555';
@@ -914,6 +950,63 @@ class _UnverifiedTombstoneSyncClient extends FakeSyncClient {
     pageReceipt: 'receipt',
     syncSessionId: 'session',
   );
+
+  @override
+  Future<void> ackChanges({
+    required String syncSessionId,
+    required int terminalSeq,
+    required String pageReceipt,
+    String? checkpointMac,
+  }) async {
+    ackCalls++;
+  }
+}
+
+class _RotatedKeySyncClient extends FakeSyncClient {
+  int ackCalls = 0;
+  int pullCalls = 0;
+  int accountMeCalls = 0;
+
+  /// The account moved to key version 2 without a wrap for this device
+  /// (it was left out of the rotation), so following is impossible.
+  @override
+  Future<Map<String, dynamic>> getAccountMe() async {
+    accountMeCalls++;
+    return {
+      'active_key_version': 2,
+      'next_key_version': 3,
+      'rotation': {'mode': 'idle', 'active_key_version': 2},
+      'device': {'acked_key_version': 1},
+      'wraps': const [],
+    };
+  }
+
+  @override
+  Future<PullPageResponse> pullChanges({
+    int checkpoint = 0,
+    int pageSize = 100,
+    String? continuationToken,
+  }) async {
+    pullCalls++;
+    return PullPageResponse(
+      items: [
+        PulledSyncItem(
+          itemId: 'c6ea9a34-770d-4c62-9c33-9ffb5041f0b1',
+          version: 3,
+          seq: 9,
+          deleted: false,
+          keyVersion: 2,
+          blob: 'new-key-ciphertext',
+          updatedAt: '2026-12-01T00:00:00Z',
+        ),
+      ],
+      highWatermark: 9,
+      pageCursor: 9,
+      done: true,
+      pageReceipt: 'receipt',
+      syncSessionId: 'session',
+    );
+  }
 
   @override
   Future<void> ackChanges({

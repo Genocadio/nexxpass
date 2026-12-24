@@ -31,69 +31,50 @@ void main() {
   });
 
   Widget buildApp() {
-    return const ProviderScope(
-      child: MaterialApp(
-        home: VaultHomeScreen(),
-      ),
-    );
+    return const ProviderScope(child: MaterialApp(home: VaultHomeScreen()));
   }
 
   testWidgets(
-    'macOS desktop settings layout renders sidebar categories and switches detail views',
+    'macOS settings lists its categories and switches the detail pane',
     (WidgetTester tester) async {
       tester.view.physicalSize = const Size(1280, 800);
       tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.reset);
 
       await tester.pumpWidget(buildApp());
       await tester.pumpAndSettle();
 
-      // Tap Settings circle button in top dock
-      final settingsButton = find.byTooltip('Settings (⌘,)');
-      expect(settingsButton, findsOneWidget);
-      await tester.tap(settingsButton);
+      await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();
 
-      // Verify the top dock button switches to Home / Vault button
-      expect(find.byTooltip('Vault (Home)'), findsOneWidget);
-      expect(find.text('SETTINGS'), findsOneWidget);
-      expect(find.text('Security'), findsWidgets);
-      expect(find.text('Backup & Cloud Sync'), findsWidgets);
-      expect(find.text('Preferences & Display'), findsWidgets);
-      expect(find.text('Import & Export'), findsWidgets);
-      expect(find.text('AutoFill & Passkeys'), findsWidgets);
-      expect(find.text('About NexxPass'), findsWidgets);
+      for (final c in [
+        'General',
+        'Security',
+        'Sync',
+        'AutoFill',
+        'Browsers',
+        'Import & Export',
+        'About',
+      ]) {
+        expect(find.text(c), findsAtLeastNWidgets(1), reason: c);
+      }
 
-      // Verify default selected is Security settings
-      expect(find.text('Change master password'), findsOneWidget);
+      // General opens first.
+      expect(find.text('Appearance'), findsOneWidget);
 
-      // Tap Preferences & Display in settings sidebar
-      final preferencesItem = find.widgetWithText(InkWell, 'Preferences & Display');
-      await tester.tap(preferencesItem);
+      await tester.tap(find.text('Security').first);
       await tester.pumpAndSettle();
+      expect(find.text('Unlock with Touch ID'), findsOneWidget);
 
-      // Preferences view should now be shown in the detail pane
-      expect(find.text('System default'), findsOneWidget);
-      expect(find.text('THEME & APPEARANCE'), findsOneWidget);
-
-      // Tap About NexxPass in settings sidebar
-      final aboutItem = find.widgetWithText(InkWell, 'About NexxPass');
-      await tester.tap(aboutItem);
+      await tester.tap(find.text('About').first);
       await tester.pumpAndSettle();
+      expect(find.text('Zero-Knowledge Vault'), findsOneWidget);
 
-      // About view should now be shown in the detail pane
-      expect(find.text('Version 0.1.0'), findsOneWidget);
-      expect(find.text('ARCHITECTURE & ENCRYPTION'), findsOneWidget);
-
-      // Tap Home / Vault button in top dock to return to vault
-      final homeButton = find.byTooltip('Vault (Home)');
-      await tester.tap(homeButton);
+      await tester.tap(find.text('Back to Vault'));
       await tester.pumpAndSettle();
-
-      // Should be back to Vault
-      expect(find.byTooltip('Vault (Home)'), findsNothing);
-      expect(find.byTooltip('Settings (⌘,)'), findsOneWidget);
-      expect(find.text('VAULT'), findsOneWidget);
+      expect(find.text('Back to Vault'), findsNothing);
+      expect(find.text('All Items'), findsOneWidget);
     },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 }

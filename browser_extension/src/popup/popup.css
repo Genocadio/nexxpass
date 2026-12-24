@@ -3,50 +3,59 @@
  */
 
 :root {
-  --canvas-bg: linear-gradient(160deg, #F3F6FF 0%, #F7F4FF 55%, #FDF5F2 100%);
-  --surface: rgba(255, 255, 255, 0.88);
-  --surface-hover: rgba(255, 255, 255, 0.98);
-  --surface-subtle: rgba(17, 24, 39, 0.048);
-  --surface-input: rgba(255, 255, 255, 0.92);
-  --border: rgba(17, 24, 39, 0.085);
-  --border-strong: rgba(17, 24, 39, 0.14);
-  --ink: #111827;
-  --ink-muted: rgba(17, 24, 39, 0.56);
-  --ink-faint: rgba(17, 24, 39, 0.4);
-  --accent: #0A63D6;
-  --accent-hover: #0854B8;
-  --accent-ring: rgba(10, 99, 214, 0.18);
+  /* The NexxPass palette, shared with options.css and the in-page UI
+   * (_getThemeTokens in src/content/menu.js; test/theme.test.js checks).
+   * 60% neutral surface · 30% ink, cards, borders · 10% brand (black / white). */
+  --canvas-bg: #F5F5F7;
+  --surface: #FFFFFF;
+  --surface-hover: #FAFAFB;
+  --surface-subtle: rgba(17, 17, 20, 0.05);
+  --surface-input: #FFFFFF;
+  --border: rgba(17, 17, 20, 0.1);
+  --border-strong: rgba(17, 17, 20, 0.16);
+  --ink: #111114;
+  --ink-muted: rgba(17, 17, 20, 0.58);
+  --ink-faint: rgba(17, 17, 20, 0.4);
+  --accent: #111114;
+  --accent-hover: #2C2C31;
+  --accent-ring: rgba(17, 17, 20, 0.18);
+  --on-accent: #FFFFFF;
   --green: #16A34A;
   --amber: #D97706;
   --red: #DC2626;
-  --shadow-card: 0 2px 10px rgba(17, 24, 39, 0.045), inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  --shadow-btn: 0 2px 8px rgba(17, 24, 39, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  --radius-card: 16px;
-  --radius-sheet: 22px;
-  --radius-pill: 999px;
+  --shadow-card: 0 1px 3px rgba(17, 17, 20, 0.06);
+  --shadow-btn: 0 1px 3px rgba(17, 17, 20, 0.08);
+  /* The app's radius scale (lib/app/tokens.dart AppRadius): badge 6,
+     control 8 (buttons, inputs, rows, icon tiles), surface 10 (cards),
+     overlay 12 (sheets, banners, menus). Fully round only for dots/bars. */
+  --radius-badge: 6px;
+  --radius-control: 8px;
+  --radius-card: 10px;
+  --radius-sheet: 12px;
   --t: 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --canvas-bg: linear-gradient(160deg, #171A24 0%, #1B1C28 55%, #201A26 100%);
-    --surface: rgba(44, 48, 60, 0.72);
-    --surface-hover: rgba(56, 61, 76, 0.86);
-    --surface-subtle: rgba(255, 255, 255, 0.065);
-    --surface-input: rgba(44, 48, 60, 0.82);
-    --border: rgba(255, 255, 255, 0.09);
+    --canvas-bg: #141416;
+    --surface: #1C1C1F;
+    --surface-hover: #242428;
+    --surface-subtle: rgba(255, 255, 255, 0.06);
+    --surface-input: #1C1C1F;
+    --border: rgba(255, 255, 255, 0.1);
     --border-strong: rgba(255, 255, 255, 0.16);
-    --ink: #F5F7FA;
-    --ink-muted: rgba(245, 247, 250, 0.58);
-    --ink-faint: rgba(245, 247, 250, 0.42);
-    --accent: #1A73FF;
-    --accent-hover: #3B89FF;
-    --accent-ring: rgba(79, 139, 255, 0.26);
+    --ink: #F5F5F7;
+    --ink-muted: rgba(245, 245, 247, 0.6);
+    --ink-faint: rgba(245, 245, 247, 0.42);
+    --accent: #F5F5F7;
+    --accent-hover: #FFFFFF;
+    --accent-ring: rgba(255, 255, 255, 0.28);
+    --on-accent: #111114;
     --green: #22C55E;
     --amber: #F59E0B;
     --red: #F87171;
-    --shadow-card: 0 4px 14px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-    --shadow-btn: 0 3px 10px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.4);
+    --shadow-btn: 0 1px 3px rgba(0, 0, 0, 0.4);
   }
 }
 
@@ -116,7 +125,7 @@ html, body {
 .circle-seal {
   inline-size: 56px;
   block-size: 56px;
-  border-radius: 50%;
+  border-radius: 8px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -126,17 +135,18 @@ html, body {
 
 .circle-seal-blue {
   background: var(--accent);
-  box-shadow: 0 8px 22px rgba(10, 99, 214, 0.34);
+  color: var(--on-accent);
+  box-shadow: var(--shadow-btn);
 }
 
 .circle-seal-amber {
   background: var(--amber);
-  box-shadow: 0 8px 22px rgba(217, 119, 6, 0.3);
+  box-shadow: var(--shadow-btn);
 }
 
 .circle-seal-red {
   background: var(--red);
-  box-shadow: 0 8px 22px rgba(220, 38, 38, 0.32);
+  box-shadow: var(--shadow-btn);
 }
 
 .seal-title {
@@ -160,7 +170,7 @@ html, body {
   inline-size: 100%;
   margin-top: 6px;
   padding: 4px 4px 4px 16px;
-  border-radius: var(--radius-pill);
+  border-radius: 8px;
   background: var(--surface-input);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-card);
@@ -193,16 +203,16 @@ html, body {
 .unlock-circle-btn {
   inline-size: 34px;
   block-size: 34px;
-  border-radius: 50%;
+  border-radius: 4px; /* concentric: the field's 8px minus its 4px inset */
   border: none;
   background: var(--accent);
-  color: #FFFFFF;
+  color: var(--on-accent);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   flex: none;
-  box-shadow: 0 3px 10px rgba(10, 99, 214, 0.35);
+  box-shadow: var(--shadow-btn);
   transition: background var(--t), transform var(--t);
 }
 
@@ -279,7 +289,7 @@ html, body {
 .icon-circle-btn {
   inline-size: 32px;
   block-size: 32px;
-  border-radius: 50%;
+  border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--ink);
@@ -304,7 +314,7 @@ html, body {
 .icon-circle-btn.active {
   background: var(--accent);
   border-color: var(--accent);
-  color: #FFFFFF;
+  color: var(--on-accent);
 }
 
 .icon-circle-sm {
@@ -320,7 +330,7 @@ html, body {
   align-items: center;
   gap: 8px;
   padding: 6px 10px 6px 12px;
-  border-radius: var(--radius-pill);
+  border-radius: 8px;
   background: var(--surface-subtle);
   border: 1px solid var(--border);
   flex: none;
@@ -388,7 +398,7 @@ html, body {
   gap: 11px;
   inline-size: 100%;
   padding: 10px 12px;
-  border-radius: var(--radius-card);
+  border-radius: 10px;
   background: var(--surface);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-card);
@@ -409,13 +419,15 @@ html, body {
 }
 
 .cred-avatar {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
   inline-size: 34px;
   block-size: 34px;
-  border-radius: 50%;
+  border-radius: 8px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #FFFFFF;
+  color: var(--ink);
   flex: none;
 }
 
@@ -451,7 +463,7 @@ html, body {
   align-items: center;
   gap: 6px;
   padding: 4px 6px;
-  border-radius: 10px;
+  border-radius: 8px;
   border: none;
   background: transparent;
   color: var(--ink);
@@ -521,7 +533,7 @@ html, body {
   justify-content: center;
   gap: 7px;
   padding: 9px 16px;
-  border-radius: var(--radius-pill);
+  border-radius: 8px;
   font-size: 13px;
   font-weight: 550;
   font-family: inherit;
@@ -540,8 +552,8 @@ html, body {
 
 .pill-btn-primary {
   background: var(--accent);
-  color: #FFFFFF;
-  box-shadow: 0 4px 12px rgba(10, 99, 214, 0.28);
+  color: var(--on-accent);
+  box-shadow: var(--shadow-btn);
 }
 
 .pill-btn-primary:hover {
@@ -569,7 +581,7 @@ html, body {
 .sheet-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(10, 14, 24, 0.42);
+  background: rgba(0, 0, 0, 0.42);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   display: flex;
@@ -584,7 +596,7 @@ html, body {
   max-block-size: 100%;
   background: var(--canvas-bg);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sheet);
+  border-radius: 12px;
   box-shadow: 0 20px 44px rgba(0, 0, 0, 0.28);
   display: flex;
   flex-direction: column;
@@ -627,7 +639,7 @@ html, body {
   align-items: center;
   gap: 8px;
   padding: 10px 10px 10px 12px;
-  border-radius: 14px;
+  border-radius: 10px;
   background: var(--surface);
   border: 1px solid var(--border);
 }
@@ -642,7 +654,7 @@ html, body {
   line-height: 1.4;
 }
 
-.gen-char-digit { color: var(--accent); }
+.gen-char-digit { color: var(--ink-muted); }
 .gen-char-symbol { color: var(--amber); }
 
 .gen-preview-actions {
@@ -693,7 +705,7 @@ html, body {
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   padding: 3px 7px;
-  border-radius: 999px;
+  border-radius: 6px;
   background: var(--surface);
   border: 1px solid var(--border);
 }
@@ -706,7 +718,7 @@ html, body {
 
 .chip-toggle {
   padding: 6px 4px;
-  border-radius: 999px;
+  border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--ink-muted);
@@ -720,7 +732,7 @@ html, body {
 .chip-toggle.active {
   background: var(--accent);
   border-color: var(--accent);
-  color: #FFFFFF;
+  color: var(--on-accent);
 }
 
 /* New Item Form */
@@ -729,7 +741,7 @@ html, body {
   grid-template-columns: repeat(3, 1fr);
   gap: 4px;
   padding: 3px;
-  border-radius: var(--radius-pill);
+  border-radius: 8px;
   background: var(--surface-subtle);
   border: 1px solid var(--border);
 }
@@ -737,7 +749,7 @@ html, body {
 .seg-pill {
   padding: 6px 8px;
   border: none;
-  border-radius: var(--radius-pill);
+  border-radius: 8px;
   background: transparent;
   color: var(--ink-muted);
   font-size: 12px;
@@ -775,7 +787,7 @@ html, body {
   inline-size: 100%;
   min-inline-size: 0;
   padding: 8px 11px;
-  border-radius: 12px;
+  border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--surface-input);
   color: var(--ink);
@@ -812,9 +824,9 @@ html, body {
   inset-inline: 16px;
   inset-block-end: 14px;
   padding: 8px 14px;
-  border-radius: var(--radius-pill);
-  background: #111827;
-  color: #FFFFFF;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--on-accent);
   font-size: 12px;
   font-weight: 550;
   text-align: center;
@@ -822,9 +834,13 @@ html, body {
   z-index: 80;
 }
 
-@media (prefers-color-scheme: dark) {
-  .toast-banner {
-    background: #F5F7FA;
-    color: #111827;
-  }
-}
+
+/* Offer to turn off the browser's own password manager */
+.browser-pm-notice { margin: 0 14px 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(217, 119, 6, 0.35); background: rgba(217, 119, 6, 0.08); font-size: 12px; line-height: 1.4; }
+.browser-pm-notice p { margin: 0 0 8px; }
+.browser-pm-actions { display: flex; gap: 6px; }
+.browser-pm-actions .pill-btn { flex: 1; padding: 6px 10px; font-size: 12px; }
+
+/* No scrollbars anywhere: content still scrolls with the wheel, trackpad and keys. */
+html, body, * { scrollbar-width: none; }
+*::-webkit-scrollbar { display: none; width: 0; height: 0; }

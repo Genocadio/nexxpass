@@ -60,48 +60,58 @@ void main() {
 
   Future<String> seedStandalonePasskey() async {
     const uuid = 'pk-standalone';
-    await fakeVault.seedRecord(rust.Record(
-      uuid: uuid,
-      title: 'Example',
-      username: '',
-      password: '',
-      url: 'https://example.com',
-      createdAt: 1,
-      updatedAt: 1,
-      recordType: rust.RecordType.passkey,
-      passkey: passkey,
-      tags: const [],
-      uris: [
-        rust.RecordUri(
-            uri: 'https://example.com', matchMode: 'domain', pattern: '')
-      ],
-      folderUuid: 'folder-1',
-      attachments: const [],
-    ));
+    await fakeVault.seedRecord(
+      rust.Record(
+        uuid: uuid,
+        title: 'Example',
+        username: '',
+        password: '',
+        url: 'https://example.com',
+        createdAt: 1,
+        updatedAt: 1,
+        recordType: rust.RecordType.passkey,
+        passkey: passkey,
+        tags: const [],
+        uris: [
+          rust.RecordUri(
+            uri: 'https://example.com',
+            matchMode: 'domain',
+            pattern: '',
+          ),
+        ],
+        folderUuid: 'folder-1',
+        attachments: const [],
+      ),
+    );
     return uuid;
   }
 
   Future<String> seedLoginWithPasskey() async {
     const uuid = 'login-with-passkey';
-    await fakeVault.seedRecord(rust.Record(
-      uuid: uuid,
-      title: 'Example login',
-      username: 'ada@example.com',
-      password: 'hunter2',
-      totpSecret: 'JBSWY3DPEHPK3PXP',
-      url: 'https://example.com',
-      createdAt: 1,
-      updatedAt: 1,
-      recordType: rust.RecordType.login,
-      passkey: passkey,
-      tags: const [],
-      uris: [
-        rust.RecordUri(
-            uri: 'https://example.com', matchMode: 'domain', pattern: '')
-      ],
-      folderUuid: 'folder-1',
-      attachments: const [],
-    ));
+    await fakeVault.seedRecord(
+      rust.Record(
+        uuid: uuid,
+        title: 'Example login',
+        username: 'ada@example.com',
+        password: 'hunter2',
+        totpSecret: 'JBSWY3DPEHPK3PXP',
+        url: 'https://example.com',
+        createdAt: 1,
+        updatedAt: 1,
+        recordType: rust.RecordType.login,
+        passkey: passkey,
+        tags: const [],
+        uris: [
+          rust.RecordUri(
+            uri: 'https://example.com',
+            matchMode: 'domain',
+            pattern: '',
+          ),
+        ],
+        folderUuid: 'folder-1',
+        attachments: const [],
+      ),
+    );
     return uuid;
   }
 
@@ -126,31 +136,34 @@ void main() {
     expect(find.text('Remove passkey'), findsNothing);
   });
 
-  testWidgets('a login that holds a passkey shows facts and the detach action',
-      (tester) async {
-    final uuid = await seedLoginWithPasskey();
+  testWidgets(
+    'a login that holds a passkey shows facts and the detach action',
+    (tester) async {
+      final uuid = await seedLoginWithPasskey();
 
-    await pumpDetail(tester, uuid);
+      await pumpDetail(tester, uuid);
 
-    // The login's own fields still come first.
-    expect(find.text('Username'), findsOneWidget);
-    expect(find.text('ada@example.com'), findsOneWidget);
+      // The login's own fields still come first.
+      expect(find.text('Username'), findsOneWidget);
+      expect(find.text('ada@example.com'), findsOneWidget);
 
-    // The passkey facts sit below the fold on a record that also has
-    // username/password/TOTP rows.
-    await tester.scrollUntilVisible(
-      find.text('Credential ID'),
-      300,
-      scrollable: find.byType(Scrollable),
-    );
-    expect(find.text('Passkey for'), findsOneWidget);
-    expect(find.text('Example (example.com)'), findsOneWidget);
-    expect(find.text('Credential ID'), findsOneWidget);
-    expect(find.text('Remove passkey'), findsOneWidget);
-  });
+      // The passkey facts sit below the fold on a record that also has
+      // username/password/TOTP rows.
+      await tester.scrollUntilVisible(
+        find.text('Credential ID'),
+        300,
+        scrollable: find.byType(Scrollable),
+      );
+      expect(find.text('Passkey for'), findsOneWidget);
+      expect(find.text('Example (example.com)'), findsOneWidget);
+      expect(find.text('Credential ID'), findsOneWidget);
+      expect(find.text('Remove passkey'), findsOneWidget);
+    },
+  );
 
-  testWidgets('detaching removes the credential and keeps the login',
-      (tester) async {
+  testWidgets('detaching removes the credential and keeps the login', (
+    tester,
+  ) async {
     final uuid = await seedLoginWithPasskey();
 
     await pumpDetail(tester, uuid);
@@ -182,8 +195,9 @@ void main() {
     expect(saved.folderUuid, 'folder-1');
   });
 
-  testWidgets('cancelling the detach dialog keeps the credential',
-      (tester) async {
+  testWidgets('cancelling the detach dialog keeps the credential', (
+    tester,
+  ) async {
     final uuid = await seedLoginWithPasskey();
 
     await pumpDetail(tester, uuid);

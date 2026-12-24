@@ -5,6 +5,9 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/tokens.dart';
+import '../core/utils/platform_ui.dart';
+
 /// Shared frosted glass card matching [UnlockScreen] so onboarding, vault
 /// creation, and unlock screens all share the exact same surface language.
 ///
@@ -34,11 +37,12 @@ class FrostedAuthCard extends StatelessWidget {
       padding: padding,
       decoration: BoxDecoration(
         color: isDark
-            ? const Color(0xFF141622).withValues(alpha: skipBlur ? 0.90 : 0.72)
+            ? AppPalette.surfaceDark.withValues(alpha: skipBlur ? 0.90 : 0.72)
             : Colors.white.withValues(alpha: skipBlur ? 0.94 : 0.84),
-        borderRadius: BorderRadius.circular(28),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         border: Border.all(
-          color: borderColor ??
+          color:
+              borderColor ??
               (isDark
                   ? Colors.white.withValues(alpha: 0.12)
                   : Colors.white.withValues(alpha: 0.85)),
@@ -52,7 +56,7 @@ class FrostedAuthCard extends StatelessWidget {
           ),
           if (!isDark)
             BoxShadow(
-              color: const Color(0xFF64748B).withValues(alpha: 0.07),
+              color: AppPalette.inkLight.withValues(alpha: 0.07),
               blurRadius: 8,
               offset: const Offset(0, 2),
             ),
@@ -62,7 +66,7 @@ class FrostedAuthCard extends StatelessWidget {
     );
 
     return ClipRRect(
-      borderRadius: BorderRadius.circular(28),
+      borderRadius: BorderRadius.circular(AppRadius.lg),
       child: skipBlur
           ? cardSurface
           : BackdropFilter(
@@ -88,7 +92,7 @@ class AmbientAuthBackdrop extends StatelessWidget {
   Widget build(BuildContext context) {
     final isMacOS =
         !kIsWeb &&
-        (Platform.isMacOS || Theme.of(context).platform == TargetPlatform.macOS);
+        (isMacOSUi || Theme.of(context).platform == TargetPlatform.macOS);
 
     if (isMacOS) {
       return RepaintBoundary(
@@ -99,9 +103,9 @@ class AmbientAuthBackdrop extends StatelessWidget {
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                     colors: [
-                      Color(0xFF0B0D18),
-                      Color(0xFF131224),
-                      Color(0xFF19131C),
+                      AppPalette.canvasDark,
+                      AppPalette.canvasDark,
+                      AppPalette.canvasDark,
                     ],
                     stops: [0.0, 0.5, 1.0],
                   )
@@ -109,9 +113,9 @@ class AmbientAuthBackdrop extends StatelessWidget {
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                     colors: [
-                      Color(0xFFC9DCFF),
-                      Color(0xFFE6D9FF),
-                      Color(0xFFFFDCD2),
+                      AppPalette.canvasLight,
+                      AppPalette.canvasLight,
+                      AppPalette.canvasLight,
                     ],
                     stops: [0.0, 0.5, 1.0],
                   ),
@@ -131,12 +135,12 @@ class AmbientAuthBackdrop extends StatelessWidget {
                   ? const LinearGradient(
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
-                      colors: [Color(0xFF0B0C12), Color(0xFF0F111A)],
+                      colors: [AppPalette.canvasDark, AppPalette.canvasDark],
                     )
                   : const LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      colors: [Color(0xFFF7F8FC), Color(0xFFEEF1F7)],
+                      colors: [AppPalette.canvasLight, AppPalette.canvasLight],
                     ),
             ),
           ),
@@ -149,7 +153,7 @@ class AmbientAuthBackdrop extends StatelessWidget {
                     center: const Alignment(-0.75, -0.70),
                     radius: 0.95,
                     colors: [
-                      const Color(0xFF4F46E5).withValues(alpha: 0.16),
+                      AppPalette.inkDark.withValues(alpha: 0.05),
                       Colors.transparent,
                     ],
                   ),
@@ -163,7 +167,7 @@ class AmbientAuthBackdrop extends StatelessWidget {
                     center: const Alignment(0.80, 0.75),
                     radius: 0.95,
                     colors: [
-                      const Color(0xFF7C3AED).withValues(alpha: 0.12),
+                      AppPalette.inkDark.withValues(alpha: 0.03),
                       Colors.transparent,
                     ],
                   ),
@@ -178,7 +182,7 @@ class AmbientAuthBackdrop extends StatelessWidget {
                     center: const Alignment(0.0, -0.75),
                     radius: 1.05,
                     colors: [
-                      const Color(0xFF93C5FD).withValues(alpha: 0.24),
+                      AppPalette.inkLight.withValues(alpha: 0.04),
                       Colors.transparent,
                     ],
                   ),
@@ -192,7 +196,7 @@ class AmbientAuthBackdrop extends StatelessWidget {
                     center: const Alignment(0.85, 0.85),
                     radius: 0.85,
                     colors: [
-                      const Color(0xFFCBD5E1).withValues(alpha: 0.30),
+                      AppPalette.inkLight.withValues(alpha: 0.05),
                       Colors.transparent,
                     ],
                   ),
@@ -205,7 +209,7 @@ class AmbientAuthBackdrop extends StatelessWidget {
             painter: _SubtleDotGridPainter(
               color: isDark
                   ? Colors.white.withValues(alpha: 0.04)
-                  : const Color(0xFF334155).withValues(alpha: 0.04),
+                  : AppPalette.inkLight.withValues(alpha: 0.04),
             ),
           ),
         ],

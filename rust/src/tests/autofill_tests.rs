@@ -86,7 +86,10 @@ mod tests {
         let matches =
             fill_records_for_domain("google.com".to_string(), String::new(), "login".to_string())
                 .expect("fill");
-        assert!(matches.is_empty(), "a subdomain credential must not cover the parent");
+        assert!(
+            matches.is_empty(),
+            "a subdomain credential must not cover the parent"
+        );
 
         // A credential saved on the parent domain DOES cover its subdomains.
         add_record(NewRecord {
@@ -99,9 +102,12 @@ mod tests {
             ..Default::default()
         })
         .expect("add google root");
-        let matches =
-            fill_records_for_domain("accounts.google.com".to_string(), String::new(), "login".to_string())
-                .expect("fill subdomain");
+        let matches = fill_records_for_domain(
+            "accounts.google.com".to_string(),
+            String::new(),
+            "login".to_string(),
+        )
+        .expect("fill subdomain");
         assert_eq!(matches.len(), 2);
         assert_eq!(matches[0].title, "Google");
         assert_eq!(matches[1].title, "Google Root");

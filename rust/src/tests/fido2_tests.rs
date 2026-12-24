@@ -121,6 +121,7 @@ mod tests {
                 user_verification: "preferred".into(),
                 resident_key: "preferred".into(),
                 user_verified: true,
+                prf: None,
             },
             "https://example.com",
         )
@@ -158,7 +159,7 @@ mod tests {
         assert_eq!(&d[0..32], &rp_hash);
         assert_eq!(d[32], 0x45); // UP|UV|AT
         assert_eq!(&d[33..37], &[0, 0, 0, 0]); // signCount = 0
-        assert_eq!(&d[37..53], &[0u8; 16]); // AAGUID all zeros
+        assert_eq!(&d[37..53], &crate::vault::fido2::AAGUID); // NexxPass's AAGUID
         assert_eq!(&d[53..55], &((cred_id.len() as u16).to_be_bytes()));
         assert_eq!(&d[55..55 + cred_id.len()], cred_id.as_slice());
         assert_eq!(&d[55 + cred_id.len()..], cose.as_slice());
@@ -225,6 +226,7 @@ mod tests {
                 user_verification: "preferred".into(),
                 resident_key: "preferred".into(),
                 user_verified: true,
+                prf: None,
             },
             "https://example.com",
         )
@@ -274,6 +276,7 @@ mod tests {
                 user_verification: "required".into(),
                 resident_key: "required".into(),
                 user_verified: true,
+                prf: None,
             },
             "https://example.com",
         )
@@ -414,6 +417,7 @@ mod tests {
                 user_verification: "preferred".into(),
                 resident_key: "preferred".into(),
                 user_verified: true,
+                prf: None,
             },
             "https://example.com",
         )
@@ -847,6 +851,7 @@ mod tests {
                 user_verification: "preferred".into(),
                 resident_key: "preferred".into(),
                 user_verified: true,
+                prf: None,
             },
             "https://webauthn.io",
         )
@@ -955,6 +960,7 @@ mod tests {
                 user_verification: "discouraged".into(),
                 resident_key: "preferred".into(),
                 user_verified: false,
+                prf: None,
             },
             "https://example.com",
         )
@@ -993,6 +999,7 @@ mod tests {
                 user_verification: "required".into(),
                 resident_key: "preferred".into(),
                 user_verified: false,
+                prf: None,
             },
             "https://example.com",
         );
@@ -1013,6 +1020,7 @@ mod tests {
                 user_verification: "preferred".into(),
                 resident_key: "preferred".into(),
                 user_verified: false,
+                prf: None,
             },
             "https://example.com",
         )
@@ -1060,4 +1068,182 @@ mod tests {
             "registration with required UV but omitted userVerified must fail"
         );
     }
+
+    #[test]
+    fn aaguid_string_matches_bytes() {
+        use crate::vault::fido2::{AAGUID, AAGUID_STR};
+        let hex: String = AAGUID.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(AAGUID_STR.replace('-', ""), hex);
+        assert_ne!(AAGUID, [0u8; 16]);
+    }
+
+    // ── PRF (WebAuthn prf over hmac-secret) ──────────────────────────────────
+
+    fn b64u(bytes: &[u8]) -> String {
+        URL_SAFE_NO_PAD.encode(bytes)
+    }
+
+    #[test]
+    fn prf_output_matches_reference() {
+        // Computed independently: HMAC-SHA256(0..32, SHA-256("WebAuthn PRF\0" ‖ input)).
+        let secret: Vec<u8> = (0u8..32).collect();
+        let out = prf_output(&secret, b"nexxpass-test").expect("prf");
+        let hex: String = out.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, "9bc8b557413fefef5a0cd4ff646c44b57233418bc4bfc2a11af06817501f6f1d");
+        // A different input or secret gives a different output.
+        assert_ne!(out, prf_output(&secret, b"other").unwrap());
+        assert_ne!(out, prf_output(&[7u8; 32], b"nexxpass-test").unwrap());
+    }
+
+    #[test]
+    fn prf_request_parsing_and_credential_precedence() {
+        let cred = b"cred-a".to_vec();
+        let opts = parse_assertion_options(
+            &serde_json::json!({
+                "rpId": "example.com",
+                "challenge": b64u(b"c"),
+                "extensions": { "prf": {
+                    "eval": { "first": b64u(b"general") },
+                    "evalByCredential": {
+                        b64u(&cred): { "first": b64u(b"one"), "second": b64u(b"two") }
+                    }
+                }}
+            })
+            .to_string(),
+        )
+        .expect("parse");
+        let prf = opts.prf.expect("prf requested");
+        let mine = prf.inputs_for(&cred).expect("per-credential inputs");
+        assert_eq!(mine.first, b"one");
+        assert_eq!(mine.second.as_deref(), Some(&b"two"[..]));
+        assert_eq!(prf.inputs_for(b"someone-else").unwrap().first, b"general");
+
+        // No extension → None; a bad evalByCredential key is an error.
+        let none = parse_assertion_options(
+            &serde_json::json!({ "rpId": "example.com", "challenge": b64u(b"c") }).to_string(),
+        )
+        .unwrap();
+        assert!(none.prf.is_none());
+        assert!(parse_assertion_options(
+            &serde_json::json!({
+                "rpId": "example.com",
+                "challenge": b64u(b"c"),
+                "extensions": { "prf": { "evalByCredential": { "!!": { "first": b64u(b"x") } } } }
+            })
+            .to_string()
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn prf_results_need_user_verification() {
+        let req = PrfRequest {
+            eval: Some(PrfEval { first: b"in".to_vec(), second: None }),
+            eval_by_credential: vec![],
+        };
+        let secret = [3u8; 32];
+        // Create: enabled is reported either way; results only with UV.
+        let with_uv = creation_extension_results(Some(&req), &secret, b"id", true).unwrap();
+        assert_eq!(with_uv["prf"]["enabled"], true);
+        assert!(with_uv["prf"]["results"]["first"].is_string());
+        let no_uv = creation_extension_results(Some(&req), &secret, b"id", false).unwrap();
+        assert_eq!(no_uv["prf"]["enabled"], true);
+        assert!(no_uv["prf"].get("results").is_none());
+        // Not asked → nothing.
+        assert_eq!(creation_extension_results(None, &secret, b"id", true).unwrap(), serde_json::json!({}));
+        // Assertion: no UV, no secret, or not asked → empty.
+        assert_eq!(assertion_extension_results(Some(&req), Some(&secret), b"id", false).unwrap(), serde_json::json!({}));
+        assert_eq!(assertion_extension_results(Some(&req), None, b"id", true).unwrap(), serde_json::json!({}));
+        let ok = assertion_extension_results(Some(&req), Some(&secret), b"id", true).unwrap();
+        assert_eq!(ok["prf"]["results"]["first"], b64u(&prf_output(&secret, b"in").unwrap()));
+    }
+
+    #[test]
+    fn session_prf_is_stable_and_survives_edits() {
+        let (_tmp, path) = temp_db_path();
+        let _guard = lock_and_set_path(path.clone());
+        create_vault(path.clone(), b"pw1234567890".to_vec()).expect("create");
+        unlock_vault(path.clone(), b"pw1234567890".to_vec()).expect("unlock");
+        let folder = add_folder("Passkeys".to_string(), None).expect("folder");
+
+        let mut opts: serde_json::Value =
+            serde_json::from_str(&creation_opts_json("example.com", b"c1")).unwrap();
+        opts["extensions"] = serde_json::json!({ "prf": { "eval": { "first": b64u(b"salt-1") } } });
+        let reg = register_passkey(
+            "https://example.com".into(),
+            opts.to_string(),
+            None,
+            Some(folder),
+        )
+        .expect("register");
+        let reg_json: serde_json::Value = serde_json::from_str(&reg.response_json).unwrap();
+        assert_eq!(reg_json["clientExtensionResults"]["prf"]["enabled"], true);
+        let at_create = reg_json["clientExtensionResults"]["prf"]["results"]["first"].clone();
+        assert!(at_create.is_string());
+
+        let record = get_record(reg.record_uuid.clone()).unwrap();
+        let cred_id = record.passkey.as_ref().unwrap().credential_id.clone();
+        let assert_prf = |challenge: &[u8], verified: bool| -> serde_json::Value {
+            let asrt = authenticate_passkey(
+                "https://example.com".into(),
+                serde_json::json!({
+                    "rpId": "example.com",
+                    "challenge": b64u(challenge),
+                    "userVerification": "preferred",
+                    "userVerified": verified,
+                    "extensions": { "prf": { "eval": { "first": b64u(b"salt-1") } } }
+                })
+                .to_string(),
+                cred_id.clone(),
+                None,
+            )
+            .expect("authenticate");
+            let v: serde_json::Value = serde_json::from_str(&asrt.response_json).unwrap();
+            v["clientExtensionResults"].clone()
+        };
+
+        // Same input → same output as at create, every time.
+        assert_eq!(assert_prf(b"c2", true)["prf"]["results"]["first"], at_create);
+        // Without user verification the site gets nothing.
+        assert_eq!(assert_prf(b"c3", false), serde_json::json!({}));
+
+        // Editing the record from the app (whose projection has no PRF
+        // secrets) must not change the outputs.
+        let mut edited = get_record(reg.record_uuid.clone()).unwrap();
+        edited.title = "Renamed".into();
+        update_record(edited).expect("update");
+        assert_eq!(assert_prf(b"c4", true)["prf"]["results"]["first"], at_create);
+    }
+
+    #[test]
+    fn cxf_round_trips_prf_secrets() {
+        let with_uv = b64u(&[1u8; 32]);
+        let without_uv = b64u(&[2u8; 32]);
+        let pk = crate::vault::records::PasskeyData {
+            credential_id: b64u(b"cred"),
+            rp_id: "example.com".into(),
+            private_key: b64u(&[5u8; 32]),
+            public_key_cose: String::new(),
+            rp_name: None,
+            user_id: None,
+            user_name: None,
+            user_display_name: None,
+            sign_count: 0,
+            discoverable: true,
+            transports: vec!["internal".into()],
+            prf_cred_with_uv: Some(with_uv.clone()),
+            prf_cred_without_uv: Some(without_uv.clone()),
+        };
+        let exported = crate::vault::cxf::passkey_cred_for_test(&pk).expect("export");
+        assert_eq!(exported["fido2Extensions"]["hmacCredentials"]["algorithm"], "hmac-sha256");
+        let back = crate::vault::cxf::parse_passkey_for_test(&exported).expect("import");
+        assert_eq!(back.prf_cred_with_uv.as_deref(), Some(with_uv.as_str()));
+        assert_eq!(back.prf_cred_without_uv.as_deref(), Some(without_uv.as_str()));
+
+        // A secret of the wrong size is dropped rather than kept.
+        let mut bad = exported.clone();
+        bad["fido2Extensions"]["hmacCredentials"]["credWithUV"] = serde_json::json!(b64u(&[1u8; 16]));
+        assert!(crate::vault::cxf::parse_passkey_for_test(&bad).unwrap().prf_cred_with_uv.is_none());
+    }
 }
+

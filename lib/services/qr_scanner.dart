@@ -57,7 +57,8 @@ class CameraQrScanner extends QrScanner {
   @override
   Future<String?> scanSync(BuildContext context) async {
     if (!qrScanSupported) return null;
-    return Navigator.of(context).push<String>(
-        MaterialPageRoute(builder: (_) => const SyncQrScanScreen()));
+    return Navigator.of(
+      context,
+    ).push<String>(MaterialPageRoute(builder: (_) => const SyncQrScanScreen()));
   }
 }

@@ -1,36 +1,41 @@
 /* NexxPass Browser Extension — Liquid Glass Options Page (Light & Dark) */
 
 :root {
-  --canvas: linear-gradient(155deg, #D9E6FF 0%, #ECE2FF 52%, #FFE5DC 100%);
-  --surface: rgba(255, 255, 255, 0.78);
-  --surface-strong: rgba(255, 255, 255, 0.92);
-  --surface-subtle: rgba(17, 24, 39, 0.048);
-  --border: rgba(17, 24, 39, 0.09);
-  --border-strong: rgba(17, 24, 39, 0.14);
-  --ink: #111827;
-  --muted: rgba(17, 24, 39, 0.58);
-  --accent: #0A63D6;
-  --accent-hover: #0854B8;
+  /* The NexxPass palette (same values as popup.css and the in-page UI). */
+  --canvas: #F5F5F7;
+  --surface: #FFFFFF;
+  --surface-strong: #FFFFFF;
+  --surface-subtle: rgba(17, 17, 20, 0.05);
+  --border: rgba(17, 17, 20, 0.1);
+  --border-strong: rgba(17, 17, 20, 0.16);
+  --ink: #111114;
+  --muted: rgba(17, 17, 20, 0.58);
+  --accent: #111114;
+  --accent-hover: #2C2C31;
+  --on-accent: #FFFFFF;
   --green: #16A34A;
   --amber: #D97706;
-  --shadow: 0 12px 32px rgba(17, 24, 39, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --red: #DC2626;
+  --shadow: 0 1px 3px rgba(17, 17, 20, 0.06);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --canvas: linear-gradient(155deg, #0D1224 0%, #171429 52%, #221526 100%);
-    --surface: rgba(34, 38, 50, 0.74);
-    --surface-strong: rgba(46, 51, 66, 0.86);
-    --surface-subtle: rgba(255, 255, 255, 0.065);
+    --canvas: #141416;
+    --surface: #1C1C1F;
+    --surface-strong: #242428;
+    --surface-subtle: rgba(255, 255, 255, 0.06);
     --border: rgba(255, 255, 255, 0.1);
     --border-strong: rgba(255, 255, 255, 0.16);
-    --ink: #F5F7FA;
-    --muted: rgba(245, 247, 250, 0.58);
-    --accent: #1A73FF;
-    --accent-hover: #3B89FF;
+    --ink: #F5F5F7;
+    --muted: rgba(245, 245, 247, 0.6);
+    --accent: #F5F5F7;
+    --accent-hover: #FFFFFF;
+    --on-accent: #111114;
     --green: #22C55E;
     --amber: #F59E0B;
-    --shadow: 0 16px 40px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    --red: #F87171;
+    --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
   }
 }
 
@@ -66,8 +71,8 @@ body {
 .brand-icon {
   inline-size: 42px;
   block-size: 42px;
-  border-radius: 50%;
-  box-shadow: 0 6px 18px rgba(10, 99, 214, 0.28);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
   background: transparent;
   flex: none;
 }
@@ -93,7 +98,7 @@ body {
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 22px;
+  border-radius: 12px;
   backdrop-filter: blur(22px);
   -webkit-backdrop-filter: blur(22px);
   box-shadow: var(--shadow);
@@ -131,7 +136,7 @@ body {
 
 .status-pill {
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: 6px;
   font-size: 11.5px;
   font-weight: 600;
   background: var(--surface-subtle);
@@ -160,7 +165,7 @@ body {
 
 .btn {
   padding: 9px 18px;
-  border-radius: 999px;
+  border-radius: 8px;
   font-size: 13px;
   font-weight: 550;
   font-family: inherit;
@@ -175,8 +180,8 @@ body {
 
 .btn-primary {
   background: var(--accent);
-  color: #FFFFFF;
-  box-shadow: 0 4px 12px rgba(10, 99, 214, 0.28);
+  color: var(--on-accent);
+  box-shadow: var(--shadow);
 }
 
 .btn-primary:hover {
@@ -211,7 +216,7 @@ body {
   position: absolute;
   inset: 0;
   background: var(--border-strong);
-  border-radius: 999px;
+  border-radius: 8px;
   cursor: pointer;
   transition: background 160ms ease;
 }
@@ -223,7 +228,7 @@ body {
   block-size: 20px;
   inset-block-start: 3px;
   inset-inline-start: 3px;
-  border-radius: 50%;
+  border-radius: 5px;
   background: #FFFFFF;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
   transition: transform 160ms ease;
@@ -250,7 +255,7 @@ body {
   justify-content: space-between;
   gap: 10px;
   padding: 9px 12px;
-  border-radius: 14px;
+  border-radius: 10px;
   background: var(--surface-subtle);
   border: 1px solid var(--border);
   font-size: 13px;
@@ -265,3 +270,17 @@ body {
   padding: 5px 12px;
   font-size: 12px;
 }
+
+/* Show suggestions: radio choices */
+.choice-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.choice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.choice:has(input:checked) { border-color: var(--accent); }
+.choice input { margin-top: 3px; accent-color: var(--accent); }
+.choice span { display: flex; flex-direction: column; gap: 2px; }
+.choice strong { font-size: 14px; font-weight: 600; color: var(--ink); }
+.choice small { font-size: 12.5px; color: var(--muted); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* No scrollbars anywhere: content still scrolls with the wheel, trackpad and keys. */
+html, body, * { scrollbar-width: none; }
+*::-webkit-scrollbar { display: none; width: 0; height: 0; }

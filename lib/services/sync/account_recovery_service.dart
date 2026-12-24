@@ -481,6 +481,16 @@ class AccountRecoveryService {
         var unwrapSucceeded = false;
         try {
           final recoveryWraps = await client.getRecoveryWraps();
+          // The account's current key: an 'active' wrap (a pending one
+          // belongs to a rotation still under way), newest version first.
+          recoveryWraps.sort((a, b) {
+            int rank(Map<String, dynamic> w) => w['status'] == 'active' ? 0 : 1;
+            final byStatus = rank(a).compareTo(rank(b));
+            if (byStatus != 0) return byStatus;
+            return ((b['key_version'] as num?) ?? 0).compareTo(
+              (a['key_version'] as num?) ?? 0,
+            );
+          });
           for (final w in recoveryWraps) {
             final keyVer = (w['key_version'] as num?)?.toInt() ?? 1;
             final wrapStr = w['wrap'] as String? ?? '';
@@ -490,7 +500,10 @@ class AccountRecoveryService {
                 wrapBytes: wrapBytes,
                 keyVersion: keyVer,
               );
-              await SyncCrypto.instance.setSyncKey(unwrappedKv);
+              await SyncCrypto.instance.setSyncKey(
+                unwrappedKv,
+                keyVersion: keyVer,
+              );
               unwrapSucceeded = true;
               debugPrint(
                 '[Recovery] Successfully unwrapped Kv from recovery wrap for key_version $keyVer',

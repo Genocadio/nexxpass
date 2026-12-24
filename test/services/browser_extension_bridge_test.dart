@@ -3,9 +3,13 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nexxpass/core/constants/settings_store.dart';
+import 'package:nexxpass/core/rust/api/core.dart' as rust;
 import 'package:nexxpass/services/browser_extension_bridge.dart';
 import 'package:nexxpass/services/totp_service.dart';
+import 'package:nexxpass/services/usage_service.dart';
 import 'package:nexxpass/services/vault_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/totp_service_fake.dart';
 import '../helpers/vault_service_fake.dart';
@@ -104,6 +108,7 @@ void main() {
     fakeTotp = FakeTotpService(codes: ['654321', '987654'], fixedRemaining: 24);
     VaultService.instance = fakeVault;
     TotpService.instance = fakeTotp;
+    UsageService.instance = UsageService.forTest();
     BrowserExtensionBridge.revokeSession();
     BrowserExtensionBridge.init(
       onLocked: () {
@@ -424,6 +429,12 @@ void main() {
             (searchIdentityResp['data'] as Map)['credentials'] as List<dynamic>;
         expect(identities, hasLength(1));
         expect((identities.first as Map)['recordType'], 'identity');
+        // Name and email, so the menu can show one under the other; not the
+        // phone or address (only released by fillCredential).
+        expect((identities.first as Map)['fullName'], 'Grace Hopper');
+        expect((identities.first as Map)['email'], 'grace@navy.mil');
+        expect((identities.first as Map).containsKey('phone'), isFalse);
+        expect((identities.first as Map).containsKey('streetAddress'), isFalse);
 
         final fillIdentityResp = await BrowserExtensionBridge.handleRequest(
           _buildSignedRequest(
@@ -622,6 +633,59 @@ void main() {
         expect((badFill['error'] as Map)['code'], 'DOMAIN_MISMATCH');
       }
     });
+
+    test(
+      'refuses a login fill with no site unless the popup marks it unbound',
+      () async {
+        final sessionKey = await unlockAndGetSessionKey();
+        final saveResp = await BrowserExtensionBridge.handleRequest(
+          _buildSignedRequest(
+            sessionKeyB64: sessionKey,
+            id: 'save-unbound',
+            action: 'saveCredential',
+            params: {
+              'recordType': 'login',
+              'domain': 'bank.example',
+              'url': 'https://bank.example/login',
+              'username': 'me',
+              'password': 'pw-unbound-1',
+            },
+          ),
+        );
+        final credId = (saveResp['data'] as Map)['id'] as String;
+
+        for (final params in [
+          {'credentialId': credId},
+          {'credentialId': credId, 'domain': ''},
+        ]) {
+          final resp = await BrowserExtensionBridge.handleRequest(
+            _buildSignedRequest(
+              sessionKeyB64: sessionKey,
+              id: 'fill-no-domain-${params.length}',
+              action: 'fillCredential',
+              params: params,
+            ),
+          );
+          expect(resp['success'], isFalse);
+          expect((resp['error'] as Map)['code'], 'INVALID_PARAMS');
+        }
+
+        final popupResp = await BrowserExtensionBridge.handleRequest(
+          _buildSignedRequest(
+            sessionKeyB64: sessionKey,
+            id: 'fill-unbound-popup',
+            action: 'fillCredential',
+            params: {
+              'credentialId': credId,
+              'domain': '',
+              'unboundDomain': true,
+            },
+          ),
+        );
+        expect(popupResp['success'], isTrue);
+        expect((popupResp['data'] as Map)['password'], 'pw-unbound-1');
+      },
+    );
 
     test('does not use an authenticator title as a website match and rejects URL-less fills', () async {
       final sessionKey = await unlockAndGetSessionKey();
@@ -827,6 +891,106 @@ void main() {
       });
       expect(wrongKeyAttempt['success'], isFalse);
       expect((wrongKeyAttempt['error'] as Map)['code'], 'PAIRING_MISMATCH');
+    });
+  });
+
+  group('BrowserExtensionBridge - usage ordering (this device only)', () {
+    test(
+      'a fill is noted with its site, and the account used here comes first',
+      () async {
+        final sessionKey = await unlockAndGetSessionKey();
+        var n = 0;
+        Future<Map<String, dynamic>> call(
+          String action,
+          Map<String, dynamic> params,
+        ) => BrowserExtensionBridge.handleRequest(
+          _buildSignedRequest(
+            sessionKeyB64: sessionKey,
+            id: 'usage-${++n}',
+            action: action,
+            params: params,
+          ),
+        );
+        Future<String> save(String user) async {
+          final resp = await call('saveCredential', {
+            'recordType': 'login',
+            'title': 'Mail',
+            'domain': 'mail.example.com',
+            'url': 'https://mail.example.com/login',
+            'username': user,
+            'password': 'pw-$user',
+          });
+          expect(resp['success'], isTrue);
+          return (resp['data'] as Map)['id'] as String;
+        }
+
+        Future<List<String>> order() async {
+          final resp = await call('searchCredentials', {
+            'domain': 'mail.example.com',
+          });
+          expect(resp['success'], isTrue);
+          return [
+            for (final c in (resp['data'] as Map)['credentials'] as List)
+              (c as Map)['username'] as String,
+          ];
+        }
+
+        final work = await save('work');
+        await save('home');
+        final fav = await save('starred');
+        await fakeVault.updateRecordTags(fav, ['fav']);
+        expect((await order()).first, 'starred', reason: 'no usage yet');
+
+        final updatedBefore = (await fakeVault.getRecord(work)).updatedAt;
+        final fill = await call('fillCredential', {
+          'credentialId': work,
+          'domain': 'mail.example.com',
+        });
+        expect(fill['success'], isTrue);
+        await Future<void>.delayed(Duration.zero);
+        expect(fakeVault.usageCalls, [(work, 'mail.example.com')]);
+        expect(
+          (await fakeVault.getRecord(work)).updatedAt,
+          updatedBefore,
+          reason: 'a use never edits the record',
+        );
+
+        // Last used on this site, ahead of the favourite.
+        expect(await order(), ['work', 'starred', 'home']);
+
+        // A refused fill (wrong site) is not a use.
+        final refused = await call('fillCredential', {
+          'credentialId': work,
+          'domain': 'evil.example.net',
+        });
+        expect(refused['success'], isFalse);
+        expect(fakeVault.usageCalls, hasLength(1));
+      },
+    );
+
+    test('switched off: suggestions keep the vault order', () async {
+      final sessionKey = await unlockAndGetSessionKey();
+      fakeVault.usageBook['x'] = const rust.RecordUsage(
+        uuid: 'x',
+        lastUsedAt: 0,
+        lastHost: 'mail.example.com',
+        useCount: 1,
+        score: 1,
+      );
+      SharedPreferences.setMockInitialValues({'track_usage': false});
+      await SettingsStore.init();
+      expect(SettingsStore.trackUsage, isFalse);
+      addTearDown(() => SettingsStore.trackUsage = true);
+      expect(await UsageService.instance.stats(), isEmpty);
+      final resp = await BrowserExtensionBridge.handleRequest(
+        _buildSignedRequest(
+          sessionKeyB64: sessionKey,
+          id: 'usage-off',
+          action: 'searchCredentials',
+          params: {'domain': 'mail.example.com'},
+        ),
+      );
+      expect(resp['success'], isTrue);
     });
   });
 }

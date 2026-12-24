@@ -7,10 +7,12 @@ import 'package:flutter/widgets.dart';
 import '../../core/constants/settings_store.dart';
 import '../../core/rust/api/core.dart' as rust;
 import '../../core/rust/frb_generated.dart';
+import '../../services/totp_service.dart';
+import '../../services/usage_service.dart';
 import '../../services/vault_service.dart';
 import '../passkey/passkey_ceremony.dart' show PasskeyCeremonyController;
 import '../vault/providers/vault_provider.dart'
-    show defaultFolderUuid, favoriteTag;
+    show defaultFolderUuid, favoriteTag, withUris;
 import 'autofill_platform_service.dart';
 
 /// Method channel used by the Kotlin [AutofillService] to query the vault
@@ -33,6 +35,11 @@ const MethodChannel kAutofillBridgeChannel = MethodChannel(
 Future<void> runAutofillBridge() async {
   WidgetsFlutterBinding.ensureInitialized();
   await RustLib.init();
+  try {
+    await SettingsStore.initPrefsOnly();
+  } catch (_) {
+    // Defaults apply; a fill must not wait on preferences.
+  }
   try {
     await VaultService.instance.registerDbPath();
   } catch (_) {
@@ -71,16 +78,10 @@ Future<Object?> _handleAutofillCall(MethodCall call) async {
       final uuid = _argString(call.arguments, 'uuid');
       if (uuid.isEmpty) return const <int>[];
       return VaultService.instance.fillRecordPassword(uuid);
-    case 'fillPasswordsBatch':
-      return _fillPasswordsBatch(call.arguments);
     case 'fillCard':
       return _fillCard(call.arguments);
-    case 'fillCardsBatch':
-      return _fillCardsBatch(call.arguments);
     case 'fillIdentity':
       return _fillIdentity(call.arguments);
-    case 'fillIdentitiesBatch':
-      return _fillIdentitiesBatch(call.arguments);
     case 'generatePassword':
       return _generatePassword(call.arguments);
     case 'discoverPasskeysForRp':
@@ -95,6 +96,8 @@ Future<Object?> _handleAutofillCall(MethodCall call) async {
       return _passkeyCompleteAssertion(call.arguments);
     case 'saveCredential':
       return _saveCredential(call.arguments);
+    case 'pickedRecord':
+      return _pickedRecord(call.arguments);
     case 'getBiometricAuthInfo':
       final available = await VaultService.instance.biometricSlotExists();
       if (!available) return null;
@@ -190,6 +193,11 @@ Future<Map<String, Object?>> _recordsForPackage(Object? arguments) async {
     } catch (_) {}
   }
 
+  // An https login is never offered on the plain-http version of its site:
+  // the page could be anyone on the network path.
+  final scheme = _argString(arguments, 'scheme').toLowerCase();
+  matches = matches.where((r) => autofillSchemeAllows(scheme, r.url)).toList();
+
   return {
     'unlocked': true,
     'records': [
@@ -207,6 +215,138 @@ Future<Map<String, Object?>> _recordsForPackage(Object? arguments) async {
         },
     ],
   };
+}
+
+/// Whether a record saved under [recordUrl] may be offered on a page served
+/// over [requestScheme]. Only one combination is refused: an `https` record
+/// on an `http` page. An unknown scheme (API < 28, native apps) allows all.
+@visibleForTesting
+bool autofillSchemeAllows(String requestScheme, String? recordUrl) {
+  if (requestScheme.trim().toLowerCase() != 'http') return true;
+  final url = (recordUrl ?? '').trim().toLowerCase();
+  return !url.startsWith('https://');
+}
+
+/// A suggestion was picked (Android `AutofillPickActivity`, or the search
+/// screen): note the use on this device and, for a login with a 2FA key,
+/// hand back its current code to copy.
+///
+/// Never returns a password: the dataset is built from `fillPassword` and
+/// friends. Returns an empty map when locked or when there is nothing to copy.
+@visibleForTesting
+Future<Map<String, Object?>> pickedRecordForTest(Object? arguments) =>
+    _pickedRecord(arguments);
+
+Future<Map<String, Object?>> _pickedRecord(Object? arguments) async {
+  final uuid = _argString(arguments, 'uuid');
+  final domain = _argString(arguments, 'domain');
+  final kind = _argString(arguments, 'kind');
+  if (uuid.isEmpty) return const {};
+  if (!await VaultService.instance.isUnlockedAsync()) return const {};
+
+  await UsageService.instance.recordUse(
+    uuid,
+    host: domain.isEmpty ? null : domain,
+  );
+
+  // A login picked in an app is tied to that app's signing certificate from
+  // now on, so a look-alike app reusing the package name is not offered it.
+  final appPin = _argString(arguments, 'appPin');
+  if (kind == 'login' && domain.isEmpty && appPin.isNotEmpty) {
+    try {
+      final record = await VaultService.instance.getRecord(uuid);
+      // A hand-picked "use in this app" may add a second build's pin; a
+      // suggested pick only upgrades a record not yet pinned.
+      final pinned = autofillPinAppUris(
+        record.uris,
+        appPin,
+        addAlongside: _argBool(arguments, 'appPinAdd'),
+      );
+      if (pinned != null) {
+        await VaultService.instance.updateRecord(withUris(record, pinned));
+      }
+    } catch (_) {
+      // The fill does not depend on it; the next pick tries again.
+    }
+  }
+
+  if (kind != 'login' || !SettingsStore.autofillCopyTotp) return const {};
+  try {
+    final record = await VaultService.instance.getRecord(uuid);
+    final secret = record.totpSecret ?? record.login?.totp;
+    if (secret == null || secret.isEmpty) return const {};
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final generated = await TotpService.instance.generate(secret, now);
+    if (!generated.valid || generated.code.isEmpty) return const {};
+    return {
+      'totp': generated.code,
+      'clearAfterMs': SettingsStore.clipboardTimeout * 1000,
+    };
+  } catch (_) {
+    return const {};
+  }
+}
+
+/// [uris] with [pin] (`android://<cert digest>@<package>`) standing for its
+/// app, or `null` when nothing changes.
+///
+/// A bare `androidapp://<package>` entry is replaced by the pin; without one
+/// the pin is added. A record that already pins the package to any
+/// certificate is left alone: the pin proves which app the user meant, and a
+/// second build of the app (another store's key) is added only by an explicit
+/// "use in this app".
+@visibleForTesting
+List<rust.RecordUri>? autofillPinAppUris(
+  List<rust.RecordUri> uris,
+  String pin, {
+  bool addAlongside = false,
+}) {
+  final package = _facetPackage(pin);
+  if (package == null) return null;
+  final pinnedHere = uris.where((u) => _facetPackage(u.uri) == package);
+  if (pinnedHere.any((u) => u.uri.trim() == pin.trim())) return null;
+  if (pinnedHere.isNotEmpty && !addAlongside) return null;
+  final entry = rust.RecordUri(
+    uri: pin.trim(),
+    matchMode: 'exact',
+    pattern: '',
+  );
+  var replaced = false;
+  final out = <rust.RecordUri>[];
+  for (final u in uris) {
+    if (_barePackage(u.uri) == package) {
+      if (!replaced) out.add(entry);
+      replaced = true;
+    } else {
+      out.add(u);
+    }
+  }
+  if (!replaced) out.add(entry);
+  return out;
+}
+
+/// The package of `android://<digest>@<package>`; `null` for anything else.
+String? _facetPackage(String uri) {
+  final u = uri.trim();
+  if (!u.toLowerCase().startsWith('android://')) return null;
+  final at = u.indexOf('@');
+  if (at < 0) return null;
+  final digest = u.substring('android://'.length, at);
+  if (digest.isEmpty || digest.contains(',')) return null;
+  final package = u.substring(at + 1).split(RegExp(r'[/?#:]')).first.trim();
+  return package.isEmpty ? null : package.toLowerCase();
+}
+
+/// The package of `androidapp://<package>`; `null` for anything else.
+String? _barePackage(String uri) {
+  final u = uri.trim();
+  if (!u.toLowerCase().startsWith('androidapp://')) return null;
+  final package = u
+      .substring('androidapp://'.length)
+      .split(RegExp(r'[/?#:]'))
+      .first
+      .trim();
+  return package.isEmpty ? null : package.toLowerCase();
 }
 
 /// Decrypts one card record's details, after the user has picked it.
@@ -280,60 +420,6 @@ Future<Map<String, Object?>> _fillIdentity(Object? arguments) async {
   } catch (_) {
     return const <String, Object?>{};
   }
-}
-
-/// Batch-fetches decrypted passwords for up to 3 top-ranked login records in a
-/// single bridge round-trip (`P1-7`), cutting 3 sequential main-looper hops down
-/// to 1.
-Future<Map<String, Object?>> _fillPasswordsBatch(Object? arguments) async {
-  final uuids = _argStringList(arguments, 'uuids');
-  if (uuids.isEmpty) return const <String, Object?>{};
-  final unlocked = await VaultService.instance.isUnlockedAsync();
-  if (!unlocked) return const <String, Object?>{};
-  final out = <String, Object?>{};
-  for (final uuid in uuids.take(3)) {
-    if (uuid.isEmpty) continue;
-    try {
-      out[uuid] = await VaultService.instance.fillRecordPassword(uuid);
-    } catch (_) {}
-  }
-  return out;
-}
-
-/// Batch-fetches decrypted card details for up to 3 top-ranked card records in
-/// a single bridge round-trip (`P1-7`).
-Future<Map<String, Object?>> _fillCardsBatch(Object? arguments) async {
-  final uuids = _argStringList(arguments, 'uuids');
-  if (uuids.isEmpty) return const <String, Object?>{};
-  final unlocked = await VaultService.instance.isUnlockedAsync();
-  if (!unlocked) return const <String, Object?>{};
-  final out = <String, Object?>{};
-  for (final uuid in uuids.take(3)) {
-    if (uuid.isEmpty) continue;
-    final card = await _fillCard({'uuid': uuid});
-    if (card.isNotEmpty) {
-      out[uuid] = card;
-    }
-  }
-  return out;
-}
-
-/// Batch-fetches decrypted identity details for up to 3 top-ranked identity
-/// records in a single bridge round-trip (`P1-7`).
-Future<Map<String, Object?>> _fillIdentitiesBatch(Object? arguments) async {
-  final uuids = _argStringList(arguments, 'uuids');
-  if (uuids.isEmpty) return const <String, Object?>{};
-  final unlocked = await VaultService.instance.isUnlockedAsync();
-  if (!unlocked) return const <String, Object?>{};
-  final out = <String, Object?>{};
-  for (final uuid in uuids.take(3)) {
-    if (uuid.isEmpty) continue;
-    final identity = await _fillIdentity({'uuid': uuid});
-    if (identity.isNotEmpty) {
-      out[uuid] = identity;
-    }
-  }
-  return out;
 }
 
 /// Lists every saved record (uuid + non-secret display fields) for the vault
@@ -578,7 +664,8 @@ Future<Map<String, Object?>> _passkeyCompleteCreate(Object? arguments) async {
       if (decoded is Map<String, dynamic>) {
         decoded['userVerified'] = userVerified;
         if (decoded['publicKey'] is Map<String, dynamic>) {
-          (decoded['publicKey'] as Map<String, dynamic>)['userVerified'] = userVerified;
+          (decoded['publicKey'] as Map<String, dynamic>)['userVerified'] =
+              userVerified;
         }
         effectiveRequestJson = jsonEncode(decoded);
       }
@@ -631,7 +718,8 @@ Future<Map<String, Object?>> _passkeyCompleteAssertion(
       if (decoded is Map<String, dynamic>) {
         decoded['userVerified'] = userVerified;
         if (decoded['publicKey'] is Map<String, dynamic>) {
-          (decoded['publicKey'] as Map<String, dynamic>)['userVerified'] = userVerified;
+          (decoded['publicKey'] as Map<String, dynamic>)['userVerified'] =
+              userVerified;
         }
         effectiveRequestJson = jsonEncode(decoded);
       }
@@ -656,16 +744,6 @@ Future<Map<String, Object?>> _passkeyCompleteAssertion(
 String _argString(Object? arguments, String key) {
   if (arguments is! Map) return '';
   return (arguments[key] as String?) ?? '';
-}
-
-List<String> _argStringList(Object? arguments, String key) {
-  if (arguments is! Map) return const [];
-  final raw = arguments[key];
-  if (raw is! List) return const [];
-  return [
-    for (final item in raw)
-      if (item is String && item.isNotEmpty) item,
-  ];
 }
 
 /// Decodes a Rust `Vec<u8>` that carries UTF-8 text.
@@ -793,8 +871,15 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
   final password = _argString(arguments, 'password');
   final url = _argString(arguments, 'url');
   final package = _argString(arguments, 'package');
+  // The capturing app's certificate pin, for a native capture (see
+  // [autofillPinAppUris]); the record then fills only that app.
+  final appPin = _argString(arguments, 'appPin');
   if (!SettingsStore.isUrlAllowedForCapture(url, domain: package)) {
-    return {'success': false, 'blocked': true, 'error': 'Blocked by security settings'};
+    return {
+      'success': false,
+      'blocked': true,
+      'error': 'Blocked by security settings',
+    };
   }
   final action = _argString(arguments, 'action');
   final isCard = _argBool(arguments, 'card');
@@ -844,7 +929,9 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
   final uris = <rust.RecordUri>[
     if (url.isNotEmpty)
       rust.RecordUri(uri: url, matchMode: 'domain', pattern: ''),
-    if (package.isNotEmpty)
+    if (package.isNotEmpty && _facetPackage(appPin) == package.toLowerCase())
+      rust.RecordUri(uri: appPin.trim(), matchMode: 'exact', pattern: '')
+    else if (package.isNotEmpty)
       rust.RecordUri(
         uri: 'androidapp://$package',
         matchMode: 'domain',
@@ -917,12 +1004,15 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
     final existing = await VaultService.instance.getRecord(match.uuid);
     final newRecordType = isCard
         ? rust.RecordType.card
-        : (identity != null
-            ? rust.RecordType.identity
-            : existing.recordType);
+        : (identity != null ? rust.RecordType.identity : existing.recordType);
     // Keep the existing record's identity unless this capture adds to it: a
     // second capture of the same site should not drop a URI it already had.
-    final mergedUris = existing.uris.isEmpty ? uris : existing.uris;
+    final mergedUris = existing.uris.isEmpty
+        ? uris
+        : (appPin.isNotEmpty
+                  ? autofillPinAppUris(existing.uris, appPin)
+                  : null) ??
+              existing.uris;
     // Merging per field, not per record: updating the phone of one record must
     // not wipe the name and address that same record already held.
     final mergedIdentity = (identity != null && existing.identity != null)

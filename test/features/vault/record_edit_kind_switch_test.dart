@@ -13,14 +13,16 @@ void main() {
 
   setUp(() async {
     fakeVault = FakeVaultService(hasVault: true);
-    await fakeVault
-        .unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
+    await fakeVault.unlockVault(
+      Uint8List.fromList('testpassword123'.codeUnits),
+    );
     await fakeVault.addFolder(name: 'Personal');
     VaultService.instance = fakeVault;
   });
 
-  testWidgets('can switch item types via top dropdown in Add mode',
-      (tester) async {
+  testWidgets('can switch item types via top dropdown in Add mode', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       const ProviderScope(
         child: MaterialApp(
@@ -37,7 +39,9 @@ void main() {
 
     // Enter a title
     await tester.enterText(
-        find.widgetWithText(TextField, 'Title *'), 'My Work Account');
+      find.widgetWithText(TextField, 'Title *'),
+      'My Work Account',
+    );
     await tester.pumpAndSettle();
 
     // Tap the kind dropdown pill in the AppBar
@@ -68,7 +72,9 @@ void main() {
 
     expect(find.text('Wi-Fi'), findsOneWidget);
     expect(
-        find.widgetWithText(TextField, 'Network name (SSID) *'), findsOneWidget);
+      find.widgetWithText(TextField, 'Network name (SSID) *'),
+      findsOneWidget,
+    );
     expect(find.widgetWithText(TextField, 'Card number *'), findsNothing);
     expect(find.text('My Work Account'), findsOneWidget);
   });

@@ -9,5 +9,7 @@ pub mod importers;
 pub mod manifest;
 pub mod records;
 pub mod state;
+pub mod sync_merge;
 pub mod throttle;
 pub mod totp;
+pub mod usage;

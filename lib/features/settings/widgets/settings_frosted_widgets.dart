@@ -1,10 +1,13 @@
 import 'dart:io';
 import 'dart:ui';
+
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../widgets/floating_pill_header.dart';
-export '../../../widgets/floating_pill_header.dart' show floatingHeaderTopOffset;
+import '../../../app/tokens.dart';
+export '../../../widgets/floating_pill_header.dart'
+    show floatingHeaderTopOffset;
 
 /// A frosted glass card container for settings sections and items.
 class FrostedSettingsCard extends StatelessWidget {
@@ -27,9 +30,9 @@ class FrostedSettingsCard extends StatelessWidget {
       padding: padding,
       decoration: BoxDecoration(
         color: isDark
-            ? const Color(0xFF16161B).withValues(alpha: skipBlur ? 0.94 : 0.75)
+            ? AppPalette.surfaceDark.withValues(alpha: skipBlur ? 0.94 : 0.75)
             : Colors.white.withValues(alpha: skipBlur ? 0.96 : 0.85),
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         border: Border.all(
           color: isDark
               ? Colors.white.withValues(alpha: 0.08)
@@ -43,16 +46,13 @@ class FrostedSettingsCard extends StatelessWidget {
           ),
         ],
       ),
-      child: Material(
-        color: Colors.transparent,
-        child: child,
-      ),
+      child: Material(color: Colors.transparent, child: child),
     );
 
     return Container(
       margin: margin,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         child: skipBlur
             ? card
             : BackdropFilter(
@@ -86,11 +86,8 @@ class SettingsIconBadge extends StatelessWidget {
       height: 40,
       decoration: BoxDecoration(
         color: iconColor.withValues(alpha: 0.10),
-        shape: BoxShape.circle,
-        border: Border.all(
-          color: iconColor.withValues(alpha: 0.12),
-          width: 1,
-        ),
+        borderRadius: AppRadius.radiusSm,
+        border: Border.all(color: iconColor.withValues(alpha: 0.12), width: 1),
       ),
       child: Center(
         child: Icon(icon, size: size, color: iconColor),
@@ -132,8 +129,5 @@ PreferredSizeWidget buildFrostedAppBar({
   required String title,
   List<Widget>? actions,
 }) {
-  return FloatingPillAppBar(
-    title: title,
-    actions: actions,
-  );
+  return FloatingPillAppBar(title: title, actions: actions);
 }

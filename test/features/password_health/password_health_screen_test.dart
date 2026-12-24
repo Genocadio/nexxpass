@@ -15,7 +15,8 @@ void main() {
   setUp(() async {
     fakeVault = FakeVaultService(hasVault: true);
     await fakeVault.unlockVault(
-        Uint8List.fromList('testpassword123'.codeUnits));
+      Uint8List.fromList('testpassword123'.codeUnits),
+    );
     VaultService.instance = fakeVault;
   });
 
@@ -25,32 +26,34 @@ void main() {
 
   Future<void> pumpScreen(WidgetTester tester) async {
     await tester.pumpWidget(
-      const ProviderScope(
-        child: MaterialApp(home: PasswordHealthScreen()),
-      ),
+      const ProviderScope(child: MaterialApp(home: PasswordHealthScreen())),
     );
     await tester.pumpAndSettle();
   }
 
   /// The fake scores by length: <12 chars → 1 (weak), ≥12 → 4 (strong).
-  Future<void> addLogin(String title, String password,
-      {String? totp}) async {
-    await fakeVault.addRecord(rust.NewRecord(
-      title: title,
-      username: '$title@example.com',
-      password: password,
-      totpSecret: totp,
-      tags: const [],
-      recordType: rust.RecordType.login,
-      uris: const [],
-    ));
+  Future<void> addLogin(String title, String password, {String? totp}) async {
+    await fakeVault.addRecord(
+      rust.NewRecord(
+        title: title,
+        username: '$title@example.com',
+        password: password,
+        totpSecret: totp,
+        tags: const [],
+        recordType: rust.RecordType.login,
+        uris: const [],
+      ),
+    );
   }
 
   testWidgets('reports weak, reused and 2FA-less logins', (tester) async {
     await addLogin('Alpha', 'short');
     await addLogin('Beta', 'short');
-    await addLogin('Gamma', 'correct-horse-battery-staple',
-        totp: 'JBSWY3DPEHPK3PXP');
+    await addLogin(
+      'Gamma',
+      'correct-horse-battery-staple',
+      totp: 'JBSWY3DPEHPK3PXP',
+    );
 
     await pumpScreen(tester);
 
@@ -73,8 +76,11 @@ void main() {
   });
 
   testWidgets('a clean vault reports no problems', (tester) async {
-    await addLogin('Gamma', 'correct-horse-battery-staple',
-        totp: 'JBSWY3DPEHPK3PXP');
+    await addLogin(
+      'Gamma',
+      'correct-horse-battery-staple',
+      totp: 'JBSWY3DPEHPK3PXP',
+    );
 
     await pumpScreen(tester);
 
@@ -84,20 +90,28 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('an empty vault explains there is nothing to audit',
-      (tester) async {
+  testWidgets('an empty vault explains there is nothing to audit', (
+    tester,
+  ) async {
     await pumpScreen(tester);
 
     expect(find.text('Nothing to audit yet'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('strong, unique passwords with 2FA show zero issues',
-      (tester) async {
-    await addLogin('Alpha', 'correct-horse-battery-staple',
-        totp: 'JBSWY3DPEHPK3PXP');
-    await addLogin('Beta', 'an-even-longer-passphrase-here',
-        totp: 'JBSWY3DPEHPK3PXP');
+  testWidgets('strong, unique passwords with 2FA show zero issues', (
+    tester,
+  ) async {
+    await addLogin(
+      'Alpha',
+      'correct-horse-battery-staple',
+      totp: 'JBSWY3DPEHPK3PXP',
+    );
+    await addLogin(
+      'Beta',
+      'an-even-longer-passphrase-here',
+      totp: 'JBSWY3DPEHPK3PXP',
+    );
 
     await pumpScreen(tester);
 

@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +11,8 @@ import 'package:nexxpass/features/settings/widgets/import_data_dialog.dart';
 import 'package:nexxpass/services/vault_service.dart';
 
 import '../../helpers/vault_service_fake.dart';
+
+import 'package:nexxpass/core/utils/platform_ui.dart';
 
 void main() {
   late FakeVaultService fakeVault;
@@ -82,7 +83,7 @@ void main() {
 
     // Pick state: single call-to-action, no import action until a file exists.
     expect(find.text('Choose Export File'), findsOneWidget);
-    if (!kIsWeb && Platform.isMacOS) {
+    if (isMacOSUi) {
       expect(find.text('From Another App'), findsNothing);
     } else {
       expect(find.text('From Another App'), findsOneWidget);
@@ -105,7 +106,7 @@ void main() {
     // platform picker behind the user's back — in this headless environment
     // that would have surfaced as the picker error banner or a spinner.
     expect(find.text('Choose Export File'), findsOneWidget);
-    if (!kIsWeb && Platform.isMacOS) {
+    if (isMacOSUi) {
       expect(find.text('From Another App'), findsNothing);
     } else {
       expect(find.text('From Another App'), findsOneWidget);
@@ -140,7 +141,7 @@ void main() {
 
   testWidgets('"From Another App" feeds the system transfer result into the '
       'same scan pipeline as a file', (tester) async {
-    if (!kIsWeb && Platform.isMacOS) {
+    if (isMacOSUi) {
       // macOS doesn't expose the system credential transfer option.
       return;
     }
@@ -460,7 +461,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Add folder'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, 'Personal');
-    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.tap(find.text('Create'));
     await tester.pumpAndSettle();
 
     expect(find.text('Add a folder first'), findsNothing);

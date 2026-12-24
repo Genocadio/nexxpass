@@ -105,6 +105,9 @@ flutter {
 dependencies {
     // Biometric prompt + FragmentActivity support (Task 3).
     implementation("androidx.biometric:biometric:1.1.0")
+    // Background sync (sync/BackgroundSync.kt): wakes a still-running app to
+    // push queued edits and pull changes; never runs sync without the app.
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
     // AppCompat AlertDialog + themed contexts for the autofill prompt dialogs
     // (the autofill activities run under the legacy Theme.Translucent; without
     // this their dialogs and text fields render in the old black-and-white
@@ -118,6 +121,8 @@ dependencies {
     // Android Autofill Inline Suggestions (Keyboard strip).
     implementation("androidx.autofill:autofill:1.1.0")
     // EncryptedSharedPreferences for securing pending autofill saves at rest.
+    // Deprecated by Google. Only security/LegacyEncryptedPrefs.kt uses it now,
+    // to move old data into KeystorePrefs once; drop both together later.
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
     // Credential Provider framework (passkeys, Android 14+): the provider
     // service, entry builders and PendingIntentHandler the passkey plumbing
@@ -141,4 +146,7 @@ dependencies {
 
     // JVM unit tests for pure-Kotlin security helpers (autofill launch guard).
     testImplementation("junit:junit:4.13.2")
+    // The real org.json for JVM tests (the android.jar stub throws): the
+    // browser allow-list and asset-links parsers are tested on it.
+    testImplementation("org.json:json:20240303")
 }

@@ -1,11 +1,9 @@
 package com.nexxserve.nexxpass.transfer
 
 import android.content.Context
-import android.content.SharedPreferences
 import android.util.Base64
 import android.util.Log
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
+import com.nexxserve.nexxpass.security.KeystorePrefs
 import java.security.SecureRandom
 
 /**
@@ -26,18 +24,18 @@ import java.security.SecureRandom
  * on-success keeps the stored nonce and the nonce the system holds in
  * agreement (a refused registration never clobbers a still-valid value),
  * while rotation keeps the replay window down to a single registration
- * lifetime. Generated with [SecureRandom] and kept in Keystore-backed
- * EncryptedSharedPreferences, mirroring
+ * lifetime. Generated with [SecureRandom] and kept in [KeystorePrefs], like
  * [com.nexxserve.nexxpass.autofill.EncryptedPrefsHelper].
  */
 object ExportRegistry {
 
     private const val TAG = "CxpExportRegistry"
-    private const val PREFS_FILE = "nexxpass_cxp_exports_encrypted"
+    private const val PREFS_FILE = "nexxpass_cxp_exports_ks"
+    private const val LEGACY_PREFS_FILE = "nexxpass_cxp_exports_encrypted"
     private const val KEY_ENTRY_ID = "export_entry_id"
 
     @Volatile
-    private var prefs: SharedPreferences? = null
+    private var prefs: KeystorePrefs? = null
 
     @Volatile
     private var cachedEntryId: String? = null
@@ -48,24 +46,12 @@ object ExportRegistry {
      * export registration entirely rather than storing the nonce in the
      * clear.
      */
-    private fun getPrefs(context: Context): SharedPreferences? {
+    private fun getPrefs(context: Context): KeystorePrefs? {
         prefs?.let { return it }
         synchronized(this) {
             prefs?.let { return it }
             return try {
-                val appCtx = context.applicationContext
-                val masterKey = MasterKey.Builder(appCtx)
-                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                    .build()
-                val encrypted = EncryptedSharedPreferences.create(
-                    appCtx,
-                    PREFS_FILE,
-                    masterKey,
-                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-                )
-                prefs = encrypted
-                encrypted
+                KeystorePrefs.open(context, PREFS_FILE, LEGACY_PREFS_FILE).also { prefs = it }
             } catch (e: Exception) {
                 Log.e(TAG, "Encrypted prefs unavailable: ${e.javaClass.simpleName}")
                 null
@@ -106,7 +92,7 @@ object ExportRegistry {
         val ok = try {
             // commit() on the crypto executor: durable before the next
             // process reads it, and this is not a UI thread.
-            p.edit().putString(KEY_ENTRY_ID, id).commit()
+            p.putString(KEY_ENTRY_ID, id)
         } catch (e: Exception) {
             Log.w(TAG, "entry-id persist failed: ${e.javaClass.simpleName}")
             false
@@ -125,7 +111,7 @@ object ExportRegistry {
         synchronized(this) {
             cachedEntryId?.let { return it }
             val id = try {
-                p.getString(KEY_ENTRY_ID, null)
+                p.getString(KEY_ENTRY_ID)
             } catch (e: Exception) {
                 Log.w(TAG, "entry-id read failed: ${e.javaClass.simpleName}")
                 null

@@ -259,6 +259,41 @@ rust.Record withFolder(rust.Record record, String? folderUuid) => rust.Record(
   trashedAt: record.trashedAt,
 );
 
+/// The same record with a different URI list, every other field carried over.
+rust.Record withUris(rust.Record record, List<rust.RecordUri> uris) =>
+    rust.Record(
+      uuid: record.uuid,
+      title: record.title,
+      username: record.username,
+      password: record.password,
+      url: record.url,
+      totpSecret: record.totpSecret,
+      uris: uris,
+      notes: record.notes,
+      tags: record.tags,
+      favorite: record.favorite,
+      archived: record.archived,
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+      recordType: record.recordType,
+      login: record.login,
+      secureNote: record.secureNote,
+      card: record.card,
+      identity: record.identity,
+      sshKey: record.sshKey,
+      wifi: record.wifi,
+      database: record.database,
+      apiCredential: record.apiCredential,
+      passkey: record.passkey,
+      customFields: record.customFields,
+      securityQuestions: record.securityQuestions,
+      passwordHistory: record.passwordHistory,
+      linkedRecords: record.linkedRecords,
+      folderUuid: record.folderUuid,
+      attachments: record.attachments,
+      trashedAt: record.trashedAt,
+    );
+
 /// The same record with its passkey credential detached — the explicit "remove
 /// passkey" action's write. Every other field is carried over verbatim:
 /// detaching drops the credential and nothing else.
@@ -465,9 +500,16 @@ UriDisplayInfo formatUriDisplay(String raw) {
   }
   final lower = trimmed.toLowerCase();
   if (lower.startsWith('androidapp://') || lower.startsWith('android://')) {
-    final pkg = trimmed.substring(trimmed.indexOf('://') + 3).split('/').first;
+    final authority = trimmed
+        .substring(trimmed.indexOf('://') + 3)
+        .split('/')
+        .first;
+    // `android://<cert digest>@<package>` ties the entry to the app's signing
+    // key: show the app, not the digest.
+    final at = authority.lastIndexOf('@');
+    final pkg = at >= 0 ? authority.substring(at + 1) : authority;
     return UriDisplayInfo(
-      label: 'App',
+      label: at >= 0 ? 'Verified app' : 'App',
       display: _friendlyAppNameFromBundle(pkg),
       isAndroidApp: true,
     );
@@ -475,8 +517,10 @@ UriDisplayInfo formatUriDisplay(String raw) {
   if (lower.startsWith('iosapp://') ||
       lower.startsWith('ios://') ||
       lower.startsWith('appleapp://')) {
-    final bundle =
-        trimmed.substring(trimmed.indexOf('://') + 3).split('/').first;
+    final bundle = trimmed
+        .substring(trimmed.indexOf('://') + 3)
+        .split('/')
+        .first;
     return UriDisplayInfo(
       label: 'App',
       display: _friendlyAppNameFromBundle(bundle),
@@ -510,7 +554,8 @@ String formatRecordTitle(String rawTitle, {String fallback = ''}) {
   final trimmed = rawTitle.trim();
   if (trimmed.isEmpty) return fallback;
   final lower = trimmed.toLowerCase();
-  final looksLikeUri = lower.startsWith('http://') ||
+  final looksLikeUri =
+      lower.startsWith('http://') ||
       lower.startsWith('https://') ||
       lower.startsWith('android://') ||
       lower.startsWith('androidapp://') ||

@@ -96,8 +96,9 @@ void main() {
     expect(find.text('Save passkey for'), findsNothing);
   });
 
-  testWidgets('the standalone button mints a new record instead',
-      (tester) async {
+  testWidgets('the standalone button mints a new record instead', (
+    tester,
+  ) async {
     await seedLogin();
     await startCreate();
     expect(controller.state.status, PasskeyCeremonyStatus.chooseTarget);

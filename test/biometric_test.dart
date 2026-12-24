@@ -1,9 +1,9 @@
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nexxpass/core/errors/vault_errors.dart';
 import 'package:nexxpass/app/app.dart';
 import 'package:nexxpass/features/biometric/providers/biometric_providers.dart';
 import 'package:nexxpass/features/settings/screens/settings_screen.dart';
@@ -16,12 +16,15 @@ import 'helpers/autofill_platform_service_fake.dart';
 import 'helpers/biometric_unlock_service_fake.dart';
 import 'helpers/vault_service_fake.dart';
 
+import 'package:nexxpass/core/utils/platform_ui.dart';
+import 'package:nexxpass/widgets/app_switch.dart';
+
 const _pw = 'testpassword123';
 
 /// The quick-unlock switch is named for Touch ID on macOS and for biometrics
 /// everywhere else (see SecuritySettingsScreen).
 String get _quickUnlockLabel =>
-    Platform.isMacOS ? 'Unlock with Touch ID' : 'Use biometrics to unlock';
+    isMacOSUi ? 'Unlock with Touch ID' : 'Use biometrics to unlock';
 
 /// Populates the fake vault with an enrolled biometric slot + meta and a fresh
 /// master-password unlock timestamp, then locks it. `forceRequireMaster` can
@@ -168,14 +171,28 @@ void main() {
       // The frosted app bar overlays the top of the scroll view, so drive the
       // switch through its callback instead of tapping a label under it.
       tester
-          .widget<SwitchListTile>(
-            find.widgetWithText(SwitchListTile, _quickUnlockLabel),
+          .widget<AppSwitchListTile>(
+            find.widgetWithText(AppSwitchListTile, _quickUnlockLabel),
           )
           .onChanged!(true);
       await tester.pumpAndSettle();
 
       // Master-password re-entry dialog appears.
       expect(find.text('Confirm Master Password'), findsOneWidget);
+
+      // A wrong password is reported in the dialog, which stays open, and
+      // the biometric prompt never shows.
+      await tester.enterText(find.byType(TextField).last, 'not-the-password');
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+      expect(find.text('Confirm Master Password'), findsOneWidget);
+      expect(
+        find.text(const InvalidMasterPasswordError().userMessage),
+        findsOneWidget,
+      );
+      expect(bio.enrollCalls, 0);
+      expect(vault.hasBiometricSlot, isFalse);
+
       await tester.enterText(find.byType(TextField).last, _pw);
       await tester.tap(find.text('Confirm'));
       await tester.pumpAndSettle();
@@ -186,8 +203,8 @@ void main() {
       expect(vault.hasBiometricSlot, isTrue);
       expect(vault.storedBiometricMeta, isNotNull);
       // Toggle now reflects enrolled state.
-      final toggle = tester.widget<SwitchListTile>(
-        find.widgetWithText(SwitchListTile, _quickUnlockLabel),
+      final toggle = tester.widget<AppSwitchListTile>(
+        find.widgetWithText(AppSwitchListTile, _quickUnlockLabel),
       );
       expect(toggle.value, isTrue);
     });
@@ -231,8 +248,8 @@ void main() {
       // Same as above: invoke the switch callback rather than tapping through
       // the floating frosted header.
       tester
-          .widget<SwitchListTile>(
-            find.widgetWithText(SwitchListTile, _quickUnlockLabel),
+          .widget<AppSwitchListTile>(
+            find.widgetWithText(AppSwitchListTile, _quickUnlockLabel),
           )
           .onChanged!(false);
       await tester.pumpAndSettle();
@@ -242,8 +259,8 @@ void main() {
       expect(vault.hasBiometricSlot, isFalse);
       expect(vault.storedBiometricMeta, isNull);
       // Toggle now reflects enrolled state.
-      final toggle = tester.widget<SwitchListTile>(
-        find.byType(SwitchListTile).last,
+      final toggle = tester.widget<AppSwitchListTile>(
+        find.widgetWithText(AppSwitchListTile, _quickUnlockLabel),
       );
       expect(toggle.value, isFalse);
     });

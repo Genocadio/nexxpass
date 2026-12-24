@@ -481,7 +481,30 @@ fn parse_passkey(cred: &Json) -> Option<PasskeyData> {
         sign_count: 0,
         discoverable: true,
         transports: vec!["internal".to_string()],
+        prf_cred_with_uv: hmac_cred(cred, "credWithUV"),
+        prf_cred_without_uv: hmac_cred(cred, "credWithoutUV"),
     })
+}
+
+/// One `fido2Extensions.hmacCredentials` secret (the PRF / hmac-secret
+/// pair, CXF §3.3), normalized to base64url. Only HMAC-SHA256 with a 32-byte
+/// secret is what NexxPass evaluates; anything else is left behind rather
+/// than kept as a secret that would give a site different keys.
+fn hmac_cred(cred: &Json, slot: &str) -> Option<String> {
+    let hmac = cred.get("fido2Extensions")?.get("hmacCredentials")?;
+    let algorithm = str_of(hmac, "algorithm").unwrap_or_else(|| "hmac-sha256".into());
+    if !algorithm.eq_ignore_ascii_case("hmac-sha256") {
+        debug_eprintln!("[import] cxf passkey hmac {algorithm} not supported; PRF dropped");
+        return None;
+    }
+    let value = normalize_b64_to_b64u(&str_of(hmac, slot)?);
+    match crate::vault::fido2::b64u_decode(&value) {
+        Ok(bytes) if bytes.len() == crate::vault::fido2::PRF_SECRET_LEN => Some(value),
+        _ => {
+            debug_eprintln!("[import] cxf passkey {slot} is not a 32-byte secret; PRF dropped");
+            None
+        }
+    }
 }
 
 /// The stored authenticator for a TOTP credential: a bare base32 key when
@@ -913,6 +936,16 @@ fn put_field(m: &mut Map<String, Json>, key: &str, field_type: &str, value: &str
     }
 }
 
+#[cfg(test)]
+pub(crate) fn passkey_cred_for_test(pk: &PasskeyData) -> Option<Json> {
+    passkey_cred(pk)
+}
+
+#[cfg(test)]
+pub(crate) fn parse_passkey_for_test(cred: &Json) -> Option<PasskeyData> {
+    parse_passkey(cred)
+}
+
 fn passkey_cred(pk: &PasskeyData) -> Option<Json> {
     let scalar = match import_p256_scalar(&pk.private_key) {
         Ok(s) => s,
@@ -934,7 +967,7 @@ fn passkey_cred(pk: &PasskeyData) -> Option<Json> {
         .clone()
         .or_else(|| pk.user_name.clone())
         .unwrap_or_default();
-    Some(json!({
+    let mut cred = json!({
         "type": "passkey",
         "credentialId": pk.credential_id,
         "rpId": pk.rp_id,
@@ -942,7 +975,19 @@ fn passkey_cred(pk: &PasskeyData) -> Option<Json> {
         "userDisplayName": display,
         "userHandle": pk.user_id.clone().unwrap_or_default(),
         "key": b64u_encode(&pkcs8),
-    }))
+    });
+    // The PRF secrets, so the new manager derives the same keys for sites
+    // that encrypt with this passkey. Both slots or neither.
+    if let (Some(with_uv), Some(without_uv)) = (&pk.prf_cred_with_uv, &pk.prf_cred_without_uv) {
+        cred["fido2Extensions"] = json!({
+            "hmacCredentials": {
+                "algorithm": "hmac-sha256",
+                "credWithUV": with_uv,
+                "credWithoutUV": without_uv,
+            }
+        });
+    }
+    Some(cred)
 }
 
 /// A stored authenticator (`bare base32` or `otpauth://`) as a CXF TOTP

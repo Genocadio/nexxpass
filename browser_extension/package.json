@@ -13,11 +13,14 @@
     "pack:chrome": "./build_packages.sh",
     "pack:firefox": "./build_packages.sh",
     "pack:all": "./build_packages.sh",
-    "test": "node test/field-eligibility.test.js",
-    "validate": "npm run lint && npm run test"
+    "test": "node test/field-eligibility.test.js && node test/rescan-coalescing.test.js && node test/sender-trust.test.js && node test/signup-detect.test.js && node test/content-modules.test.js && node test/locales.test.js && node test/intl-detection.test.js && node test/field-overrides.test.js && node test/suggest-filter.test.js && node test/background.test.js && node test/theme.test.js",
+    "validate": "npm run lint && npm run typecheck && npm run test",
+    "test:e2e": "node test/e2e/content.e2e.mjs",
+    "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {
-    "web-ext": "^7.8.0"
+    "web-ext": "^8.9.0",
+    "typescript": "^5.6.0"
   },
   "keywords": [
     "password-manager",

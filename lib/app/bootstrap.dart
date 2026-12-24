@@ -19,6 +19,7 @@ import '../widgets/ambient_auth_backdrop.dart';
 import '../widgets/app_logo.dart';
 import 'app.dart';
 import 'theme.dart';
+import '../app/tokens.dart';
 
 /// Startup gate around [NexxPassApp].
 ///
@@ -151,12 +152,12 @@ class _NexxPassBootstrapState extends State<NexxPassBootstrap> {
           final theme = Theme.of(context);
           final isDark = theme.brightness == Brightness.dark;
           final accent = isDark
-              ? const Color(0xFF818CF8)
+              ? AppPalette.inkDark
               : theme.colorScheme.primary;
           return Scaffold(
             backgroundColor: isDark
-                ? const Color(0xFF0B0C12)
-                : const Color(0xFFF7F8FC),
+                ? AppPalette.canvasDark
+                : AppPalette.canvasLight,
             body: Stack(
               fit: StackFit.expand,
               children: [
@@ -172,10 +173,12 @@ class _NexxPassBootstrapState extends State<NexxPassBootstrap> {
                             width: 108,
                             height: 108,
                             decoration: BoxDecoration(
-                              shape: BoxShape.circle,
+                              borderRadius: AppRadius.radiusSm,
                               gradient: RadialGradient(
                                 colors: [
-                                  accent.withValues(alpha: isDark ? 0.22 : 0.14),
+                                  accent.withValues(
+                                    alpha: isDark ? 0.22 : 0.14,
+                                  ),
                                   accent.withValues(alpha: 0.0),
                                 ],
                               ),
@@ -209,7 +212,9 @@ class _NexxPassBootstrapState extends State<NexxPassBootstrap> {
                             SizedBox(
                               width: 120,
                               child: ClipRRect(
-                                borderRadius: BorderRadius.circular(999),
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.sm,
+                                ),
                                 child: LinearProgressIndicator(
                                   minHeight: 3,
                                   color: accent,
@@ -226,13 +231,17 @@ class _NexxPassBootstrapState extends State<NexxPassBootstrap> {
                               padding: const EdgeInsets.all(20),
                               decoration: BoxDecoration(
                                 color: isDark
-                                    ? const Color(0xFF141622)
-                                        .withValues(alpha: 0.90)
+                                    ? AppPalette.surfaceDark.withValues(
+                                        alpha: 0.90,
+                                      )
                                     : Colors.white.withValues(alpha: 0.94),
-                                borderRadius: BorderRadius.circular(24),
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.lg,
+                                ),
                                 border: Border.all(
-                                  color: theme.colorScheme.error
-                                      .withValues(alpha: 0.35),
+                                  color: theme.colorScheme.error.withValues(
+                                    alpha: 0.35,
+                                  ),
                                 ),
                               ),
                               child: Column(

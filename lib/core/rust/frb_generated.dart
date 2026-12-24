@@ -544,6 +544,16 @@ abstract class RustLibApi extends BaseApi {
     required bool favorite,
   });
 
+  Future<void> crateApiCoreUsageClear();
+
+  Future<void> crateApiCoreUsageForget({required String uuid});
+
+  Future<List<RecordUsage>> crateApiCoreUsageList();
+
+  Future<int> crateApiCoreUsagePrune({required List<String> liveUuids});
+
+  Future<void> crateApiCoreUsageRecord({required String uuid, String? host});
+
   Future<bool> crateApiCoreVaultExists({required String dbPath});
 
   Future<void> crateApiCoreVerifyMasterPassword({required List<int> password});
@@ -4663,6 +4673,147 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<void> crateApiCoreUsageClear() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 201,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreUsageClearConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreUsageClearConstMeta =>
+      const TaskConstMeta(debugName: "usage_clear", argNames: []);
+
+  @override
+  Future<void> crateApiCoreUsageForget({required String uuid}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(uuid, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 202,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreUsageForgetConstMeta,
+        argValues: [uuid],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreUsageForgetConstMeta =>
+      const TaskConstMeta(debugName: "usage_forget", argNames: ["uuid"]);
+
+  @override
+  Future<List<RecordUsage>> crateApiCoreUsageList() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 203,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_record_usage,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreUsageListConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreUsageListConstMeta =>
+      const TaskConstMeta(debugName: "usage_list", argNames: []);
+
+  @override
+  Future<int> crateApiCoreUsagePrune({required List<String> liveUuids}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_list_String(liveUuids, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 204,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_u_32,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreUsagePruneConstMeta,
+        argValues: [liveUuids],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreUsagePruneConstMeta =>
+      const TaskConstMeta(debugName: "usage_prune", argNames: ["liveUuids"]);
+
+  @override
+  Future<void> crateApiCoreUsageRecord({required String uuid, String? host}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(uuid, serializer);
+          sse_encode_opt_String(host, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 205,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_nexx_error,
+        ),
+        constMeta: kCrateApiCoreUsageRecordConstMeta,
+        argValues: [uuid, host],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreUsageRecordConstMeta => const TaskConstMeta(
+    debugName: "usage_record",
+    argNames: ["uuid", "host"],
+  );
+
+  @override
   Future<bool> crateApiCoreVaultExists({required String dbPath}) {
     return handler.executeNormal(
       NormalTask(
@@ -4747,6 +4898,78 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiCoreWifiDataDefaultConstMeta =>
       const TaskConstMeta(debugName: "wifi_data_default", argNames: []);
+
+  @protected
+  List<RecordUsage> dco_decode_list_record_usage(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_record_usage).toList();
+  }
+
+  @protected
+  RecordUsage dco_decode_record_usage(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return RecordUsage(
+      uuid: dco_decode_String(arr[0]),
+      lastUsedAt: dco_decode_i_64(arr[1]),
+      lastHost: dco_decode_String(arr[2]),
+      useCount: dco_decode_u_32(arr[3]),
+      score: dco_decode_f_64(arr[4]),
+    );
+  }
+
+  @protected
+  List<RecordUsage> sse_decode_list_record_usage(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <RecordUsage>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_record_usage(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  RecordUsage sse_decode_record_usage(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_uuid = sse_decode_String(deserializer);
+    var var_lastUsedAt = sse_decode_i_64(deserializer);
+    var var_lastHost = sse_decode_String(deserializer);
+    var var_useCount = sse_decode_u_32(deserializer);
+    var var_score = sse_decode_f_64(deserializer);
+    return RecordUsage(
+      uuid: var_uuid,
+      lastUsedAt: var_lastUsedAt,
+      lastHost: var_lastHost,
+      useCount: var_useCount,
+      score: var_score,
+    );
+  }
+
+  @protected
+  void sse_encode_list_record_usage(
+    List<RecordUsage> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_record_usage(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_record_usage(RecordUsage self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.uuid, serializer);
+    sse_encode_i_64(self.lastUsedAt, serializer);
+    sse_encode_String(self.lastHost, serializer);
+    sse_encode_u_32(self.useCount, serializer);
+    sse_encode_f_64(self.score, serializer);
+  }
 
   @protected
   Map<String, Uint8List> dco_decode_Map_String_list_prim_u_8_strict_None(

@@ -1,6 +1,48 @@
 const NEVER_SAVE_STORAGE_KEY = 'nxpNeverSaveDomains';
+const MENU_TRIGGER_KEY = 'nexxpassMenuTrigger';
+
+/** Applies data-i18n text from _locales (the rest of this page is English for now). */
+function localizeOptions() {
+  for (const el of document.querySelectorAll('[data-i18n]')) {
+    const text = chrome.i18n?.getMessage(el.dataset.i18n);
+    if (text) el.textContent = text;
+  }
+}
+
+async function setupMenuTrigger() {
+  const radios = [...document.querySelectorAll('input[name="menuTrigger"]')];
+  let current = 'click';
+  try {
+    const res = await chrome.storage.local.get(MENU_TRIGGER_KEY);
+    if (['click', 'icon', 'off'].includes(res?.[MENU_TRIGGER_KEY])) current = res[MENU_TRIGGER_KEY];
+  } catch (_) {}
+  for (const radio of radios) {
+    radio.checked = radio.value === current;
+    radio.addEventListener('change', () => {
+      if (radio.checked) chrome.storage.local.set({ [MENU_TRIGGER_KEY]: radio.value });
+    });
+  }
+}
+
+/** "Also suggest" switches: cards, addresses and contact info (on unless switched off). */
+async function setupSuggestKinds() {
+  const boxes = { suggestCards: 'nexxpassSuggestCards', suggestIdentities: 'nexxpassSuggestIdentities' };
+  let stored = {};
+  try {
+    stored = await chrome.storage.local.get(Object.values(boxes));
+  } catch (_) {}
+  for (const [id, key] of Object.entries(boxes)) {
+    const box = document.getElementById(id);
+    if (!box) continue;
+    box.checked = stored?.[key] !== false;
+    box.addEventListener('change', () => chrome.storage.local.set({ [key]: box.checked }));
+  }
+}
 
 document.addEventListener('DOMContentLoaded', () => {
+  localizeOptions();
+  setupMenuTrigger();
+  setupSuggestKinds();
   const toggle = document.getElementById('defaultManagerToggle');
   const statusEl = document.getElementById('defaultManagerStatus');
   const openBrowserBtn = document.getElementById('openBrowserPasswordSettings');

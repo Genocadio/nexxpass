@@ -2,6 +2,9 @@ package com.nexxserve.nexxpass.autofill
 
 import android.app.Activity
 import androidx.appcompat.app.AlertDialog
+import android.view.ContextThemeWrapper
+import android.view.LayoutInflater
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -182,25 +185,27 @@ class SaveConfirmActivity : Activity() {
         val existingUsername = item.optString("existingUsername")
         val message =
             if (existingUsername.isNotEmpty()) {
-                "A login for \"$existingTitle\" ($existingUsername) is already " +
-                    "saved. Update it with the newly captured password?"
+                "\"$existingTitle\" ($existingUsername) is already saved."
             } else {
-                "A login for \"$existingTitle\" is already saved. " +
-                    "Update it with the newly captured password?"
+                "\"$existingTitle\" is already saved."
             }
 
         // The content leads with the app that captured the credential: a
         // conflict that names only the site cannot tell a browser apart from
         // the app it opened, and "which app is this about?" is the question
         // the user is actually answering before Update / Save as new.
-        val content = layoutInflater.inflate(R.layout.autofill_save_confirm_content, null)
+        // Same Material 3 dialog as the unlock prompt, so every popup over
+        // another app reads as one product.
+        val dialogContext = ContextThemeWrapper(this, R.style.Theme_NexxPass_UnlockDialog)
+        val content = LayoutInflater.from(dialogContext)
+            .inflate(R.layout.autofill_save_confirm_content, null)
         content.findViewById<TextView>(R.id.autofill_confirm_message).text = message
         content.findViewById<View>(R.id.autofill_app_identity).bindAppIdentity(
             AppIdentity.resolve(this, item.optString(AppIdentity.ARG_SOURCE_PACKAGE))
         )
 
-        dialog = AlertDialog.Builder(this, R.style.Theme_NexxPass_AutofillDialog)
-            .setTitle("Update saved login?")
+        dialog = MaterialAlertDialogBuilder(dialogContext)
+            .setTitle("Update password?")
             .setView(content)
             .setCancelable(false)
             .setNegativeButton("Discard") { _, _ -> decide(item, "discard") }

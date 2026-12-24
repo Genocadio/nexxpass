@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +7,10 @@ import '../../../services/system_theme_service.dart';
 import '../../../widgets/macos_ui_ref_kit.dart';
 import '../providers/settings_provider.dart';
 import '../widgets/settings_frosted_widgets.dart';
+import '../../../core/utils/platform_ui.dart';
+import '../../../app/tokens.dart';
+import '../../../core/constants/settings_store.dart';
+import '../../../widgets/app_switch.dart';
 
 class PreferencesSettingsScreen extends ConsumerWidget {
   final bool showAppBar;
@@ -26,6 +28,7 @@ class PreferencesSettingsScreen extends ConsumerWidget {
     final accent = MacosUiTokens.accent(isDark);
 
     const swatches = <(String, String, Color?)>[
+      ('monochrome', 'NexxPass (Black & White)', Color(0xFF111114)),
       ('system', 'Multicolor (System)', null),
       ('blue', 'Blue', Color(0xFF0A63D6)),
       ('purple', 'Purple', Color(0xFF8944AB)),
@@ -92,15 +95,17 @@ class PreferencesSettingsScreen extends ConsumerWidget {
                       Tooltip(
                         message: label,
                         child: GestureDetector(
-                          onTap: () => ref
-                              .read(accentColorSettingProvider.notifier)
-                              .state = key,
+                          onTap: () =>
+                              ref
+                                      .read(accentColorSettingProvider.notifier)
+                                      .state =
+                                  key,
                           child: AnimatedContainer(
                             duration: const Duration(milliseconds: 140),
                             width: 28,
                             height: 28,
                             decoration: BoxDecoration(
-                              shape: BoxShape.circle,
+                              borderRadius: AppRadius.radiusSm,
                               color: color,
                               gradient: color == null
                                   ? const SweepGradient(
@@ -141,9 +146,8 @@ class PreferencesSettingsScreen extends ConsumerWidget {
               ),
               MacosSettingsRow(
                 title: 'Show website icons',
-                subtitle:
-                    'Off shows a plain item icon. Icons are cached on this Mac.',
-                trailing: CupertinoSwitch(
+                subtitle: 'Cached on this Mac',
+                trailing: AppSwitch(
                   value: websiteIcons,
                   activeTrackColor: accent,
                   onChanged: (v) =>
@@ -152,7 +156,7 @@ class PreferencesSettingsScreen extends ConsumerWidget {
               ),
               MacosSettingsRow(
                 title: 'Show in menu bar',
-                trailing: CupertinoSwitch(
+                trailing: AppSwitch(
                   value: menuBarEnabled,
                   activeTrackColor: accent,
                   onChanged: (v) async {
@@ -161,9 +165,10 @@ class PreferencesSettingsScreen extends ConsumerWidget {
                   },
                 ),
               ),
+              const _MacSystemNoticesRow(),
               MacosSettingsRow(
                 title: 'Open at login',
-                trailing: CupertinoSwitch(
+                trailing: AppSwitch(
                   value: launchAtLogin,
                   activeTrackColor: accent,
                   onChanged: (v) async {
@@ -176,7 +181,7 @@ class PreferencesSettingsScreen extends ConsumerWidget {
                 title: 'Keep running in background',
                 subtitle: 'Stay active when the main window is closed',
                 isLast: true,
-                trailing: CupertinoSwitch(
+                trailing: AppSwitch(
                   value: keepInBackground,
                   activeTrackColor: accent,
                   onChanged: (v) async {
@@ -202,7 +207,7 @@ class PreferencesSettingsScreen extends ConsumerWidget {
     final menuBarEnabled = ref.watch(menuBarEnabledProvider);
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final isMacOS = !kIsWeb && Platform.isMacOS;
+    final isMacOS = isMacOSUi;
 
     if (isMacOS && !showAppBar) {
       return _buildMacosUiRefGeneral(context, ref);
@@ -236,12 +241,8 @@ class PreferencesSettingsScreen extends ConsumerWidget {
                     'System default',
                     style: TextStyle(fontWeight: FontWeight.w600),
                   ),
-                  subtitle: const Text(
-                    'Match device settings automatically',
-                  ),
-                  trailing: Radio<ThemeMode>(
-                    value: ThemeMode.system,
-                  ),
+                  subtitle: const Text('Match device settings automatically'),
+                  trailing: Radio<ThemeMode>(value: ThemeMode.system),
                   onTap: () {
                     ref.read(themeModeProvider.notifier).state =
                         ThemeMode.system;
@@ -257,15 +258,10 @@ class PreferencesSettingsScreen extends ConsumerWidget {
                     'Dark mode',
                     style: TextStyle(fontWeight: FontWeight.w600),
                   ),
-                  subtitle: const Text(
-                    'Deep obsidian & frosted glass styling',
-                  ),
-                  trailing: Radio<ThemeMode>(
-                    value: ThemeMode.dark,
-                  ),
+                  subtitle: const Text('Deep obsidian & frosted glass styling'),
+                  trailing: Radio<ThemeMode>(value: ThemeMode.dark),
                   onTap: () {
-                    ref.read(themeModeProvider.notifier).state =
-                        ThemeMode.dark;
+                    ref.read(themeModeProvider.notifier).state = ThemeMode.dark;
                   },
                 ),
                 const Divider(height: 1, indent: 52),
@@ -278,12 +274,8 @@ class PreferencesSettingsScreen extends ConsumerWidget {
                     'Light mode',
                     style: TextStyle(fontWeight: FontWeight.w600),
                   ),
-                  subtitle: const Text(
-                    'Crisp clean frosted glass styling',
-                  ),
-                  trailing: Radio<ThemeMode>(
-                    value: ThemeMode.light,
-                  ),
+                  subtitle: const Text('Crisp clean frosted glass styling'),
+                  trailing: Radio<ThemeMode>(value: ThemeMode.light),
                   onTap: () {
                     ref.read(themeModeProvider.notifier).state =
                         ThemeMode.light;
@@ -321,145 +313,159 @@ class PreferencesSettingsScreen extends ConsumerWidget {
                         ? 'Defaults to current macOS system theme (e.g. Blue)'
                         : 'Match system color palette automatically',
                   ),
-                  trailing: const Radio<String>(
-                    value: 'system',
-                  ),
+                  trailing: const Radio<String>(value: 'system'),
                   onTap: () {
                     ref.read(accentColorSettingProvider.notifier).state =
                         'system';
                   },
                 ),
-              const Divider(height: 16, indent: 52),
-              Padding(
-                padding: const EdgeInsets.only(top: 8, bottom: 8),
-                child: Text(
-                  'PALETTE SWATCHES',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.5,
-                    color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
+                const Divider(height: 16, indent: 52),
+                Padding(
+                  padding: const EdgeInsets.only(top: 8, bottom: 8),
+                  child: Text(
+                    'PALETTE SWATCHES',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.5,
+                      color: theme.colorScheme.onSurface.withValues(
+                        alpha: 0.55,
+                      ),
+                    ),
                   ),
                 ),
-              ),
-              Wrap(
-                spacing: 12,
-                runSpacing: 10,
-                children: [
-                  _AccentColorChip(
-                    name: 'Blue (macOS)',
-                    color: const Color(0xFF007AFF),
-                    isSelected: currentAccentSetting == 'blue' ||
-                        (currentAccentSetting == 'system' &&
-                            effectiveAccent.toARGB32() ==
-                                const Color(0xFF007AFF).toARGB32()),
-                    isExplicit: currentAccentSetting == 'blue',
-                    onTap: () => ref
-                        .read(accentColorSettingProvider.notifier)
-                        .state = 'blue',
-                  ),
-                  _AccentColorChip(
-                    name: 'Purple',
-                    color: const Color(0xFFAF52DE),
-                    isSelected: currentAccentSetting == 'purple' ||
-                        (currentAccentSetting == 'system' &&
-                            effectiveAccent.toARGB32() ==
-                                const Color(0xFFAF52DE).toARGB32()),
-                    isExplicit: currentAccentSetting == 'purple',
-                    onTap: () => ref
-                        .read(accentColorSettingProvider.notifier)
-                        .state = 'purple',
-                  ),
-                  _AccentColorChip(
-                    name: 'Pink',
-                    color: const Color(0xFFFF2D55),
-                    isSelected: currentAccentSetting == 'pink' ||
-                        (currentAccentSetting == 'system' &&
-                            effectiveAccent.toARGB32() ==
-                                const Color(0xFFFF2D55).toARGB32()),
-                    isExplicit: currentAccentSetting == 'pink',
-                    onTap: () => ref
-                        .read(accentColorSettingProvider.notifier)
-                        .state = 'pink',
-                  ),
-                  _AccentColorChip(
-                    name: 'Red',
-                    color: const Color(0xFFFF3B30),
-                    isSelected: currentAccentSetting == 'red' ||
-                        (currentAccentSetting == 'system' &&
-                            effectiveAccent.toARGB32() ==
-                                const Color(0xFFFF3B30).toARGB32()),
-                    isExplicit: currentAccentSetting == 'red',
-                    onTap: () => ref
-                        .read(accentColorSettingProvider.notifier)
-                        .state = 'red',
-                  ),
-                  _AccentColorChip(
-                    name: 'Orange',
-                    color: const Color(0xFFFF9500),
-                    isSelected: currentAccentSetting == 'orange' ||
-                        (currentAccentSetting == 'system' &&
-                            effectiveAccent.toARGB32() ==
-                                const Color(0xFFFF9500).toARGB32()),
-                    isExplicit: currentAccentSetting == 'orange',
-                    onTap: () => ref
-                        .read(accentColorSettingProvider.notifier)
-                        .state = 'orange',
-                  ),
-                  _AccentColorChip(
-                    name: 'Yellow',
-                    color: const Color(0xFFFFCC00),
-                    isSelected: currentAccentSetting == 'yellow' ||
-                        (currentAccentSetting == 'system' &&
-                            effectiveAccent.toARGB32() ==
-                                const Color(0xFFFFCC00).toARGB32()),
-                    isExplicit: currentAccentSetting == 'yellow',
-                    onTap: () => ref
-                        .read(accentColorSettingProvider.notifier)
-                        .state = 'yellow',
-                  ),
-                  _AccentColorChip(
-                    name: 'Green',
-                    color: const Color(0xFF34C759),
-                    isSelected: currentAccentSetting == 'green' ||
-                        (currentAccentSetting == 'system' &&
-                            effectiveAccent.toARGB32() ==
-                                const Color(0xFF34C759).toARGB32()),
-                    isExplicit: currentAccentSetting == 'green',
-                    onTap: () => ref
-                        .read(accentColorSettingProvider.notifier)
-                        .state = 'green',
-                  ),
-                  _AccentColorChip(
-                    name: 'Graphite',
-                    color: const Color(0xFF8E8E93),
-                    isSelected: currentAccentSetting == 'graphite' ||
-                        (currentAccentSetting == 'system' &&
-                            effectiveAccent.toARGB32() ==
-                                const Color(0xFF8E8E93).toARGB32()),
-                    isExplicit: currentAccentSetting == 'graphite',
-                    onTap: () => ref
-                        .read(accentColorSettingProvider.notifier)
-                        .state = 'graphite',
-                  ),
-                  _AccentColorChip(
-                    name: 'Obsidian Monochrome',
-                    color: const Color(0xFF111114),
-                    isSelected: currentAccentSetting == 'obsidian' ||
-                        (currentAccentSetting == 'system' &&
-                            effectiveAccent.toARGB32() ==
-                                const Color(0xFF111114).toARGB32()),
-                    isExplicit: currentAccentSetting == 'obsidian',
-                    onTap: () => ref
-                        .read(accentColorSettingProvider.notifier)
-                        .state = 'obsidian',
-                  ),
-                ],
-              ),
-            ],
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 10,
+                  children: [
+                    _AccentColorChip(
+                      name: 'NexxPass (Black & White)',
+                      color: isDark
+                          ? const Color(0xFFF5F5F7)
+                          : const Color(0xFF111114),
+                      isSelected:
+                          currentAccentSetting == 'obsidian' ||
+                          currentAccentSetting == 'monochrome' ||
+                          (currentAccentSetting == 'system' &&
+                              effectiveAccent.toARGB32() ==
+                                  const Color(0xFF111114).toARGB32()),
+                      isExplicit:
+                          currentAccentSetting == 'obsidian' ||
+                          currentAccentSetting == 'monochrome',
+                      onTap: () =>
+                          ref.read(accentColorSettingProvider.notifier).state =
+                              'obsidian',
+                    ),
+                    _AccentColorChip(
+                      name: 'Blue (macOS)',
+                      color: const Color(0xFF007AFF),
+                      isSelected:
+                          currentAccentSetting == 'blue' ||
+                          (currentAccentSetting == 'system' &&
+                              effectiveAccent.toARGB32() ==
+                                  const Color(0xFF007AFF).toARGB32()),
+                      isExplicit: currentAccentSetting == 'blue',
+                      onTap: () =>
+                          ref.read(accentColorSettingProvider.notifier).state =
+                              'blue',
+                    ),
+                    _AccentColorChip(
+                      name: 'Purple',
+                      color: const Color(0xFFAF52DE),
+                      isSelected:
+                          currentAccentSetting == 'purple' ||
+                          (currentAccentSetting == 'system' &&
+                              effectiveAccent.toARGB32() ==
+                                  const Color(0xFFAF52DE).toARGB32()),
+                      isExplicit: currentAccentSetting == 'purple',
+                      onTap: () =>
+                          ref.read(accentColorSettingProvider.notifier).state =
+                              'purple',
+                    ),
+                    _AccentColorChip(
+                      name: 'Pink',
+                      color: const Color(0xFFFF2D55),
+                      isSelected:
+                          currentAccentSetting == 'pink' ||
+                          (currentAccentSetting == 'system' &&
+                              effectiveAccent.toARGB32() ==
+                                  const Color(0xFFFF2D55).toARGB32()),
+                      isExplicit: currentAccentSetting == 'pink',
+                      onTap: () =>
+                          ref.read(accentColorSettingProvider.notifier).state =
+                              'pink',
+                    ),
+                    _AccentColorChip(
+                      name: 'Red',
+                      color: const Color(0xFFFF3B30),
+                      isSelected:
+                          currentAccentSetting == 'red' ||
+                          (currentAccentSetting == 'system' &&
+                              effectiveAccent.toARGB32() ==
+                                  const Color(0xFFFF3B30).toARGB32()),
+                      isExplicit: currentAccentSetting == 'red',
+                      onTap: () =>
+                          ref.read(accentColorSettingProvider.notifier).state =
+                              'red',
+                    ),
+                    _AccentColorChip(
+                      name: 'Orange',
+                      color: const Color(0xFFFF9500),
+                      isSelected:
+                          currentAccentSetting == 'orange' ||
+                          (currentAccentSetting == 'system' &&
+                              effectiveAccent.toARGB32() ==
+                                  const Color(0xFFFF9500).toARGB32()),
+                      isExplicit: currentAccentSetting == 'orange',
+                      onTap: () =>
+                          ref.read(accentColorSettingProvider.notifier).state =
+                              'orange',
+                    ),
+                    _AccentColorChip(
+                      name: 'Yellow',
+                      color: const Color(0xFFFFCC00),
+                      isSelected:
+                          currentAccentSetting == 'yellow' ||
+                          (currentAccentSetting == 'system' &&
+                              effectiveAccent.toARGB32() ==
+                                  const Color(0xFFFFCC00).toARGB32()),
+                      isExplicit: currentAccentSetting == 'yellow',
+                      onTap: () =>
+                          ref.read(accentColorSettingProvider.notifier).state =
+                              'yellow',
+                    ),
+                    _AccentColorChip(
+                      name: 'Green',
+                      color: const Color(0xFF34C759),
+                      isSelected:
+                          currentAccentSetting == 'green' ||
+                          (currentAccentSetting == 'system' &&
+                              effectiveAccent.toARGB32() ==
+                                  const Color(0xFF34C759).toARGB32()),
+                      isExplicit: currentAccentSetting == 'green',
+                      onTap: () =>
+                          ref.read(accentColorSettingProvider.notifier).state =
+                              'green',
+                    ),
+                    _AccentColorChip(
+                      name: 'Graphite',
+                      color: const Color(0xFF8E8E93),
+                      isSelected:
+                          currentAccentSetting == 'graphite' ||
+                          (currentAccentSetting == 'system' &&
+                              effectiveAccent.toARGB32() ==
+                                  const Color(0xFF8E8E93).toARGB32()),
+                      isExplicit: currentAccentSetting == 'graphite',
+                      onTap: () =>
+                          ref.read(accentColorSettingProvider.notifier).state =
+                              'graphite',
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
-      ),
 
         if (isMacOS) ...[
           const SettingsSectionHeader(title: 'STARTUP & BACKGROUND (MACOS)'),
@@ -475,15 +481,14 @@ class PreferencesSettingsScreen extends ConsumerWidget {
                     'Open NexxPass at Login',
                     style: TextStyle(fontWeight: FontWeight.w600),
                   ),
-                  subtitle: const Text(
-                    'Automatically launch NexxPass in the background with the Menu Bar icon when you log in to your Mac',
-                  ),
-                  trailing: Switch.adaptive(
+                  subtitle: const Text('Start in the menu bar when you log in'),
+                  trailing: AppSwitch(
                     value: launchAtLogin,
                     onChanged: (val) {
                       ref.read(launchAtLoginProvider.notifier).state = val;
                       if (val) {
-                        ref.read(keepInBackgroundProvider.notifier).state = true;
+                        ref.read(keepInBackgroundProvider.notifier).state =
+                            true;
                         ref.read(menuBarEnabledProvider.notifier).state = true;
                       }
                     },
@@ -500,17 +505,15 @@ class PreferencesSettingsScreen extends ConsumerWidget {
                 const Divider(height: 1, indent: 52),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: const SettingsIconBadge(
-                    icon: Icons.bolt_rounded,
-                  ),
+                  leading: const SettingsIconBadge(icon: Icons.bolt_rounded),
                   title: const Text(
                     'Keep Running in Background',
                     style: TextStyle(fontWeight: FontWeight.w600),
                   ),
                   subtitle: const Text(
-                    'Prevent macOS App Nap so Menu Bar Quick Access, AutoFill, and Cloud Sync work stably when the window is closed',
+                    'Keep AutoFill and sync running with the window closed',
                   ),
-                  trailing: Switch.adaptive(
+                  trailing: AppSwitch(
                     value: keepInBackground,
                     onChanged: (val) {
                       ref.read(keepInBackgroundProvider.notifier).state = val;
@@ -524,17 +527,13 @@ class PreferencesSettingsScreen extends ConsumerWidget {
                 const Divider(height: 1, indent: 52),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: const SettingsIconBadge(
-                    icon: Icons.menu_rounded,
-                  ),
+                  leading: const SettingsIconBadge(icon: Icons.menu_rounded),
                   title: const Text(
                     'Show in Menu Bar',
                     style: TextStyle(fontWeight: FontWeight.w600),
                   ),
-                  subtitle: const Text(
-                    'Display the NexxPass Quick Access icon in the macOS Menu Bar',
-                  ),
-                  trailing: Switch.adaptive(
+                  subtitle: const Text('Quick access from the menu bar'),
+                  trailing: AppSwitch(
                     value: menuBarEnabled,
                     onChanged: (val) {
                       ref.read(menuBarEnabledProvider.notifier).state = val;
@@ -546,6 +545,8 @@ class PreferencesSettingsScreen extends ConsumerWidget {
                   },
                 ),
                 const Divider(height: 1, indent: 52),
+                const _SystemNoticesTile(),
+                const Divider(height: 1, indent: 52),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const SettingsIconBadge(
@@ -555,9 +556,7 @@ class PreferencesSettingsScreen extends ConsumerWidget {
                     'Open macOS Login Items Settings…',
                     style: TextStyle(fontWeight: FontWeight.w600),
                   ),
-                  subtitle: const Text(
-                    'Manage Login Items & Background permissions in macOS System Settings',
-                  ),
+                  subtitle: const Text('Login items and background access'),
                   trailing: const Icon(Icons.chevron_right_rounded, size: 20),
                   onTap: () {
                     SystemThemeService.openLoginItemsSettings();
@@ -585,10 +584,14 @@ class PreferencesSettingsScreen extends ConsumerWidget {
                       width: 44,
                       height: 44,
                       decoration: BoxDecoration(
-                        color: theme.colorScheme.primary.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(14),
+                        color: theme.colorScheme.primary.withValues(
+                          alpha: 0.12,
+                        ),
+                        borderRadius: BorderRadius.circular(AppRadius.md),
                         border: Border.all(
-                          color: theme.colorScheme.primary.withValues(alpha: 0.24),
+                          color: theme.colorScheme.primary.withValues(
+                            alpha: 0.24,
+                          ),
                           width: 1.2,
                         ),
                       ),
@@ -607,8 +610,8 @@ class PreferencesSettingsScreen extends ConsumerWidget {
                             currentThemeMode == ThemeMode.system
                                 ? 'System Theme (${isDark ? "Dark Active" : "Light Active"})'
                                 : (currentThemeMode == ThemeMode.dark
-                                    ? 'Obsidian Dark'
-                                    : 'Frosted Light'),
+                                      ? 'Obsidian Dark'
+                                      : 'Frosted Light'),
                             style: const TextStyle(
                               fontWeight: FontWeight.bold,
                               fontSize: 15,
@@ -619,8 +622,9 @@ class PreferencesSettingsScreen extends ConsumerWidget {
                             'Active accent: ${_accentName(currentAccentSetting, effectiveAccent)}',
                             style: TextStyle(
                               fontSize: 12.5,
-                              color: theme.colorScheme.onSurface
-                                  .withValues(alpha: 0.65),
+                              color: theme.colorScheme.onSurface.withValues(
+                                alpha: 0.65,
+                              ),
                             ),
                           ),
                         ],
@@ -630,13 +634,15 @@ class PreferencesSettingsScreen extends ConsumerWidget {
                 ),
                 const SizedBox(height: 16),
                 Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
                   decoration: BoxDecoration(
                     color: isDark
                         ? Colors.white.withValues(alpha: 0.05)
                         : Colors.black.withValues(alpha: 0.03),
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
                     border: Border.all(
                       color: isDark
                           ? Colors.white.withValues(alpha: 0.1)
@@ -656,8 +662,9 @@ class PreferencesSettingsScreen extends ConsumerWidget {
                           'Native buttons, focus rings, toggles, and highlights adopt this theme',
                           style: TextStyle(
                             fontSize: 12,
-                            color: theme.colorScheme.onSurface
-                                .withValues(alpha: 0.7),
+                            color: theme.colorScheme.onSurface.withValues(
+                              alpha: 0.7,
+                            ),
                           ),
                         ),
                       ),
@@ -688,10 +695,7 @@ class PreferencesSettingsScreen extends ConsumerWidget {
                           ),
                         ],
                       ),
-                      Switch.adaptive(
-                        value: true,
-                        onChanged: (_) {},
-                      ),
+                      AppSwitch(value: true, onChanged: (_) {}),
                     ],
                   ),
                 ),
@@ -703,18 +707,12 @@ class PreferencesSettingsScreen extends ConsumerWidget {
     );
 
     if (!showAppBar) {
-      return Scaffold(
-        backgroundColor: Colors.transparent,
-        body: body,
-      );
+      return Scaffold(backgroundColor: Colors.transparent, body: body);
     }
 
     return Scaffold(
       extendBodyBehindAppBar: true,
-      appBar: buildFrostedAppBar(
-        context: context,
-        title: 'Preferences',
-      ),
+      appBar: buildFrostedAppBar(context: context, title: 'Preferences'),
       body: body,
     );
   }
@@ -755,20 +753,20 @@ class _AccentColorChip extends StatelessWidget {
       message: name,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(AppRadius.md),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           width: 34,
           height: 34,
           decoration: BoxDecoration(
             color: color,
-            shape: BoxShape.circle,
+            borderRadius: AppRadius.radiusSm,
             border: Border.all(
               color: isSelected
                   ? (isDark ? Colors.white : Colors.black)
                   : (isDark
-                      ? Colors.white.withValues(alpha: 0.2)
-                      : Colors.black.withValues(alpha: 0.15)),
+                        ? Colors.white.withValues(alpha: 0.2)
+                        : Colors.black.withValues(alpha: 0.15)),
               width: isSelected ? 2.5 : 1.2,
             ),
             boxShadow: isSelected
@@ -791,6 +789,70 @@ class _AccentColorChip extends StatelessWidget {
                 )
               : null,
         ),
+      ),
+    );
+  }
+}
+
+/// macOS: vault notices (sync problems, expiring cards) as system
+/// notifications while NexxPass is in the background.
+class _SystemNoticesTile extends StatefulWidget {
+  const _SystemNoticesTile();
+
+  @override
+  State<_SystemNoticesTile> createState() => _SystemNoticesTileState();
+}
+
+class _SystemNoticesTileState extends State<_SystemNoticesTile> {
+  bool _on = SettingsStore.systemNotices;
+
+  void _set(bool v) {
+    SettingsStore.systemNotices = v;
+    setState(() => _on = v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      key: const Key('system_notices'),
+      contentPadding: EdgeInsets.zero,
+      leading: const SettingsIconBadge(icon: Icons.notifications_none_rounded),
+      title: const Text(
+        'Notifications',
+        style: TextStyle(fontWeight: FontWeight.w600),
+      ),
+      subtitle: const Text('Sync problems and expiring cards'),
+      trailing: AppSwitch(value: _on, onChanged: _set),
+      onTap: () => _set(!_on),
+    );
+  }
+}
+
+/// The same switch as [_SystemNoticesTile], in the macOS settings window.
+class _MacSystemNoticesRow extends StatefulWidget {
+  const _MacSystemNoticesRow();
+
+  @override
+  State<_MacSystemNoticesRow> createState() => _MacSystemNoticesRowState();
+}
+
+class _MacSystemNoticesRowState extends State<_MacSystemNoticesRow> {
+  bool _on = SettingsStore.systemNotices;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return MacosSettingsRow(
+      key: const Key('system_notices'),
+      title: 'Notifications',
+      subtitle: 'Sync problems and expiring cards',
+      trailing: AppSwitch(
+        value: _on,
+        activeTrackColor: MacosUiTokens.accent(isDark),
+        onChanged: (v) {
+          SettingsStore.systemNotices = v;
+          setState(() => _on = v);
+        },
       ),
     );
   }

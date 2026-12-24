@@ -23,6 +23,10 @@ import '../../../widgets/macos_ui_ref_kit.dart';
 import '../../../widgets/new_folder_dialog.dart';
 import '../../../widgets/totp_code_view.dart';
 import '../providers/vault_provider.dart';
+import '../../../core/utils/platform_ui.dart';
+import '../../../widgets/app_toast.dart';
+import '../../../widgets/rounded_spinner.dart';
+import '../../../widgets/app_switch.dart';
 
 /// Which sort of record the screen is editing.
 ///
@@ -1311,7 +1315,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
             backgroundColor: Colors.transparent,
             elevation: 0,
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(24),
+              borderRadius: BorderRadius.circular(AppRadius.lg),
               child: Stack(
                 children: [
                   Container(
@@ -1345,17 +1349,16 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         mime: info.mime,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              saved == null
-                  ? 'Could not save "${info.filename}".'
-                  : 'Saved "${info.filename}" to Downloads.',
-            ),
+      AppToast.snack(
+        context,
+        SnackBar(
+          content: Text(
+            saved == null
+                ? 'Could not save "${info.filename}".'
+                : 'Saved "${info.filename}" to Downloads.',
           ),
-        );
+        ),
+      );
     } on VaultError catch (e) {
       if (mounted) setState(() => _errorMessage = e.userMessage);
     } catch (_) {
@@ -1996,7 +1999,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           color: isDark
               ? Colors.white.withValues(alpha: 0.06)
               : Colors.white.withValues(alpha: 0.78),
-          borderRadius: BorderRadius.circular(isMulti ? 16 : 999),
+          borderRadius: AppRadius.radiusSm,
           border: Border.all(
             color: isDark
                 ? Colors.white.withValues(alpha: 0.14)
@@ -2008,8 +2011,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           vertical: isMulti ? 10 : 0,
         ),
         child: Row(
-          crossAxisAlignment:
-              isMulti ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+          crossAxisAlignment: isMulti
+              ? CrossAxisAlignment.start
+              : CrossAxisAlignment.center,
           children: [
             Expanded(
               child: TextField(
@@ -2059,12 +2063,14 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           color: Colors.transparent,
           child: InkWell(
             onTap: onTap,
-            customBorder: const CircleBorder(),
+            customBorder: const RoundedRectangleBorder(
+              borderRadius: AppRadius.radiusSm,
+            ),
             child: Container(
               width: 34,
               height: 34,
               decoration: BoxDecoration(
-                shape: BoxShape.circle,
+                borderRadius: AppRadius.radiusSm,
                 color: MacosUiTokens.pillFill(isDark),
                 border: Border.all(color: MacosUiTokens.paneBorder(isDark)),
               ),
@@ -2143,7 +2149,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         color: Colors.transparent,
         child: InkWell(
           onTap: () => setState(() => _kind = k),
-          borderRadius: BorderRadius.circular(999),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 130),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -2151,7 +2157,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
               color: selected
                   ? MacosUiTokens.selectedPillFill(isDark)
                   : MacosUiTokens.pillFill(isDark),
-              borderRadius: BorderRadius.circular(999),
+              borderRadius: BorderRadius.circular(AppRadius.sm),
               border: Border.all(
                 color: selected ? accent : MacosUiTokens.paneBorder(isDark),
                 width: selected ? 1.4 : 1.0,
@@ -2229,8 +2235,10 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                   onPressed: (_saving || _loadFailed) ? null : _save,
                   style: FilledButton.styleFrom(
                     backgroundColor: accent,
-                    foregroundColor: Colors.white,
-                    shape: const StadiumBorder(),
+                    foregroundColor: AppPalette.on(accent),
+                    shape: const RoundedRectangleBorder(
+                      borderRadius: AppRadius.radiusSm,
+                    ),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 20,
                       vertical: 10,
@@ -2241,7 +2249,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                       ? const SizedBox(
                           width: 14,
                           height: 14,
-                          child: CircularProgressIndicator(
+                          child: RoundedSpinner(
                             strokeWidth: 2,
                             color: Colors.white,
                           ),
@@ -2268,7 +2276,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 ),
                 decoration: BoxDecoration(
                   color: scheme.error.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(AppRadius.md),
                   border: Border.all(
                     color: scheme.error.withValues(alpha: 0.3),
                   ),
@@ -2366,7 +2374,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                         ),
                         decoration: BoxDecoration(
                           color: MacosUiTokens.selectedPillFill(isDark),
-                          borderRadius: BorderRadius.circular(999),
+                          borderRadius: BorderRadius.circular(AppRadius.sm),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -2418,8 +2426,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                           icon: _obscurePassword
                               ? CupertinoIcons.eye
                               : CupertinoIcons.eye_slash,
-                          tooltip:
-                              _obscurePassword ? 'Show password' : 'Hide password',
+                          tooltip: _obscurePassword
+                              ? 'Show password'
+                              : 'Hide password',
                           onTap: () => setState(
                             () => _obscurePassword = !_obscurePassword,
                           ),
@@ -2457,7 +2466,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                         color: isDark
                             ? Colors.white.withValues(alpha: 0.06)
                             : Colors.white.withValues(alpha: 0.78),
-                        borderRadius: BorderRadius.circular(999),
+                        borderRadius: BorderRadius.circular(AppRadius.sm),
                         border: Border.all(
                           color: isDark
                               ? Colors.white.withValues(alpha: 0.14)
@@ -2766,7 +2775,13 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                       spacing: 6,
                       runSpacing: 6,
                       children: [
-                        for (final sec in const ['WPA3', 'WPA2', 'WPA', 'WEP', 'Open'])
+                        for (final sec in const [
+                          'WPA3',
+                          'WPA2',
+                          'WPA',
+                          'WEP',
+                          'Open',
+                        ])
                           MacosChoiceChip(
                             label: sec,
                             selected:
@@ -2807,7 +2822,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                     label: 'Hidden network',
                     child: Align(
                       alignment: Alignment.centerRight,
-                      child: Switch.adaptive(
+                      child: AppSwitch(
                         value: _wifiHidden,
                         onChanged: (v) => setState(() => _wifiHidden = v),
                       ),
@@ -3006,7 +3021,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 760),
-              child: MacosFloatingPane(borderRadius: 24, child: editorBody),
+              child: MacosFloatingPane(child: editorBody),
             ),
           ),
         ),
@@ -3015,7 +3030,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   }
 
   Widget _buildEditor(BuildContext context) {
-    final isMacos = !kIsWeb && Platform.isMacOS;
+    final isMacos = isMacOSUi;
     if (isMacos) {
       return _buildMacosUiRefEditor(context);
     }
@@ -3044,7 +3059,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
         _titleCtrl.text.trim().isNotEmpty ||
         _linkTarget != null;
 
-    final isMacStandalone = !widget.embedded && !kIsWeb && Platform.isMacOS;
+    final isMacStandalone = !widget.embedded && isMacOSUi;
 
     final scaffold = Scaffold(
       backgroundColor: (widget.embedded || isMacStandalone)
@@ -3108,7 +3123,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
               child: SizedBox(
                 width: 20,
                 height: 20,
-                child: CircularProgressIndicator(strokeWidth: 2),
+                child: RoundedSpinner(strokeWidth: 2),
               ),
             ),
         ],
@@ -3205,7 +3220,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                                             ),
                                             shape: RoundedRectangleBorder(
                                               borderRadius:
-                                                  BorderRadius.circular(12),
+                                                  BorderRadius.circular(
+                                                    AppRadius.md,
+                                                  ),
                                             ),
                                           ),
                                           onPressed: _pickLinkTarget,
@@ -3276,7 +3293,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                     decoration: BoxDecoration(
                       color: Theme.of(context).colorScheme.errorContainer
                           .withValues(alpha: 0.8),
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(AppRadius.md),
                       border: Border.all(
                         color: Theme.of(context).colorScheme.error
                             .withValues(alpha: 0.3),
@@ -3351,16 +3368,16 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 20),
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(24),
+                  borderRadius: BorderRadius.circular(AppRadius.lg),
                   child: BackdropFilter(
                     filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
                     child: Container(
                       padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
                       decoration: BoxDecoration(
                         color: isDark
-                            ? const Color(0xFF1C1C22).withValues(alpha: 0.94)
+                            ? AppPalette.surfaceDark.withValues(alpha: 0.94)
                             : Colors.white.withValues(alpha: 0.95),
-                        borderRadius: BorderRadius.circular(24),
+                        borderRadius: BorderRadius.circular(AppRadius.lg),
                         border: Border.all(
                           color: isDark
                               ? Colors.white.withValues(alpha: 0.12)
@@ -3470,7 +3487,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppRadius.md),
         onTap: () => Navigator.of(ctx).pop(kind),
         child: Container(
           decoration: BoxDecoration(
@@ -3481,7 +3498,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                 : (isDark
                       ? Colors.white.withValues(alpha: 0.04)
                       : Colors.black.withValues(alpha: 0.03)),
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(AppRadius.md),
             border: Border.all(
               color: isSelected
                   ? primaryBlack.withValues(alpha: 0.6)
@@ -3504,7 +3521,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                       : (isDark
                             ? Colors.white.withValues(alpha: 0.08)
                             : const Color(0xFF111114).withValues(alpha: 0.05)),
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(AppRadius.md),
                 ),
                 child: Icon(
                   icon,
@@ -3569,9 +3586,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 18),
       decoration: BoxDecoration(
         color: isDark
-            ? const Color(0xFF181824).withValues(alpha: skipBlur ? 0.94 : 0.82)
+            ? AppPalette.surfaceDark.withValues(alpha: skipBlur ? 0.94 : 0.82)
             : Colors.white.withValues(alpha: skipBlur ? 0.96 : 0.90),
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         border: Border.all(
           color: isDark
               ? Colors.white.withValues(alpha: 0.16)
@@ -3614,10 +3631,10 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
           onTap: () => _showKindGridSelector(context),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(22),
+            borderRadius: BorderRadius.circular(AppRadius.lg),
             child: skipBlur
                 ? pill
                 : BackdropFilter(
@@ -3640,9 +3657,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     final skipBlur = !kIsWeb && Platform.isAndroid;
     final button = Container(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(28),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         color: isDark
-            ? const Color(0xFF1C1C22).withValues(alpha: skipBlur ? 0.94 : 0.6)
+            ? AppPalette.surfaceDark.withValues(alpha: skipBlur ? 0.94 : 0.6)
             : Colors.white.withValues(alpha: skipBlur ? 0.96 : 0.65),
         border: Border.all(
           color: isDark
@@ -3669,7 +3686,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                   vertical: 12,
                 ),
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(24),
+                  borderRadius: BorderRadius.circular(AppRadius.lg),
                 ),
                 elevation: 0,
               ),
@@ -3689,7 +3706,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                   vertical: 12,
                 ),
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(24),
+                  borderRadius: BorderRadius.circular(AppRadius.lg),
                 ),
                 elevation: 0,
               ),
@@ -3703,7 +3720,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     );
     return RepaintBoundary(
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(28),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         child: skipBlur
             ? button
             : BackdropFilter(
@@ -3729,9 +3746,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       padding: padding,
       decoration: BoxDecoration(
         color: isDark
-            ? const Color(0xFF16161B).withValues(alpha: skipBlur ? 0.94 : 0.75)
+            ? AppPalette.surfaceDark.withValues(alpha: skipBlur ? 0.94 : 0.75)
             : Colors.white.withValues(alpha: skipBlur ? 0.96 : 0.82),
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         border: Border.all(
           color: isDark
               ? Colors.white.withValues(alpha: 0.08)
@@ -3748,7 +3765,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       child: Material(color: Colors.transparent, child: child),
     );
     return ClipRRect(
-      borderRadius: BorderRadius.circular(22),
+      borderRadius: BorderRadius.circular(AppRadius.lg),
       child: skipBlur
           ? card
           : BackdropFilter(
@@ -4491,7 +4508,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       _recordField('Password', _wifiPasswordCtrl, obscure: true),
       _recordField('EAP identity', _wifiIdentityCtrl),
       _recordField('EAP method', _wifiEapCtrl),
-      SwitchListTile.adaptive(
+      AppSwitchListTile(
         contentPadding: EdgeInsets.zero,
         title: const Text('Hidden network'),
         value: _wifiHidden,
@@ -4663,7 +4680,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           child: DropdownButtonFormField<String>(
             initialValue: currentFolderUuid,
             isExpanded: true,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(AppRadius.md),
             decoration: const InputDecoration(
               labelText: 'Folder',
               prefixIcon: Icon(Icons.folder_outlined),
@@ -4773,7 +4790,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                   ? const SizedBox(
                       width: 16,
                       height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+                      child: RoundedSpinner(strokeWidth: 2),
                     )
                   : const Icon(Icons.attach_file, size: 18),
               label: const Text('Add file'),
@@ -4933,7 +4950,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
               child: DropdownButtonFormField<String>(
                 initialValue: _cardType,
                 isExpanded: true,
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(AppRadius.md),
                 decoration: const InputDecoration(labelText: 'Card type'),
                 items: const [
                   DropdownMenuItem(value: '', child: Text('Not set')),
@@ -5116,7 +5133,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
                   key: ValueKey(row),
                   initialValue: row.matchMode,
                   isDense: true,
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(AppRadius.md),
                   decoration: const InputDecoration(isDense: true),
                   items: [
                     for (final mode in _kMatchModes)
@@ -5360,9 +5377,9 @@ class _InlinePasswordGeneratorState extends State<_InlinePasswordGenerator> {
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: isDark
-            ? const Color(0xFF1F1F26).withValues(alpha: skipBlur ? 0.95 : 0.8)
-            : const Color(0xFFF3F3F6).withValues(alpha: skipBlur ? 0.96 : 0.9),
-        borderRadius: BorderRadius.circular(16),
+            ? AppPalette.surfaceDark.withValues(alpha: skipBlur ? 0.95 : 0.8)
+            : AppPalette.canvasLight.withValues(alpha: skipBlur ? 0.96 : 0.9),
+        borderRadius: BorderRadius.circular(AppRadius.md),
         border: Border.all(
           color: isDark
               ? Colors.white.withValues(alpha: 0.1)
@@ -5450,7 +5467,7 @@ class _InlinePasswordGeneratorState extends State<_InlinePasswordGenerator> {
                 backgroundColor: primaryBlack,
                 foregroundColor: onPrimaryBlack,
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(AppRadius.md),
                 ),
                 padding: const EdgeInsets.symmetric(vertical: 12),
               ),
@@ -5468,7 +5485,7 @@ class _InlinePasswordGeneratorState extends State<_InlinePasswordGenerator> {
     );
 
     return ClipRRect(
-      borderRadius: BorderRadius.circular(16),
+      borderRadius: BorderRadius.circular(AppRadius.md),
       child: skipBlur
           ? panel
           : BackdropFilter(

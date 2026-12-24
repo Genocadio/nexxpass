@@ -36,7 +36,6 @@ serde_json = "1"
 
 # Storage
 rusqlite = { version = "0.31", features = ["bundled"] }
-psl = "2.1.238"
 
 # URI match modes (`regex` URI entries)
 regex = "1"
@@ -48,6 +47,12 @@ zxcvbn = "3.1.1"
 
 [dev-dependencies]
 tempfile = "3"
+
+# Debug builds (`flutter run`, `cargo test`) optimise the dependencies only:
+# Argon2id and the ciphers are ~9x slower unoptimised, which made every
+# master-password check take over a second. This crate stays debuggable.
+[profile.dev.package."*"]
+opt-level = 3
 
 [profile.release]
 lto = "thin"

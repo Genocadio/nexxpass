@@ -14,9 +14,11 @@ import '../../helpers/autofill_platform_service_fake.dart';
 import '../../helpers/totp_service_fake.dart';
 import '../../helpers/vault_service_fake.dart';
 
-/// These tests run on the macOS host where Platform.isMacOS is true, so
-/// VaultHomeScreen intentionally renders its desktop layout. Assertions target
-/// the current desktop UI (sidebar scopes, desktop search/top bar, panes).
+/// The macOS shell: sidebar scopes and folders, the list pane's search and
+/// tools, the monitor and settings. Every test runs as macOS, whatever
+/// machine runs the suite.
+final _macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
+
 void main() {
   late FakeVaultService fakeVault;
 
@@ -109,50 +111,41 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Finder scopeFinder(String label) {
-    final byTooltip = find.byTooltip(label);
-    if (byTooltip.evaluate().isNotEmpty) return byTooltip;
-    return find.text(label);
+  /// Sidebar items are labelled at full width and icon-only (tooltip) when
+  /// the window is narrow.
+  Finder sidebar(String label) {
+    final byText = find.text(label);
+    if (byText.evaluate().isNotEmpty) return byText;
+    return find.byTooltip(label);
   }
 
-  /// Desktop sidebar scopes are icon-only at compact widths (tooltip), and
-  /// labeled text items at wider widths.
   Future<void> openScope(WidgetTester tester, String label) async {
-    await tester.tap(scopeFinder(label).first);
+    await tester.tap(sidebar(label).first);
     await tester.pumpAndSettle();
   }
 
-  /// Desktop search lives in the top bar TextField.
-  Finder desktopSearchField() => find.byType(TextField).first;
+  Finder searchField() => find.widgetWithText(TextField, 'Search');
 
-  testWidgets('the dashboard shows scopes and records for the current view', (
+  testWidgets('the sidebar shows the scopes that hold something', (
     tester,
   ) async {
     giveRoom(tester);
     await pumpHome(tester);
 
-    // Scopes holding something are present in the sidebar.
-    for (final scope in ['All', 'Logins', 'Cards', '2FA']) {
-      expect(
-        scopeFinder(scope),
-        findsAtLeastNWidgets(1),
-        reason: 'missing $scope scope',
-      );
+    for (final scope in ['All Items', 'Favorites', 'Cards', '2FA Codes']) {
+      expect(sidebar(scope), findsAtLeastNWidgets(1), reason: scope);
     }
-    // Trash is empty, so it earns no sidebar trash tool.
-    expect(scopeFinder('Recently Deleted'), findsNothing);
+    expect(sidebar('Password Monitor'), findsAtLeastNWidgets(1));
+    // Nothing of these kinds, so no scope for them; trash is empty.
+    expect(sidebar('Identities'), findsNothing);
+    expect(sidebar('Recently Deleted'), findsNothing);
 
-    // The default All view lists every record.
     for (final title in ['GitHub', 'Dropbox', 'Visa', 'GitHub 2FA']) {
-      expect(
-        find.text(title),
-        findsAtLeastNWidgets(1),
-        reason: 'missing $title',
-      );
+      expect(find.text(title), findsAtLeastNWidgets(1), reason: title);
     }
-  });
+  }, variant: _macOS);
 
-  testWidgets('a scope opens a list scoped to one record type', (tester) async {
+  testWidgets('a category scopes the list to one record type', (tester) async {
     giveRoom(tester);
     await pumpHome(tester);
 
@@ -161,229 +154,174 @@ void main() {
     expect(find.text('Visa'), findsAtLeastNWidgets(1));
     expect(find.text('GitHub'), findsNothing);
     expect(find.text('GitHub 2FA'), findsNothing);
-  });
+  }, variant: _macOS);
 
-  testWidgets('the All scope clears the scope back to everything', (
-    tester,
-  ) async {
+  testWidgets('All Items clears the scope back to everything', (tester) async {
     giveRoom(tester);
     await pumpHome(tester);
 
-    await openScope(tester, 'Logins');
-    expect(find.text('GitHub'), findsOneWidget);
+    await openScope(tester, '2FA Codes');
+    expect(find.text('GitHub 2FA'), findsOneWidget);
     expect(find.text('Visa'), findsNothing);
 
-    await openScope(tester, 'All');
+    await openScope(tester, 'All Items');
 
     expect(find.text('GitHub'), findsOneWidget);
     expect(find.text('Visa'), findsAtLeastNWidgets(1));
     expect(find.text('GitHub 2FA'), findsOneWidget);
-  });
+  }, variant: _macOS);
 
-  testWidgets('selecting a scope updates the current view', (tester) async {
+  testWidgets('a search with no matches says so', (tester) async {
     giveRoom(tester);
     await pumpHome(tester);
 
-    await openScope(tester, 'All');
-    expect(find.text('GitHub'), findsOneWidget);
-    expect(find.text('All'), findsAtLeastNWidgets(1));
+    await tester.enterText(searchField(), 'zzz');
+    await tester.pumpAndSettle();
 
-    await openScope(tester, 'Cards');
-    expect(find.text('Visa'), findsAtLeastNWidgets(1));
+    expect(find.text('No matching records'), findsOneWidget);
+  }, variant: _macOS);
+
+  testWidgets('the search combines with the active scope', (tester) async {
+    giveRoom(tester);
+    await pumpHome(tester);
+
+    await openScope(tester, '2FA Codes');
+
+    await tester.enterText(searchField(), 'zzz');
+    await tester.pumpAndSettle();
+    expect(find.text('No matching records'), findsOneWidget);
+
+    await tester.enterText(searchField(), 'git');
+    await tester.pumpAndSettle();
+    expect(find.text('GitHub 2FA'), findsOneWidget);
+    // A login matching "git", but outside the 2FA scope.
     expect(find.text('GitHub'), findsNothing);
-  });
-
-  testWidgets('a filtered view with no matches says so', (tester) async {
-    giveRoom(tester);
-    await pumpHome(tester);
-
-    await openScope(tester, 'All');
-    await tester.enterText(desktopSearchField(), 'zzz');
-    await tester.pumpAndSettle();
-
-    expect(find.text('No matching records'), findsOneWidget);
-    expect(find.text('No items in this category'), findsNothing);
-  });
-
-  testWidgets('the search box combines with the active scope', (tester) async {
-    giveRoom(tester);
-    await pumpHome(tester);
-
-    await openScope(tester, 'Logins');
-
-    await tester.enterText(desktopSearchField(), 'zzz');
-    await tester.pumpAndSettle();
-    expect(find.text('No matching records'), findsOneWidget);
-
-    await tester.enterText(desktopSearchField(), 'git');
-    await tester.pumpAndSettle();
-    expect(find.text('GitHub'), findsOneWidget);
-    expect(find.text('GitHub 2FA'), findsOneWidget);
     expect(find.text('Dropbox'), findsNothing);
-  });
+  }, variant: _macOS);
 
-  testWidgets('the Logins scope includes standalone 2FA entries', (
-    tester,
-  ) async {
-    giveRoom(tester);
-    await pumpHome(tester);
-
-    await openScope(tester, 'Logins');
-
-    expect(find.text('Dropbox'), findsOneWidget);
-    expect(find.text('GitHub'), findsOneWidget);
-    expect(find.text('GitHub 2FA'), findsOneWidget);
-    expect(find.text('Visa'), findsNothing);
-  });
-
-  testWidgets('rows with 2FA wear a clock-ring copy button', (tester) async {
+  testWidgets('rows with 2FA carry a copy-code button', (tester) async {
     giveRoom(tester);
     await pumpHome(tester);
 
     final clocks = find.byTooltip('Copy 2FA code');
-
-    await openScope(tester, 'All');
     expect(clocks, findsNWidgets(2));
 
     await openScope(tester, 'Cards');
     expect(clocks, findsNothing);
-  });
+  }, variant: _macOS);
 
-  testWidgets(
-    'the desktop shell offers vault scopes, monitor, generator and settings',
-    (tester) async {
-      giveRoom(tester);
-      await pumpHome(tester);
-
-      expect(scopeFinder('All'), findsAtLeastNWidgets(1));
-      expect(scopeFinder('Security Health'), findsAtLeastNWidgets(1));
-      expect(find.byTooltip('Password Generator (⌘3)'), findsOneWidget);
-      expect(find.byTooltip('Settings (⌘,)'), findsOneWidget);
-      expect(find.byTooltip('New Item (⌘N)'), findsOneWidget);
-    },
-  );
-
-  testWidgets('opening the generator shows password generator controls', (
+  testWidgets('the shell offers the generator, new item, settings and lock', (
     tester,
   ) async {
     giveRoom(tester);
     await pumpHome(tester);
 
-    await tester.tap(find.byTooltip('Password Generator (⌘3)'));
+    expect(find.byTooltip('Generate password'), findsOneWidget);
+    expect(find.byTooltip('New item'), findsOneWidget);
+    expect(find.byTooltip('Settings'), findsOneWidget);
+    expect(find.byTooltip('Lock Vault'), findsOneWidget);
+  }, variant: _macOS);
+
+  testWidgets('the generator opens with its controls', (tester) async {
+    giveRoom(tester);
+    await pumpHome(tester);
+
+    await tester.tap(find.byTooltip('Generate password'));
     await tester.pumpAndSettle();
 
     expect(find.byTooltip('Regenerate'), findsOneWidget);
     expect(find.text('Length'), findsOneWidget);
-  });
+    expect(find.text('Copy Password'), findsOneWidget);
+  }, variant: _macOS);
 
-  testWidgets('switching to the Monitor shows password health dashboard', (
-    tester,
-  ) async {
+  testWidgets('the monitor shows the vault health breakdown', (tester) async {
     giveRoom(tester);
     await pumpHome(tester);
 
-    await tester.tap(scopeFinder('Security Health').first);
-    await tester.pumpAndSettle();
+    await openScope(tester, 'Password Monitor');
 
-    expect(find.text('Security Monitor'), findsOneWidget);
-    expect(find.text('Weak Passwords'), findsOneWidget);
-    expect(find.text('Reused Passwords'), findsOneWidget);
-  });
+    expect(find.text('Health breakdown'), findsOneWidget);
+    expect(find.text('Weak '), findsOneWidget);
+    expect(find.text('Reused '), findsOneWidget);
+    expect(find.text('Strengthen'), findsWidgets);
+  }, variant: _macOS);
 
-  testWidgets('switching to Settings shows vault settings', (tester) async {
+  testWidgets('Settings opens the categories in the window', (tester) async {
     giveRoom(tester);
     await pumpHome(tester);
 
-    await tester.tap(find.byTooltip('Settings (⌘,)'));
+    await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Security'), findsAtLeastNWidgets(1));
+    for (final c in ['General', 'Security', 'Sync', 'AutoFill']) {
+      expect(find.text(c), findsAtLeastNWidgets(1), reason: c);
+    }
     expect(find.text('Import & Export'), findsOneWidget);
+    expect(find.text('Back to Vault'), findsOneWidget);
+  }, variant: _macOS);
 
-    await tester.tap(find.text('Security').first);
-    await tester.pumpAndSettle();
-
-    expect(find.text('Change master password'), findsOneWidget);
-    expect(find.text('Auto-lock inactivity'), findsOneWidget);
-  });
-
-  testWidgets('desktop add dropdown keeps item creation inside the panel', (
+  testWidgets('New item picks a type and opens its editor in the panel', (
     tester,
   ) async {
     giveRoom(tester);
     await fakeVault.addFolder(name: 'Personal');
     await pumpHome(tester);
 
-    final addButton = find.byTooltip('New Item (⌘N)');
-    final addButtonRect = tester.getRect(addButton);
+    final addButton = find.byTooltip('New item');
+    final addRect = tester.getRect(addButton);
     await tester.tap(addButton);
     await tester.pumpAndSettle();
 
-    for (final label in [
-      'Login',
-      'Payment Card',
-      'Identity',
-      'Authenticator (2FA)',
-    ]) {
-      expect(find.text(label), findsOneWidget);
+    for (final label in ['Login', 'Payment Card', 'Identity', 'Secure Note']) {
+      expect(find.text(label), findsOneWidget, reason: label);
     }
-    expect(find.text('Add to Vault'), findsOneWidget);
-    expect(
-      tester.widget<Icon>(find.byIcon(Icons.credit_card_rounded)).color,
-      const Color(0xFF059669),
-    );
+    // The picker drops down from the button rather than covering it.
     expect(
       tester.getRect(find.text('Login')).top,
-      greaterThanOrEqualTo(addButtonRect.bottom),
+      greaterThanOrEqualTo(addRect.bottom),
     );
 
     await tester.tap(find.text('Payment Card'));
     await tester.pumpAndSettle();
-    expect(find.text('Add card'), findsOneWidget);
-    expect(find.text('Card number *'), findsOneWidget);
-    expect(find.byTooltip('Close'), findsOneWidget);
+    expect(find.text('New Payment Card'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '1234 5678 9012 3456'), findsOne);
 
-    await tester.tap(find.byTooltip('Close'));
+    await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
-    expect(find.text('Add card'), findsNothing);
-  });
+    expect(find.text('New Payment Card'), findsNothing);
+  }, variant: _macOS);
 
-  testWidgets('the desktop shell renders at a narrow desktop width', (
+  testWidgets('a narrow window keeps every tool on an icon rail', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(900, 700);
     tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.reset);
 
     await pumpHome(tester);
 
-    expect(scopeFinder('All'), findsAtLeastNWidgets(1));
-    expect(scopeFinder('Security Health'), findsAtLeastNWidgets(1));
-    expect(find.byTooltip('New Item (⌘N)'), findsOneWidget);
-    expect(find.byTooltip('Settings (⌘,)'), findsOneWidget);
-  });
+    for (final tip in [
+      'All Items',
+      'Password Monitor',
+      'Settings',
+      'Lock Vault',
+      'New item',
+    ]) {
+      expect(find.byTooltip(tip), findsAtLeastNWidgets(1), reason: tip);
+    }
+    expect(find.text('GitHub'), findsOneWidget);
+  }, variant: _macOS);
 
-  testWidgets('no refresh icon or pull-down anywhere in the vault', (
-    tester,
-  ) async {
+  testWidgets('no pull-to-refresh anywhere in the vault', (tester) async {
     giveRoom(tester);
     await pumpHome(tester);
 
     expect(find.byType(RefreshIndicator), findsNothing);
-    expect(find.byIcon(Icons.refresh), findsNothing);
-
-    await openScope(tester, 'Logins');
+    await openScope(tester, 'Cards');
     expect(find.byType(RefreshIndicator), findsNothing);
-    expect(find.byIcon(Icons.refresh), findsNothing);
-
-    await tester.tap(scopeFinder('Security Health').first);
-    await tester.pumpAndSettle();
-
+    await openScope(tester, 'Password Monitor');
     expect(find.byType(RefreshIndicator), findsNothing);
-    expect(find.byIcon(Icons.refresh), findsNothing);
-    expect(find.text('Security Monitor'), findsOneWidget);
-  });
+  }, variant: _macOS);
 
   testWidgets('the monitor audits again when storage changes underneath it', (
     tester,
@@ -391,14 +329,11 @@ void main() {
     giveRoom(tester);
     await pumpHome(tester);
 
-    await tester.tap(scopeFinder('Security Health').first);
-    await tester.pumpAndSettle();
+    await openScope(tester, 'Password Monitor');
+    expect(find.text('Ancient Login'), findsNothing);
 
-    // Nothing here has sat untouched for 90 days yet.
-    expect(find.textContaining('Long Time No Change'), findsNothing);
-
-    // A write anywhere in the app rewrites this provider — the monitor has
-    // no button of its own, so that stream is the only trigger.
+    // A write anywhere in the app rewrites this provider; the monitor has
+    // no button for it, so that stream is the only trigger.
     final container = ProviderScope.containerOf(
       tester.element(find.byType(VaultHomeScreen)),
     );
@@ -418,12 +353,8 @@ void main() {
     ];
     await tester.pumpAndSettle();
 
-    final staleCategory = find.textContaining('Stale (>90 days)');
-    if (staleCategory.evaluate().isNotEmpty) {
-      await tester.tap(staleCategory.first);
-      await tester.pumpAndSettle();
-    }
-    expect(find.textContaining('Long Time No Change'), findsWidgets);
+    await tester.tap(find.textContaining('Old ').last);
+    await tester.pumpAndSettle();
     expect(find.text('Ancient Login'), findsAtLeastNWidgets(1));
-  });
+  }, variant: _macOS);
 }

@@ -236,13 +236,10 @@ class PasskeyCeremonyController extends ChangeNotifier {
     final Uint8List? clientDataHash = clientDataHashRaw is Uint8List
         ? clientDataHashRaw
         : (clientDataHashRaw is List
-            ? Uint8List.fromList(clientDataHashRaw.cast<int>())
-            : null);
+              ? Uint8List.fromList(clientDataHashRaw.cast<int>())
+              : null);
 
-    if (flow == null ||
-        requestJson == null ||
-        origin == null ||
-        rpId == null) {
+    if (flow == null || requestJson == null || origin == null || rpId == null) {
       debugPrint('[PasskeyCeremony] malformed request, cancelling');
       await _cancel();
       return;
@@ -272,14 +269,16 @@ class PasskeyCeremonyController extends ChangeNotifier {
     String? userVerification;
     try {
       if (flow == 'create') {
-        final opts = await VaultService.instance
-            .parsePasskeyCreationOptions(requestJson);
+        final opts = await VaultService.instance.parsePasskeyCreationOptions(
+          requestJson,
+        );
         rpName = opts.rpName ?? opts.rpId;
         userName = opts.userDisplayName ?? opts.userName;
         userVerification = opts.userVerification;
       } else {
-        final opts = await VaultService.instance
-            .parsePasskeyAssertionOptions(requestJson);
+        final opts = await VaultService.instance.parsePasskeyAssertionOptions(
+          requestJson,
+        );
         rpName = opts.rpId;
         userVerification = opts.userVerification;
       }
@@ -565,7 +564,8 @@ class PasskeyCeremonyController extends ChangeNotifier {
       if (decoded is Map<String, dynamic>) {
         decoded['userVerified'] = userVerified;
         if (decoded['publicKey'] is Map<String, dynamic>) {
-          (decoded['publicKey'] as Map<String, dynamic>)['userVerified'] = userVerified;
+          (decoded['publicKey'] as Map<String, dynamic>)['userVerified'] =
+              userVerified;
         }
         effectiveRequestJson = jsonEncode(decoded);
       }

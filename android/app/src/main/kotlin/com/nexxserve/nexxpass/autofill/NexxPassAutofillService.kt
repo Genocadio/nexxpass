@@ -42,7 +42,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
 
@@ -120,6 +119,13 @@ class NexxPassAutofillService : AutofillService() {
 
         const val PREF_FILE = "nexxpass_autofill"
         const val PREF_FILL_ENABLED = "fill_enabled"
+
+        /** Whether forms carry SaveInfo, so the OS offers to save what was typed. */
+        const val PREF_SAVE_ENABLED = "save_enabled"
+
+        fun saveOffersEnabled(context: Context): Boolean =
+            context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+                .getBoolean(PREF_SAVE_ENABLED, true)
 
         /**
          * Where suggestions appear: `true` = the keyboard's inline suggestion
@@ -575,20 +581,33 @@ class NexxPassAutofillService : AutofillService() {
             val fillableIds = (distinctUsernames + distinctPasswords).distinct()
             if (fillableIds.isEmpty()) return null
 
-            val domain = login.domain.ifEmpty { extractDomain(structure) }
+            // Only a verified browser, or an app the site itself names, may say
+            // which site this is (see [OriginTrust]); anyone else is matched by
+            // package alone.
+            val domain = OriginTrust.trustedDomain(
+                context, packageName, login.domain.ifEmpty { extractDomain(structure) }
+            )
+            // An https login is never offered on the plain-http version of
+            // its site (API 28+ reports the scheme; older devices say "").
+            val scheme = if (domain.isNotEmpty()) findWebScheme(structure) else ""
             // Web identity is the domain alone: a credential captured through
             // any app (browsers change) must still fill here, and an app's own
             // credential must only ever be offered when the request has no
             // domain. See [AutofillMatchTarget].
-            val matchTarget = AutofillMatchTarget.packageFor(
-                domain,
-                packageName,
-                AutofillMatchTarget.isBrowserPackage(context, packageName)
+            // An app goes to the matcher with its certificates, so a login
+            // pinned to the real app is never offered to a look-alike.
+            val matchTarget = AutofillMatchTarget.appFacet(
+                context,
+                AutofillMatchTarget.packageFor(
+                    domain,
+                    packageName,
+                    AutofillMatchTarget.isBrowserPackage(context, packageName)
+                ),
             )
             val raw = queryBridge(
                 engine,
                 "fillForPackage",
-                mapOf<String, Any?>("domain" to domain, "package" to matchTarget)
+                mapOf<String, Any?>("domain" to domain, "package" to matchTarget, "scheme" to scheme)
             )
 
             // Rust returns best-match-first: exact host, then subdomain, then
@@ -639,17 +658,23 @@ class NexxPassAutofillService : AutofillService() {
                 hasReservedExtra = reservedSpecs == 2
             )
 
-            val batchedPasswords = if (distinctPasswords.isNotEmpty() && records.size > 1) {
-                fetchPasswordsBatch(
-                    engine,
-                    records.mapNotNull { it["uuid"] as? String }
-                )
-            } else emptyMap()
-
+            // Nothing is decrypted here: each row is bound to its record and
+            // decrypted only when picked (see [AutofillPickActivity]).
             var specIndex = 0
             for (record in records) {
                 val spec = if (specIndex < recordSpecCount) specs!![specIndex++] else null
-                val uuid = record["uuid"] as? String
+                val uuid = record["uuid"] as? String ?: continue
+                val sender = AutofillPickActivity.pickSender(
+                    context,
+                    AutofillPickGuard.Pick(
+                        kind = AutofillPickGuard.KIND_LOGIN,
+                        uuid = uuid,
+                        title = record["title"] as? String ?: "",
+                        username = record["username"] as? String ?: "",
+                        domain = domain,
+                        packageName = packageName,
+                    ),
+                )
                 buildDataset(
                     context,
                     spec,
@@ -657,7 +682,7 @@ class NexxPassAutofillService : AutofillService() {
                     record,
                     distinctUsernames,
                     distinctPasswords,
-                    prefetchedPassword = uuid?.let { batchedPasswords[it] },
+                    pickSender = sender,
                 )?.let { responseBuilder.addDataset(it) }
             }
 
@@ -689,7 +714,7 @@ class NexxPassAutofillService : AutofillService() {
                 responseBuilder.setIgnoredIds(*login.ignoredIds.toTypedArray())
             }
 
-            if (!AutofillSkipList.shouldSkipSave(
+            if (saveOffersEnabled(context) && !AutofillSkipList.shouldSkipSave(
                     packageName,
                     structure.activityComponent?.className,
                     LOGIN_RECORD_TYPE,
@@ -715,7 +740,8 @@ class NexxPassAutofillService : AutofillService() {
             record: Map<String, Any?>,
             usernameIds: List<AutofillId>,
             passwordIds: List<AutofillId>,
-            prefetchedPassword: String? = null
+            prefetchedPassword: String? = null,
+            pickSender: IntentSender? = null,
         ): Dataset? {
             val uuid = record["uuid"] as? String ?: return null
             val username = record["username"] as? String ?: ""
@@ -768,6 +794,12 @@ class NexxPassAutofillService : AutofillService() {
                     "userFields=${usernameIds.size}, pwFields=${passwordIds.size}"
             )
 
+            if (pickSender != null) {
+                // A pick row: placeholders now, the real values once picked.
+                setPickPlaceholders(builder, usernameIds + passwordIds, pickSender)
+                return builder.build()
+            }
+
             for (id in usernameIds) {
                 builder.setValue(id, AutofillValue.forText(username), MATCH_ANY_TEXT)
             }
@@ -808,11 +840,18 @@ class NexxPassAutofillService : AutofillService() {
             val fillableIds = card.fillableIds
             if (fillableIds.isEmpty()) return null
 
-            val domain = card.domain.ifEmpty { extractDomain(structure) }
-            val matchTarget = AutofillMatchTarget.packageFor(
-                domain,
-                packageName,
-                AutofillMatchTarget.isBrowserPackage(context, packageName)
+            val domain = OriginTrust.trustedDomain(
+                context, packageName, card.domain.ifEmpty { extractDomain(structure) }
+            )
+            // An app goes to the matcher with its certificates, so a login
+            // pinned to the real app is never offered to a look-alike.
+            val matchTarget = AutofillMatchTarget.appFacet(
+                context,
+                AutofillMatchTarget.packageFor(
+                    domain,
+                    packageName,
+                    AutofillMatchTarget.isBrowserPackage(context, packageName)
+                ),
             )
             val raw = queryBridge(
                 engine,
@@ -850,24 +889,28 @@ class NexxPassAutofillService : AutofillService() {
             val searchSpec = if (!specs.isNullOrEmpty()) specs.last() else null
             val recordSpecCount = AutofillDatasetLimits.inlineSpecCount(specs?.size ?: 0)
 
-            val batchedCards = if (records.size > 1) {
-                fetchCardsBatch(
-                    engine,
-                    records.mapNotNull { it["uuid"] as? String }
-                )
-            } else emptyMap()
-
             var specIndex = 0
             for (record in records) {
                 val spec = if (specIndex < recordSpecCount) specs!![specIndex++] else null
-                val uuid = record["uuid"] as? String
+                val uuid = record["uuid"] as? String ?: continue
+                val sender = AutofillPickActivity.pickSender(
+                    context,
+                    AutofillPickGuard.Pick(
+                        kind = AutofillPickGuard.KIND_CARD,
+                        uuid = uuid,
+                        title = record["title"] as? String ?: "",
+                        cardBrand = record["cardBrand"] as? String ?: "",
+                        domain = domain,
+                        packageName = packageName,
+                    ),
+                )
                 buildCardDataset(
                     context,
                     spec,
                     engine,
                     record,
                     card,
-                    prefetchedSecrets = uuid?.let { batchedCards[it] },
+                    pickSender = sender,
                 )?.let {
                     responseBuilder.addDataset(it)
                 }
@@ -883,7 +926,7 @@ class NexxPassAutofillService : AutofillService() {
                 responseBuilder.setIgnoredIds(*card.ignoredIds.toTypedArray())
             }
 
-            if (!AutofillSkipList.shouldSkipSave(
+            if (saveOffersEnabled(context) && !AutofillSkipList.shouldSkipSave(
                     packageName,
                     structure.activityComponent?.className,
                     CARD_RECORD_TYPE,
@@ -916,11 +959,18 @@ class NexxPassAutofillService : AutofillService() {
             val fillableIds = identity.fillableIds
             if (fillableIds.isEmpty()) return null
 
-            val domain = identity.domain.ifEmpty { extractDomain(structure) }
-            val matchTarget = AutofillMatchTarget.packageFor(
-                domain,
-                packageName,
-                AutofillMatchTarget.isBrowserPackage(context, packageName)
+            val domain = OriginTrust.trustedDomain(
+                context, packageName, identity.domain.ifEmpty { extractDomain(structure) }
+            )
+            // An app goes to the matcher with its certificates, so a login
+            // pinned to the real app is never offered to a look-alike.
+            val matchTarget = AutofillMatchTarget.appFacet(
+                context,
+                AutofillMatchTarget.packageFor(
+                    domain,
+                    packageName,
+                    AutofillMatchTarget.isBrowserPackage(context, packageName)
+                ),
             )
             val raw = queryBridge(
                 engine,
@@ -956,13 +1006,6 @@ class NexxPassAutofillService : AutofillService() {
             val searchSpec = if (!specs.isNullOrEmpty()) specs.last() else null
             val recordSpecCount = AutofillDatasetLimits.inlineSpecCount(specs?.size ?: 0)
 
-            val batchedIdentities = if (records.size > 1) {
-                fetchIdentitiesBatch(
-                    engine,
-                    records.mapNotNull { it["uuid"] as? String }
-                )
-            } else emptyMap()
-
             var specIndex = 0
             for (record in records) {
                 val spec = if (specIndex < recordSpecCount) {
@@ -970,14 +1013,24 @@ class NexxPassAutofillService : AutofillService() {
                 } else {
                     null
                 }
-                val uuid = record["uuid"] as? String
+                val uuid = record["uuid"] as? String ?: continue
+                val sender = AutofillPickActivity.pickSender(
+                    context,
+                    AutofillPickGuard.Pick(
+                        kind = AutofillPickGuard.KIND_IDENTITY,
+                        uuid = uuid,
+                        title = record["title"] as? String ?: "",
+                        domain = domain,
+                        packageName = packageName,
+                    ),
+                )
                 buildIdentityDataset(
                     context,
                     spec,
                     engine,
                     record,
                     identity,
-                    prefetchedSecrets = uuid?.let { batchedIdentities[it] },
+                    pickSender = sender,
                 )?.let {
                     responseBuilder.addDataset(it)
                 }
@@ -993,7 +1046,7 @@ class NexxPassAutofillService : AutofillService() {
                 responseBuilder.setIgnoredIds(*identity.ignoredIds.toTypedArray())
             }
 
-            if (!AutofillSkipList.shouldSkipSave(
+            if (saveOffersEnabled(context) && !AutofillSkipList.shouldSkipSave(
                     packageName,
                     structure.activityComponent?.className,
                     IDENTITY_RECORD_TYPE,
@@ -1020,7 +1073,8 @@ class NexxPassAutofillService : AutofillService() {
             engine: FlutterEngine,
             record: Map<String, Any?>,
             identity: ParsedIdentity,
-            prefetchedSecrets: Map<String, String>? = null
+            prefetchedSecrets: Map<String, String>? = null,
+            pickSender: IntentSender? = null,
         ): Dataset? {
             val uuid = record["uuid"] as? String ?: return null
             val title = record["title"] as? String ?: ""
@@ -1047,6 +1101,11 @@ class NexxPassAutofillService : AutofillService() {
             val builder = Dataset.Builder(presentation)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && inlinePresentation != null) {
                 builder.setInlinePresentation(inlinePresentation)
+            }
+
+            if (pickSender != null) {
+                setPickPlaceholders(builder, identity.targets.keys.toList(), pickSender)
+                return builder.build()
             }
 
             val secrets = prefetchedSecrets ?: fetchIdentity(engine, uuid) ?: return null
@@ -1101,28 +1160,6 @@ class NexxPassAutofillService : AutofillService() {
             return decodeIdentityMap(raw)
         }
 
-        /** Batch-decrypts up to 3 identity records in a single bridge call (`P1-7`). */
-        fun fetchIdentitiesBatch(
-            engine: FlutterEngine,
-            uuids: List<String>
-        ): Map<String, Map<String, String>> {
-            if (uuids.isEmpty()) return emptyMap()
-            val raw = queryBridge(
-                engine,
-                "fillIdentitiesBatch",
-                mapOf<String, Any?>("uuids" to uuids),
-                PASSWORD_TIMEOUT_MS
-            )
-            val outer = raw as? Map<*, *> ?: return emptyMap()
-            val out = mutableMapOf<String, Map<String, String>>()
-            for ((k, v) in outer.entries) {
-                val uuid = k as? String ?: continue
-                val decoded = decodeIdentityMap(v) ?: continue
-                out[uuid] = decoded
-            }
-            return out
-        }
-
         private fun decodeIdentityMap(raw: Any?): Map<String, String>? {
             val map = raw as? Map<*, *> ?: return null
             return map.entries
@@ -1147,7 +1184,8 @@ class NexxPassAutofillService : AutofillService() {
             engine: FlutterEngine,
             record: Map<String, Any?>,
             card: ParsedCard,
-            prefetchedSecrets: Map<String, Any?>? = null
+            prefetchedSecrets: Map<String, Any?>? = null,
+            pickSender: IntentSender? = null,
         ): Dataset? {
             val uuid = record["uuid"] as? String ?: return null
             val title = record["title"] as? String ?: ""
@@ -1176,6 +1214,11 @@ class NexxPassAutofillService : AutofillService() {
             val builder = Dataset.Builder(presentation)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && inlinePresentation != null) {
                 builder.setInlinePresentation(inlinePresentation)
+            }
+
+            if (pickSender != null) {
+                setPickPlaceholders(builder, card.targets.keys.toList(), pickSender)
+                return builder.build()
             }
 
             val secrets = prefetchedSecrets ?: fetchCard(engine, uuid) ?: return null
@@ -1267,29 +1310,6 @@ class NexxPassAutofillService : AutofillService() {
             return map as Map<String, Any?>
         }
 
-        /** Batch-decrypts up to 3 card records in a single bridge call (`P1-7`). */
-        @Suppress("UNCHECKED_CAST")
-        fun fetchCardsBatch(
-            engine: FlutterEngine,
-            uuids: List<String>
-        ): Map<String, Map<String, Any?>> {
-            if (uuids.isEmpty()) return emptyMap()
-            val raw = queryBridge(
-                engine,
-                "fillCardsBatch",
-                mapOf<String, Any?>("uuids" to uuids),
-                PASSWORD_TIMEOUT_MS
-            )
-            val outer = raw as? Map<*, *> ?: return emptyMap()
-            val out = mutableMapOf<String, Map<String, Any?>>()
-            for ((k, v) in outer.entries) {
-                val uuid = k as? String ?: continue
-                val map = v as? Map<*, *> ?: continue
-                out[uuid] = map as Map<String, Any?>
-            }
-            return out
-        }
-
         private fun Map<String, Any?>.text(key: String): String = (this[key] as? String).orEmpty()
 
         /** Reads a secret, keeping only digits. */
@@ -1318,6 +1338,44 @@ class NexxPassAutofillService : AutofillService() {
          * It is what a fill response shows when nothing matched, when the
          * match list was capped, or when the user wants a different login.
          */
+        /**
+         * A pick row's fields: empty placeholders with the match-any filter
+         * (so the row stays listed while the person types, like every other
+         * row) and the authentication that fills the real values. The
+         * framework never commits a placeholder: tapping the row runs the
+         * authentication, and a cancelled one fills nothing.
+         */
+        private fun setPickPlaceholders(
+            builder: Dataset.Builder,
+            ids: List<AutofillId>,
+            sender: IntentSender,
+        ) {
+            for (id in ids.distinct()) {
+                builder.setValue(id, AutofillValue.forText(""), MATCH_ANY_TEXT)
+            }
+            builder.setAuthentication(sender)
+        }
+
+        /**
+         * The page's scheme ("https", "http"), or "" when unknown: Android
+         * reports it from API 28 only. Never read below that (it crashed
+         * API 26/27 devices, review P0-3).
+         */
+        fun findWebScheme(structure: AssistStructure): String {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return ""
+            fun walk(node: AssistStructure.ViewNode): String? {
+                if (!node.webDomain.isNullOrBlank()) {
+                    node.webScheme?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }?.let { return it }
+                }
+                for (i in 0 until node.childCount) walk(node.getChildAt(i))?.let { return it }
+                return null
+            }
+            for (i in 0 until structure.windowNodeCount) {
+                walk(structure.getWindowNodeAt(i).rootViewNode)?.let { return it }
+            }
+            return ""
+        }
+
         fun buildSearchDataset(
             context: Context,
             inlineSpec: InlinePresentationSpec?,
@@ -1479,27 +1537,6 @@ class NexxPassAutofillService : AutofillService() {
                 engine, "fillPassword", mapOf<String, Any?>("uuid" to uuid), PASSWORD_TIMEOUT_MS
             )
             return decodePasswordRaw(raw)
-        }
-
-        /** Batch-decrypts up to 3 login passwords in a single bridge call (`P1-7`). */
-        fun fetchPasswordsBatch(
-            engine: FlutterEngine,
-            uuids: List<String>
-        ): Map<String, String> {
-            if (uuids.isEmpty()) return emptyMap()
-            val raw = queryBridge(
-                engine,
-                "fillPasswordsBatch",
-                mapOf<String, Any?>("uuids" to uuids),
-                PASSWORD_TIMEOUT_MS
-            )
-            val outer = raw as? Map<*, *> ?: return emptyMap()
-            val out = mutableMapOf<String, String>()
-            for ((k, v) in outer.entries) {
-                val uuid = k as? String ?: continue
-                out[uuid] = decodePasswordRaw(v)
-            }
-            return out
         }
 
         private fun decodePasswordRaw(raw: Any?): String = when (raw) {
@@ -1876,12 +1913,27 @@ class NexxPassAutofillService : AutofillService() {
             return ParsedLogin(usernameIds, passwordIds, domain, ignoredIds)
         }
 
-        /** Walks every window once, returning the fields and their `AutofillId`s. */
-        private fun collectStructure(
-            structure: AssistStructure
-        ): Pair<List<LoginFormParser.FieldSnapshot>, Map<String, AutofillId>> {
+        /** One walk of a structure: its fields, their ids, and how far it got. */
+        private class StructureWalk(
+            val snapshots: List<LoginFormParser.FieldSnapshot>,
+            val idsByKey: Map<String, AutofillId>,
+            val budget: WalkBudget,
+        )
+
+        /**
+         * The last structure walked. One request parses its structure as a
+         * login, a card and an identity form, and the response builder parses
+         * it again: the tree is read once. Held weakly, so a finished
+         * request's structure is not kept alive.
+         */
+        @Volatile
+        private var lastWalk: Pair<java.lang.ref.WeakReference<AssistStructure>, StructureWalk>? = null
+
+        private fun walkStructure(structure: AssistStructure): StructureWalk {
+            lastWalk?.let { (ref, walk) -> if (ref.get() === structure) return walk }
             val snapshots = mutableListOf<LoginFormParser.FieldSnapshot>()
             val idsByKey = linkedMapOf<String, AutofillId>()
+            val budget = WalkBudget()
             for (i in 0 until structure.windowNodeCount) {
                 collectSnapshots(
                     structure.getWindowNodeAt(i).rootViewNode,
@@ -1889,11 +1941,26 @@ class NexxPassAutofillService : AutofillService() {
                     idsByKey,
                     inheritedDomain = null,
                     path = listOf(i),
-                    inheritedLabel = null
+                    inheritedLabel = null,
+                    budget = budget,
                 )
             }
-            return snapshots to idsByKey
+            if (budget.truncated) {
+                Log.w(TAG, "walk: stopped at ${budget.nodes} nodes (tree too large or too deep)")
+            }
+            return StructureWalk(snapshots, idsByKey, budget).also {
+                lastWalk = java.lang.ref.WeakReference(structure) to it
+            }
         }
+
+        /** How large [structure]'s walk was, for the request log line. */
+        internal fun walkBudgetOf(structure: AssistStructure): WalkBudget = walkStructure(structure).budget
+
+        /** Walks every window once, returning the fields and their `AutofillId`s. */
+        private fun collectStructure(
+            structure: AssistStructure
+        ): Pair<List<LoginFormParser.FieldSnapshot>, Map<String, AutofillId>> =
+            walkStructure(structure).let { it.snapshots to it.idsByKey }
 
         /** One fillable card field: its role and everything needed to fill it. */
         data class CardTarget(
@@ -2097,8 +2164,10 @@ class NexxPassAutofillService : AutofillService() {
              * which is the difference between filling a native app's checkout
              * and not.
              */
-            inheritedLabel: String?
+            inheritedLabel: String?,
+            budget: WalkBudget,
         ) {
+            if (!budget.enter(path.size)) return
             val webDomain = node.webDomain
                 ?.let { cleanDomain(it) }
                 ?.takeIf { it.isNotEmpty() }
@@ -2166,7 +2235,7 @@ class NexxPassAutofillService : AutofillService() {
             }
             for (i in 0 until node.childCount) {
                 collectSnapshots(
-                    node.getChildAt(i), out, idsByKey, webDomain, path + i, ownLabel
+                    node.getChildAt(i), out, idsByKey, webDomain, path + i, ownLabel, budget
                 )
             }
         }
@@ -2463,7 +2532,10 @@ class NexxPassAutofillService : AutofillService() {
         }
     }
 
-    private val executor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val executor: ExecutorService = AutofillWorker.newExecutor("nexxpass-autofill-fill")
+
+    /** Save requests: walked apart from fills (see [onSaveRequest]). */
+    private val saveExecutor: ExecutorService = AutofillWorker.newExecutor("nexxpass-autofill-save")
 
     /**
      * Fills currently inside [handleFill].
@@ -2501,21 +2573,16 @@ class NexxPassAutofillService : AutofillService() {
         cancellationSignal: CancellationSignal,
         callback: FillCallback
     ) {
-        if (!isFillEnabled || cancellationSignal.isCanceled) {
-            callback.onSuccess(null)
-            return
-        }
+        val reply = FillReply(callback, cancellationSignal)
+        if (!isFillEnabled) return reply.send(null, FillOutcome.DISABLED)
+        if (reply.isCanceled) return reply.send(null, FillOutcome.CANCELED)
 
         val contexts = request.fillContexts
-        if (contexts.isEmpty()) {
-            callback.onSuccess(null)
-            return
-        }
+        if (contexts.isEmpty()) return reply.send(null, FillOutcome.NO_CONTEXT)
         val structure = contexts.last().structure
         val packageName = structure.activityComponent?.packageName ?: ""
         if (packageName.isEmpty() || packageName == applicationContext.packageName) {
-            callback.onSuccess(null)
-            return
+            return reply.send(null, FillOutcome.OWN_APP)
         }
 
         // The OS asking for the device credential is not a login.  Its PIN box is
@@ -2527,63 +2594,90 @@ class NexxPassAutofillService : AutofillService() {
                 excludedPackages(this)
             )
         ) {
-            Log.i(TAG, "onFillRequest: skipping excluded screen " +
-                "$packageName/${structure.activityComponent?.className}")
-            callback.onSuccess(null)
-            return
+            return reply.send(null, FillOutcome.SKIPPED_SCREEN)
         }
-
-        val form = parseForm(structure)
-        if (form == null) {
-            callback.onSuccess(null)
-            return
-        }
-
-        // The user is filling a credential form in another app: an autofill
-        // flow is live. [AutofillSession] opens its window from here,
-        // refreshed by every further request, so a short auto-lock cannot land
-        // between step one and step two of the login the user is inside.
-        AutofillSession.noteAutofillActivity()
-
-        val domain = form.domain.ifEmpty { extractDomain(structure) }
-        val hasInlineReq = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            request.inlineSuggestionsRequest != null
-        } else false
 
         // Remembered for the post-unlock rebuild in AutofillAuthActivity.
         AutofillSession.isCompatMode = isCompatMode(request)
 
-        if (Log.isLoggable(TAG, Log.DEBUG)) {
-            Log.d(
-                TAG,
-                "onFillRequest: pkg=$packageName, domain=$domain, kind=${form.formKind}, " +
-                    "fields=${form.fillableIds.size}, inlineReq=$hasInlineReq, " +
-                    "compat=${AutofillSession.isCompatMode}"
-            )
-        }
-
+        // Everything that reads the tree runs on the worker: the tree is the
+        // other app's, of any size and depth, and the main thread is neither
+        // the place to wait for it nor deep enough to walk it.
         try {
             executor.execute {
-                if (cancellationSignal.isCanceled) return@execute
                 inFlightFills++
                 try {
-                    handleFill(request, form, callback)
-                } catch (e: Exception) {
-                    Log.e(TAG, "handleFill uncaught exception: ${e.message}", e)
-                    callback.onSuccess(null)
+                    if (reply.isCanceled) return@execute reply.send(null, FillOutcome.CANCELED)
+                    reply.walk = walkBudgetOf(structure)
+                    val form = parseForm(structure)
+                        ?: return@execute reply.send(null, FillOutcome.NO_FORM)
+                    reply.kind = form.formKind
+
+                    // The user is filling a credential form in another app: an
+                    // autofill flow is live. [AutofillSession] opens its window
+                    // from here, refreshed by every further request, so a short
+                    // auto-lock cannot land between step one and step two of the
+                    // login the user is inside.
+                    AutofillSession.noteAutofillActivity()
+
+                    if (Log.isLoggable(TAG, Log.DEBUG)) {
+                        val inline = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                            request.inlineSuggestionsRequest != null
+                        Log.d(
+                            TAG,
+                            "onFillRequest: pkg=$packageName, kind=${form.formKind}, " +
+                                "fields=${form.fillableIds.size}, inlineReq=$inline, " +
+                                "compat=${AutofillSession.isCompatMode}"
+                        )
+                    }
+                    handleFill(request, form, reply)
+                } catch (e: StackOverflowError) {
+                    reply.send(null, FillOutcome.TOO_DEEP)
+                } catch (e: Throwable) {
+                    Log.e(TAG, "handleFill failed: ${e.javaClass.simpleName}", e)
+                    reply.send(null, FillOutcome.ERROR)
                 } finally {
                     inFlightFills--
+                    // Whatever happened above, the request is answered.
+                    if (!reply.isAnswered) reply.send(null, FillOutcome.ERROR)
                 }
             }
         } catch (e: java.util.concurrent.RejectedExecutionException) {
             // The service is being torn down; a fresh instance will get its own
             // request. Answer this one instead of throwing into the binder call.
-            Log.w(TAG, "onFillRequest: executor rejected (service shutting down)")
-            callback.onSuccess(null)
+            reply.send(null, FillOutcome.SHUTTING_DOWN)
         }
     }
 
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
+        val reply = SaveReply(callback)
+        // The save walks every screen of the flow; like a fill, that is worker
+        // work. It has its own thread so a fill waiting on the engine never
+        // holds a save back.
+        try {
+            saveExecutor.execute {
+                try {
+                    handleSave(request, reply)
+                } catch (e: StackOverflowError) {
+                    Log.w(TAG, "save: tree too deep")
+                    reply.onSuccess()
+                } catch (e: Throwable) {
+                    Log.e(TAG, "save failed: ${e.javaClass.simpleName}", e)
+                    reply.onSuccess()
+                }
+            }
+        } catch (e: java.util.concurrent.RejectedExecutionException) {
+            reply.onSuccess()
+        }
+    }
+
+    private fun handleSave(request: SaveRequest, callback: SaveReply) {
+        // No SaveInfo goes out while offers are off; a request from before the
+        // switch was turned off is dropped all the same.
+        if (!saveOffersEnabled(this)) {
+            callback.onSuccess()
+            return
+        }
         val contexts = request.fillContexts
         if (contexts.isEmpty()) {
             callback.onSuccess()
@@ -2642,6 +2736,10 @@ class NexxPassAutofillService : AutofillService() {
                 identityTargets = identityTargets + parsed.targets
             }
         }
+
+        // A capture keeps only a domain the caller could vouch for, so a
+        // spoofed one can never seed a record that later fills the real site.
+        domain = OriginTrust.trustedDomain(this, packageName, domain)
 
         // A card save takes precedence over an identity save, which takes
         // precedence over a login save: a checkout page has all three, and the
@@ -2845,11 +2943,15 @@ class NexxPassAutofillService : AutofillService() {
                 "url" to url,
                 "domain" to domain,
                 "package" to captureTarget,
+                // Ties the new login to this app's certificate.
+                "appPin" to AutofillMatchTarget.pinFacet(this, captureTarget),
                 AppIdentity.ARG_SOURCE_PACKAGE to packageName,
             )
         }
 
-        executor.execute {
+        // Already on the save worker: the bridge call runs here, so a service
+        // being torn down cannot reject it and drop the capture.
+        run {
             try {
                 val engine = obtainEngine(this)
                 val unlocked = if (engine != null) {
@@ -2951,7 +3053,7 @@ class NexxPassAutofillService : AutofillService() {
                             // If we fail to create sender on P+, we can't reliably prompt without breaking flow
                             callback.onFailure("Failed to create save IntentSender")
                         }
-                        return@execute
+                        return@run
                     }
                     launchSaveUnlockPrompt()
                     callback.onSuccess()
@@ -3000,7 +3102,7 @@ class NexxPassAutofillService : AutofillService() {
      * Returns false only when the launch itself failed — the callback is then
      * **not** answered here, so the caller can fall back to the pending queue.
      */
-    private fun launchSaveConfirm(confirmation: JSONObject, callback: SaveCallback): Boolean {
+    private fun launchSaveConfirm(confirmation: JSONObject, callback: SaveReply): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val sender = createSaveConfirmIntentSender(confirmation)
             if (sender != null) {
@@ -3056,7 +3158,7 @@ class NexxPassAutofillService : AutofillService() {
     private fun launchSaveFolder(
         folders: JSONArray,
         capture: JSONObject,
-        callback: SaveCallback
+        callback: SaveReply
     ): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val sender = createSaveFolderIntentSender(folders, capture)
@@ -3155,6 +3257,7 @@ class NexxPassAutofillService : AutofillService() {
             "onDestroy: executor.shutdown() (in-flight fills=$inFlightFills keep running)"
         )
         executor.shutdown()
+        saveExecutor.shutdown()
         super.onDestroy()
     }
 
@@ -3174,7 +3277,7 @@ class NexxPassAutofillService : AutofillService() {
     private fun handleFill(
         fillRequest: FillRequest,
         form: ParsedForm,
-        callback: FillCallback
+        callback: FillReply
     ) {
         // A cold process cannot hold an unlocked vault — its Dart isolate and
         // Rust state were just created — so there is no value in waiting the
@@ -3191,15 +3294,16 @@ class NexxPassAutofillService : AutofillService() {
             // unlocked vault, so the unlock row is not a guess — it is the
             // answer.  The engine is cached and warming in the background, so
             // the unlock this row leads to finds it ready.
-            Log.w(TAG, "handleFill: bridge not ready, responding with unlock prompt")
-            respondUnlock(fillRequest, callback, form)
+            if (callback.isCanceled) return callback.send(null, FillOutcome.CANCELED)
+            respondUnlock(fillRequest, callback, form, FillOutcome.COLD_START)
             return
         }
+        if (callback.isCanceled) return callback.send(null, FillOutcome.CANCELED)
 
         val unlocked = queryBridge(engine, "isUnlocked", null) as? Boolean ?: false
-        Log.i(TAG, "handleFill: engine ready, isUnlocked=$unlocked, kind=${form.formKind}")
+        if (callback.isCanceled) return callback.send(null, FillOutcome.CANCELED)
         if (!unlocked) {
-            respondUnlock(fillRequest, callback, form)
+            respondUnlock(fillRequest, callback, form, FillOutcome.UNLOCK)
             return
         }
 
@@ -3256,13 +3360,14 @@ class NexxPassAutofillService : AutofillService() {
      */
     private fun respondUnlock(
         fillRequest: FillRequest,
-        callback: FillCallback,
-        form: ParsedForm
+        callback: FillReply,
+        form: ParsedForm,
+        outcome: FillOutcome,
     ) {
         try {
             val ids = form.fillableIds.distinct().toTypedArray()
             if (ids.isEmpty()) {
-                callback.onSuccess(null)
+                callback.send(null, FillOutcome.NO_FIELDS)
                 return
             }
 
@@ -3346,7 +3451,7 @@ class NexxPassAutofillService : AutofillService() {
             val unlockComponent = fillRequest.fillContexts.lastOrNull()?.structure?.activityComponent
             val unlockPkg = unlockComponent?.packageName ?: ""
             val unlockClass = unlockComponent?.className
-            val saveInfoAttached = if (AutofillSkipList.shouldSkipSave(
+            val saveInfoAttached = if (!saveOffersEnabled(this) || AutofillSkipList.shouldSkipSave(
                     unlockPkg,
                     unlockClass,
                     form.formKind,
@@ -3377,10 +3482,10 @@ class NexxPassAutofillService : AutofillService() {
                     "inlineRequested=${fillRequest.inlineSuggestionsRequest != null}, inlineAttached=$inlineAttached"
             )
 
-            callback.onSuccess(responseBuilder.build())
+            callback.send(responseBuilder.build(), outcome)
         } catch (e: Exception) {
-            Log.e(TAG, "respondUnlock exception: ${e.message}", e)
-            callback.onSuccess(null)
+            Log.e(TAG, "respondUnlock exception: ${e.javaClass.simpleName}", e)
+            callback.send(null, FillOutcome.ERROR)
         }
     }
 }

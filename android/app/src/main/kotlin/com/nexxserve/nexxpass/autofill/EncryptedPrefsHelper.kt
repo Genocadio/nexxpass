@@ -1,30 +1,28 @@
 package com.nexxserve.nexxpass.autofill
 
 import android.content.Context
-import android.content.SharedPreferences
 import android.util.Log
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
+import com.nexxserve.nexxpass.security.KeystorePrefs
 
 /**
- * Thread-safe helper for encrypted SharedPreferences used to store
+ * Thread-safe helper for encrypted preferences used to store
  * pending autofill credentials while the vault is locked.
  *
- * Credentials are AES-256-GCM encrypted at rest via Android Keystore-backed
- * [EncryptedSharedPreferences].  The master key is generated once per process
- * and never leaves the Keystore.
+ * Credentials are AES-256-GCM encrypted at rest by [KeystorePrefs], under a
+ * key that never leaves AndroidKeyStore.
  *
  * All public methods are synchronized to prevent concurrent read-modify-write
- * races on the underlying SharedPreferences.
+ * races on the underlying preferences file.
  */
 object EncryptedPrefsHelper {
 
     private const val TAG = "EncryptedPrefsHelper"
-    private const val PREFS_FILE = "nexxpass_pending_saves_encrypted"
+    private const val PREFS_FILE = "nexxpass_pending_saves_ks"
+    private const val LEGACY_PREFS_FILE = "nexxpass_pending_saves_encrypted"
     const val KEY_PENDING_SAVES = "pending_saves"
 
     @Volatile
-    private var prefs: SharedPreferences? = null
+    private var prefs: KeystorePrefs? = null
 
     /**
      * Lazily create (or return the cached) encrypted preferences.
@@ -32,24 +30,12 @@ object EncryptedPrefsHelper {
      * Returns null if the Keystore master key cannot be created or used —
      * callers degrade gracefully rather than crashing the autofill service.
      */
-    private fun getPrefs(context: Context): SharedPreferences? {
+    private fun getPrefs(context: Context): KeystorePrefs? {
         prefs?.let { return it }
         synchronized(this) {
             prefs?.let { return it }
             return try {
-                val appCtx = context.applicationContext
-                val masterKey = MasterKey.Builder(appCtx)
-                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                    .build()
-                val encrypted = EncryptedSharedPreferences.create(
-                    appCtx,
-                    PREFS_FILE,
-                    masterKey,
-                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-                )
-                prefs = encrypted
-                encrypted
+                KeystorePrefs.open(context, PREFS_FILE, LEGACY_PREFS_FILE).also { prefs = it }
             } catch (e: Exception) {
                 // Keystore unavailable or corrupted.  Pending saves will not
                 // persist; the user can still re-enter credentials manually.
@@ -72,7 +58,7 @@ object EncryptedPrefsHelper {
     fun drainPendingSaves(context: Context): List<String> {
         val p = getPrefs(context) ?: return emptyList()
         val raw = try {
-            p.getStringSet(KEY_PENDING_SAVES, null)
+            p.getStringSet(KEY_PENDING_SAVES)
         } catch (e: Exception) {
             Log.w(TAG, "drainPendingSaves read failed: ${e.javaClass.simpleName}")
             return emptyList()
@@ -81,7 +67,7 @@ object EncryptedPrefsHelper {
         // Clear synchronously with commit() (callers run on a background
         // executor) so a process crash between drain and vault write cannot
         // leave stale plaintext-equivalent captures queued on disk.
-        p.edit().remove(KEY_PENDING_SAVES).commit()
+        p.remove(KEY_PENDING_SAVES)
         return raw.toList()
     }
 
@@ -95,10 +81,10 @@ object EncryptedPrefsHelper {
     fun addPendingSave(context: Context, json: String) {
         val p = getPrefs(context) ?: return
         try {
-            val current = p.getStringSet(KEY_PENDING_SAVES, null)?.toMutableSet()
+            val current = p.getStringSet(KEY_PENDING_SAVES)?.toMutableSet()
                 ?: mutableSetOf()
             current.add(json)
-            p.edit().putStringSet(KEY_PENDING_SAVES, current).apply()
+            p.putStringSet(KEY_PENDING_SAVES, current)
         } catch (e: Exception) {
             Log.w(TAG, "addPendingSave failed: ${e.javaClass.simpleName}")
         }

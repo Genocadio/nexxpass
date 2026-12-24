@@ -39,59 +39,61 @@ void main() {
     return ProviderScope(child: MaterialApp.router(routerConfig: router));
   }
 
-  testWidgets('shows animated indeterminate progress bar (no counts) and transitions to vault', (
-    tester,
-  ) async {
-    final completer = Completer<SyncState>();
+  testWidgets(
+    'shows animated indeterminate progress bar (no counts) and transitions to vault',
+    (tester) async {
+      final completer = Completer<SyncState>();
 
-    await tester.pumpWidget(buildApp(() => completer.future));
-    await tester.pump();
+      await tester.pumpWidget(buildApp(() => completer.future));
+      await tester.pump();
 
-    expect(find.text('Syncing your vault'), findsOneWidget);
-    final bar = tester.widget<LinearProgressIndicator>(
-      find.byType(LinearProgressIndicator),
-    );
-    expect(bar.value, isNull); // Indeterminate, no counts.
-    expect(find.text('Vault Home'), findsNothing);
+      expect(find.text('Syncing your vault'), findsOneWidget);
+      final bar = tester.widget<LinearProgressIndicator>(
+        find.byType(LinearProgressIndicator),
+      );
+      expect(bar.value, isNull); // Indeterminate, no counts.
+      expect(find.text('Vault Home'), findsNothing);
 
-    completer.complete(SyncState.idle);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
-    expect(find.text('Vault ready'), findsOneWidget);
+      completer.complete(SyncState.idle);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('Vault ready'), findsOneWidget);
 
-    await tester.pump(const Duration(milliseconds: 400));
-    await tester.pumpAndSettle();
-    expect(find.text('Vault Home'), findsOneWidget);
-  });
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(find.text('Vault Home'), findsOneWidget);
+    },
+  );
 
-  testWidgets('offers Retry Sync and Continue to Vault when sync fails, without overflow', (
-    tester,
-  ) async {
-    await tester.binding.setSurfaceSize(const Size(360, 420));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+  testWidgets(
+    'offers Retry Sync and Continue to Vault when sync fails, without overflow',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 420));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
 
-    var attempt = 0;
-    await tester.pumpWidget(
-      buildApp(() async {
-        attempt++;
-        return attempt == 1 ? SyncState.offline : SyncState.idle;
-      }),
-    );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
+      var attempt = 0;
+      await tester.pumpWidget(
+        buildApp(() async {
+          attempt++;
+          return attempt == 1 ? SyncState.offline : SyncState.idle;
+        }),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
 
-    expect(tester.takeException(), isNull);
-    expect(find.text('Sync paused'), findsOneWidget);
-    expect(find.text('Retry Sync'), findsOneWidget);
-    expect(find.text('Continue to Vault'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      expect(find.text('Sync paused'), findsOneWidget);
+      expect(find.text('Retry Sync'), findsOneWidget);
+      expect(find.text('Continue to Vault'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('Retry Sync'));
-    await tester.pump();
-    await tester.tap(find.text('Retry Sync'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 450));
-    await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Retry Sync'));
+      await tester.pump();
+      await tester.tap(find.text('Retry Sync'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.pumpAndSettle();
 
-    expect(find.text('Vault Home'), findsOneWidget);
-  });
+      expect(find.text('Vault Home'), findsOneWidget);
+    },
+  );
 }

@@ -234,27 +234,29 @@ void main() {
       expect(controller.state.status, PasskeyCeremonyStatus.idle);
     });
 
-    test('assertion forwards clientDataHash to vault service when provided',
-        () async {
-      fakeVault.passkeys.add(
-        const rust.PasskeyDescriptor(
-          recordUuid: 'r1',
-          credentialId: 'cred-1',
-          rpId: 'example.com',
-          userName: 'alice@example.com',
-          title: 'Example',
-        ),
-      );
-      final hash = Uint8List.fromList(List<int>.filled(32, 7));
+    test(
+      'assertion forwards clientDataHash to vault service when provided',
+      () async {
+        fakeVault.passkeys.add(
+          const rust.PasskeyDescriptor(
+            recordUuid: 'r1',
+            credentialId: 'cred-1',
+            rpId: 'example.com',
+            userName: 'alice@example.com',
+            title: 'Example',
+          ),
+        );
+        final hash = Uint8List.fromList(List<int>.filled(32, 7));
 
-      await controller.handleRequest({
-        ..._request(flow: 'get_assertion', credentialId: 'cred-1'),
-        'clientDataHash': hash,
-      });
+        await controller.handleRequest({
+          ..._request(flow: 'get_assertion', credentialId: 'cred-1'),
+          'clientDataHash': hash,
+        });
 
-      expect(fakePlatform.lastAssertion, FakeVaultService.fakeResponseJson);
-      expect(fakeVault.lastAuthenticatedClientDataHash, hash);
-    });
+        expect(fakePlatform.lastAssertion, FakeVaultService.fakeResponseJson);
+        expect(fakeVault.lastAuthenticatedClientDataHash, hash);
+      },
+    );
 
     test('a locked-out assertion surfaces as an error card', () async {
       fakeVault.failCeremony = true;
@@ -268,54 +270,56 @@ void main() {
       expect(fakePlatform.lastAssertion, isNull);
     });
 
-    test('unlock relay answers the begin-get with discovered entries',
-        () async {
-      fakeVault.passkeys
-        ..add(
-          const rust.PasskeyDescriptor(
-            recordUuid: 'r1',
-            credentialId: 'cred-1',
-            rpId: 'example.com',
-            userName: 'alice@example.com',
-            title: 'Example',
-          ),
-        )
-        ..add(
-          const rust.PasskeyDescriptor(
-            recordUuid: 'r2',
-            credentialId: 'cred-2',
-            rpId: 'example.com',
-            title: 'Example',
-          ),
-        )
-        ..add(
-          const rust.PasskeyDescriptor(
-            recordUuid: 'r3',
-            credentialId: 'cred-3',
-            rpId: 'other.com',
-            userName: 'bob@other.com',
-            title: 'Other',
-          ),
-        );
+    test(
+      'unlock relay answers the begin-get with discovered entries',
+      () async {
+        fakeVault.passkeys
+          ..add(
+            const rust.PasskeyDescriptor(
+              recordUuid: 'r1',
+              credentialId: 'cred-1',
+              rpId: 'example.com',
+              userName: 'alice@example.com',
+              title: 'Example',
+            ),
+          )
+          ..add(
+            const rust.PasskeyDescriptor(
+              recordUuid: 'r2',
+              credentialId: 'cred-2',
+              rpId: 'example.com',
+              title: 'Example',
+            ),
+          )
+          ..add(
+            const rust.PasskeyDescriptor(
+              recordUuid: 'r3',
+              credentialId: 'cred-3',
+              rpId: 'other.com',
+              userName: 'bob@other.com',
+              title: 'Other',
+            ),
+          );
 
-      await controller.handleRequest(_request(flow: 'unlock_relay'));
+        await controller.handleRequest(_request(flow: 'unlock_relay'));
 
-      final entries = fakePlatform.lastEntries!;
-      // Only this RP's credentials, not other.com's.
-      expect(entries, hasLength(2));
-      expect(entries[0], {
-        'credentialId': 'cred-1',
-        'title': 'Example',
-        'username': 'alice@example.com',
-      });
-      // No userName: falls back to userDisplayName, then the title.
-      expect(entries[1], {
-        'credentialId': 'cred-2',
-        'title': 'Example',
-        'username': 'Example',
-      });
-      expect(controller.state.status, PasskeyCeremonyStatus.idle);
-    });
+        final entries = fakePlatform.lastEntries!;
+        // Only this RP's credentials, not other.com's.
+        expect(entries, hasLength(2));
+        expect(entries[0], {
+          'credentialId': 'cred-1',
+          'title': 'Example',
+          'username': 'alice@example.com',
+        });
+        // No userName: falls back to userDisplayName, then the title.
+        expect(entries[1], {
+          'credentialId': 'cred-2',
+          'title': 'Example',
+          'username': 'Example',
+        });
+        expect(controller.state.status, PasskeyCeremonyStatus.idle);
+      },
+    );
   });
 
   group('user verification', () {
@@ -356,25 +360,26 @@ void main() {
       expect(fakePlatform.lastCreate, isNull);
     });
 
-    test('without biometric hardware UV required prompts for master password',
-        () async {
-      fakeVault.creationUserVerification = 'required';
-      fakeBiometric.available = false;
+    test(
+      'without biometric hardware UV required prompts for master password',
+      () async {
+        fakeVault.creationUserVerification = 'required';
+        fakeBiometric.available = false;
 
-      await controller.handleRequest(_request());
+        await controller.handleRequest(_request());
 
-      expect(fakeBiometric.verifyCalls, 0);
-      expect(controller.state.status, PasskeyCeremonyStatus.needsUnlock);
-      expect(fakePlatform.lastCreate, isNull);
+        expect(fakeBiometric.verifyCalls, 0);
+        expect(controller.state.status, PasskeyCeremonyStatus.needsUnlock);
+        expect(fakePlatform.lastCreate, isNull);
 
-      await controller.submitPassword('testpassword123');
+        await controller.submitPassword('testpassword123');
 
-      expect(fakePlatform.lastCreate, FakeVaultService.fakeResponseJson);
-      expect(controller.state.status, PasskeyCeremonyStatus.idle);
-    });
+        expect(fakePlatform.lastCreate, FakeVaultService.fakeResponseJson);
+        expect(controller.state.status, PasskeyCeremonyStatus.idle);
+      },
+    );
 
-    test('UV required still prompts system verifier when quick-unlock is not enrolled',
-        () async {
+    test('UV required still prompts system verifier when quick-unlock is not enrolled', () async {
       await fakeVault.clearBiometricMeta();
       fakeVault.creationUserVerification = 'required';
       fakeBiometric.available = true;
@@ -403,8 +408,7 @@ void main() {
       expect(fakePlatform.lastEntries, hasLength(1));
     });
 
-    test('unlocking during ceremony satisfies UV without a second biometric prompt',
-        () async {
+    test('unlocking during ceremony satisfies UV without a second biometric prompt', () async {
       fakeVault.creationUserVerification = 'required';
       await fakeBiometric.enroll(
         secret: Uint8List.fromList(List.filled(32, 7)),

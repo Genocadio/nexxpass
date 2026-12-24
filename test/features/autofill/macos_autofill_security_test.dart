@@ -28,50 +28,57 @@ void main() {
       AutofillPlatformService.instance = const ChannelAutofillPlatformService();
     });
 
-    test('syncMacAutofill never includes plaintext passwords in synced identities', () async {
-      await fakeVault.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
+    test(
+      'syncMacAutofill never includes plaintext passwords in synced identities',
+      () async {
+        await fakeVault.unlockVault(
+          Uint8List.fromList('testpassword123'.codeUnits),
+        );
 
-      final uuid1 = await fakeVault.addRecord(
-        const rust.NewRecord(
-          title: 'GitHub',
-          username: 'alice@example.com',
-          password: 'super-secret-password-1',
-          url: 'https://www.github.com/login',
-          tags: ['fav'],
-          recordType: rust.RecordType.login,
-          favorite: true,
-          uris: <rust.RecordUri>[],
-        ),
-      );
+        final uuid1 = await fakeVault.addRecord(
+          const rust.NewRecord(
+            title: 'GitHub',
+            username: 'alice@example.com',
+            password: 'super-secret-password-1',
+            url: 'https://www.github.com/login',
+            tags: ['fav'],
+            recordType: rust.RecordType.login,
+            favorite: true,
+            uris: <rust.RecordUri>[],
+          ),
+        );
 
-      await fakeVault.addRecord(
-        const rust.NewRecord(
-          title: 'Untrusted Note Without Domain',
-          username: 'bob',
-          password: 'super-secret-password-2',
-          url: null,
-          tags: [],
-          recordType: rust.RecordType.login,
-          favorite: false,
-          uris: <rust.RecordUri>[],
-        ),
-      );
+        await fakeVault.addRecord(
+          const rust.NewRecord(
+            title: 'Untrusted Note Without Domain',
+            username: 'bob',
+            password: 'super-secret-password-2',
+            url: null,
+            tags: [],
+            recordType: rust.RecordType.login,
+            favorite: false,
+            uris: <rust.RecordUri>[],
+          ),
+        );
 
-      await fakeVault.syncMacAutofill();
+        await fakeVault.syncMacAutofill();
 
-      expect(fakeAutofill.syncedIdentities.length, 1);
-      final identity = fakeAutofill.syncedIdentities.first;
-      expect(identity['uuid'], uuid1);
-      expect(identity['title'], 'GitHub');
-      expect(identity['username'], 'alice@example.com');
-      expect(identity['domain'], 'github.com');
-      expect(identity['favorite'], isTrue);
-      // Critical P0-A check: password key must NEVER be present in synced identities
-      expect(identity.containsKey('password'), isFalse);
-    });
+        expect(fakeAutofill.syncedIdentities.length, 1);
+        final identity = fakeAutofill.syncedIdentities.first;
+        expect(identity['uuid'], uuid1);
+        expect(identity['title'], 'GitHub');
+        expect(identity['username'], 'alice@example.com');
+        expect(identity['domain'], 'github.com');
+        expect(identity['favorite'], isTrue);
+        // Critical P0-A check: password key must NEVER be present in synced identities
+        expect(identity.containsKey('password'), isFalse);
+      },
+    );
 
     test('onDemandPasswordHandler resolves single record password only while unlocked', () async {
-      await fakeVault.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
+      await fakeVault.unlockVault(
+        Uint8List.fromList('testpassword123'.codeUnits),
+      );
 
       final uuid = await fakeVault.addRecord(
         const rust.NewRecord(
@@ -94,7 +101,9 @@ void main() {
       expect(resolved, 'on-demand-secret-999');
 
       // Unknown UUID: returns null
-      final unknown = await fakeAutofill.onDemandPasswordHandler!('non-existent');
+      final unknown = await fakeAutofill.onDemandPasswordHandler!(
+        'non-existent',
+      );
       expect(unknown, isNull);
 
       // Locked: fails closed and returns null
@@ -108,7 +117,9 @@ void main() {
       TotpService.instance = fakeTotp;
       addTearDown(() => TotpService.instance = const RustTotpService());
 
-      await fakeVault.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
+      await fakeVault.unlockVault(
+        Uint8List.fromList('testpassword123'.codeUnits),
+      );
 
       final uuid = await fakeVault.addRecord(
         const rust.NewRecord(
@@ -137,7 +148,9 @@ void main() {
     });
 
     test('Passkey Registration & Assertion handlers execute WebAuthn ceremonies and sync ASPasskeyCredentialIdentity metadata', () async {
-      await fakeVault.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
+      await fakeVault.unlockVault(
+        Uint8List.fromList('testpassword123'.codeUnits),
+      );
       final recUuid = await fakeVault.addRecord(
         const rust.NewRecord(
           title: 'example.com',
@@ -178,12 +191,13 @@ void main() {
       expect(passkeyIdentity.containsKey('privateKey'), isFalse);
 
       // 1. Register a passkey via the Credential Provider extension callback
-      final regResponseJson = await fakeAutofill.onDemandPasskeyRegisterHandler!(
-        rpId: 'example.com',
-        userName: 'alice@example.com',
-        userHandleB64u: 'YWxpY2UtaGFuZGxl',
-        clientDataHashB64u: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
-      );
+      final regResponseJson =
+          await fakeAutofill.onDemandPasskeyRegisterHandler!(
+            rpId: 'example.com',
+            userName: 'alice@example.com',
+            userHandleB64u: 'YWxpY2UtaGFuZGxl',
+            clientDataHashB64u: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+          );
 
       expect(regResponseJson, isNotNull);
       final regResponse = jsonDecode(regResponseJson!) as Map<String, dynamic>;
@@ -191,14 +205,16 @@ void main() {
       expect(fakeVault.lastRegisteredOrigin, 'https://example.com');
 
       // 2. Assert (sign in with) the registered passkey
-      final assertResponseJson = await fakeAutofill.onDemandPasskeyAssertionHandler!(
-        rpId: 'example.com',
-        credentialIdB64u: 'cred-b64u-123',
-        clientDataHashB64u: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
-      );
+      final assertResponseJson =
+          await fakeAutofill.onDemandPasskeyAssertionHandler!(
+            rpId: 'example.com',
+            credentialIdB64u: 'cred-b64u-123',
+            clientDataHashB64u: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+          );
 
       expect(assertResponseJson, isNotNull);
-      final assertResponse = jsonDecode(assertResponseJson!) as Map<String, dynamic>;
+      final assertResponse =
+          jsonDecode(assertResponseJson!) as Map<String, dynamic>;
       expect(assertResponse['id'], 'fake-credential');
       expect(fakeVault.lastAuthenticatedOrigin, 'https://example.com');
       expect(fakeVault.lastAuthenticatedCredentialId, 'cred-b64u-123');

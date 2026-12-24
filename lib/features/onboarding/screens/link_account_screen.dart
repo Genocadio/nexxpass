@@ -20,12 +20,16 @@ import '../../../services/sync/sync_client.dart';
 import '../../../services/sync/sync_crypto.dart';
 import '../../../services/vault_service.dart';
 import '../../../widgets/ambient_auth_backdrop.dart';
+import '../../../widgets/pairing_code.dart';
 import '../../../widgets/filled_button_spinner.dart';
 import '../../../widgets/desktop_title_bar.dart';
 import '../../../widgets/macos_ui_ref_kit.dart';
 import '../../settings/widgets/settings_frosted_widgets.dart';
 import '../../vault/providers/vault_provider.dart';
 import '../../authentication/providers/auth_provider.dart';
+import '../../../core/utils/platform_ui.dart';
+import '../../../widgets/app_toast.dart';
+import '../../../widgets/rounded_spinner.dart';
 
 /// Screen for linking an existing NexxPass account to a fresh device.
 ///
@@ -275,6 +279,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   Future<void> _applyCredentialsAndSync({
     required String accountId,
     List<int>? vaultKey,
+    int keyVersion = 1,
     required String masterPassword,
     String? identityPrivateKey,
   }) async {
@@ -301,8 +306,11 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
 
     SettingsStore.syncAccountId = accountId;
     final syncVaultKey = vaultKey ?? SyncCrypto.instance.getSyncKey();
-    final ok = await SettingsStore.setSyncVaultKeySecure(
-      SyncCrypto.base64UrlNoPad(syncVaultKey),
+    final ok = await SettingsStore.setSyncKeyring(
+      activeKey: SyncCrypto.base64UrlNoPad(syncVaultKey),
+      activeVersion: vaultKey != null
+          ? keyVersion
+          : SyncCrypto.activeKeyVersion,
     );
     if (!ok) {
       throw StateError(
@@ -402,12 +410,10 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
       // Strictly reject legacy identity key transfer via plaintext QR
       if (identityKey != null && identityKey.isNotEmpty) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
+          AppToast.snack(
+            context,
             const SnackBar(
-              content: Text(
-                'Direct identity key transfer via QR is rejected for security. '
-                'Please use interactive device pairing or an encrypted recovery file.',
-              ),
+              content: Text('Use device pairing or a recovery file'),
               behavior: SnackBarBehavior.floating,
               duration: Duration(seconds: 4),
             ),
@@ -421,11 +427,10 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
 
     if (accountId == null || accountId.isEmpty) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        AppToast.snack(
+          context,
           const SnackBar(
-            content: Text(
-              'Invalid pairing code. Please scan a valid pairing QR code.',
-            ),
+            content: Text('Invalid pairing code'),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -482,11 +487,10 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
           _activeSasCode = sasCode;
         });
         _startPairingRelayPolling();
-        ScaffoldMessenger.of(context).showSnackBar(
+        AppToast.snack(
+          context,
           const SnackBar(
-            content: Text(
-              'Pairing request sent! Confirm the 6-digit code on your existing device.',
-            ),
+            content: Text('Confirm the code on your other device'),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -498,7 +502,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
 
   void _showScanError(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
+    AppToast.snack(
+      context,
       SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
     );
   }
@@ -520,9 +525,10 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
         final length = await ioFile.length();
         if (length > AccountRecoveryService.maxRecoveryFileSizeBytes) {
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
+            AppToast.snack(
+              context,
               const SnackBar(
-                content: Text('Selected recovery file exceeds 10 MiB limit.'),
+                content: Text('File is over 10 MiB'),
                 behavior: SnackBarBehavior.floating,
               ),
             );
@@ -534,9 +540,10 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
         if (file.bytes!.length >
             AccountRecoveryService.maxRecoveryFileSizeBytes) {
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
+            AppToast.snack(
+              context,
               const SnackBar(
-                content: Text('Selected recovery file exceeds 10 MiB limit.'),
+                content: Text('File is over 10 MiB'),
                 behavior: SnackBarBehavior.floating,
               ),
             );
@@ -548,9 +555,10 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
 
       if (bytes == null || bytes.isEmpty) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
+          AppToast.snack(
+            context,
             const SnackBar(
-              content: Text('Could not read the selected recovery file.'),
+              content: Text('Could not read that file'),
               behavior: SnackBarBehavior.floating,
             ),
           );
@@ -561,7 +569,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
       await _handleRecoveryBytes(bytes);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        AppToast.snack(
+          context,
           SnackBar(
             content: Text('Failed to select file: $e'),
             behavior: SnackBarBehavior.floating,
@@ -589,11 +598,10 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
 
     if (!validMagic) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        AppToast.snack(
+          context,
           const SnackBar(
-            content: Text(
-              'Invalid recovery backup file format (must be .nxprec).',
-            ),
+            content: Text('Not a recovery file (.nxprec)'),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -688,6 +696,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
               await _applyCredentialsAndSync(
                 accountId: accountId,
                 vaultKey: unwrappedKv,
+                keyVersion: keyVersion,
                 masterPassword: pwd,
                 identityPrivateKey: identityPrivateKey,
               );
@@ -704,7 +713,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
 
           return AlertDialog(
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(AppRadius.lg),
             ),
             title: Row(
               children: [
@@ -729,7 +738,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                 children: [
                   if (!skipCodeConfirmation) ...[
                     Text(
-                      'Verify that this 6-digit code matches the verification code shown on your primary device:',
+                      'Check that your other device shows this code:',
                       style: TextStyle(
                         fontSize: 13,
                         color: primaryBlack.withValues(alpha: 0.7),
@@ -743,8 +752,10 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                         vertical: 12,
                       ),
                       decoration: BoxDecoration(
-                        color: theme.colorScheme.primary.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(14),
+                        color: theme.colorScheme.primary.withValues(
+                          alpha: 0.08,
+                        ),
+                        borderRadius: BorderRadius.circular(AppRadius.md),
                         border: Border.all(
                           color: theme.colorScheme.primary.withValues(
                             alpha: 0.25,
@@ -752,21 +763,11 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                           width: 1.5,
                         ),
                       ),
-                      child: Center(
-                        child: Text(
-                          '${sasCode.substring(0, 3)}  ${sasCode.substring(3, 6)}',
-                          style: TextStyle(
-                            fontSize: 30,
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 4,
-                            color: theme.colorScheme.primary,
-                          ),
-                        ),
-                      ),
+                      child: Center(child: PairingCodeView(sasCode, size: 28)),
                     ),
                     const SizedBox(height: 12),
                     InkWell(
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(AppRadius.md),
                       onTap: busy
                           ? null
                           : () {
@@ -837,7 +838,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                             : () => setDialogState(() => obscure = !obscure),
                       ),
                       border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(AppRadius.md),
                       ),
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 14,
@@ -906,7 +907,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
         builder: (context, setDialogState) {
           return AlertDialog(
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(AppRadius.lg),
             ),
             title: Row(
               children: [
@@ -955,7 +956,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                             : () => setDialogState(() => obscure = !obscure),
                       ),
                       border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(AppRadius.md),
                       ),
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 14,
@@ -1048,14 +1049,14 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     final primaryBlack = isDark ? Colors.white : const Color(0xFF111114);
 
     final isMacOS =
-        !kIsWeb &&
-        (Platform.isMacOS || theme.platform == TargetPlatform.macOS);
+        !kIsWeb && (isMacOSUi || theme.platform == TargetPlatform.macOS);
 
     if (isMacOS) {
       final accent = MacosUiTokens.accent(isDark);
       return Scaffold(
-        backgroundColor:
-            isDark ? const Color(0xFF0B0C12) : const Color(0xFFF7F8FC),
+        backgroundColor: isDark
+            ? AppPalette.canvasDark
+            : AppPalette.canvasLight,
         extendBodyBehindAppBar: true,
         appBar: const DesktopTitleBar(
           title: 'Existing Account',
@@ -1108,7 +1109,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                               padding: const EdgeInsets.all(10),
                               decoration: BoxDecoration(
                                 color: Colors.white,
-                                borderRadius: BorderRadius.circular(18),
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.md,
+                                ),
                                 boxShadow: [
                                   BoxShadow(
                                     color: Colors.black.withValues(alpha: 0.08),
@@ -1127,9 +1130,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                                   : const SizedBox(
                                       width: 160,
                                       height: 160,
-                                      child: Center(
-                                        child: CircularProgressIndicator(),
-                                      ),
+                                      child: Center(child: RoundedSpinner()),
                                     ),
                             ),
                             const SizedBox(width: 20),
@@ -1157,18 +1158,19 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                                   const SizedBox(height: 14),
                                   if (_activeSasCode != null &&
                                       _pendingEncryptedPayload == null) ...[
-                                    Text(
-                                      '${_activeSasCode!.substring(0, 3)}  ${_activeSasCode!.substring(3, 6)}',
-                                      style: TextStyle(
-                                        fontSize: 22,
-                                        fontWeight: FontWeight.w700,
-                                        letterSpacing: 2.5,
-                                        color: accent,
-                                      ),
+                                    Row(
+                                      children: [
+                                        PairingCodeView(
+                                          _activeSasCode!,
+                                          size: 26,
+                                        ),
+                                        const Spacer(),
+                                        const PairingCodeStyleSwitch(),
+                                      ],
                                     ),
                                     const SizedBox(height: 4),
                                     Text(
-                                      'Waiting for confirmation on active device…',
+                                      'Tap this code on your other device',
                                       style: theme.textTheme.bodySmall
                                           ?.copyWith(
                                             color: theme
@@ -1196,11 +1198,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                                     FilledButton.icon(
                                       style: FilledButton.styleFrom(
                                         backgroundColor: accent,
-                                        foregroundColor: Colors.white,
+                                        foregroundColor: AppPalette.on(accent),
                                         shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(
-                                            999,
-                                          ),
+                                          borderRadius: AppRadius.radiusSm,
                                         ),
                                       ),
                                       icon: const Icon(
@@ -1255,7 +1255,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                               width: 36,
                               height: 36,
                               decoration: BoxDecoration(
-                                shape: BoxShape.circle,
+                                borderRadius: AppRadius.radiusSm,
                                 color: isDark
                                     ? Colors.white.withValues(alpha: 0.10)
                                     : const Color(0xFF5F6368),
@@ -1300,7 +1300,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                                   vertical: 10,
                                 ),
                                 shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(999),
+                                  borderRadius: BorderRadius.circular(
+                                    AppRadius.sm,
+                                  ),
                                 ),
                               ),
                               child: const Text('Choose file…'),
@@ -1319,7 +1321,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                                   vertical: 12,
                                 ),
                                 shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(999),
+                                  borderRadius: BorderRadius.circular(
+                                    AppRadius.sm,
+                                  ),
                                 ),
                               ),
                               child: const Text('Back'),
@@ -1338,8 +1342,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     }
 
     return Scaffold(
-      backgroundColor:
-          isDark ? const Color(0xFF0B0C12) : const Color(0xFFF7F8FC),
+      backgroundColor: isDark ? AppPalette.canvasDark : AppPalette.canvasLight,
       extendBodyBehindAppBar: true,
       appBar: isMacOS
           ? const DesktopTitleBar(title: 'Existing Account', transparent: true)
@@ -1361,235 +1364,229 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                     32,
                   ),
                   children: [
-              // Hero QR Pairing Card
-              FrostedSettingsCard(
-                margin: EdgeInsets.zero,
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  children: [
-                    Text(
-                      'Pair with Active Device',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: primaryBlack,
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'On your active device, go to Settings > Sync Settings > Scan QR to Pair Device and point the camera at this code:',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: primaryBlack.withValues(alpha: 0.7),
-                        height: 1.35,
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 20),
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(16),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.08),
-                            blurRadius: 12,
-                            offset: const Offset(0, 4),
-                          ),
-                        ],
-                      ),
-                      child: _pairingUri.isNotEmpty
-                          ? QrImageView(
-                              data: _pairingUri,
-                              version: QrVersions.auto,
-                              size: 180,
-                              backgroundColor: Colors.white,
-                            )
-                          : const SizedBox(
-                              width: 180,
-                              height: 180,
-                              child: Center(child: CircularProgressIndicator()),
+                    // Hero QR Pairing Card
+                    FrostedSettingsCard(
+                      margin: EdgeInsets.zero,
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        children: [
+                          Text(
+                            'Pair with Active Device',
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                              color: primaryBlack,
                             ),
-                    ),
-                    const SizedBox(height: 12),
-                    if (_activeSasCode != null &&
-                        _pendingEncryptedPayload == null) ...[
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 12,
-                        ),
-                        margin: const EdgeInsets.symmetric(vertical: 8),
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.primary.withValues(
-                            alpha: 0.08,
+                            textAlign: TextAlign.center,
                           ),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: theme.colorScheme.primary.withValues(
-                              alpha: 0.3,
+                          const SizedBox(height: 8),
+                          Text(
+                            'On your active device, go to Settings > Sync Settings > Scan QR to Pair Device and point the camera at this code:',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: primaryBlack.withValues(alpha: 0.7),
+                              height: 1.35,
                             ),
-                            width: 1.5,
+                            textAlign: TextAlign.center,
                           ),
-                        ),
-                        child: Column(
-                          children: [
-                            Text(
-                              'VERIFICATION CODE',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                                letterSpacing: 1.2,
-                                color: theme.colorScheme.primary,
+                          const SizedBox(height: 20),
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(AppRadius.md),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.08),
+                                  blurRadius: 12,
+                                  offset: const Offset(0, 4),
+                                ),
+                              ],
+                            ),
+                            child: _pairingUri.isNotEmpty
+                                ? QrImageView(
+                                    data: _pairingUri,
+                                    version: QrVersions.auto,
+                                    size: 180,
+                                    backgroundColor: Colors.white,
+                                  )
+                                : const SizedBox(
+                                    width: 180,
+                                    height: 180,
+                                    child: Center(child: RoundedSpinner()),
+                                  ),
+                          ),
+                          const SizedBox(height: 12),
+                          if (_activeSasCode != null &&
+                              _pendingEncryptedPayload == null) ...[
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 20,
+                                vertical: 12,
                               ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              '${_activeSasCode!.substring(0, 3)}  ${_activeSasCode!.substring(3, 6)}',
-                              style: TextStyle(
-                                fontSize: 28,
-                                fontWeight: FontWeight.bold,
-                                letterSpacing: 4,
-                                color: theme.colorScheme.primary,
+                              margin: const EdgeInsets.symmetric(vertical: 8),
+                              decoration: BoxDecoration(
+                                color: theme.colorScheme.onSurface.withValues(
+                                  alpha: 0.04,
+                                ),
+                                borderRadius: AppRadius.radiusMd,
+                                border: Border.all(
+                                  color: theme.colorScheme.onSurface.withValues(
+                                    alpha: 0.08,
+                                  ),
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              'Compare this code on both screens.\nWaiting for confirmation on active device...',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: primaryBlack.withValues(alpha: 0.7),
-                                height: 1.3,
+                              child: Column(
+                                children: [
+                                  PairingCodeView(_activeSasCode!, size: 28),
+                                  const SizedBox(height: 8),
+                                  const PairingCodeStyleSwitch(),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    'Tap this code on your other device',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: primaryBlack.withValues(
+                                        alpha: 0.7,
+                                      ),
+                                      height: 1.3,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  TextButton.icon(
+                                    onPressed: _cancelPendingPairing,
+                                    icon: const Icon(
+                                      Icons.close_rounded,
+                                      size: 16,
+                                    ),
+                                    label: const Text('Cancel'),
+                                  ),
+                                ],
                               ),
                             ),
                             const SizedBox(height: 8),
-                            TextButton.icon(
-                              onPressed: _cancelPendingPairing,
-                              icon: const Icon(Icons.close_rounded, size: 16),
-                              label: const Text('Cancel'),
+                          ] else if (_pendingEncryptedPayload != null) ...[
+                            FilledButton.icon(
+                              icon: Icon(
+                                _pendingEncryptedPayload!.startsWith('x25519.')
+                                    ? Icons.lock_open_rounded
+                                    : Icons.pin_rounded,
+                                size: 18,
+                              ),
+                              label: Text(
+                                _pendingEncryptedPayload!.startsWith('x25519.')
+                                    ? 'Enter Master Password'
+                                    : 'Enter PIN & Master Password',
+                              ),
+                              onPressed: () => _handlePendingPayload(
+                                _pendingEncryptedPayload!,
+                              ),
                             ),
+                            const SizedBox(height: 8),
+                          ] else ...[
+                            Wrap(
+                              alignment: WrapAlignment.center,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 6,
+                              children: [
+                                Icon(
+                                  Icons.wifi_tethering_rounded,
+                                  size: 16,
+                                  color: theme.colorScheme.primary,
+                                ),
+                                Text(
+                                  'Waiting for active device to scan...',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w500,
+                                    color: theme.colorScheme.primary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
                           ],
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                    ] else if (_pendingEncryptedPayload != null) ...[
-                      FilledButton.icon(
-                        icon: Icon(
-                          _pendingEncryptedPayload!.startsWith('x25519.')
-                              ? Icons.lock_open_rounded
-                              : Icons.pin_rounded,
-                          size: 18,
-                        ),
-                        label: Text(
-                          _pendingEncryptedPayload!.startsWith('x25519.')
-                              ? 'Enter Master Password'
-                              : 'Enter PIN & Master Password',
-                        ),
-                        onPressed: () =>
-                            _handlePendingPayload(_pendingEncryptedPayload!),
-                      ),
-                      const SizedBox(height: 8),
-                    ] else ...[
-                      Wrap(
-                        alignment: WrapAlignment.center,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 6,
-                        children: [
-                          Icon(
-                            Icons.wifi_tethering_rounded,
-                            size: 16,
-                            color: theme.colorScheme.primary,
-                          ),
                           Text(
-                            'Waiting for active device to scan...',
+                            'Device: $_deviceLabel',
                             style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w500,
-                              color: theme.colorScheme.primary,
+                              fontSize: 12,
+                              fontFamily: AppFonts.macOsMono,
+                              fontFamilyFallback: AppFonts.monoFallback,
+                              color: primaryBlack.withValues(alpha: 0.6),
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 8),
-                    ],
-                    Text(
-                      'Device: $_deviceLabel',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontFamily: AppFonts.macOsMono,
-                        fontFamilyFallback: AppFonts.monoFallback,
-                        color: primaryBlack.withValues(alpha: 0.6),
-                      ),
                     ),
-                  ],
-                ),
-              ),
 
-              const SizedBox(height: 20),
+                    const SizedBox(height: 20),
 
-              // Alternative Actions
-              const SettingsSectionHeader(title: 'RESTORE OPTIONS'),
-              FrostedSettingsCard(
-                margin: EdgeInsets.zero,
-                child: Column(
-                  children: [
-                    // macOS shows pairing codes instead of scanning them.
-                    if (qrScanSupported) ...[
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: SettingsIconBadge(
-                          icon: Icons.qr_code_scanner,
-                          color: theme.colorScheme.primary,
-                        ),
-                        title: const Text(
-                          'Scan QR Code',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 14.5,
+                    // Alternative Actions
+                    const SettingsSectionHeader(title: 'RESTORE OPTIONS'),
+                    FrostedSettingsCard(
+                      margin: EdgeInsets.zero,
+                      child: Column(
+                        children: [
+                          // macOS shows pairing codes instead of scanning them.
+                          if (qrScanSupported) ...[
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: SettingsIconBadge(
+                                icon: Icons.qr_code_scanner,
+                                color: theme.colorScheme.primary,
+                              ),
+                              title: const Text(
+                                'Scan QR Code',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 14.5,
+                                ),
+                              ),
+                              subtitle: const Text(
+                                'Scan the pairing or recovery QR displayed on your existing device',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                              trailing: const Icon(
+                                Icons.chevron_right,
+                                size: 20,
+                              ),
+                              onTap: _isProcessing
+                                  ? null
+                                  : _scanExistingDeviceQr,
+                            ),
+                            const Divider(height: 1, indent: 52),
+                          ],
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: SettingsIconBadge(
+                              icon: Icons.file_open_outlined,
+                              color: theme.colorScheme.secondary,
+                            ),
+                            title: const Text(
+                              'Import Recovery File',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 14.5,
+                              ),
+                            ),
+                            subtitle: const Text(
+                              'Restore account using an encrypted .nxprec backup file',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            trailing: const Icon(Icons.chevron_right, size: 20),
+                            onTap: _isProcessing ? null : _importRecoveryFile,
                           ),
-                        ),
-                        subtitle: const Text(
-                          'Scan the pairing or recovery QR displayed on your existing device',
-                          style: TextStyle(fontSize: 12),
-                        ),
-                        trailing: const Icon(Icons.chevron_right, size: 20),
-                        onTap: _isProcessing ? null : _scanExistingDeviceQr,
+                        ],
                       ),
-                      const Divider(height: 1, indent: 52),
-                    ],
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: SettingsIconBadge(
-                        icon: Icons.file_open_outlined,
-                        color: theme.colorScheme.secondary,
-                      ),
-                      title: const Text(
-                        'Import Recovery File',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 14.5,
-                        ),
-                      ),
-                      subtitle: const Text(
-                        'Restore account using an encrypted .nxprec backup file',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                      trailing: const Icon(Icons.chevron_right, size: 20),
-                      onTap: _isProcessing ? null : _importRecoveryFile,
                     ),
+
+                    const SizedBox(height: 24),
                   ],
                 ),
               ),
-
-              const SizedBox(height: 24),
-            ],
+            ),
           ),
-        ),
-      ),
-    ),
         ],
       ),
     );

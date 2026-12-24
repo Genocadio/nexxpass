@@ -8,6 +8,8 @@ import '../../core/utils/perf_log.dart';
 
 import '../../core/constants/settings_store.dart';
 import 'sync_crypto.dart';
+import 'sync_lease.dart';
+import 'sync_live_events.dart';
 import 'sync_protocol_error.dart';
 
 const int _maxSyncBatchRequestBytes = 900 * 1024;
@@ -194,6 +196,9 @@ class SyncDeviceSession {
   final int? ackedKeyVersion;
   final String? revokedAt;
 
+  /// The device's X25519 public key (base64url), to wrap a new sync key for it.
+  final String deviceX25519Pub;
+
   SyncDeviceSession({
     required this.deviceId,
     required this.deviceLabel,
@@ -204,6 +209,7 @@ class SyncDeviceSession {
     this.accountHighWatermark,
     this.ackedKeyVersion,
     this.revokedAt,
+    this.deviceX25519Pub = '',
   });
 
   bool get isRevoked => revokedAt != null && revokedAt!.isNotEmpty;
@@ -222,6 +228,7 @@ class SyncDeviceSession {
       accountHighWatermark: accountHighWatermark,
       ackedKeyVersion: (json['acked_key_version'] as num?)?.toInt(),
       revokedAt: json['revoked_at'] as String?,
+      deviceX25519Pub: json['device_x25519_pub'] as String? ?? '',
     );
   }
 
@@ -305,12 +312,50 @@ class SyncClient {
   }
 
   /// Send a signed HTTP request to the sync server.
+  static String? _unixFromHttpDate(String? value) {
+    if (value == null) return null;
+    try {
+      return (HttpDate.parse(value).millisecondsSinceEpoch ~/ 1000).toString();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Opens the live event stream (`GET /v1/sync/events`): signed like any
+  /// device request, kept open by the server with a ping every 15 s. The
+  /// caller reads and closes the response ([SyncLiveEvents]).
+  Future<SyncEventsConnection> openSyncEvents() async {
+    const path = '/v1/sync/events';
+    final headers = await crypto.signHeaders(
+      method: 'GET',
+      path: path,
+      bodyBytes: const <int>[],
+      isIdentity: false,
+    );
+    final uri = Uri.parse('$baseUrl$path');
+    if (!SettingsStore.isAllowedSyncUrl(uri.toString())) {
+      throw HttpException(
+        'Insecure HTTP sync URL is not permitted: $uri',
+        uri: uri,
+      );
+    }
+    final req = await _httpClient.openUrl('GET', uri);
+    req.followRedirects = false;
+    headers.forEach(req.headers.set);
+    req.headers.set(HttpHeaders.acceptHeader, 'text/event-stream');
+    req.headers.set(HttpHeaders.cacheControlHeader, 'no-cache');
+    // Only the headers have a deadline; the body is open-ended by design.
+    final response = await req.close().timeout(const Duration(seconds: 15));
+    return SyncEventsConnection.fromResponse(response);
+  }
+
   Future<Map<String, dynamic>> _sendSignedRequest({
     required String method,
     required String path,
     Map<String, dynamic>? bodyJson,
     bool isIdentity = false,
     int maxResponseBytes = 10 * 1024 * 1024,
+    bool retriedForClock = false,
   }) async {
     final bodyBytes = bodyJson != null
         ? utf8.encode(jsonEncode(bodyJson))
@@ -380,11 +425,37 @@ class SyncClient {
       }
     }
 
+    // Any answer carries the server's time: our header on accepted
+    // requests, the standard Date header on every response (including a
+    // rejected timestamp, which is what a wrong device clock produces).
+    SyncLease.record(
+      serverTime:
+          resp.headers.value('x-nexxpass-server-time') ??
+          _unixFromHttpDate(resp.headers.value(HttpHeaders.dateHeader)),
+      leaseExpires: resp.statusCode >= 200 && resp.statusCode < 300
+          ? resp.headers.value('x-nexxpass-lease-expires')
+          : null,
+    );
     if (resp.statusCode >= 200 && resp.statusCode < 300) {
       return json;
     }
 
     final errorBody = json['error'];
+    // A wrong device clock: the offset was just learned from the Date
+    // header, so one retry carries a timestamp the server accepts.
+    if (!retriedForClock &&
+        errorBody is Map &&
+        errorBody['code'] == 'timestamp_out_of_range' &&
+        SettingsStore.syncClockOffsetSeconds != 0) {
+      return _sendSignedRequest(
+        method: method,
+        path: path,
+        bodyJson: bodyJson,
+        isIdentity: isIdentity,
+        maxResponseBytes: maxResponseBytes,
+        retriedForClock: true,
+      );
+    }
     final fallbackMessage = respText.isNotEmpty && respText.length < 200
         ? respText
         : 'HTTP ${resp.statusCode}';
@@ -422,7 +493,7 @@ class SyncClient {
         ? SyncCrypto.base64UrlNoPad(identityX25519Pub)
         : await crypto.identityX25519PublicKeyBase64Url;
     final devXPub = await crypto.deviceX25519PublicKeyBase64Url;
-    final syncKey = crypto.getSyncKey(keyVersion: 1);
+    final syncKey = crypto.getSyncKey(keyVersion: SyncCrypto.activeKeyVersion);
     final recWrapBytes =
         recoveryWrap ??
         await crypto.wrapForRecovery(
@@ -432,7 +503,7 @@ class SyncClient {
               SyncCrypto.decodeBase64Url(
                 await crypto.identityX25519PublicKeyBase64Url,
               ),
-          keyVersion: 1,
+          keyVersion: SyncCrypto.activeKeyVersion,
         );
     final devWrapBytes =
         deviceWrap ??
@@ -440,7 +511,7 @@ class SyncClient {
           syncKey: syncKey,
           deviceX25519Pub: SyncCrypto.decodeBase64Url(devXPub),
           deviceId: crypto.deviceId,
-          keyVersion: 1,
+          keyVersion: SyncCrypto.activeKeyVersion,
         );
     final recWrap = SyncCrypto.base64UrlNoPad(recWrapBytes);
     final devWrap = SyncCrypto.base64UrlNoPad(devWrapBytes);
@@ -553,10 +624,7 @@ class SyncClient {
         'sync.push.batch batch=$chunkNumber/${chunks.length} items=${chunk.length} request_bytes=$chunkBytes elapsed_ms=${chunkWatch.elapsedMilliseconds} statuses=$statusCounts',
       );
     }
-    return {
-      'results': results,
-      'new_watermark': ?newWatermark,
-    };
+    return {'results': results, 'new_watermark': ?newWatermark};
   }
 
   /// Fetch the authoritative state of one item (used for conflict copies).
@@ -735,14 +803,14 @@ class SyncClient {
     required String deviceLabel,
     List<int>? deviceWrap,
   }) async {
-    final syncKey = crypto.getSyncKey(keyVersion: 1);
+    final syncKey = crypto.getSyncKey(keyVersion: SyncCrypto.activeKeyVersion);
     final wrapBytes =
         deviceWrap ??
         await crypto.wrapForDevice(
           syncKey: syncKey,
           deviceX25519Pub: SyncCrypto.decodeBase64Url(deviceX25519Pub),
           deviceId: deviceId,
-          keyVersion: 1,
+          keyVersion: SyncCrypto.activeKeyVersion,
         );
     final wrap = SyncCrypto.base64UrlNoPad(wrapBytes);
     final body = {
@@ -934,6 +1002,66 @@ class SyncClient {
     final wraps = res['wraps'] as List<dynamic>? ?? [];
     return wraps.cast<Map<String, dynamic>>();
   }
+
+  // ── Key rotation (§11 of the server plan) ────────────────────────────────
+
+  /// Starts a rotation to [expectedTargetKeyVersion] with one wrap of the new
+  /// key per active device and one for recovery. The server refuses with a
+  /// conflict if another rotation is under way or the version moved on.
+  Future<Map<String, dynamic>> startRotation({
+    required String mode,
+    required int expectedTargetKeyVersion,
+    required List<int> recoveryWrap,
+    required Map<String, List<int>> deviceWraps,
+  }) => _sendSignedRequest(
+    method: 'POST',
+    path: '/v1/rotation/start',
+    bodyJson: {
+      'mode': mode,
+      'expected_target_key_version': expectedTargetKeyVersion,
+      'recovery_wrap': SyncCrypto.base64UrlNoPad(recoveryWrap),
+      'device_wraps': [
+        for (final e in deviceWraps.entries)
+          {'device_id': e.key, 'wrap': SyncCrypto.base64UrlNoPad(e.value)},
+      ],
+    },
+  );
+
+  /// Confirms this device stored the target key durably.
+  Future<Map<String, dynamic>> ackRotation(int keyVersion) =>
+      _sendSignedRequest(
+        method: 'POST',
+        path: '/v1/rotation/ack',
+        bodyJson: {'key_version': keyVersion},
+      );
+
+  /// Renews the sweep owner's 15-minute lease.
+  Future<Map<String, dynamic>> heartbeatRotation() => _sendSignedRequest(
+    method: 'POST',
+    path: '/v1/rotation/heartbeat',
+    bodyJson: const {},
+  );
+
+  /// Claims an expired lease to continue someone else's sweep.
+  Future<Map<String, dynamic>> resumeRotation() => _sendSignedRequest(
+    method: 'POST',
+    path: '/v1/rotation/resume',
+    bodyJson: const {},
+  );
+
+  /// Finishes the rotation once no live item is under an older key.
+  Future<Map<String, dynamic>> completeRotation() => _sendSignedRequest(
+    method: 'POST',
+    path: '/v1/rotation/complete',
+    bodyJson: const {},
+  );
+
+  /// Abandons a routine rotation that has not written anything yet.
+  Future<Map<String, dynamic>> abortRotation() => _sendSignedRequest(
+    method: 'POST',
+    path: '/v1/rotation/abort',
+    bodyJson: const {},
+  );
 
   /// Fetches current account status, active key version, and sync policies
   /// via GET /v1/accounts/me.

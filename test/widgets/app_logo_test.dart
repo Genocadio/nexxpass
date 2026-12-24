@@ -4,13 +4,13 @@ import 'package:nexxpass/widgets/app_logo.dart';
 
 void main() {
   group('AppLogo widget tests', () {
-    testWidgets('renders in light mode with obsidian black default', (tester) async {
+    testWidgets('renders in light mode with obsidian black default', (
+      tester,
+    ) async {
       await tester.pumpWidget(
         MaterialApp(
           theme: ThemeData(brightness: Brightness.light),
-          home: const Scaffold(
-            body: AppLogo(size: 64),
-          ),
+          home: const Scaffold(body: AppLogo(size: 64)),
         ),
       );
 
@@ -26,9 +26,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: ThemeData(brightness: Brightness.dark),
-          home: const Scaffold(
-            body: AppLogo(size: 80),
-          ),
+          home: const Scaffold(body: AppLogo(size: 80)),
         ),
       );
 
@@ -45,9 +43,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: ThemeData(brightness: Brightness.light),
-          home: const Scaffold(
-            body: AppLogo(size: 48, color: customColor),
-          ),
+          home: const Scaffold(body: AppLogo(size: 48, color: customColor)),
         ),
       );
 
@@ -55,13 +51,13 @@ void main() {
       expect(image.color, customColor);
     });
 
-    testWidgets('renders with container when withContainer is true', (tester) async {
+    testWidgets('renders with container when withContainer is true', (
+      tester,
+    ) async {
       await tester.pumpWidget(
         MaterialApp(
           theme: ThemeData(brightness: Brightness.dark),
-          home: const Scaffold(
-            body: AppLogo(size: 50, withContainer: true),
-          ),
+          home: const Scaffold(body: AppLogo(size: 50, withContainer: true)),
         ),
       );
 

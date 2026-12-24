@@ -62,6 +62,25 @@
     return value;
   }
 
+  // The app answers in the JSON form (base64url); the live object's
+  // getClientExtensionResults() must hand pages ArrayBuffers, as a browser's
+  // own authenticator would. Only prf carries binary today.
+  function clientExtensionResults(raw) {
+    const out = { ...(raw || {}) };
+    const prf = raw?.prf;
+    if (prf && typeof prf === 'object') {
+      out.prf = { ...prf };
+      const results = prf.results;
+      if (results && typeof results.first === 'string') {
+        out.prf.results = { first: base64UrlToBuf(results.first) };
+        if (typeof results.second === 'string') {
+          out.prf.results.second = base64UrlToBuf(results.second);
+        }
+      }
+    }
+    return out;
+  }
+
   function buildCredentialObject(kind, json) {
     const rawId = base64UrlToBuf(json.rawId || json.id);
     const resp = json.response || {};
@@ -97,7 +116,7 @@
       type: json.type || 'public-key',
       authenticatorAttachment: json.authenticatorAttachment || 'platform',
       response: responseObj,
-      getClientExtensionResults: () => json.clientExtensionResults || {},
+      getClientExtensionResults: () => clientExtensionResults(json.clientExtensionResults),
       toJSON: () => json,
     };
   }

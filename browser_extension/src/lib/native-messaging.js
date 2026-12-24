@@ -517,7 +517,7 @@ class NativeMessagingClient {
   /**
    * fillCredential - Get credential for autofill
    */
-  async fillCredential(credentialId, domain) {
+  async fillCredential(credentialId, domain, { unboundDomain = false } = {}) {
     // Ensure vault is unlocked and sessionKey is established
     if (this.vaultStatus !== 'unlocked' || !this.sessionKey) {
       const unlockResult = await this.unlockVault('autofill_request');
@@ -526,7 +526,11 @@ class NativeMessagingClient {
       }
     }
 
-    const response = await this.send('fillCredential', { credentialId, domain });
+    const response = await this.send('fillCredential', {
+      credentialId,
+      domain,
+      ...(unboundDomain ? { unboundDomain: true } : {})
+    });
     
     // Warn on domain mismatch
     if (!response.success && response.error?.code === 'DOMAIN_MISMATCH') {

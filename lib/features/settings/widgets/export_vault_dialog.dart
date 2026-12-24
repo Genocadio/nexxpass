@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/errors/vault_errors.dart';
 import '../../../services/vault_service.dart';
 import '../../../widgets/filled_button_spinner.dart';
+import '../../../app/tokens.dart';
+import '../../../widgets/app_toast.dart';
 
 enum ExportVaultType { encryptedNxp, unencryptedJson }
 
@@ -157,12 +159,13 @@ class _ExportVaultDialogState extends State<ExportVaultDialog> {
       }
 
       Navigator.of(context).pop(true);
-      ScaffoldMessenger.of(context).showSnackBar(
+      AppToast.snack(
+        context,
         SnackBar(
           content: Text(
             _exportType == ExportVaultType.encryptedNxp
-                ? 'Encrypted vault backup (.nxp) exported successfully.'
-                : 'JSON vault export completed successfully.',
+                ? 'Backup exported'
+                : 'Vault exported',
           ),
           behavior: SnackBarBehavior.floating,
         ),
@@ -196,10 +199,10 @@ class _ExportVaultDialogState extends State<ExportVaultDialog> {
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       clipBehavior: Clip.antiAlias,
       backgroundColor: isDark
-          ? const Color(0xFF181C2C).withValues(alpha: 0.96)
+          ? AppPalette.surfaceDark.withValues(alpha: 0.96)
           : Colors.white.withValues(alpha: 0.96),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(28),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         side: BorderSide(
           color: isDark
               ? Colors.white.withValues(alpha: 0.14)
@@ -215,10 +218,8 @@ class _ExportVaultDialogState extends State<ExportVaultDialog> {
             height: 44,
             decoration: BoxDecoration(
               color: primaryAccent.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: primaryAccent.withValues(alpha: 0.20),
-              ),
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              border: Border.all(color: primaryAccent.withValues(alpha: 0.20)),
             ),
             child: Icon(
               Icons.file_upload_outlined,
@@ -295,7 +296,7 @@ class _ExportVaultDialogState extends State<ExportVaultDialog> {
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
                     color: scheme.primaryContainer.withValues(alpha: 0.4),
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
                     border: Border.all(
                       color: scheme.primary.withValues(alpha: 0.2),
                     ),
@@ -363,7 +364,7 @@ class _ExportVaultDialogState extends State<ExportVaultDialog> {
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
                     color: scheme.errorContainer.withValues(alpha: 0.5),
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
                     border: Border.all(
                       color: scheme.error.withValues(alpha: 0.4),
                     ),

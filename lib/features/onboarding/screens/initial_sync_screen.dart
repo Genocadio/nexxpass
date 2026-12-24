@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -11,6 +10,8 @@ import '../../../widgets/ambient_auth_backdrop.dart';
 import '../../../widgets/app_logo.dart';
 import '../../../widgets/desktop_title_bar.dart';
 import '../../vault/providers/vault_provider.dart';
+import '../../../app/tokens.dart';
+import '../../../widgets/rounded_orbit_painter.dart';
 
 /// Shown right after linking an existing account (via Pairing QR, Recovery QR,
 /// or `.nxprec` file) so the first full sync completes before entering the
@@ -146,8 +147,7 @@ class _InitialSyncScreenState extends ConsumerState<InitialSyncScreen>
       _spinController.stop();
       setState(() {
         _syncing = false;
-        _errorMessage =
-            'Could not finish syncing right now. You can retry or open your vault.';
+        _errorMessage = 'Could not finish syncing right now. You can retry or open your vault.';
       });
     }
   }
@@ -156,10 +156,9 @@ class _InitialSyncScreenState extends ConsumerState<InitialSyncScreen>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final scaffoldBg =
-        isDark ? const Color(0xFF0B0C12) : const Color(0xFFF7F8FC);
+    final scaffoldBg = isDark ? AppPalette.canvasDark : AppPalette.canvasLight;
     final accentColor = _completed
-        ? const Color(0xFF22C55E)
+        ? AppColors.success
         : _errorMessage != null
         ? theme.colorScheme.error
         : theme.colorScheme.primary;
@@ -173,7 +172,7 @@ class _InitialSyncScreenState extends ConsumerState<InitialSyncScreen>
     final subtitle = _completed
         ? 'Your encrypted passwords are ready.'
         : _errorMessage ??
-            'Securely restoring your encrypted passwords and folders…';
+              'Securely restoring your encrypted passwords and folders…';
 
     return Scaffold(
       backgroundColor: scaffoldBg,
@@ -193,7 +192,7 @@ class _InitialSyncScreenState extends ConsumerState<InitialSyncScreen>
                 child: FrostedAuthCard(
                   maxWidth: 400,
                   borderColor: _completed
-                      ? const Color(0xFF22C55E).withValues(alpha: 0.55)
+                      ? AppColors.success.withValues(alpha: 0.55)
                       : null,
                   padding: const EdgeInsets.fromLTRB(26, 34, 26, 30),
                   child: Column(
@@ -238,7 +237,7 @@ class _InitialSyncScreenState extends ConsumerState<InitialSyncScreen>
                       const SizedBox(height: 26),
                       if (_syncing) ...[
                         ClipRRect(
-                          borderRadius: BorderRadius.circular(999),
+                          borderRadius: BorderRadius.circular(AppRadius.sm),
                           child: LinearProgressIndicator(
                             minHeight: 6,
                             backgroundColor: isDark
@@ -260,12 +259,12 @@ class _InitialSyncScreenState extends ConsumerState<InitialSyncScreen>
                         ),
                       ] else if (_completed) ...[
                         ClipRRect(
-                          borderRadius: BorderRadius.circular(999),
+                          borderRadius: BorderRadius.circular(AppRadius.sm),
                           child: const LinearProgressIndicator(
                             value: 1.0,
                             minHeight: 6,
                             valueColor: AlwaysStoppedAnimation<Color>(
-                              Color(0xFF22C55E),
+                              AppColors.success,
                             ),
                           ),
                         ),
@@ -275,7 +274,7 @@ class _InitialSyncScreenState extends ConsumerState<InitialSyncScreen>
                           style: FilledButton.styleFrom(
                             minimumSize: const Size(double.infinity, 48),
                             shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(24),
+                              borderRadius: BorderRadius.circular(AppRadius.lg),
                             ),
                           ),
                           child: const Text(
@@ -289,7 +288,7 @@ class _InitialSyncScreenState extends ConsumerState<InitialSyncScreen>
                           style: OutlinedButton.styleFrom(
                             minimumSize: const Size(double.infinity, 48),
                             shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(24),
+                              borderRadius: BorderRadius.circular(AppRadius.lg),
                             ),
                           ),
                           child: const Text(
@@ -352,7 +351,9 @@ class _AnimatedSyncHalo extends StatelessWidget {
                   width: 88,
                   height: 88,
                   decoration: BoxDecoration(
-                    shape: BoxShape.circle,
+                    borderRadius: BorderRadius.circular(
+                      AppRadius.lg + (88 - 64) / 2,
+                    ),
                     color: accentColor.withValues(
                       alpha: (isDark ? 0.14 : 0.09) + 0.06 * breath,
                     ),
@@ -369,16 +370,16 @@ class _AnimatedSyncHalo extends StatelessWidget {
                 ),
                 // Orbiting arc while syncing
                 if (syncing)
-                  Transform.rotate(
-                    angle: spinAnimation.value * 2 * math.pi,
-                    child: CustomPaint(
-                      size: const Size(92, 92),
-                      painter: _OrbitArcPainter(
-                        color: accentColor,
-                        trackColor: isDark
-                            ? Colors.white.withValues(alpha: 0.10)
-                            : Colors.black.withValues(alpha: 0.08),
-                      ),
+                  CustomPaint(
+                    size: const Size.square(92),
+                    painter: RoundedOrbitPainter(
+                      color: accentColor,
+                      phase: spinAnimation.value,
+                      // Concentric with the 64 tile: its corner plus the gap.
+                      radius: AppRadius.lg + (92 - 64) / 2,
+                      trackColor: isDark
+                          ? Colors.white.withValues(alpha: 0.10)
+                          : Colors.black.withValues(alpha: 0.08),
                     ),
                   ),
                 // Center logo or green check badge
@@ -390,8 +391,8 @@ class _AnimatedSyncHalo extends StatelessWidget {
                           width: 64,
                           height: 64,
                           decoration: const BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: Color(0xFF22C55E),
+                            borderRadius: AppRadius.radiusLg,
+                            color: AppColors.success,
                           ),
                           child: const Icon(
                             Icons.check_rounded,
@@ -408,32 +409,4 @@ class _AnimatedSyncHalo extends StatelessWidget {
       },
     );
   }
-}
-
-class _OrbitArcPainter extends CustomPainter {
-  final Color color;
-  final Color trackColor;
-
-  const _OrbitArcPainter({required this.color, required this.trackColor});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    final trackPaint = Paint()
-      ..color = trackColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.5;
-    canvas.drawOval(rect.deflate(2), trackPaint);
-
-    final arcPaint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.8
-      ..strokeCap = StrokeCap.round;
-    canvas.drawArc(rect.deflate(2), -math.pi / 2, math.pi * 0.72, false, arcPaint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _OrbitArcPainter oldDelegate) =>
-      oldDelegate.color != color || oldDelegate.trackColor != trackColor;
 }

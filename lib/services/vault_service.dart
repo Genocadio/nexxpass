@@ -17,6 +17,7 @@ import 'secure_storage_service.dart';
 import 'sync/sync_crypto.dart';
 import 'sync/sync_engine.dart';
 import 'totp_service.dart';
+import 'usage_service.dart';
 
 /// The filename used for the vault SQLite database inside internal storage.
 const _kVaultFileName = 'nexxpass.vault.db';
@@ -82,6 +83,22 @@ abstract class VaultService {
   Future<void> updateRecordTags(String uuid, List<String> tags);
 
   Future<void> deleteRecord(String uuid);
+
+  // ── Usage (this device only, never synced; see UsageService) ─────────────
+
+  /// Notes one use of a record, from [host] when it came from a site.
+  /// Never changes the record. Default: not kept (fakes, older cores).
+  Future<void> recordUsage(String uuid, {String? host}) async {}
+
+  /// Every used record with its current score, most used first.
+  Future<List<rust.RecordUsage>> listUsage() async => const [];
+
+  /// Drops usage of records that are gone. Returns how many were dropped.
+  Future<int> pruneUsage(List<String> liveUuids) async => 0;
+
+  /// Forgets all usage on this device.
+  Future<void> clearUsage() async {}
+
   Future<String> generatePassword(rust.PasswordGeneratorOptions opts);
   Future<rust.PasswordStrengthReport> estimateStrength(String password);
 
@@ -479,7 +496,9 @@ class RustVaultService extends VaultService {
         );
         SyncEngine.instance.stateNotifier.value = SyncState.error;
       }
-      perfLog('vault.unlockTotal completed in ${started.elapsedMilliseconds}ms');
+      perfLog(
+        'vault.unlockTotal completed in ${started.elapsedMilliseconds}ms',
+      );
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
         unawaited(syncMacAutofill());
       }
@@ -507,6 +526,42 @@ class RustVaultService extends VaultService {
   }
 
   @override
+  Future<void> recordUsage(String uuid, {String? host}) async {
+    try {
+      await rust.usageRecord(uuid: uuid, host: host);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<List<rust.RecordUsage>> listUsage() async {
+    try {
+      return await rust.usageList();
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<int> pruneUsage(List<String> liveUuids) async {
+    try {
+      return await rust.usagePrune(liveUuids: liveUuids);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<void> clearUsage() async {
+    try {
+      await rust.usageClear();
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
   Future<void> lockVault() async {
     try {
       await rust.lockVault();
@@ -514,12 +569,16 @@ class RustVaultService extends VaultService {
       throw _mapError(e);
     } finally {
       _isUnlocked = false;
+      SyncEngine.instance.stopLiveEvents();
+      UsageService.instance.reset();
       SettingsStore.clearSensitiveCaches();
       SyncCrypto.instance.clearMemoryCaches();
       SecureStorageService.instance.clearMemoryCaches();
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
         AutofillPlatformService.instance.registerOnDemandPasswordHandler(null);
-        unawaited(AutofillPlatformService.instance.syncCredentialIdentities(const []));
+        unawaited(
+          AutofillPlatformService.instance.syncCredentialIdentities(const []),
+        );
       }
     }
   }
@@ -530,6 +589,7 @@ class RustVaultService extends VaultService {
       await lockVault();
     } catch (_) {
       _isUnlocked = false;
+      UsageService.instance.reset();
       SettingsStore.clearSensitiveCaches();
       SyncCrypto.instance.clearMemoryCaches();
       SecureStorageService.instance.clearMemoryCaches();
@@ -551,13 +611,18 @@ class RustVaultService extends VaultService {
   }
 
   /// Extracts a normalized hostname from a URL or domain string without scheme/port.
-  static String _extractCleanHost(String? rawUrl, {required String fallbackTitle}) {
+  static String _extractCleanHost(
+    String? rawUrl, {
+    required String fallbackTitle,
+  }) {
     final candidate = (rawUrl != null && rawUrl.trim().isNotEmpty)
         ? rawUrl.trim()
         : fallbackTitle.trim();
     if (candidate.isEmpty) return '';
 
-    final withScheme = candidate.contains('://') ? candidate : 'https://$candidate';
+    final withScheme = candidate.contains('://')
+        ? candidate
+        : 'https://$candidate';
     final parsed = Uri.tryParse(withScheme);
     var host = (parsed?.host.isNotEmpty == true ? parsed!.host : candidate)
         .trim()
@@ -677,13 +742,7 @@ class RustVaultService extends VaultService {
                 : (urlRaw.contains('://') ? urlRaw : 'https://$urlRaw');
             final uris = url == null
                 ? const <rust.RecordUri>[]
-                : [
-                    rust.RecordUri(
-                      uri: url,
-                      matchMode: 'domain',
-                      pattern: '',
-                    ),
-                  ];
+                : [rust.RecordUri(uri: url, matchMode: 'domain', pattern: '')];
 
             final rust.RecordType recordType;
             rust.LoginData? loginData;
@@ -747,88 +806,94 @@ class RustVaultService extends VaultService {
             return {'ok': false, 'error': e.toString()};
           }
         },
-        passkeyRegisterHandler: ({
-          required String rpId,
-          required String userName,
-          required String userHandleB64u,
-          required String clientDataHashB64u,
-          String? recordUuid,
-        }) async {
-          if (!_isUnlocked) return null;
-          try {
-            final cleanRpId = _extractCleanHost(rpId, fallbackTitle: rpId);
-            if (cleanRpId.isEmpty) return null;
-            final effectiveUserHandle = userHandleB64u.isNotEmpty
-                ? userHandleB64u
-                : base64Url.encode(utf8.encode(userName)).replaceAll('=', '');
-            final creationOptions = jsonEncode({
-              'rp': {'id': cleanRpId, 'name': cleanRpId},
-              'user': {
-                'id': effectiveUserHandle,
-                'name': userName,
-                'displayName': userName,
-              },
-              'challenge': clientDataHashB64u,
-              'pubKeyCredParams': [
-                {'type': 'public-key', 'alg': -7},
-              ],
-              'authenticatorSelection': {
-                'residentKey': 'required',
-                'userVerification': 'preferred',
-              },
-              'userVerified': true,
-            });
-            final result = await registerPasskey(
-              origin: 'https://$cleanRpId',
-              creationOptionsJson: creationOptions,
-              recordUuid: (recordUuid != null && recordUuid.isNotEmpty)
-                  ? recordUuid
-                  : null,
-            );
-            unawaited(syncMacAutofill());
-            return result.responseJson;
-          } catch (e) {
-            debugPrint('[VaultService] macOS passkey registration error: $e');
-            return null;
-          }
-        },
-        passkeyAssertionHandler: ({
-          required String rpId,
-          required String credentialIdB64u,
-          required String clientDataHashB64u,
-        }) async {
-          if (!_isUnlocked) return null;
-          try {
-            final cleanRpId = _extractCleanHost(rpId, fallbackTitle: rpId);
-            if (cleanRpId.isEmpty || credentialIdB64u.isEmpty) return null;
-            final paddedHash = clientDataHashB64u.padRight(
-              (clientDataHashB64u.length + 3) & ~3,
-              '=',
-            );
-            final clientDataHashBytes = Uint8List.fromList(
-              base64Url.decode(paddedHash),
-            );
-            final assertionOptions = jsonEncode({
-              'rpId': cleanRpId,
-              'challenge': clientDataHashB64u,
-              'allowCredentials': [
-                {'type': 'public-key', 'id': credentialIdB64u},
-              ],
-              'userVerification': 'preferred',
-              'userVerified': true,
-            });
-            final result = await authenticatePasskey(
-              origin: 'https://$cleanRpId',
-              assertionOptionsJson: assertionOptions,
-              credentialId: credentialIdB64u,
-              clientDataHash: clientDataHashBytes,
-            );
-            return result.responseJson;
-          } catch (e) {
-            debugPrint('[VaultService] macOS passkey assertion error: $e');
-            return null;
-          }
-        },
+        passkeyRegisterHandler:
+            ({
+              required String rpId,
+              required String userName,
+              required String userHandleB64u,
+              required String clientDataHashB64u,
+              String? recordUuid,
+            }) async {
+              if (!_isUnlocked) return null;
+              try {
+                final cleanRpId = _extractCleanHost(rpId, fallbackTitle: rpId);
+                if (cleanRpId.isEmpty) return null;
+                final effectiveUserHandle = userHandleB64u.isNotEmpty
+                    ? userHandleB64u
+                    : base64Url
+                          .encode(utf8.encode(userName))
+                          .replaceAll('=', '');
+                final creationOptions = jsonEncode({
+                  'rp': {'id': cleanRpId, 'name': cleanRpId},
+                  'user': {
+                    'id': effectiveUserHandle,
+                    'name': userName,
+                    'displayName': userName,
+                  },
+                  'challenge': clientDataHashB64u,
+                  'pubKeyCredParams': [
+                    {'type': 'public-key', 'alg': -7},
+                  ],
+                  'authenticatorSelection': {
+                    'residentKey': 'required',
+                    'userVerification': 'preferred',
+                  },
+                  'userVerified': true,
+                });
+                final result = await registerPasskey(
+                  origin: 'https://$cleanRpId',
+                  creationOptionsJson: creationOptions,
+                  recordUuid: (recordUuid != null && recordUuid.isNotEmpty)
+                      ? recordUuid
+                      : null,
+                );
+                unawaited(syncMacAutofill());
+                return result.responseJson;
+              } catch (e) {
+                debugPrint(
+                  '[VaultService] macOS passkey registration error: $e',
+                );
+                return null;
+              }
+            },
+        passkeyAssertionHandler:
+            ({
+              required String rpId,
+              required String credentialIdB64u,
+              required String clientDataHashB64u,
+            }) async {
+              if (!_isUnlocked) return null;
+              try {
+                final cleanRpId = _extractCleanHost(rpId, fallbackTitle: rpId);
+                if (cleanRpId.isEmpty || credentialIdB64u.isEmpty) return null;
+                final paddedHash = clientDataHashB64u.padRight(
+                  (clientDataHashB64u.length + 3) & ~3,
+                  '=',
+                );
+                final clientDataHashBytes = Uint8List.fromList(
+                  base64Url.decode(paddedHash),
+                );
+                final assertionOptions = jsonEncode({
+                  'rpId': cleanRpId,
+                  'challenge': clientDataHashB64u,
+                  'allowCredentials': [
+                    {'type': 'public-key', 'id': credentialIdB64u},
+                  ],
+                  'userVerification': 'preferred',
+                  'userVerified': true,
+                });
+                final result = await authenticatePasskey(
+                  origin: 'https://$cleanRpId',
+                  assertionOptionsJson: assertionOptions,
+                  credentialId: credentialIdB64u,
+                  clientDataHash: clientDataHashBytes,
+                );
+                return result.responseJson;
+              } catch (e) {
+                debugPrint('[VaultService] macOS passkey assertion error: $e');
+                return null;
+              }
+            },
       );
 
       // O(1) FFI projection: read non-sensitive summary metadata only
@@ -840,14 +905,12 @@ class RustVaultService extends VaultService {
       for (final rec in records) {
         if (rec.archived) continue;
         favByUuid[rec.uuid] = rec.favorite;
-        final cleanHost = _extractCleanHost(
-          rec.url,
-          fallbackTitle: rec.title,
-        );
+        final cleanHost = _extractCleanHost(rec.url, fallbackTitle: rec.title);
         if (cleanHost.isNotEmpty) {
           candidateDomains.add(cleanHost);
         }
-        final isMenuBarType = rec.recordType == 'login' ||
+        final isMenuBarType =
+            rec.recordType == 'login' ||
             rec.recordType == 'authenticator' ||
             rec.recordType == 'passkey' ||
             rec.recordType == 'card';
@@ -877,7 +940,9 @@ class RustVaultService extends VaultService {
       for (var i = 0; i < domainList.length; i += batchSize) {
         final batch = domainList.sublist(
           i,
-          (i + batchSize) > domainList.length ? domainList.length : i + batchSize,
+          (i + batchSize) > domainList.length
+              ? domainList.length
+              : i + batchSize,
         );
         final results = await Future.wait(
           batch.map((domain) async {
@@ -899,7 +964,11 @@ class RustVaultService extends VaultService {
                       ? pk.userDisplayName!.trim()
                       : pk.title);
             final userHandleB64u = base64Url
-                .encode(utf8.encode(displayUser.isNotEmpty ? displayUser : pk.recordUuid))
+                .encode(
+                  utf8.encode(
+                    displayUser.isNotEmpty ? displayUser : pk.recordUuid,
+                  ),
+                )
                 .replaceAll('=', '');
             syncList.add({
               'uuid': pk.recordUuid,
@@ -1505,7 +1574,26 @@ class RustVaultService extends VaultService {
   @override
   Future<int> purgeExpiredTrash() async {
     try {
-      return await rust.purgeExpiredTrash();
+      // Both trash reads come from Rust's in-memory list. What the 30-day
+      // window removed goes to sync as a delete, like a purge by hand, so the
+      // server and other devices drop it too.
+      final before = await rust.listTrashedRecords();
+      final purged = await rust.purgeExpiredTrash();
+      if (purged > 0) {
+        final left = (await rust.listTrashedRecords())
+            .map((r) => r.uuid)
+            .toSet();
+        for (final item in before) {
+          if (left.contains(item.uuid)) continue;
+          unawaited(
+            SyncEngine.instance.enqueueLocalMutation(
+              uuid: item.uuid,
+              isDeleted: true,
+            ),
+          );
+        }
+      }
+      return purged;
     } catch (e) {
       throw _mapError(e);
     }

@@ -27,6 +27,22 @@
 > | P1-7 health check | ❌ open |
 > | §5 verification plan | ⚠️ partly — native-app fill, cold start, search row + pick-to-fill, no-match rows, generate-password fill, Chrome 149 fill (match + no-match) and a new-login autosave are verified on the `NexxPassTest` emulator; multi-form page, save conflict/username-less matrix, other browsers and API 26/27 pass still open |
 
+> **2026-12-24 (origin trust, decrypt on pick, usage):**
+>
+> | Finding | State |
+> |---|---|
+> | P0-6 spoofed `webDomain` (new) | ✅ fixed — any app can set `webDomain` on its own views ("AutoSpill"), and it was trusted. `OriginTrust` now takes a domain only from a browser whose package **and** signing certificate are on `fido2_privileged_google.json` + `autofill_trusted_browsers.json`, or from an app the domain's Digital Asset Links file grants logins (`AssetLinks`: cached, never blocks a fill, HTTPS only, public DNS names and addresses only). Anyone else is matched by package; captures keep only a trusted domain. Unlisted browsers get the search row. Bramble's model; Bitwarden and Keyguard still trust the field. |
+> | P0-5 decrypting every match | ✅ fixed — the earlier note that per-dataset auth "is impossible with the `FillResponse` API" was wrong: Bitwarden, Keyguard and Bramble all do it. Every record row is now an authentication dataset bound (by `AutofillPickGuard`) to its record; `AutofillPickActivity` decrypts that one record when it is picked and returns the dataset. Nothing is decrypted to build the list; the batch-decrypt bridge calls are gone. |
+> | Usage on Android (new) | ✅ — the pick step is the one place the chosen record is known: it notes the use (`pickedRecord` → `UsageService`, this device only) and the per-domain recency, as a search pick now does too. |
+> | 2FA copy (new) | ✅ — a picked login with a 2FA key has its code copied, marked sensitive and cleared after the clipboard timeout (setting *Copy 2FA code after autofill*, on by default). |
+> | P0-3 follow-up: scheme | ✅ — `webScheme` is read again, on API 28+ only; an `https` login is never offered on the `http` page of its site. |
+>
+> | Request hardening (new) | ✅ — every fill and save is answered exactly once (`FillReply` / `SaveReply`: a second answer used to throw on the worker and kill the process); parsing left the main thread; workers have a 32 MB stack; the snapshot walk stops at 10,000 nodes or depth 200 and is read once per request; cancellation is checked between steps; each request logs one outcome code (`fill: offered kind=login nodes=… truncated=… ms=…`) and no values or domains. |
+> | App identity (new) | ✅ — app logins can be pinned to the signing certificate with Google's facet form `android://<digest>@<package>`. The matcher gets the caller's certificates (rotation history included); a pinned login fills only an app signed that way, and a bare `androidapp://` entry stands aside once a pin exists. New native captures are pinned, older logins are pinned on their next pick, and a hand-picked search result can be tied to the app ("Use in … from now on", which can also add a second build such as an F-Droid one). |
+> | Settings (new) | ✅ — *Offer to save* switch (no SaveInfo while off); browsers that still fill with their own autofill (Chrome, Brave, Vivaldi via their third-party-mode provider) are listed with a button to open them. |
+>
+> Not yet verified on a device: the pick step (including the vault locking under an open dropdown), WebView apps through Asset Links, and each browser's fingerprint on the allow-list.
+
 > **2026-09-30, session 3 (cards, per-URI matching, accessibility fallback):**
 >
 > | Finding | State |

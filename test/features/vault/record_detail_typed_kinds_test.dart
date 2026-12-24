@@ -33,9 +33,11 @@ void main() {
       return null;
     });
     messenger.setMockMethodCallHandler(
-        const MethodChannel('com.nexxserve.nexxpass/platform'), (call) async {
-      return null;
-    });
+      const MethodChannel('com.nexxserve.nexxpass/platform'),
+      (call) async {
+        return null;
+      },
+    );
   });
 
   tearDown(() {
@@ -76,8 +78,9 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('a secure note reads as its body, never as a login',
-      (tester) async {
+  testWidgets('a secure note reads as its body, never as a login', (
+    tester,
+  ) async {
     await openNew(
       tester,
       rust.NewRecord(
@@ -101,8 +104,9 @@ void main() {
     expect(find.text('Password'), findsNothing);
   });
 
-  testWidgets('a Wi-Fi record shows its network fields and masks the PSK',
-      (tester) async {
+  testWidgets('a Wi-Fi record shows its network fields and masks the PSK', (
+    tester,
+  ) async {
     await openNew(
       tester,
       rust.NewRecord(
@@ -138,47 +142,55 @@ void main() {
     expect(find.text('Username'), findsNothing);
   });
 
-  testWidgets('an SSH key shows its facts and reveals its secrets one at a time',
-      (tester) async {
-    await openNew(
-      tester,
-      rust.NewRecord(
-        title: 'Deploy key',
-        username: '',
-        password: '',
-        uris: const [],
-        recordType: rust.RecordType.sshKey,
-        sshKey: const rust.SshKeyData(
-          privateKey: '-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaA==\n'
-              '-----END OPENSSH PRIVATE KEY-----',
-          publicKey: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 deploy@host',
-          fingerprint: 'SHA256:abc123',
-          keyType: 'ed25519',
-          comment: 'deploy@host',
-          passphrase: 'keypass',
+  testWidgets(
+    'an SSH key shows its facts and reveals its secrets one at a time',
+    (tester) async {
+      await openNew(
+        tester,
+        rust.NewRecord(
+          title: 'Deploy key',
+          username: '',
+          password: '',
+          uris: const [],
+          recordType: rust.RecordType.sshKey,
+          sshKey: const rust.SshKeyData(
+            privateKey:
+                '-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaA==\n'
+                '-----END OPENSSH PRIVATE KEY-----',
+            publicKey: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 deploy@host',
+            fingerprint: 'SHA256:abc123',
+            keyType: 'ed25519',
+            comment: 'deploy@host',
+            passphrase: 'keypass',
+          ),
         ),
-      ),
-    );
+      );
 
-    expect(find.text('SHA256:abc123'), findsOneWidget);
-    expect(find.text('ed25519'), findsOneWidget);
-    expect(find.text('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 deploy@host'), findsOneWidget);
-    expect(find.text('deploy@host'), findsOneWidget);
+      expect(find.text('SHA256:abc123'), findsOneWidget);
+      expect(find.text('ed25519'), findsOneWidget);
+      expect(
+        find.text('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 deploy@host'),
+        findsOneWidget,
+      );
+      expect(find.text('deploy@host'), findsOneWidget);
 
-    // Two secrets, both masked, neither leaked.
-    expect(find.text('Private key'), findsOneWidget);
-    expect(find.text('Key passphrase'), findsOneWidget);
-    expect(find.text('••••••••••••'), findsNWidgets(2));
-    expect(find.textContaining('BEGIN OPENSSH'), findsNothing);
-    expect(find.text('keypass'), findsNothing);
+      // Two secrets, both masked, neither leaked.
+      expect(find.text('Private key'), findsOneWidget);
+      expect(find.text('Key passphrase'), findsOneWidget);
+      expect(find.text('••••••••••••'), findsNWidgets(2));
+      expect(find.textContaining('BEGIN OPENSSH'), findsNothing);
+      expect(find.text('keypass'), findsNothing);
 
-    await reveal(tester, 'Private key');
-    expect(find.textContaining('BEGIN OPENSSH'), findsOneWidget);
-    // Revealing one secret must not reveal the other.
-    expect(find.text('keypass'), findsNothing);
-  });
+      await reveal(tester, 'Private key');
+      expect(find.textContaining('BEGIN OPENSSH'), findsOneWidget);
+      // Revealing one secret must not reveal the other.
+      expect(find.text('keypass'), findsNothing);
+    },
+  );
 
-  testWidgets('a database credential shows its connection fields', (tester) async {
+  testWidgets('a database credential shows its connection fields', (
+    tester,
+  ) async {
     await openNew(
       tester,
       rust.NewRecord(
@@ -195,7 +207,8 @@ void main() {
           username: 'reporting',
           password: 'db-secret',
           sslMode: 'require',
-          connectionString: 'postgres://reporting:db-secret@db.internal/analytics',
+          connectionString:
+              'postgres://reporting:db-secret@db.internal/analytics',
           options: const [
             rust.CustomField(
               name: 'Role',
@@ -227,8 +240,9 @@ void main() {
     // rather than a symptom of the old login fallback.
   });
 
-  testWidgets('an API credential shows its auth shape and masks every secret',
-      (tester) async {
+  testWidgets('an API credential shows its auth shape and masks every secret', (
+    tester,
+  ) async {
     final expiry = DateTime(2030, 1, 4, 12);
     await openNew(
       tester,
@@ -260,7 +274,10 @@ void main() {
     expect(find.text('github-api'), findsOneWidget);
     expect(find.text('client-123'), findsOneWidget);
     expect(find.text('repo, read:org'), findsOneWidget);
-    expect(find.text('https://github.com/login/oauth/access_token'), findsOneWidget);
+    expect(
+      find.text('https://github.com/login/oauth/access_token'),
+      findsOneWidget,
+    );
     expect(find.text('Jan 4, 2030'), findsOneWidget);
 
     expect(find.text('Token'), findsOneWidget);
@@ -274,64 +291,66 @@ void main() {
     expect(find.text('shh-secret'), findsNothing);
   });
 
-  testWidgets('custom fields, security answers and old passwords are readable',
-      (tester) async {
-    final changed = DateTime(2029, 3, 7, 12);
-    await openNew(
-      tester,
-      rust.NewRecord(
-        title: 'Router',
-        username: '',
-        password: '',
-        uris: const [],
-        recordType: rust.RecordType.secureNote,
-        secureNote: const rust.SecureNoteData(
-          body: 'admin console',
-          format: 'plaintext',
+  testWidgets(
+    'custom fields, security answers and old passwords are readable',
+    (tester) async {
+      final changed = DateTime(2029, 3, 7, 12);
+      await openNew(
+        tester,
+        rust.NewRecord(
+          title: 'Router',
+          username: '',
+          password: '',
+          uris: const [],
+          recordType: rust.RecordType.secureNote,
+          secureNote: const rust.SecureNoteData(
+            body: 'admin console',
+            format: 'plaintext',
+          ),
+          customFields: const [
+            rust.CustomField(
+              name: 'LAN IP',
+              value: '192.168.1.1',
+              fieldType: 'text',
+              sortOrder: 0,
+            ),
+            rust.CustomField(
+              name: 'Recovery PIN',
+              value: '4821',
+              fieldType: 'secret',
+              sortOrder: 1,
+            ),
+          ],
+          securityQuestions: const [
+            rust.SecurityQuestion(question: 'First pet', answer: 'Rex'),
+          ],
+          passwordHistory: [
+            rust.PasswordHistoryEntry(
+              password: 'old-password',
+              changedAt: changed.millisecondsSinceEpoch ~/ 1000,
+            ),
+          ],
         ),
-        customFields: const [
-          rust.CustomField(
-            name: 'LAN IP',
-            value: '192.168.1.1',
-            fieldType: 'text',
-            sortOrder: 0,
-          ),
-          rust.CustomField(
-            name: 'Recovery PIN',
-            value: '4821',
-            fieldType: 'secret',
-            sortOrder: 1,
-          ),
-        ],
-        securityQuestions: const [
-          rust.SecurityQuestion(
-            question: 'First pet',
-            answer: 'Rex',
-          ),
-        ],
-        passwordHistory: [
-          rust.PasswordHistoryEntry(
-            password: 'old-password',
-            changedAt: changed.millisecondsSinceEpoch ~/ 1000,
-          ),
-        ],
-      ),
-    );
+      );
 
-    // A plain custom field is readable as-is…
-    expect(find.text('LAN IP'), findsOneWidget);
-    expect(find.text('192.168.1.1'), findsOneWidget);
+      // A plain custom field is readable as-is…
+      expect(find.text('LAN IP'), findsOneWidget);
+      expect(find.text('192.168.1.1'), findsOneWidget);
 
-    // …while a secret one, a security answer and an old password are masked.
-    expect(find.text('Recovery PIN'), findsOneWidget);
-    expect(find.text('4821'), findsNothing);
-    expect(find.text('First pet'), findsOneWidget);
-    expect(find.text('Rex'), findsNothing);
-    expect(find.textContaining('Previous password · Mar 7, 2029'), findsOneWidget);
-    expect(find.text('old-password'), findsNothing);
+      // …while a secret one, a security answer and an old password are masked.
+      expect(find.text('Recovery PIN'), findsOneWidget);
+      expect(find.text('4821'), findsNothing);
+      expect(find.text('First pet'), findsOneWidget);
+      expect(find.text('Rex'), findsNothing);
+      expect(
+        find.textContaining('Previous password · Mar 7, 2029'),
+        findsOneWidget,
+      );
+      expect(find.text('old-password'), findsNothing);
 
-    await reveal(tester, 'First pet');
-    expect(find.text('Rex'), findsOneWidget);
-    expect(find.text('4821'), findsNothing);
-  });
+      await reveal(tester, 'First pet');
+      expect(find.text('Rex'), findsOneWidget);
+      expect(find.text('4821'), findsNothing);
+    },
+  );
 }

@@ -15,10 +15,9 @@ import '../../helpers/vault_service_fake.dart';
 /// the sidebar, their own row label, and type-exact filtering (never leaked
 /// into the Logins scope, never swallowing other types).
 ///
-/// Widget tests run on the macOS host, where the app intentionally selects
-/// its desktop layout (Platform.isMacOS). The sidebar scope tiles are
-/// icon-only at compact widths and expose their label as a tooltip; at wider
-/// widths they render as text labels.
+/// These are the phone dashboard's scope cards (All, Logins, Passkeys, 2FA):
+/// tests run on a phone-sized screen, and a card opens its list, which
+/// "Back to dashboard" leaves.
 void main() {
   late FakeVaultService fakeVault;
 
@@ -97,8 +96,8 @@ void main() {
   });
 
   void giveRoom(WidgetTester tester) {
-    tester.view.physicalSize = const Size(1200, 900);
-    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(1170, 2532);
+    tester.view.devicePixelRatio = 3.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
   }
@@ -110,14 +109,16 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Finder scopeFinder(String label) {
-    final byTooltip = find.byTooltip(label);
-    if (byTooltip.evaluate().isNotEmpty) return byTooltip;
-    return find.text(label);
-  }
+  Finder scopeFinder(String label) => find.text(label);
 
+  /// Opens a scope card, leaving any list already open first.
   Future<void> openScope(WidgetTester tester, String label) async {
-    await tester.tap(scopeFinder(label).first);
+    final back = find.byTooltip('Back to dashboard');
+    if (back.evaluate().isNotEmpty) {
+      await tester.tap(back.first);
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(scopeFinder(label).last);
     await tester.pumpAndSettle();
   }
 
@@ -216,7 +217,7 @@ void main() {
       giveRoom(tester);
       await pumpHome(tester);
 
-      // The desktop sidebar offers All, Logins, Passkeys and 2FA scopes.
+      // The dashboard offers All, Logins, Passkeys and 2FA scopes.
       expect(scopeFinder('All'), findsAtLeastNWidgets(1));
       expect(scopeFinder('Logins'), findsAtLeastNWidgets(1));
       expect(scopeFinder('Passkeys'), findsAtLeastNWidgets(1));

@@ -22,11 +22,11 @@ import com.nexxserve.nexxpass.R
  * It is themed with `Theme.NexxPass.UnlockDialog`, which is Material 3 and
  * derived from the same obsidian seed as the Flutter app, so the popup reads
  * as the same product as the app instead of the old indigo AppCompat dialog:
- * 22dp corners, white (obsidian in dark) surface, 18sp bold title, obsidian
+ * 12dp corners (the app's overlay radius), white (obsidian in dark) surface, 18sp bold title, obsidian
  * text buttons.
  *
  * The password field is `res/layout/unlock_password_field.xml` — the same
- * outlined `TextField` shape (12dp corners, 1dp stroke / 2dp focused,
+ * outlined `TextField` shape (8dp corners, 1dp stroke / 2dp focused,
  * `surfaceContainerHighest` fill, visibility toggle) the in-app unlock screen
  * draws. It forces `importantForAutofill=NO` so the system never offers to
  * fill or save the *master password* itself.

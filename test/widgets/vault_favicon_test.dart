@@ -17,7 +17,10 @@ void main() {
   group('extractDomain', () {
     test('extracts domain from full https URL', () {
       expect(extractDomain('https://github.com/login'), 'github.com');
-      expect(extractDomain('https://www.google.com/search?q=test'), 'google.com');
+      expect(
+        extractDomain('https://www.google.com/search?q=test'),
+        'google.com',
+      );
       expect(extractDomain('https://app.slack.com/client'), 'app.slack.com');
     });
 
@@ -34,7 +37,10 @@ void main() {
     test('extracts domain from Android package names', () {
       expect(extractDomain(null, title: 'com.spotify.music'), 'spotify.com');
       expect(extractDomain(null, title: 'com.reddit.frontpage'), 'reddit.com');
-      expect(extractDomain(null, title: 'com.netflix.mediaclient'), 'netflix.com');
+      expect(
+        extractDomain(null, title: 'com.netflix.mediaclient'),
+        'netflix.com',
+      );
     });
 
     test('extracts domain from well-known service names', () {
@@ -76,7 +82,8 @@ void main() {
     }) async {
       for (var i = 0; i < attempts && !done(); i++) {
         await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 10)));
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
         await tester.pump();
       }
       await tester.pump();
@@ -91,8 +98,9 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            websiteIconsEnabledProvider
-                .overrideWith((ref) => PersistedNotifier(iconsEnabled, (_) {})),
+            websiteIconsEnabledProvider.overrideWith(
+              (ref) => PersistedNotifier(iconsEnabled, (_) {}),
+            ),
           ],
           child: MaterialApp(
             home: Scaffold(
@@ -104,20 +112,24 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('renders monogram avatar when no URL/domain is available',
-        (tester) async {
+    testWidgets('renders monogram avatar when no URL/domain is available', (
+      tester,
+    ) async {
       await pumpFavicon(tester, title: 'Personal Email');
       expect(find.text('P'), findsOneWidget);
     });
 
-    testWidgets('renders monogram fallback with question mark when title is empty',
-        (tester) async {
-      await pumpFavicon(tester, title: '');
-      expect(find.text('?'), findsOneWidget);
-    });
+    testWidgets(
+      'renders monogram fallback with question mark when title is empty',
+      (tester) async {
+        await pumpFavicon(tester, title: '');
+        expect(find.text('?'), findsOneWidget);
+      },
+    );
 
-    testWidgets('serves the icon from disk without touching the network',
-        (tester) async {
+    testWidgets('serves the icon from disk without touching the network', (
+      tester,
+    ) async {
       // Pre-seed the cache exactly where the cache would put it.
       final file = File(FaviconCache.fileFor(tempDir.path, 'github.com'));
       file.parent.createSync(recursive: true);
@@ -129,14 +141,17 @@ void main() {
 
       await pumpFavicon(tester, url: 'https://github.com', title: 'GitHub');
       await settle(
-          tester, () => FaviconCache.instance.cachedPath('github.com') != null);
+        tester,
+        () => FaviconCache.instance.cachedPath('github.com') != null,
+      );
 
       expect(find.byType(Image), findsOneWidget);
       expect(fetches, 0, reason: 'a disk hit must never re-download');
     });
 
-    testWidgets('downloads in the background and appears without a refresh',
-        (tester) async {
+    testWidgets('downloads in the background and appears without a refresh', (
+      tester,
+    ) async {
       FaviconCache.instance.fetcher = (domain) async {
         fetches++;
         return _png;
@@ -148,14 +163,17 @@ void main() {
       // widget on its own — the test only advances time, it never re-pumps
       // the tree into existence.
       await settle(
-          tester, () => FaviconCache.instance.cachedPath('github.com') != null);
+        tester,
+        () => FaviconCache.instance.cachedPath('github.com') != null,
+      );
 
       expect(find.byType(Image), findsOneWidget);
       expect(fetches, 1, reason: 'rebuilds must not re-fetch (single flight)');
     });
 
-    testWidgets('a failed download keeps the monogram and is not retried',
-        (tester) async {
+    testWidgets('a failed download keeps the monogram and is not retried', (
+      tester,
+    ) async {
       FaviconCache.instance.fetcher = (domain) async {
         fetches++;
         return null; // offline / 404 …
@@ -177,8 +195,9 @@ void main() {
       expect(fetches, 2);
     });
 
-    testWidgets('renders monogram when websiteIconsEnabled is toggled off',
-        (tester) async {
+    testWidgets('renders monogram when websiteIconsEnabled is toggled off', (
+      tester,
+    ) async {
       FaviconCache.instance.fetcher = (domain) async {
         fetches++;
         return _png;
@@ -203,14 +222,21 @@ void main() {
       final path = FaviconCache.fileFor('/base', 'github.com');
       expect(path, startsWith('/base/favicons/'));
       expect(path.endsWith('.png'), isTrue);
-      expect(path.contains('github'), isFalse,
-          reason: 'the domain must not appear in the file name');
+      expect(
+        path.contains('github'),
+        isFalse,
+        reason: 'the domain must not appear in the file name',
+      );
 
       // Deterministic across launches, distinct per domain.
-      expect(FaviconCache.fileFor('/base', 'github.com'),
-          FaviconCache.fileFor('/base', 'github.com'));
-      expect(FaviconCache.fileFor('/base', 'github.com'),
-          isNot(FaviconCache.fileFor('/base', 'gitlab.com')));
+      expect(
+        FaviconCache.fileFor('/base', 'github.com'),
+        FaviconCache.fileFor('/base', 'github.com'),
+      );
+      expect(
+        FaviconCache.fileFor('/base', 'github.com'),
+        isNot(FaviconCache.fileFor('/base', 'gitlab.com')),
+      );
     });
   });
 }

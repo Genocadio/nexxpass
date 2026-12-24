@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,7 +6,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../widgets/floating_pill_header.dart';
 import '../../../widgets/macos_ui_ref_kit.dart';
 import '../../settings/providers/settings_provider.dart';
+import '../autofill_platform_service.dart' show BrowserAutofillMode;
 import '../providers/autofill_providers.dart';
+import '../../../app/tokens.dart';
+import '../../../core/utils/platform_ui.dart';
+import '../../../widgets/app_toast.dart';
+import '../../../widgets/rounded_spinner.dart';
+import '../../../widgets/app_switch.dart';
 
 /// Settings screen for AutoFill & Passkeys integration.
 class AutofillSettingsScreen extends ConsumerStatefulWidget {
@@ -22,10 +26,24 @@ class AutofillSettingsScreen extends ConsumerStatefulWidget {
 
 class _AutofillSettingsScreenState
     extends ConsumerState<AutofillSettingsScreen> {
+  /// Coming back from Android or browser settings: re-read what changed.
+  late final AppLifecycleListener _lifecycle = AppLifecycleListener(
+    onResume: () {
+      if (mounted) refreshAutofillState(ref);
+    },
+  );
+
   @override
   void initState() {
     super.initState();
+    _lifecycle;
     Future.microtask(() => refreshAutofillState(ref));
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
   }
 
   Future<void> _setFillEnabled(bool enabled) async {
@@ -48,6 +66,29 @@ class _AutofillSettingsScreenState
       await ref
           .read(autofillPlatformServiceProvider)
           .setInlineSuggestions(inline);
+    } catch (_) {
+      // Best-effort — the choice is persisted natively.
+    }
+  }
+
+  Future<void> _openBrowserSettings(BrowserAutofillMode browser) async {
+    final opened = await ref
+        .read(autofillPlatformServiceProvider)
+        .openBrowserAutofillSettings(browser.packageName);
+    if (!opened && mounted) {
+      AppToast.snack(
+        context,
+        SnackBar(content: Text('Could not open ${browser.label}')),
+      );
+    }
+  }
+
+  Future<void> _setSaveOffers(bool enabled) async {
+    ref.read(autofillSaveOffersProvider.notifier).state = enabled;
+    try {
+      await ref
+          .read(autofillPlatformServiceProvider)
+          .setSaveOffersEnabled(enabled);
     } catch (_) {
       // Best-effort — the choice is persisted natively.
     }
@@ -113,12 +154,13 @@ class _AutofillSettingsScreenState
       await service.openSettings();
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        AppToast.snack(
+          context,
           SnackBar(
             content: Text(
-              !kIsWeb && Platform.isMacOS
-                  ? 'Could not open macOS AutoFill settings.'
-                  : 'Could not open Android autofill settings.',
+              isMacOSUi
+                  ? 'Could not open AutoFill settings'
+                  : 'Could not open autofill settings',
             ),
           ),
         );
@@ -165,7 +207,7 @@ class _AutofillSettingsScreenState
               ),
               MacosSettingsRow(
                 title: 'Passwords & passkeys',
-                trailing: CupertinoSwitch(
+                trailing: AppSwitch(
                   value: fillEnabled,
                   activeTrackColor: accent,
                   onChanged: _handleToggleFill,
@@ -175,7 +217,7 @@ class _AutofillSettingsScreenState
                 title: 'Show inline suggestions',
                 subtitle: 'Key button inside login fields',
                 isLast: true,
-                trailing: CupertinoSwitch(
+                trailing: AppSwitch(
                   value: inlineSuggestions,
                   activeTrackColor: accent,
                   onChanged: _setInlineSuggestions,
@@ -188,10 +230,9 @@ class _AutofillSettingsScreenState
             children: [
               MacosSettingsRow(
                 title: 'Allow insecure HTTP captures',
-                subtitle:
-                    'Off blocks saving or autofilling on unencrypted http:// sites',
+                subtitle: 'Off blocks http:// sites',
                 isLast: true,
-                trailing: CupertinoSwitch(
+                trailing: AppSwitch(
                   value: allowInsecure,
                   activeTrackColor: accent,
                   onChanged: (v) =>
@@ -242,8 +283,8 @@ class _AutofillSettingsScreenState
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF1B1B26) : const Color(0xFFF0F0F5),
-              borderRadius: BorderRadius.circular(14),
+              color: isDark ? AppPalette.surfaceDark : AppPalette.canvasLight,
+              borderRadius: BorderRadius.circular(AppRadius.md),
               border: Border.all(
                 color: isDark
                     ? Colors.white.withValues(alpha: 0.12)
@@ -261,14 +302,15 @@ class _AutofillSettingsScreenState
                       width: 34,
                       height: 34,
                       decoration: BoxDecoration(
-                        color: const Color(0xFF34C759)
-                            .withValues(alpha: isDark ? 0.22 : 0.14),
-                        shape: BoxShape.circle,
+                        color: AppColors.success.withValues(
+                          alpha: isDark ? 0.22 : 0.14,
+                        ),
+                        borderRadius: AppRadius.radiusSm,
                       ),
                       child: const Icon(
                         Icons.check_circle_rounded,
                         size: 20,
-                        color: Color(0xFF34C759),
+                        color: AppColors.success,
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -292,8 +334,9 @@ class _AutofillSettingsScreenState
                                   vertical: 2,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFF34C759)
-                                      .withValues(alpha: 0.15),
+                                  color: AppColors.success.withValues(
+                                    alpha: 0.15,
+                                  ),
                                   borderRadius: BorderRadius.circular(4),
                                 ),
                                 child: const Text(
@@ -301,7 +344,7 @@ class _AutofillSettingsScreenState
                                   style: TextStyle(
                                     fontSize: 9.5,
                                     fontWeight: FontWeight.w700,
-                                    color: Color(0xFF34C759),
+                                    color: AppColors.success,
                                     letterSpacing: 0.5,
                                   ),
                                 ),
@@ -357,8 +400,8 @@ class _AutofillSettingsScreenState
 
           Container(
             decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF1B1B26) : const Color(0xFFF7F7FA),
-              borderRadius: BorderRadius.circular(12),
+              color: isDark ? AppPalette.surfaceDark : AppPalette.canvasLight,
+              borderRadius: BorderRadius.circular(AppRadius.md),
               border: Border.all(
                 color: isDark
                     ? Colors.white.withValues(alpha: 0.08)
@@ -367,19 +410,17 @@ class _AutofillSettingsScreenState
             ),
             child: Material(
               color: Colors.transparent,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(AppRadius.md),
               clipBehavior: Clip.antiAlias,
               child: Column(
                 children: [
-                  SwitchListTile.adaptive(
+                  AppSwitchListTile(
                     secondary: Icon(
                       CupertinoIcons.lock_shield,
                       color: scheme.primary,
                     ),
                     title: const Text('Auto-fill Passwords & Credentials'),
-                    subtitle: const Text(
-                      'Suggest and fill saved usernames and passwords when clicking into login forms.',
-                    ),
+                    subtitle: const Text('Fill logins when you click a form'),
                     value: fillEnabled,
                     onChanged: _handleToggleFill,
                   ),
@@ -389,14 +430,14 @@ class _AutofillSettingsScreenState
                         ? Colors.white.withValues(alpha: 0.07)
                         : Colors.black.withValues(alpha: 0.07),
                   ),
-                  SwitchListTile.adaptive(
+                  AppSwitchListTile(
                     secondary: const Icon(
                       CupertinoIcons.viewfinder_circle,
-                      color: Color(0xFF34C759),
+                      color: AppColors.success,
                     ),
                     title: const Text('Passkeys & FIDO2 WebAuthn Requests'),
                     subtitle: const Text(
-                      'Allow NexxPass to register new passkeys and authenticate passkey sign-in prompts across Safari and browsers.',
+                      'Create and use passkeys in Safari and browsers',
                     ),
                     value: fillEnabled,
                     onChanged: _handleToggleFill,
@@ -410,7 +451,7 @@ class _AutofillSettingsScreenState
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
             child: Text(
-              'Note: AutoFill is enabled by default in NexxPass. Once signed with an Apple Developer certificate, system-wide AutoFill across external macOS apps will also be enabled in macOS System Settings > Passwords.',
+              'System-wide AutoFill needs a signed build (System Settings › Passwords).',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: scheme.onSurfaceVariant.withValues(alpha: 0.75),
                 fontSize: 11.5,
@@ -453,7 +494,7 @@ class _AutofillSettingsScreenState
               AsyncLoading() => const SizedBox(
                 width: 16,
                 height: 16,
-                child: CircularProgressIndicator(strokeWidth: 2),
+                child: RoundedSpinner(strokeWidth: 2),
               ),
               _ => null,
             },
@@ -470,18 +511,33 @@ class _AutofillSettingsScreenState
               onPressed: _openSettings,
             ),
           ),
+          if (isAndroid && active)
+            for (final browser
+                in ref.watch(browserAutofillStatusProvider).value ??
+                    const <BrowserAutofillMode>[])
+              if (!browser.usesAutofillService)
+                _BrowserModeTile(
+                  browser: browser,
+                  onOpen: () => _openBrowserSettings(browser),
+                ),
           const Divider(),
-          SwitchListTile.adaptive(
+          AppSwitchListTile(
             secondary: const Icon(CupertinoIcons.arrow_2_circlepath),
             title: const Text('Suggest credentials in other apps'),
-            subtitle: const Text(
-              'When off, NexxPass shows no autofill suggestions. The OS '
-              'provider setting is unchanged.',
-            ),
+            subtitle: const Text('Off hides all suggestions'),
             value: fillEnabled,
             onChanged: _setFillEnabled,
           ),
           if (isAndroid) ...[
+            const Divider(),
+            AppSwitchListTile(
+              key: const Key('autofill_save_offers'),
+              secondary: const Icon(Icons.save_alt_rounded),
+              title: const Text('Offer to save'),
+              subtitle: const Text('Ask to save new logins, cards and details'),
+              value: ref.watch(autofillSaveOffersProvider),
+              onChanged: _setSaveOffers,
+            ),
             const Divider(),
             ListTile(
               leading: const Icon(Icons.keyboard_outlined),
@@ -552,11 +608,8 @@ class _AutofillSettingsScreenState
             leading: Icon(Icons.shield_outlined),
             title: Text('How matching works'),
             subtitle: Text(
-              'Records match the site domain of the page being filled. '
-              'Native apps without a URL fall back to all vault records. '
-              'Cross-domain (phishing) matches are rejected.',
+              'Sites match by domain, apps by signing key. Look-alikes get nothing.',
             ),
-            isThreeLine: true,
           ),
         ],
       );
@@ -662,7 +715,7 @@ class _AddExcludedAppDialogState extends State<_AddExcludedAppDialog> {
                       child: SizedBox(
                         width: 20,
                         height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: RoundedSpinner(strokeWidth: 2),
                       ),
                     ),
                   );
@@ -716,11 +769,32 @@ class _AddExcludedAppDialogState extends State<_AddExcludedAppDialog> {
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('Cancel'),
         ),
-        FilledButton(
-          onPressed: _submitManual,
-          child: const Text('Exclude'),
-        ),
+        FilledButton(onPressed: _submitManual, child: const Text('Exclude')),
       ],
+    );
+  }
+}
+
+/// A browser that fills with its own autofill, so NexxPass never sees its
+/// forms, and the one setting that changes that.
+class _BrowserModeTile extends StatelessWidget {
+  const _BrowserModeTile({required this.browser, required this.onOpen});
+
+  final BrowserAutofillMode browser;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListTile(
+      key: Key('browser_mode_${browser.packageName}'),
+      leading: Icon(Icons.public_off_outlined, color: theme.colorScheme.error),
+      title: Text('${browser.label} isn\'t using NexxPass'),
+      subtitle: Text(
+        'In ${browser.label}: Settings › Autofill services › '
+        'Autofill using another service.',
+      ),
+      trailing: TextButton(onPressed: onOpen, child: const Text('Open')),
     );
   }
 }

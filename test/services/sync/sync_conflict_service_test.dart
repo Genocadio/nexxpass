@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexxpass/core/errors/vault_errors.dart';
 import 'package:nexxpass/core/rust/api/core.dart' as rust;
@@ -18,7 +19,9 @@ void main() {
     await SyncConflictStore.instance.init();
 
     fakeVault = FakeVaultService(hasVault: true);
-    await fakeVault.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
+    await fakeVault.unlockVault(
+      Uint8List.fromList('testpassword123'.codeUnits),
+    );
     VaultService.instance = fakeVault;
   });
 
@@ -56,43 +59,49 @@ void main() {
       expect(SyncConflictStore.instance.activeConflicts, isEmpty);
     });
 
-    test('resolveKeepCurrent deletes conflicted copy and dismisses conflict', () async {
-      final origId = await fakeVault.addRecord(
-        const rust.NewRecord(
-          title: 'Email',
-          username: 'user@mail.com',
-          password: 'pw1',
-          uris: [],
-          recordType: rust.RecordType.login,
-        ),
-      );
-      final copyId = await fakeVault.addRecord(
-        const rust.NewRecord(
-          title: 'Email (Conflicted Copy)',
-          username: 'user@mail.com',
-          password: 'pw2',
-          uris: [],
-          recordType: rust.RecordType.login,
-        ),
-      );
+    test(
+      'resolveKeepCurrent deletes conflicted copy and dismisses conflict',
+      () async {
+        final origId = await fakeVault.addRecord(
+          const rust.NewRecord(
+            title: 'Email',
+            username: 'user@mail.com',
+            password: 'pw1',
+            uris: [],
+            recordType: rust.RecordType.login,
+          ),
+        );
+        final copyId = await fakeVault.addRecord(
+          const rust.NewRecord(
+            title: 'Email (Conflicted Copy)',
+            username: 'user@mail.com',
+            password: 'pw2',
+            uris: [],
+            recordType: rust.RecordType.login,
+          ),
+        );
 
-      await SyncConflictStore.instance.recordConflict(
-        originalUuid: origId,
-        originalTitle: 'Email',
-        conflictedCopyUuid: copyId,
-        remoteVersion: 3,
-      );
+        await SyncConflictStore.instance.recordConflict(
+          originalUuid: origId,
+          originalTitle: 'Email',
+          conflictedCopyUuid: copyId,
+          remoteVersion: 3,
+        );
 
-      final conflict = SyncConflictStore.instance.getConflict(origId)!;
-      await SyncConflictStore.instance.resolveKeepCurrent(conflict);
+        final conflict = SyncConflictStore.instance.getConflict(origId)!;
+        await SyncConflictStore.instance.resolveKeepCurrent(conflict);
 
-      expect(SyncConflictStore.instance.hasConflict(origId), isFalse);
-      // Original still exists
-      final orig = await fakeVault.getRecord(origId);
-      expect(orig.title, 'Email');
-      // Conflicted copy deleted
-      expect(() => fakeVault.getRecord(copyId), throwsA(isA<RecordNotFoundError>()));
-    });
+        expect(SyncConflictStore.instance.hasConflict(origId), isFalse);
+        // Original still exists
+        final orig = await fakeVault.getRecord(origId);
+        expect(orig.title, 'Email');
+        // Conflicted copy deleted
+        expect(
+          () => fakeVault.getRecord(copyId),
+          throwsA(isA<RecordNotFoundError>()),
+        );
+      },
+    );
 
     test('resolveKeepConflicted applies copy fields to original, deletes copy, and dismisses', () async {
       final origId = await fakeVault.addRecord(
@@ -134,7 +143,10 @@ void main() {
       expect(orig.password, 'pw2');
       expect(orig.notes, 'New notes from offline edit');
       // Conflicted copy was deleted
-      expect(() => fakeVault.getRecord(copyId), throwsA(isA<RecordNotFoundError>()));
+      expect(
+        () => fakeVault.getRecord(copyId),
+        throwsA(isA<RecordNotFoundError>()),
+      );
     });
 
     test('resolveKeepBoth keeps both records in vault and dismisses conflict banner', () async {

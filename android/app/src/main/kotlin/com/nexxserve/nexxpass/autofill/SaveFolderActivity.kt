@@ -2,6 +2,8 @@ package com.nexxserve.nexxpass.autofill
 
 import android.app.Activity
 import androidx.appcompat.app.AlertDialog
+import android.view.ContextThemeWrapper
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -141,8 +143,10 @@ class SaveFolderActivity : Activity() {
             folders.optJSONObject(it)?.optString("name").orEmpty()
         }
         var pickedIndex = -1
-        dialog = AlertDialog.Builder(this, R.style.Theme_NexxPass_AutofillDialog)
-            .setTitle("Choose a folder")
+        // Same Material 3 dialog as the unlock prompt.
+        val dialogContext = ContextThemeWrapper(this, R.style.Theme_NexxPass_UnlockDialog)
+        dialog = MaterialAlertDialogBuilder(dialogContext)
+            .setTitle("Save to folder")
             .setCancelable(false)
             .setSingleChoiceItems(names.toTypedArray(), -1) { _, which ->
                 pickedIndex = which

@@ -13,6 +13,12 @@ final autofillActiveProvider = FutureProvider<bool>(
   (ref) async => ref.watch(autofillPlatformServiceProvider).isActive(),
 );
 
+/// Installed Chromium browsers and whether their forms reach NexxPass.
+final browserAutofillStatusProvider = FutureProvider<List<BrowserAutofillMode>>(
+  (ref) async =>
+      ref.watch(autofillPlatformServiceProvider).browserAutofillStatus(),
+);
+
 /// Whether in-app fill suggestions are enabled (persisted natively).
 final autofillFillEnabledProvider = StateProvider<bool>((ref) => true);
 
@@ -20,6 +26,9 @@ final autofillFillEnabledProvider = StateProvider<bool>((ref) => true);
 /// `false` = a dropdown list below the form field (persisted natively and
 /// read by the AutofillService).
 final autofillInlineSuggestionsProvider = StateProvider<bool>((ref) => true);
+
+/// Whether a filled-in form offers to save what was typed.
+final autofillSaveOffersProvider = StateProvider<bool>((ref) => true);
 
 /// User-managed Android package names excluded from autofill & save prompts.
 final autofillExcludedPackagesProvider = StateProvider<List<String>>(
@@ -41,8 +50,15 @@ Future<void> refreshAutofillState(WidgetRef ref) async {
     ref.read(autofillInlineSuggestionsProvider.notifier).state = inline;
   } catch (_) {}
   try {
+    final save = await service.isSaveOffersEnabled();
+    ref.read(autofillSaveOffersProvider.notifier).state = save;
+  } catch (_) {}
+  try {
     final excluded = await service.getExcludedPackages();
     ref.read(autofillExcludedPackagesProvider.notifier).state = excluded;
+  } catch (_) {}
+  try {
+    ref.invalidate(browserAutofillStatusProvider);
   } catch (_) {}
   try {
     ref.invalidate(autofillActiveProvider);

@@ -9,7 +9,7 @@
     android:paddingTop="10dp"
     android:paddingBottom="10dp"
     android:minHeight="54dp"
-    android:background="@android:color/transparent">
+    android:background="@color/nexxpass_unlock_surface">
 
     <ImageView
         android:id="@+id/autofill_unlock_icon"
@@ -32,7 +32,7 @@
             android:text="NexxPass (Locked)"
             android:textSize="15sp"
             android:textStyle="bold"
-            android:textColor="?android:attr/textColorPrimary" />
+            android:textColor="@color/nexxpass_unlock_on_surface" />
 
         <TextView
             android:id="@+id/autofill_unlock_subtitle"
@@ -40,6 +40,6 @@
             android:layout_height="wrap_content"
             android:text="Tap to unlock with biometrics"
             android:textSize="13sp"
-            android:textColor="?android:attr/textColorSecondary" />
+            android:textColor="@color/nexxpass_unlock_on_surface_variant" />
     </LinearLayout>
 </LinearLayout>

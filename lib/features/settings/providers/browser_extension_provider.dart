@@ -1,4 +1,5 @@
 import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/settings_store.dart';
@@ -40,10 +41,7 @@ class BrowserExtensionNotifier extends StateNotifier<BrowserExtensionState> {
         error: null,
       );
     } catch (e) {
-      state = state.copyWith(
-        isLoading: false,
-        error: e.toString(),
-      );
+      state = state.copyWith(isLoading: false, error: e.toString());
     }
   }
 
@@ -52,7 +50,8 @@ class BrowserExtensionNotifier extends StateNotifier<BrowserExtensionState> {
     if (!Platform.isMacOS) return;
 
     try {
-      final isInstalled = await PlatformService.checkNativeMessagingHostStatus();
+      final isInstalled =
+          await PlatformService.checkNativeMessagingHostStatus();
       state = state.copyWith(nativeHostInstalled: isInstalled);
     } catch (e) {
       state = state.copyWith(error: e.toString());
@@ -123,30 +122,26 @@ final browserExtensionProvider =
     );
 
 /// Provider for connected browsers list
-final connectedBrowsersProvider = FutureProvider<List<ConnectedBrowser>>(
-  (ref) async {
-    if (!Platform.isMacOS) return [];
+final connectedBrowsersProvider = FutureProvider<List<ConnectedBrowser>>((
+  ref,
+) async {
+  if (!Platform.isMacOS) return [];
 
-    try {
-      final browserData = await PlatformService.getConnectedBrowsers();
-      return browserData
-          .map((data) => ConnectedBrowser.fromJson(data))
-          .toList();
-    } catch (e) {
-      return [];
-    }
-  },
-);
+  try {
+    final browserData = await PlatformService.getConnectedBrowsers();
+    return browserData.map((data) => ConnectedBrowser.fromJson(data)).toList();
+  } catch (e) {
+    return [];
+  }
+});
 
 /// Provider for native host status
-final nativeHostStatusProvider = FutureProvider<bool>(
-  (ref) async {
-    if (!Platform.isMacOS) return false;
+final nativeHostStatusProvider = FutureProvider<bool>((ref) async {
+  if (!Platform.isMacOS) return false;
 
-    try {
-      return await PlatformService.checkNativeMessagingHostStatus();
-    } catch (e) {
-      return false;
-    }
-  },
-);
+  try {
+    return await PlatformService.checkNativeMessagingHostStatus();
+  } catch (e) {
+    return false;
+  }
+});

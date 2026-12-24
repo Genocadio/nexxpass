@@ -7,6 +7,8 @@ import '../../../widgets/ambient_auth_backdrop.dart';
 import '../../../widgets/app_logo.dart';
 import '../../../widgets/desktop_title_bar.dart';
 import '../../../widgets/macos_ui_ref_kit.dart';
+import '../../../app/tokens.dart';
+import '../../../widgets/rounded_spinner.dart';
 
 /// Onboarding screen — shown on first launch or when no vault exists.
 class OnboardingScreen extends StatefulWidget {
@@ -49,8 +51,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final isMacOS = !kIsWeb && theme.platform == TargetPlatform.macOS;
-    final scaffoldBg =
-        isDark ? const Color(0xFF0B0C12) : const Color(0xFFF7F8FC);
+    final scaffoldBg = isDark ? AppPalette.canvasDark : AppPalette.canvasLight;
 
     if (_checking) {
       return Scaffold(
@@ -61,7 +62,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           fit: StackFit.expand,
           children: [
             AmbientAuthBackdrop(isDark: isDark),
-            const Center(child: CircularProgressIndicator()),
+            const Center(child: RoundedSpinner()),
           ],
         ),
       );
@@ -139,8 +140,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                             MacosSelectionCard(
                               icon: Icons.cloud_outlined,
                               title: 'Existing Account',
-                              subtitle:
-                                  'Pair with another device or import a recovery file',
+                              subtitle: 'Pair with another device or import a recovery file',
                               selected: !_createSelected,
                               onTap: () =>
                                   setState(() => _createSelected = false),
@@ -157,13 +157,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                                   ),
                                   style: FilledButton.styleFrom(
                                     backgroundColor: accent,
-                                    foregroundColor: Colors.white,
+                                    foregroundColor: AppPalette.on(accent),
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 26,
                                       vertical: 14,
                                     ),
                                     shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(999),
+                                      borderRadius: BorderRadius.circular(
+                                        AppRadius.sm,
+                                      ),
                                     ),
                                   ),
                                   child: const Text(
@@ -192,7 +194,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     final logoHalo = Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        shape: BoxShape.circle,
+        borderRadius: AppRadius.radiusSm,
         color: isDark
             ? Colors.white.withValues(alpha: 0.04)
             : theme.colorScheme.primary.withValues(alpha: 0.05),
@@ -204,9 +206,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         ),
         boxShadow: [
           BoxShadow(
-            color: (isDark
-                    ? const Color(0xFF6366F1)
-                    : theme.colorScheme.primary)
+            color: (isDark ? AppPalette.inkDark : theme.colorScheme.primary)
                 .withValues(alpha: isDark ? 0.18 : 0.10),
             blurRadius: 24,
             spreadRadius: 1,
@@ -257,15 +257,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           style: FilledButton.styleFrom(
             minimumSize: const Size(double.infinity, 50),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(24),
+              borderRadius: BorderRadius.circular(AppRadius.lg),
             ),
           ),
           child: const Text(
             'New Account',
-            style: TextStyle(
-              fontSize: 15.5,
-              fontWeight: FontWeight.w600,
-            ),
+            style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600),
           ),
         ),
         const SizedBox(height: 12),
@@ -282,15 +279,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 ? Colors.white.withValues(alpha: 0.04)
                 : Colors.white.withValues(alpha: 0.65),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(24),
+              borderRadius: BorderRadius.circular(AppRadius.lg),
             ),
           ),
           child: const Text(
             'Existing Account',
-            style: TextStyle(
-              fontSize: 15.5,
-              fontWeight: FontWeight.w600,
-            ),
+            style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600),
           ),
         ),
       ],

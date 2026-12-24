@@ -5,6 +5,7 @@ import '../../../core/errors/vault_errors.dart';
 import '../../../core/rust/api/core.dart' as rust;
 import '../../../services/vault_service.dart';
 import '../../../widgets/floating_pill_header.dart';
+import '../../../widgets/rounded_spinner.dart';
 
 /// Password analytics: weak, reused and 2FA-less logins.
 ///
@@ -68,7 +69,7 @@ class _PasswordHealthScreenState extends State<PasswordHealthScreen> {
       extendBodyBehindAppBar: true,
       appBar: const FloatingPillAppBar(title: 'Password health'),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(child: RoundedSpinner())
           : _error != null
           ? _ErrorState(message: _error!, onRetry: _load)
           : health == null || health.total + health.empty == 0

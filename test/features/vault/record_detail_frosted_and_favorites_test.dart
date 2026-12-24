@@ -25,9 +25,11 @@ void main() {
       return null;
     });
     messenger.setMockMethodCallHandler(
-        const MethodChannel('com.nexxserve.nexxpass/platform'), (call) async {
-      return null;
-    });
+      const MethodChannel('com.nexxserve.nexxpass/platform'),
+      (call) async {
+        return null;
+      },
+    );
   });
 
   tearDown(() {
@@ -46,25 +48,26 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [
-          recordsProvider.overrideWith((ref) => initialRecords),
-        ],
+        overrides: [recordsProvider.overrideWith((ref) => initialRecords)],
         child: MaterialApp(home: RecordDetailScreen(uuid: uuid)),
       ),
     );
     await tester.pumpAndSettle();
   }
 
-  testWidgets('floating header has Back, Favorite, Edit, and Delete buttons',
-      (tester) async {
-    final uuid = await fakeVault.addRecord(rust.NewRecord(
-      title: 'GitHub',
-      username: 'ada',
-      password: 'password123',
-      recordType: rust.RecordType.login,
-      tags: const [],
-      uris: const [],
-    ));
+  testWidgets('floating header has Back, Favorite, Edit, and Delete buttons', (
+    tester,
+  ) async {
+    final uuid = await fakeVault.addRecord(
+      rust.NewRecord(
+        title: 'GitHub',
+        username: 'ada',
+        password: 'password123',
+        recordType: rust.RecordType.login,
+        tags: const [],
+        uris: const [],
+      ),
+    );
 
     await pumpDetail(tester, uuid);
 
@@ -75,40 +78,43 @@ void main() {
     expect(find.byType(BackdropFilter), findsWidgets);
   });
 
-  testWidgets('single entry email and phone do not show favorite star icons',
-      (tester) async {
-    final uuid = await fakeVault.addRecord(rust.NewRecord(
-      title: 'Ada Lovelace',
-      username: '',
-      password: '',
-      recordType: rust.RecordType.identity,
-      tags: const [],
-      uris: const [],
-      identity: const rust.IdentityData(
-        prefix: 'Ms',
-        givenName: 'Ada',
-        middleName: '',
-        familyName: 'Lovelace',
-        fullName: 'Ada Lovelace',
-        email: 'ada@example.com',
-        phone: '+1234567890',
-        company: '',
-        fullAddress: '',
-        streetAddress: '',
-        extendedAddress: '',
-        locality: '',
-        region: '',
-        postalCode: '',
-        country: '',
-        ssn: '',
-        passportNumber: '',
-        licenseNumber: '',
-        passportExpiryDate: '',
-        licenseExpiryDate: '',
-        emails: ['ada@example.com'],
-        phones: ['+1234567890'],
+  testWidgets('single entry email and phone do not show favorite star icons', (
+    tester,
+  ) async {
+    final uuid = await fakeVault.addRecord(
+      rust.NewRecord(
+        title: 'Ada Lovelace',
+        username: '',
+        password: '',
+        recordType: rust.RecordType.identity,
+        tags: const [],
+        uris: const [],
+        identity: const rust.IdentityData(
+          prefix: 'Ms',
+          givenName: 'Ada',
+          middleName: '',
+          familyName: 'Lovelace',
+          fullName: 'Ada Lovelace',
+          email: 'ada@example.com',
+          phone: '+1234567890',
+          company: '',
+          fullAddress: '',
+          streetAddress: '',
+          extendedAddress: '',
+          locality: '',
+          region: '',
+          postalCode: '',
+          country: '',
+          ssn: '',
+          passportNumber: '',
+          licenseNumber: '',
+          passportExpiryDate: '',
+          licenseExpiryDate: '',
+          emails: ['ada@example.com'],
+          phones: ['+1234567890'],
+        ),
       ),
-    ));
+    );
 
     await pumpDetail(tester, uuid);
 
@@ -120,7 +126,9 @@ void main() {
     expect(
       find.descendant(
         of: find.ancestor(
-            of: find.text('ada@example.com'), matching: find.byType(Card)),
+          of: find.text('ada@example.com'),
+          matching: find.byType(Card),
+        ),
         matching: find.byIcon(Icons.star_rounded),
       ),
       findsNothing,
@@ -128,72 +136,80 @@ void main() {
   });
 
   testWidgets(
-      'multi-entry emails and phones show favorite star icon on the default entry only',
-      (tester) async {
-    final uuid = await fakeVault.addRecord(rust.NewRecord(
-      title: 'Ada Lovelace',
-      username: '',
-      password: '',
-      recordType: rust.RecordType.identity,
-      tags: const [],
-      uris: const [],
-      identity: const rust.IdentityData(
-        prefix: 'Ms',
-        givenName: 'Ada',
-        middleName: '',
-        familyName: 'Lovelace',
-        fullName: 'Ada Lovelace',
-        email: 'ada@primary.com',
-        phone: '+1111111111',
-        company: '',
-        fullAddress: '',
-        streetAddress: '',
-        extendedAddress: '',
-        locality: '',
-        region: '',
-        postalCode: '',
-        country: '',
-        ssn: '',
-        passportNumber: '',
-        licenseNumber: '',
-        passportExpiryDate: '',
-        licenseExpiryDate: '',
-        emails: ['ada@primary.com', 'ada@secondary.com'],
-        phones: ['+1111111111', '+2222222222'],
-      ),
-    ));
+    'multi-entry emails and phones show favorite star icon on the default entry only',
+    (tester) async {
+      final uuid = await fakeVault.addRecord(
+        rust.NewRecord(
+          title: 'Ada Lovelace',
+          username: '',
+          password: '',
+          recordType: rust.RecordType.identity,
+          tags: const [],
+          uris: const [],
+          identity: const rust.IdentityData(
+            prefix: 'Ms',
+            givenName: 'Ada',
+            middleName: '',
+            familyName: 'Lovelace',
+            fullName: 'Ada Lovelace',
+            email: 'ada@primary.com',
+            phone: '+1111111111',
+            company: '',
+            fullAddress: '',
+            streetAddress: '',
+            extendedAddress: '',
+            locality: '',
+            region: '',
+            postalCode: '',
+            country: '',
+            ssn: '',
+            passportNumber: '',
+            licenseNumber: '',
+            passportExpiryDate: '',
+            licenseExpiryDate: '',
+            emails: ['ada@primary.com', 'ada@secondary.com'],
+            phones: ['+1111111111', '+2222222222'],
+          ),
+        ),
+      );
 
-    await pumpDetail(tester, uuid);
+      await pumpDetail(tester, uuid);
 
-    // Default email and phone show (Default) and favorite star icon
-    expect(find.text('Email (Default)'), findsOneWidget);
-    expect(find.text('Phone (Default)'), findsOneWidget);
-    expect(find.text('Email'), findsOneWidget);
-    expect(find.text('Phone'), findsOneWidget);
+      // Default email and phone show (Default) and favorite star icon
+      expect(find.text('Email (Default)'), findsOneWidget);
+      expect(find.text('Phone (Default)'), findsOneWidget);
+      expect(find.text('Email'), findsOneWidget);
+      expect(find.text('Phone'), findsOneWidget);
 
-    final primaryEmailCard = find.ancestor(
-      of: find.text('ada@primary.com'),
-      matching: find.byType(Card),
-    );
-    expect(
-      find.descendant(
-          of: primaryEmailCard, matching: find.byIcon(Icons.star_rounded)),
-      findsOneWidget,
-    );
+      final primaryEmailCard = find.ancestor(
+        of: find.text('ada@primary.com'),
+        matching: find.byType(Card),
+      );
+      expect(
+        find.descendant(
+          of: primaryEmailCard,
+          matching: find.byIcon(Icons.star_rounded),
+        ),
+        findsOneWidget,
+      );
 
-    final secondaryEmailCard = find.ancestor(
-      of: find.text('ada@secondary.com'),
-      matching: find.byType(Card),
-    );
-    expect(
-      find.descendant(
-          of: secondaryEmailCard, matching: find.byIcon(Icons.star_rounded)),
-      findsNothing,
-    );
-  });
+      final secondaryEmailCard = find.ancestor(
+        of: find.text('ada@secondary.com'),
+        matching: find.byType(Card),
+      );
+      expect(
+        find.descendant(
+          of: secondaryEmailCard,
+          matching: find.byIcon(Icons.star_rounded),
+        ),
+        findsNothing,
+      );
+    },
+  );
 
-  testWidgets('single card in vault does not show favorite star on card tile',
-      (tester) async {
+  testWidgets('single card in vault does not show favorite star on card tile', (
+    tester,
+  ) async {
     final cardRecord = rust.NewRecord(
       title: 'Visa Debit',
       username: '',
@@ -235,66 +251,71 @@ void main() {
     );
     expect(
       find.descendant(
-          of: cardTileSingle, matching: find.byIcon(Icons.star_rounded)),
+        of: cardTileSingle,
+        matching: find.byIcon(Icons.star_rounded),
+      ),
       findsNothing,
     );
   });
 
   testWidgets(
-      'multiple cards in vault show favorite star on the favorite card',
-      (tester) async {
-    final cardRecord = rust.NewRecord(
-      title: 'Visa Debit',
-      username: '',
-      password: '',
-      recordType: rust.RecordType.card,
-      tags: const ['fav'],
-      uris: const [],
-      card: const rust.CardData(
-        cardholderName: 'Ada Lovelace',
-        brand: 'Visa',
-        number: '4111111111111111',
-        expMonth: 12,
-        expYear: 2028,
-        code: '123',
-      ),
-    );
-
-    final uuid = await fakeVault.addRecord(cardRecord);
-
-    await pumpDetail(
-      tester,
-      uuid,
-      initialRecords: [
-        const rust.RecordListItem(
-          uuid: 'card-1',
-          title: 'Visa Debit',
-          username: '',
-          updatedAt: 1000,
-          recordType: 'card',
-          hasTotp: false,
-          attachmentCount: 0,
+    'multiple cards in vault show favorite star on the favorite card',
+    (tester) async {
+      final cardRecord = rust.NewRecord(
+        title: 'Visa Debit',
+        username: '',
+        password: '',
+        recordType: rust.RecordType.card,
+        tags: const ['fav'],
+        uris: const [],
+        card: const rust.CardData(
+          cardholderName: 'Ada Lovelace',
+          brand: 'Visa',
+          number: '4111111111111111',
+          expMonth: 12,
+          expYear: 2028,
+          code: '123',
         ),
-        const rust.RecordListItem(
-          uuid: 'card-2',
-          title: 'Mastercard',
-          username: '',
-          updatedAt: 1000,
-          recordType: 'card',
-          hasTotp: false,
-          attachmentCount: 0,
-        ),
-      ],
-    );
+      );
 
-    final cardTileMulti = find.ancestor(
-      of: find.text('Payment Card Details'),
-      matching: find.byType(Card),
-    );
-    expect(
-      find.descendant(
-          of: cardTileMulti, matching: find.byIcon(Icons.star_rounded)),
-      findsOneWidget,
-    );
-  });
+      final uuid = await fakeVault.addRecord(cardRecord);
+
+      await pumpDetail(
+        tester,
+        uuid,
+        initialRecords: [
+          const rust.RecordListItem(
+            uuid: 'card-1',
+            title: 'Visa Debit',
+            username: '',
+            updatedAt: 1000,
+            recordType: 'card',
+            hasTotp: false,
+            attachmentCount: 0,
+          ),
+          const rust.RecordListItem(
+            uuid: 'card-2',
+            title: 'Mastercard',
+            username: '',
+            updatedAt: 1000,
+            recordType: 'card',
+            hasTotp: false,
+            attachmentCount: 0,
+          ),
+        ],
+      );
+
+      final cardTileMulti = find.ancestor(
+        of: find.text('Payment Card Details'),
+        matching: find.byType(Card),
+      );
+      expect(
+        find.descendant(
+          of: cardTileMulti,
+          matching: find.byIcon(Icons.star_rounded),
+        ),
+        findsOneWidget,
+      );
+    },
+  );
 }

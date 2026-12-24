@@ -22,48 +22,57 @@ void main() {
 
   setUp(() async {
     fakeVault = FakeVaultService(hasVault: true);
-    await fakeVault.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
+    await fakeVault.unlockVault(
+      Uint8List.fromList('testpassword123'.codeUnits),
+    );
     // Every record lives in a folder; the vault's only one receives saves.
     await fakeVault.addFolder(name: 'Personal');
     // A saved card for the same site. A card has no username, so this record
     // can only be recognised by its number.
-    await fakeVault.addRecord(rust.NewRecord(
-      title: 'shop.example.com',
-      username: '',
-      password: '',
-      url: 'https://shop.example.com',
-      tags: const ['autofill'],
-      recordType: rust.RecordType.card,
-      card: const rust.CardData(
-        cardholderName: 'ADA LOVELACE',
-        number: number,
-        expMonth: 3,
-        expYear: 2029,
-        code: oldCode,
-        brand: 'Visa',
+    await fakeVault.addRecord(
+      rust.NewRecord(
+        title: 'shop.example.com',
+        username: '',
+        password: '',
+        url: 'https://shop.example.com',
+        tags: const ['autofill'],
+        recordType: rust.RecordType.card,
+        card: const rust.CardData(
+          cardholderName: 'ADA LOVELACE',
+          number: number,
+          expMonth: 3,
+          expYear: 2029,
+          code: oldCode,
+          brand: 'Visa',
+        ),
+        uris: const [
+          rust.RecordUri(
+            uri: 'https://shop.example.com',
+            matchMode: 'domain',
+            pattern: '',
+          ),
+        ],
       ),
-      uris: const [
-        rust.RecordUri(
-            uri: 'https://shop.example.com', matchMode: 'domain', pattern: ''),
-      ],
-    ));
+    );
     VaultService.instance = fakeVault;
 
     fakePlatform = FakeAutofillPlatformService();
     // The same card captured again in the browser, with a rotated code.
-    fakePlatform.pendingSaves.add(jsonEncode({
-      'title': 'shop.example.com',
-      'username': '',
-      'password': '',
-      'url': 'https://shop.example.com',
-      'package': 'com.android.chrome',
-      'card': true,
-      'cardNumber': number,
-      'cardholderName': 'ADA LOVELACE',
-      'expMonth': '3',
-      'expYear': '2029',
-      'cardCode': capturedCode,
-    }));
+    fakePlatform.pendingSaves.add(
+      jsonEncode({
+        'title': 'shop.example.com',
+        'username': '',
+        'password': '',
+        'url': 'https://shop.example.com',
+        'package': 'com.android.chrome',
+        'card': true,
+        'cardNumber': number,
+        'cardholderName': 'ADA LOVELACE',
+        'expMonth': '3',
+        'expYear': '2029',
+        'cardCode': capturedCode,
+      }),
+    );
     AutofillPlatformService.instance = fakePlatform;
   });
 
@@ -77,8 +86,9 @@ void main() {
     return fakeVault.getRecord(records.first.uuid);
   }
 
-  testWidgets('re-capturing the same card asks instead of duplicating it',
-      (tester) async {
+  testWidgets('re-capturing the same card asks instead of duplicating it', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       const ProviderScope(child: MaterialApp(home: VaultHomeScreen())),
     );

@@ -11,6 +11,7 @@ import '../../../core/errors/vault_errors.dart';
 import '../../../core/rust/api/core.dart' as rust;
 import '../../../services/platform_service.dart';
 import '../../../services/sync/sync_engine.dart';
+import '../../../services/usage_service.dart';
 import '../../../services/vault_service.dart';
 import '../../../widgets/filled_button_spinner.dart';
 import '../../../widgets/macos_ui_ref_kit.dart';
@@ -18,6 +19,11 @@ import '../../biometric/biometric_unlock_service.dart';
 import '../../biometric/providers/biometric_providers.dart';
 import '../providers/settings_provider.dart';
 import '../widgets/settings_frosted_widgets.dart';
+import '../../../core/utils/platform_ui.dart';
+import '../../../app/tokens.dart';
+import '../../../widgets/app_toast.dart';
+import '../../../widgets/app_switch.dart';
+import '../../../widgets/rounded_spinner.dart';
 
 class SecuritySettingsScreen extends ConsumerStatefulWidget {
   final bool showAppBar;
@@ -41,8 +47,7 @@ class _SecuritySettingsScreenState
       final policy = await VaultService.instance.unlockPolicy();
       if (!mounted) return;
       ref.read(unlockFreeAttemptsProvider.notifier).state = policy.freeAttempts;
-      ref.read(unlockMaxDelaySecsProvider.notifier).state =
-          policy.maxDelaySecs;
+      ref.read(unlockMaxDelaySecsProvider.notifier).state = policy.maxDelaySecs;
     } catch (_) {
       // Locked, or no vault: leave defaults.
     }
@@ -74,9 +79,7 @@ class _SecuritySettingsScreenState
   }
 
   void _showSnack(String message) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    AppToast.snack(context, SnackBar(content: Text(message)));
   }
 
   static String _formatLockout(int seconds) {
@@ -99,12 +102,12 @@ class _SecuritySettingsScreenState
         if (mounted) await refreshBiometricState(ref);
       } on BiometricException catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text(e.message)));
+          AppToast.snack(context, SnackBar(content: Text(e.message)));
         }
       } catch (_) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
+          AppToast.snack(
+            context,
             const SnackBar(content: Text('Failed to disable biometrics.')),
           );
         }
@@ -114,59 +117,69 @@ class _SecuritySettingsScreenState
 
     if (!ref.read(biometricAvailableProvider)) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('This device has no biometrics available.'),
-          ),
+        AppToast.snack(
+          context,
+          const SnackBar(content: Text('No biometrics on this device')),
         );
       }
       return;
     }
 
     if (!mounted) return;
-    final masterPassword = await showDialog<String>(
+    // The dialog checks the password itself (the slow Argon2id step) with a
+    // spinner, so a wrong password shows in place and the system prompt
+    // follows the dialog without a blank pause.
+    final slotSecret = await showDialog<List<int>>(
       context: context,
-      builder: (ctx) => const _MasterPasswordReentryDialog(),
+      barrierDismissible: false,
+      builder: (ctx) => _MasterPasswordReentryDialog(
+        verify: (password) async {
+          final bytes = encodeMasterPassword(password);
+          try {
+            return await VaultService.instance.enrollBiometricSlot(bytes);
+          } finally {
+            bytes.fillRange(0, bytes.length, 0);
+          }
+        },
+      ),
     );
-    if (masterPassword == null || !mounted) return;
+    if (slotSecret == null) return;
+    if (!mounted) {
+      slotSecret.fillRange(0, slotSecret.length, 0);
+      return;
+    }
 
     try {
-      await _enrollBiometric(masterPassword);
+      await _enrollBiometric(slotSecret);
       if (!mounted) return;
       await refreshBiometricState(ref);
       if (mounted) {
-        ScaffoldMessenger.of(
+        AppToast.snack(
           context,
-        ).showSnackBar(const SnackBar(content: Text('Quick unlock enabled.')));
+          const SnackBar(content: Text('Quick unlock enabled.')),
+        );
       }
     } on BiometricException catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(e.message)));
+        AppToast.snack(context, SnackBar(content: Text(e.message)));
       }
     } on VaultError catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(e.userMessage)));
+        AppToast.snack(context, SnackBar(content: Text(e.userMessage)));
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        AppToast.snack(
+          context,
           const SnackBar(content: Text('Quick unlock setup failed.')),
         );
       }
     }
   }
 
-  Future<void> _enrollBiometric(String masterPassword) async {
-    final masterBytes = encodeMasterPassword(masterPassword);
-    List<int> s = const [];
-    try {
-      s = await VaultService.instance.enrollBiometricSlot(masterBytes);
-    } finally {
-      masterBytes.fillRange(0, masterBytes.length, 0);
-    }
-
+  /// Seals the slot secret [s] (from a verified password) behind the
+  /// platform's biometric prompt and stores the sealed blob.
+  Future<void> _enrollBiometric(List<int> s) async {
     final pinFallback = ref.read(pinFallbackEnabledProvider);
     final service = ref.read(biometricUnlockServiceProvider);
     final secret = Uint8List.fromList(s);
@@ -222,9 +235,8 @@ class _SecuritySettingsScreenState
             children: [
               MacosSettingsRow(
                 title: 'Unlock with Touch ID',
-                subtitle:
-                    'Use your fingerprint instead of typing the master password',
-                trailing: CupertinoSwitch(
+                subtitle: 'Unlock with your fingerprint',
+                trailing: AppSwitch(
                   value: quickUnlock,
                   activeTrackColor: accent,
                   onChanged: _setBiometricEnabled,
@@ -308,7 +320,7 @@ class _SecuritySettingsScreenState
               MacosSettingsRow(
                 title: 'Lock when Mac sleeps or locks',
                 subtitle: 'Includes closing the lid and screen saver',
-                trailing: CupertinoSwitch(
+                trailing: AppSwitch(
                   value: lockOnScreenLock,
                   activeTrackColor: accent,
                   onChanged: (v) =>
@@ -318,7 +330,7 @@ class _SecuritySettingsScreenState
               MacosSettingsRow(
                 title: 'Lock when window closes',
                 isLast: true,
-                trailing: CupertinoSwitch(
+                trailing: AppSwitch(
                   value: lockOnWindowClose,
                   activeTrackColor: accent,
                   onChanged: (v) =>
@@ -365,11 +377,36 @@ class _SecuritySettingsScreenState
                 title: 'Local-only clipboard',
                 subtitle: 'Keep copied secrets off Universal Clipboard',
                 isLast: true,
-                trailing: CupertinoSwitch(
+                trailing: AppSwitch(
                   value: localOnlyClipboard,
                   activeTrackColor: accent,
                   onChanged: (v) =>
                       ref.read(localOnlyClipboardProvider.notifier).state = v,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          const MacosSectionLabel('Suggestions'),
+          MacosSettingsCard(
+            children: [
+              MacosSettingsRow(
+                title: 'Learn from usage',
+                subtitle: _usageSubtitle,
+                trailing: AppSwitch(
+                  value: ref.watch(trackUsageProvider),
+                  activeTrackColor: accent,
+                  onChanged: (v) =>
+                      ref.read(trackUsageProvider.notifier).state = v,
+                ),
+              ),
+              MacosSettingsRow(
+                title: 'Clear usage history',
+                subtitle: 'Suggestions go back to the vault order',
+                isLast: true,
+                trailing: MacosGlassPillButton(
+                  label: 'Clear',
+                  onPressed: () => _clearUsage(context),
                 ),
               ),
             ],
@@ -396,7 +433,7 @@ class _SecuritySettingsScreenState
     final allowInsecureCaptures = ref.watch(allowInsecureCapturesProvider);
     final captureBlacklist = ref.watch(captureBlacklistProvider);
 
-    if (!widget.showAppBar && !kIsWeb && Platform.isMacOS) {
+    if (!widget.showAppBar && isMacOSUi) {
       return _buildMacosUiRefSecurity(
         context,
         autoLockTimeout: autoLockTimeout,
@@ -408,7 +445,7 @@ class _SecuritySettingsScreenState
         clipTimeout: clipTimeout,
       );
     }
-    final isMacOS = !kIsWeb && Platform.isMacOS;
+    final isMacOS = isMacOSUi;
 
     final body = ListView(
       padding: EdgeInsets.fromLTRB(
@@ -418,483 +455,541 @@ class _SecuritySettingsScreenState
         48,
       ),
       children: [
-          const SettingsSectionHeader(title: 'MASTER PASSWORD'),
-          FrostedSettingsCard(
-            child: ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const SettingsIconBadge(
-                icon: Icons.password_outlined,
-              ),
-              title: const Text(
-                'Change master password',
-                style: TextStyle(fontWeight: FontWeight.w600),
-              ),
-              subtitle: const Text(
-                'Re-encrypts the vault key with a new password',
-              ),
-              trailing: const Icon(Icons.chevron_right, size: 20),
-              onTap: () => _showChangePasswordDialog(context),
+        const SettingsSectionHeader(title: 'MASTER PASSWORD'),
+        FrostedSettingsCard(
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const SettingsIconBadge(icon: Icons.password_outlined),
+            title: const Text(
+              'Change master password',
+              style: TextStyle(fontWeight: FontWeight.w600),
             ),
-          ),
-          const SettingsSectionHeader(title: 'LOCKOUT POLICY'),
-          FrostedSettingsCard(
-            child: Column(
-              children: [
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const SettingsIconBadge(
-                    icon: Icons.shield_outlined,
-                  ),
-                  title: const Text(
-                    'Tries before a lockout',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: const Text(
-                    'Failed unlock attempts before a wait is imposed',
-                  ),
-                  trailing: DropdownButton<int>(
-                    value: unlockFreeAttempts,
-                    underline: const SizedBox(),
-                    borderRadius: BorderRadius.circular(14),
-                    items: [
-                      if (![1, 3, 5, 10].contains(unlockFreeAttempts))
-                        DropdownMenuItem(
-                          value: unlockFreeAttempts,
-                          child: Text('$unlockFreeAttempts'),
-                        ),
-                      const DropdownMenuItem(value: 1, child: Text('1')),
-                      const DropdownMenuItem(value: 3, child: Text('3')),
-                      const DropdownMenuItem(value: 5, child: Text('5')),
-                      const DropdownMenuItem(value: 10, child: Text('10')),
-                    ],
-                    onChanged: (val) {
-                      if (val == null) return;
-                      ref.read(unlockFreeAttemptsProvider.notifier).state = val;
-                      unawaited(_updateUnlockPolicy(freeAttempts: val));
-                    },
-                  ),
-                ),
-                const Divider(height: 1, indent: 52),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const SettingsIconBadge(
-                    icon: Icons.hourglass_bottom_outlined,
-                  ),
-                  title: const Text(
-                    'Longest lockout wait',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: Text(
-                    'Each further failure doubles the wait, up to '
-                    '${_formatLockout(unlockMaxDelaySecs)}',
-                  ),
-                  trailing: DropdownButton<int>(
-                    value: unlockMaxDelaySecs,
-                    underline: const SizedBox(),
-                    borderRadius: BorderRadius.circular(14),
-                    items: [
-                      if (![60, 300, 900, 3600].contains(unlockMaxDelaySecs))
-                        DropdownMenuItem(
-                          value: unlockMaxDelaySecs,
-                          child: Text(_formatLockout(unlockMaxDelaySecs)),
-                        ),
-                      const DropdownMenuItem(value: 60, child: Text('1 min')),
-                      const DropdownMenuItem(value: 300, child: Text('5 min')),
-                      const DropdownMenuItem(value: 900, child: Text('15 min')),
-                      const DropdownMenuItem(value: 3600, child: Text('1 hour')),
-                    ],
-                    onChanged: (val) {
-                      if (val == null) return;
-                      ref.read(unlockMaxDelaySecsProvider.notifier).state = val;
-                      unawaited(_updateUnlockPolicy(maxDelaySecs: val));
-                    },
-                  ),
-                ),
-              ],
+            subtitle: const Text(
+              'Re-encrypts the vault key with a new password',
             ),
+            trailing: const Icon(Icons.chevron_right, size: 20),
+            onTap: () => _showChangePasswordDialog(context),
           ),
-          const SettingsSectionHeader(title: 'AUTO-LOCK & PRIVACY'),
-          FrostedSettingsCard(
-            child: Column(
-              children: [
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const SettingsIconBadge(
-                    icon: CupertinoIcons.lock,
-                  ),
-                  title: const Text(
-                    'Auto-lock inactivity',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: Text(
-                    autoLockTimeout == 0
-                        ? (isMacOS
+        ),
+        const SettingsSectionHeader(title: 'LOCKOUT POLICY'),
+        FrostedSettingsCard(
+          child: Column(
+            children: [
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const SettingsIconBadge(icon: Icons.shield_outlined),
+                title: const Text(
+                  'Tries before a lockout',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: const Text('Wrong tries before a wait'),
+                trailing: DropdownButton<int>(
+                  value: unlockFreeAttempts,
+                  underline: const SizedBox(),
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  items: [
+                    if (![1, 3, 5, 10].contains(unlockFreeAttempts))
+                      DropdownMenuItem(
+                        value: unlockFreeAttempts,
+                        child: Text('$unlockFreeAttempts'),
+                      ),
+                    const DropdownMenuItem(value: 1, child: Text('1')),
+                    const DropdownMenuItem(value: 3, child: Text('3')),
+                    const DropdownMenuItem(value: 5, child: Text('5')),
+                    const DropdownMenuItem(value: 10, child: Text('10')),
+                  ],
+                  onChanged: (val) {
+                    if (val == null) return;
+                    ref.read(unlockFreeAttemptsProvider.notifier).state = val;
+                    unawaited(_updateUnlockPolicy(freeAttempts: val));
+                  },
+                ),
+              ),
+              const Divider(height: 1, indent: 52),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const SettingsIconBadge(
+                  icon: Icons.hourglass_bottom_outlined,
+                ),
+                title: const Text(
+                  'Longest lockout wait',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  'Each miss doubles the wait, up to '
+                  '${_formatLockout(unlockMaxDelaySecs)}',
+                ),
+                trailing: DropdownButton<int>(
+                  value: unlockMaxDelaySecs,
+                  underline: const SizedBox(),
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  items: [
+                    if (![60, 300, 900, 3600].contains(unlockMaxDelaySecs))
+                      DropdownMenuItem(
+                        value: unlockMaxDelaySecs,
+                        child: Text(_formatLockout(unlockMaxDelaySecs)),
+                      ),
+                    const DropdownMenuItem(value: 60, child: Text('1 min')),
+                    const DropdownMenuItem(value: 300, child: Text('5 min')),
+                    const DropdownMenuItem(value: 900, child: Text('15 min')),
+                    const DropdownMenuItem(value: 3600, child: Text('1 hour')),
+                  ],
+                  onChanged: (val) {
+                    if (val == null) return;
+                    ref.read(unlockMaxDelaySecsProvider.notifier).state = val;
+                    unawaited(_updateUnlockPolicy(maxDelaySecs: val));
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SettingsSectionHeader(title: 'AUTO-LOCK & PRIVACY'),
+        FrostedSettingsCard(
+          child: Column(
+            children: [
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const SettingsIconBadge(icon: CupertinoIcons.lock),
+                title: const Text(
+                  'Auto-lock inactivity',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  autoLockTimeout == 0
+                      ? (isMacOS
                             ? 'Immediately when hidden or backgrounded'
                             : 'Immediately on exit')
-                        : autoLockTimeout == SettingsStore.autoLockOnDeviceLock
-                            ? 'Stays unlocked until device locks'
-                            : (autoLockTimeout < 0
-                                ? 'Never (manual only)'
-                                : '${autoLockTimeout ~/ 60} min'),
-                  ),
-                  trailing: DropdownButton<int>(
-                    value: autoLockTimeout,
-                    underline: const SizedBox(),
-                    borderRadius: BorderRadius.circular(14),
-                    items: [
-                      if (![
-                        0,
-                        60,
-                        120,
-                        300,
-                        900,
-                        SettingsStore.autoLockOnDeviceLock,
-                        -1,
-                      ].contains(autoLockTimeout))
-                        DropdownMenuItem(
-                          value: autoLockTimeout,
-                          child: Text('${autoLockTimeout}s'),
-                        ),
-                      const DropdownMenuItem(
-                          value: 0, child: Text('Immediately')),
-                      const DropdownMenuItem(value: 60, child: Text('1 min')),
-                      const DropdownMenuItem(value: 120, child: Text('2 min')),
-                      const DropdownMenuItem(value: 300, child: Text('5 min')),
-                      const DropdownMenuItem(value: 900, child: Text('15 min')),
-                      const DropdownMenuItem(
-                        value: SettingsStore.autoLockOnDeviceLock,
-                        child: Text('Until device locks'),
-                      ),
-                      const DropdownMenuItem(value: -1, child: Text('Never')),
-                    ],
-                    onChanged: (val) {
-                      if (val != null) {
-                        ref.read(autoLockTimeoutProvider.notifier).state = val;
-                      }
-                    },
-                  ),
+                      : autoLockTimeout == SettingsStore.autoLockOnDeviceLock
+                      ? 'Stays unlocked until device locks'
+                      : (autoLockTimeout < 0
+                            ? 'Never (manual only)'
+                            : '${autoLockTimeout ~/ 60} min'),
                 ),
-                if (isMacOS) ...[
-                  const Divider(height: 1, indent: 52),
-                  SwitchListTile.adaptive(
-                    contentPadding: EdgeInsets.zero,
-                    secondary: const SettingsIconBadge(
-                      icon: CupertinoIcons.moon_zzz,
+                trailing: DropdownButton<int>(
+                  value: autoLockTimeout,
+                  underline: const SizedBox(),
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  items: [
+                    if (![
+                      0,
+                      60,
+                      120,
+                      300,
+                      900,
+                      SettingsStore.autoLockOnDeviceLock,
+                      -1,
+                    ].contains(autoLockTimeout))
+                      DropdownMenuItem(
+                        value: autoLockTimeout,
+                        child: Text('${autoLockTimeout}s'),
+                      ),
+                    const DropdownMenuItem(
+                      value: 0,
+                      child: Text('Immediately'),
                     ),
-                    title: const Text(
-                      'Lock when Mac sleeps or screen locks',
-                      style: TextStyle(fontWeight: FontWeight.w600),
+                    const DropdownMenuItem(value: 60, child: Text('1 min')),
+                    const DropdownMenuItem(value: 120, child: Text('2 min')),
+                    const DropdownMenuItem(value: 300, child: Text('5 min')),
+                    const DropdownMenuItem(value: 900, child: Text('15 min')),
+                    const DropdownMenuItem(
+                      value: SettingsStore.autoLockOnDeviceLock,
+                      child: Text('Until device locks'),
                     ),
-                    subtitle: const Text(
-                      'Automatically lock the vault when your Mac goes to sleep, the display sleeps, or the screen is locked',
-                    ),
-                    value: lockOnScreenLock,
-                    onChanged: (val) {
-                      ref.read(lockOnScreenLockProvider.notifier).state = val;
-                    },
-                  ),
-                  const Divider(height: 1, indent: 52),
-                  SwitchListTile.adaptive(
-                    contentPadding: EdgeInsets.zero,
-                    secondary: const SettingsIconBadge(
-                      icon: CupertinoIcons.macwindow,
-                    ),
-                    title: const Text(
-                      'Lock when main window closes',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: const Text(
-                      'Immediately lock the vault when closing the main NexxPass window (⌘W)',
-                    ),
-                    value: lockOnWindowClose,
-                    onChanged: (val) {
-                      ref.read(lockOnWindowCloseProvider.notifier).state = val;
-                    },
-                  ),
-                ] else ...[
-                  const Divider(height: 1, indent: 52),
-                  SwitchListTile.adaptive(
-                    contentPadding: EdgeInsets.zero,
-                    secondary: const SettingsIconBadge(
-                      icon: CupertinoIcons.shield,
-                    ),
-                    title: const Text(
-                      'Screen capture protection',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: const Text(
-                      'Blocks screenshots and app switcher preview (FLAG_SECURE)',
-                    ),
-                    value: flagSecure,
-                    onChanged: (val) {
-                      ref.read(flagSecureEnabledProvider.notifier).state = val;
-                      unawaited(() async {
-                        try {
-                          await PlatformService.setSecureFlag(val);
-                        } catch (_) {}
-                      }());
-                    },
-                  ),
-                ],
-              ],
-            ),
-          ),
-          SettingsSectionHeader(
-            title: isMacOS
-                ? 'TOUCH ID & QUICK UNLOCK'
-                : 'QUICK UNLOCK (BIOMETRIC)',
-          ),
-          FrostedSettingsCard(
-            child: Column(
-              children: [
-                SwitchListTile.adaptive(
+                    const DropdownMenuItem(value: -1, child: Text('Never')),
+                  ],
+                  onChanged: (val) {
+                    if (val != null) {
+                      ref.read(autoLockTimeoutProvider.notifier).state = val;
+                    }
+                  },
+                ),
+              ),
+              if (isMacOS) ...[
+                const Divider(height: 1, indent: 52),
+                AppSwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   secondary: const SettingsIconBadge(
-                    icon: CupertinoIcons.viewfinder_circle,
+                    icon: CupertinoIcons.moon_zzz,
                   ),
-                  title: Text(
-                    isMacOS
-                        ? 'Unlock with Touch ID'
-                        : 'Use biometrics to unlock',
-                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  title: const Text(
+                    'Lock when Mac sleeps or screen locks',
+                    style: TextStyle(fontWeight: FontWeight.w600),
                   ),
-                  subtitle: quickUnlock
-                      ? Text(
-                          isMacOS
-                              ? 'Unlock the vault and Menu Bar popover with Touch ID or Apple Watch'
-                              : 'Unlock with a fingerprint or face match',
-                        )
-                      : Text(
-                          isMacOS
-                              ? 'Your secret stays sealed in the macOS Secure Enclave & Keychain'
-                              : 'Your secret stays sealed in device hardware',
-                        ),
-                  value: quickUnlock,
-                  onChanged: (val) => _setBiometricEnabled(val),
+                  subtitle: const Text(
+                    'Lock when the Mac sleeps or the screen locks',
+                  ),
+                  value: lockOnScreenLock,
+                  onChanged: (val) {
+                    ref.read(lockOnScreenLockProvider.notifier).state = val;
+                  },
                 ),
-                AnimatedSize(
-                  duration: const Duration(milliseconds: 240),
-                  curve: Curves.easeOutCubic,
-                  child: quickUnlock
-                      ? Column(
-                          children: [
-                            const Divider(height: 1, indent: 52),
-                            ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: const SettingsIconBadge(
-                                icon: CupertinoIcons.timer,
-                              ),
-                              title: const Text(
-                                'Require master password',
-                                style: TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                              subtitle: Text(
-                                'Re-verify after $reverifyDays days of quick unlock',
-                              ),
-                              trailing: DropdownButton<int>(
-                                value: reverifyDays,
-                                underline: const SizedBox(),
-                                borderRadius: BorderRadius.circular(14),
-                                items: const [
-                                  DropdownMenuItem(value: 7, child: Text('7 days')),
-                                  DropdownMenuItem(value: 14, child: Text('14 days')),
-                                  DropdownMenuItem(value: 30, child: Text('30 days')),
-                                ],
-                                onChanged: (val) {
-                                  if (val != null) {
-                                    ref
-                                        .read(reverifyIntervalDaysProvider.notifier)
-                                        .state = val;
-                                    unawaited(() async {
-                                      try {
-                                        await VaultService.instance
-                                            .setReverificationIntervalDays(val);
-                                      } catch (_) {}
-                                    }());
-                                  }
-                                },
-                              ),
+                const Divider(height: 1, indent: 52),
+                AppSwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: const SettingsIconBadge(
+                    icon: CupertinoIcons.macwindow,
+                  ),
+                  title: const Text(
+                    'Lock when main window closes',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: const Text('Lock when you close the window (⌘W)'),
+                  value: lockOnWindowClose,
+                  onChanged: (val) {
+                    ref.read(lockOnWindowCloseProvider.notifier).state = val;
+                  },
+                ),
+              ] else ...[
+                const Divider(height: 1, indent: 52),
+                AppSwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: const SettingsIconBadge(
+                    icon: CupertinoIcons.shield,
+                  ),
+                  title: const Text(
+                    'Screen capture protection',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: const Text('Block screenshots and the app preview'),
+                  value: flagSecure,
+                  onChanged: (val) {
+                    ref.read(flagSecureEnabledProvider.notifier).state = val;
+                    unawaited(() async {
+                      try {
+                        await PlatformService.setSecureFlag(val);
+                      } catch (_) {}
+                    }());
+                  },
+                ),
+              ],
+            ],
+          ),
+        ),
+        SettingsSectionHeader(
+          title: isMacOS
+              ? 'TOUCH ID & QUICK UNLOCK'
+              : 'QUICK UNLOCK (BIOMETRIC)',
+        ),
+        FrostedSettingsCard(
+          child: Column(
+            children: [
+              AppSwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                secondary: const SettingsIconBadge(
+                  icon: CupertinoIcons.viewfinder_circle,
+                ),
+                title: Text(
+                  isMacOS ? 'Unlock with Touch ID' : 'Use biometrics to unlock',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: quickUnlock
+                    ? Text(
+                        isMacOS
+                            ? 'Unlock the vault and Menu Bar popover with Touch ID or Apple Watch'
+                            : 'Unlock with a fingerprint or face match',
+                      )
+                    : Text(
+                        isMacOS
+                            ? 'Your secret stays sealed in the macOS Secure Enclave & Keychain'
+                            : 'Your secret stays sealed in device hardware',
+                      ),
+                value: quickUnlock,
+                onChanged: (val) => _setBiometricEnabled(val),
+              ),
+              AnimatedSize(
+                duration: const Duration(milliseconds: 240),
+                curve: Curves.easeOutCubic,
+                child: quickUnlock
+                    ? Column(
+                        children: [
+                          const Divider(height: 1, indent: 52),
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: const SettingsIconBadge(
+                              icon: CupertinoIcons.timer,
                             ),
-                            const Divider(height: 1, indent: 52),
-                            SwitchListTile.adaptive(
-                              contentPadding: EdgeInsets.zero,
-                              secondary: const SettingsIconBadge(
-                                icon: CupertinoIcons.number,
-                              ),
-                              title: Text(
-                                isMacOS
-                                    ? 'Allow macOS login password fallback'
-                                    : 'Allow device PIN/password fallback',
-                                style: const TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                              subtitle: Text(
-                                isMacOS
-                                    ? 'Allow unlocking with your Mac user account password when Touch ID is unavailable. Takes effect at the next enrollment.'
-                                    : 'Authenticate with phone unlock method as a fallback. Takes effect at the next enrolment.',
-                              ),
-                              value: pinFallback,
+                            title: const Text(
+                              'Require master password',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: Text(
+                              'Re-verify after $reverifyDays days of quick unlock',
+                            ),
+                            trailing: DropdownButton<int>(
+                              value: reverifyDays,
+                              underline: const SizedBox(),
+                              borderRadius: BorderRadius.circular(AppRadius.md),
+                              items: const [
+                                DropdownMenuItem(
+                                  value: 7,
+                                  child: Text('7 days'),
+                                ),
+                                DropdownMenuItem(
+                                  value: 14,
+                                  child: Text('14 days'),
+                                ),
+                                DropdownMenuItem(
+                                  value: 30,
+                                  child: Text('30 days'),
+                                ),
+                              ],
                               onChanged: (val) {
-                                ref
-                                    .read(pinFallbackEnabledProvider.notifier)
-                                    .state = val;
-                                unawaited(() async {
-                                  try {
-                                    await VaultService.instance
-                                        .setPinFallbackEnabled(val);
-                                  } catch (_) {}
-                                }());
+                                if (val != null) {
+                                  ref
+                                          .read(
+                                            reverifyIntervalDaysProvider
+                                                .notifier,
+                                          )
+                                          .state =
+                                      val;
+                                  unawaited(() async {
+                                    try {
+                                      await VaultService.instance
+                                          .setReverificationIntervalDays(val);
+                                    } catch (_) {}
+                                  }());
+                                }
                               },
                             ),
-                          ],
-                        )
-                      : const SizedBox.shrink(),
-                ),
-              ],
-            ),
+                          ),
+                          const Divider(height: 1, indent: 52),
+                          AppSwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            secondary: const SettingsIconBadge(
+                              icon: CupertinoIcons.number,
+                            ),
+                            title: Text(
+                              isMacOS
+                                  ? 'Allow macOS login password fallback'
+                                  : 'Allow device PIN/password fallback',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            subtitle: Text(
+                              isMacOS
+                                  ? 'Allow unlocking with your Mac user account password when Touch ID is unavailable. Takes effect at the next enrollment.'
+                                  : 'Authenticate with phone unlock method as a fallback. Takes effect at the next enrolment.',
+                            ),
+                            value: pinFallback,
+                            onChanged: (val) {
+                              ref
+                                      .read(pinFallbackEnabledProvider.notifier)
+                                      .state =
+                                  val;
+                              unawaited(() async {
+                                try {
+                                  await VaultService.instance
+                                      .setPinFallbackEnabled(val);
+                                } catch (_) {}
+                              }());
+                            },
+                          ),
+                        ],
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ],
           ),
-          const SettingsSectionHeader(title: 'CLIPBOARD & DATA PRIVACY'),
-          FrostedSettingsCard(
-            child: Column(
-              children: [
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const SettingsIconBadge(
-                    icon: CupertinoIcons.timer,
-                  ),
-                  title: const Text(
-                    'Clipboard auto-clear',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: Text(
-                    isMacOS
-                        ? '$clipTimeout seconds • Marked concealed for macOS clipboard managers'
-                        : '$clipTimeout seconds (minimum 10s)',
-                  ),
-                  trailing: DropdownButton<int>(
-                    value: clipTimeout,
-                    underline: const SizedBox(),
-                    borderRadius: BorderRadius.circular(14),
-                    items: [
-                      if (![10, 30, 60, 120].contains(clipTimeout))
-                        DropdownMenuItem(
-                          value: clipTimeout,
-                          child: Text('${clipTimeout}s'),
-                        ),
-                      const DropdownMenuItem(value: 10, child: Text('10s')),
-                      const DropdownMenuItem(value: 30, child: Text('30s')),
-                      const DropdownMenuItem(value: 60, child: Text('60s')),
-                      const DropdownMenuItem(value: 120, child: Text('2 min')),
-                    ],
-                    onChanged: (val) {
-                      if (val != null) {
-                        ref.read(clipboardTimeoutProvider.notifier).state = val;
-                      }
-                    },
-                  ),
+        ),
+        const SettingsSectionHeader(title: 'CLIPBOARD & DATA PRIVACY'),
+        FrostedSettingsCard(
+          child: Column(
+            children: [
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const SettingsIconBadge(icon: CupertinoIcons.timer),
+                title: const Text(
+                  'Clipboard auto-clear',
+                  style: TextStyle(fontWeight: FontWeight.w600),
                 ),
-                if (isMacOS) ...[
-                  const Divider(height: 1, indent: 52),
-                  SwitchListTile.adaptive(
-                    contentPadding: EdgeInsets.zero,
-                    secondary: const SettingsIconBadge(
-                      icon: CupertinoIcons.doc_on_clipboard,
-                    ),
-                    title: const Text(
-                      'Block Universal Clipboard (Handoff)',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: const Text(
-                      'Keep copied passwords and 2FA codes on this Mac only and prevent syncing to nearby iPhone or iPad devices',
-                    ),
-                    value: localOnlyClipboard,
-                    onChanged: (val) {
-                      ref.read(localOnlyClipboardProvider.notifier).state = val;
-                    },
-                  ),
-                ],
+                subtitle: Text(
+                  isMacOS
+                      ? '$clipTimeout seconds • Marked concealed for macOS clipboard managers'
+                      : '$clipTimeout seconds (minimum 10s)',
+                ),
+                trailing: DropdownButton<int>(
+                  value: clipTimeout,
+                  underline: const SizedBox(),
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  items: [
+                    if (![10, 30, 60, 120].contains(clipTimeout))
+                      DropdownMenuItem(
+                        value: clipTimeout,
+                        child: Text('${clipTimeout}s'),
+                      ),
+                    const DropdownMenuItem(value: 10, child: Text('10s')),
+                    const DropdownMenuItem(value: 30, child: Text('30s')),
+                    const DropdownMenuItem(value: 60, child: Text('60s')),
+                    const DropdownMenuItem(value: 120, child: Text('2 min')),
+                  ],
+                  onChanged: (val) {
+                    if (val != null) {
+                      ref.read(clipboardTimeoutProvider.notifier).state = val;
+                    }
+                  },
+                ),
+              ),
+              if (isMacOS) ...[
                 const Divider(height: 1, indent: 52),
-                SwitchListTile.adaptive(
+                AppSwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   secondary: const SettingsIconBadge(
-                    icon: CupertinoIcons.photo,
+                    icon: CupertinoIcons.doc_on_clipboard,
                   ),
                   title: const Text(
-                    'Show website icons',
+                    'Block Universal Clipboard (Handoff)',
                     style: TextStyle(fontWeight: FontWeight.w600),
                   ),
                   subtitle: const Text(
-                    'Downloads icons from Google’s favicon service (privacy opt-in)',
+                    'Don’t share copies with your iPhone or iPad',
                   ),
-                  value: websiteIcons,
+                  value: localOnlyClipboard,
                   onChanged: (val) {
-                    ref.read(websiteIconsEnabledProvider.notifier).state = val;
+                    ref.read(localOnlyClipboardProvider.notifier).state = val;
                   },
                 ),
               ],
-            ),
+              const Divider(height: 1, indent: 52),
+              AppSwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                secondary: const SettingsIconBadge(icon: CupertinoIcons.photo),
+                title: const Text(
+                  'Show website icons',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: const Text('Fetched from Google’s icon service'),
+                value: websiteIcons,
+                onChanged: (val) {
+                  ref.read(websiteIconsEnabledProvider.notifier).state = val;
+                },
+              ),
+            ],
           ),
-          const SettingsSectionHeader(title: 'CAPTURE & AUTOFILL'),
-          FrostedSettingsCard(
-            child: Column(
-              children: [
-                SwitchListTile.adaptive(
+        ),
+        const SettingsSectionHeader(title: 'SUGGESTIONS'),
+        FrostedSettingsCard(
+          child: Column(
+            children: [
+              AppSwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                secondary: const SettingsIconBadge(icon: Icons.history_rounded),
+                title: const Text(
+                  'Learn from usage',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: const Text(_usageSubtitle),
+                value: ref.watch(trackUsageProvider),
+                onChanged: (val) {
+                  ref.read(trackUsageProvider.notifier).state = val;
+                },
+              ),
+              if (!kIsWeb && Platform.isAndroid) ...[
+                const Divider(height: 1, indent: 52),
+                AppSwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  secondary: const SettingsIconBadge(
-                    icon: Icons.http_rounded,
-                  ),
+                  secondary: const SettingsIconBadge(icon: Icons.pin_outlined),
                   title: const Text(
-                    'Allow insecure captures',
+                    'Copy 2FA code after autofill',
                     style: TextStyle(fontWeight: FontWeight.w600),
                   ),
-                  subtitle: const Text(
-                    'Permit saving credentials from non-HTTPS (HTTP) links',
-                  ),
-                  value: allowInsecureCaptures,
+                  subtitle: const Text('Ready to paste on the next screen'),
+                  value: ref.watch(autofillCopyTotpProvider),
                   onChanged: (val) {
-                    ref.read(allowInsecureCapturesProvider.notifier).state =
-                        val;
+                    ref.read(autofillCopyTotpProvider.notifier).state = val;
                   },
                 ),
-                const Divider(height: 1, indent: 52),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const SettingsIconBadge(
-                    icon: Icons.block_rounded,
-                  ),
-                  title: const Text(
-                    'Capture blacklist',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: Text(
-                    captureBlacklist.isEmpty
-                        ? 'No blocked domains or apps'
-                        : '${captureBlacklist.length} blocked '
+              ],
+              const Divider(height: 1, indent: 52),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const SettingsIconBadge(
+                  icon: Icons.delete_sweep_rounded,
+                ),
+                title: const Text(
+                  'Clear usage history',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: const Text('Suggestions go back to the vault order'),
+                onTap: () => _clearUsage(context),
+              ),
+            ],
+          ),
+        ),
+        const SettingsSectionHeader(title: 'CAPTURE & AUTOFILL'),
+        FrostedSettingsCard(
+          child: Column(
+            children: [
+              AppSwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                secondary: const SettingsIconBadge(icon: Icons.http_rounded),
+                title: const Text(
+                  'Allow insecure captures',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: const Text('Save logins from http:// sites'),
+                value: allowInsecureCaptures,
+                onChanged: (val) {
+                  ref.read(allowInsecureCapturesProvider.notifier).state = val;
+                },
+              ),
+              const Divider(height: 1, indent: 52),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const SettingsIconBadge(icon: Icons.block_rounded),
+                title: const Text(
+                  'Capture blacklist',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  captureBlacklist.isEmpty
+                      ? 'No blocked domains or apps'
+                      : '${captureBlacklist.length} blocked '
                             '${captureBlacklist.length == 1 ? 'entry' : 'entries'}',
-                  ),
-                  trailing: const Icon(Icons.chevron_right, size: 20),
-                  onTap: () => _showBlacklistDialog(context),
                 ),
-              ],
-            ),
+                trailing: const Icon(Icons.chevron_right, size: 20),
+                onTap: () => _showBlacklistDialog(context),
+              ),
+            ],
           ),
-        ],
-      );
+        ),
+      ],
+    );
 
     if (!widget.showAppBar) {
-      return Scaffold(
-        backgroundColor: Colors.transparent,
-        body: body,
-      );
+      return Scaffold(backgroundColor: Colors.transparent, body: body);
     }
 
     return Scaffold(
       extendBodyBehindAppBar: true,
-      appBar: buildFrostedAppBar(
-        context: context,
-        title: 'Security',
-      ),
+      appBar: buildFrostedAppBar(context: context, title: 'Security'),
       body: body,
     );
+  }
+
+  static const String _usageSubtitle =
+      'Put the account you use on a site first. Kept on this device only, '
+      'encrypted, never synced or exported';
+
+  Future<void> _clearUsage(BuildContext context) async {
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    try {
+      await UsageService.instance.clear();
+      if (overlay != null) {
+        AppToast.snackOn(
+          overlay,
+          const SnackBar(content: Text('Usage history cleared')),
+        );
+      }
+    } catch (_) {
+      if (overlay != null) {
+        AppToast.snackOn(
+          overlay,
+          const SnackBar(content: Text('Could not clear usage history')),
+        );
+      }
+    }
   }
 
   void _showBlacklistDialog(BuildContext context) {
@@ -907,8 +1002,9 @@ class _SecuritySettingsScreenState
           final scheme = Theme.of(ctx).colorScheme;
 
           void addEntry() {
-            final normalized =
-                SettingsStore.normalizeBlacklistEntry(controller.text);
+            final normalized = SettingsStore.normalizeBlacklistEntry(
+              controller.text,
+            );
             if (normalized.isEmpty) return;
             if (!entries.contains(normalized)) {
               dialogRef.read(captureBlacklistProvider.notifier).state = [
@@ -921,8 +1017,7 @@ class _SecuritySettingsScreenState
 
           return MacosGlassDialog(
             title: 'Capture Blacklist',
-            subtitle:
-                'NexxPass will not offer to save or autofill credentials on these domains or apps.',
+            subtitle: 'No saving or filling on these sites and apps.',
             icon: CupertinoIcons.nosign,
             iconColor: scheme.error,
             maxWidth: 420,
@@ -964,9 +1059,8 @@ class _SecuritySettingsScreenState
                     child: Text(
                       'No blocked domains or apps yet.',
                       textAlign: TextAlign.center,
-                      style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
+                      style: Theme.of(ctx).textTheme.bodySmall
+                          ?.copyWith(color: scheme.onSurfaceVariant),
                     ),
                   )
                 else
@@ -976,7 +1070,7 @@ class _SecuritySettingsScreenState
                       color: Theme.of(ctx).brightness == Brightness.dark
                           ? Colors.white.withValues(alpha: 0.04)
                           : Colors.black.withValues(alpha: 0.03),
-                      borderRadius: BorderRadius.circular(16),
+                      borderRadius: BorderRadius.circular(AppRadius.md),
                       border: Border.all(
                         color: MacosUiTokens.hairline(
                           Theme.of(ctx).brightness == Brightness.dark,
@@ -1040,7 +1134,10 @@ class _SecuritySettingsScreenState
 }
 
 class _MasterPasswordReentryDialog extends ConsumerStatefulWidget {
-  const _MasterPasswordReentryDialog();
+  const _MasterPasswordReentryDialog({required this.verify});
+
+  /// Checks the password and returns the result the dialog closes with.
+  final Future<List<int>> Function(String password) verify;
 
   @override
   ConsumerState<_MasterPasswordReentryDialog> createState() =>
@@ -1051,6 +1148,8 @@ class _MasterPasswordReentryDialogState
     extends ConsumerState<_MasterPasswordReentryDialog> {
   final _passwordCtrl = TextEditingController();
   bool _obscure = true;
+  bool _checking = false;
+  String? _error;
 
   @override
   void dispose() {
@@ -1058,10 +1157,32 @@ class _MasterPasswordReentryDialogState
     super.dispose();
   }
 
-  void _submit() {
+  Future<void> _submit() async {
     final password = _passwordCtrl.text;
-    if (password.isNotEmpty) {
-      Navigator.of(context).pop(password);
+    if (password.isEmpty || _checking) return;
+    setState(() {
+      _checking = true;
+      _error = null;
+    });
+    try {
+      final result = await widget.verify(password);
+      if (mounted) {
+        Navigator.of(context).pop(result);
+      } else {
+        result.fillRange(0, result.length, 0);
+      }
+    } on VaultError catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _checking = false;
+        _error = e.userMessage;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _checking = false;
+        _error = 'Could not check the password.';
+      });
     }
   }
 
@@ -1075,29 +1196,40 @@ class _MasterPasswordReentryDialogState
       actions: [
         MacosGlassPillButton(
           label: 'Cancel',
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: _checking ? null : () => Navigator.of(context).pop(),
         ),
         MacosGlassPillButton(
-          label: 'Confirm',
+          label: _checking ? 'Checking…' : 'Confirm',
           primary: true,
-          onPressed: _submit,
+          onPressed: _checking ? null : _submit,
         ),
       ],
       child: TextField(
         controller: _passwordCtrl,
         obscureText: _obscure,
         autofocus: true,
+        enabled: !_checking,
         onSubmitted: (_) => _submit(),
         decoration: InputDecoration(
           labelText: 'Master password',
+          errorText: _error,
           prefixIcon: const Icon(CupertinoIcons.lock, size: 18),
-          suffixIcon: IconButton(
-            icon: Icon(
-              _obscure ? CupertinoIcons.eye : CupertinoIcons.eye_slash,
-              size: 18,
-            ),
-            onPressed: () => setState(() => _obscure = !_obscure),
-          ),
+          suffixIcon: _checking
+              ? const Padding(
+                  padding: EdgeInsets.all(14),
+                  child: SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: RoundedSpinner(strokeWidth: 2),
+                  ),
+                )
+              : IconButton(
+                  icon: Icon(
+                    _obscure ? CupertinoIcons.eye : CupertinoIcons.eye_slash,
+                    size: 18,
+                  ),
+                  onPressed: () => setState(() => _obscure = !_obscure),
+                ),
         ),
       ),
     );
@@ -1139,7 +1271,12 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
     final hasUpper = RegExp(r'[A-Z]').hasMatch(password);
     final hasDigit = RegExp(r'\d').hasMatch(password);
     final hasSymbol = RegExp(r'[^a-zA-Z0-9]').hasMatch(password);
-    final classes = [hasLower, hasUpper, hasDigit, hasSymbol].where((b) => b).length;
+    final classes = [
+      hasLower,
+      hasUpper,
+      hasDigit,
+      hasSymbol,
+    ].where((b) => b).length;
     if (classes >= 3) score++;
     if (password.length >= 16 && classes >= 3) score++;
     return score.clamp(0, 4);
@@ -1187,8 +1324,9 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
 
       if (!mounted) return;
       Navigator.of(context).pop();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Master password updated successfully.')),
+      AppToast.snack(
+        context,
+        const SnackBar(content: Text('Master password updated')),
       );
     } on VaultError catch (e) {
       setState(() => _error = e.userMessage);
@@ -1267,9 +1405,7 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
           ),
           if (newPassword.isNotEmpty) ...[
             const SizedBox(height: 10),
-            MacosStrengthSegments(
-              score: _estimateStrengthScore(newPassword),
-            ),
+            MacosStrengthSegments(score: _estimateStrengthScore(newPassword)),
           ],
           const SizedBox(height: 12),
           TextField(
@@ -1300,10 +1436,8 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
               decoration: BoxDecoration(
                 color: scheme.errorContainer.withValues(alpha: 0.7),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: scheme.error.withValues(alpha: 0.35),
-                ),
+                borderRadius: BorderRadius.circular(AppRadius.md),
+                border: Border.all(color: scheme.error.withValues(alpha: 0.35)),
               ),
               child: Text(
                 _error!,

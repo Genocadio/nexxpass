@@ -7,6 +7,7 @@ import '../authentication/providers/auth_provider.dart';
 import '../biometric/providers/biometric_providers.dart';
 import '../../widgets/filled_button_spinner.dart';
 import 'passkey_ceremony.dart';
+import '../../widgets/rounded_spinner.dart';
 
 /// Full-screen overlay that renders the in-flight passkey ceremony.
 ///
@@ -55,7 +56,8 @@ class PasskeyCeremonyOverlay extends ConsumerWidget {
             // mid-operation — tapping away during a Rust call would leave
             // the relying party hanging until its timeout.
             ModalBarrier(
-              dismissible: state.status == PasskeyCeremonyStatus.error ||
+              dismissible:
+                  state.status == PasskeyCeremonyStatus.error ||
                   state.status == PasskeyCeremonyStatus.done,
               color: Colors.black54,
               onDismiss: () => controller.cancel(),
@@ -81,12 +83,12 @@ class PasskeyCeremonyOverlay extends ConsumerWidget {
                           rpLabel: rpLabel,
                           candidates: state.attachCandidates,
                         ),
-                        PasskeyCeremonyStatus.verifying =>
-                          _ProgressCard(
-                            title: 'Verify it\'s you',
-                            subtitle: 'Confirm it\'s you to continue with '
-                                '$rpLabel.',
-                          ),
+                        PasskeyCeremonyStatus.verifying => _ProgressCard(
+                          title: 'Verify it\'s you',
+                          subtitle:
+                              'Confirm it\'s you to continue with '
+                              '$rpLabel.',
+                        ),
                         PasskeyCeremonyStatus.working => _ProgressCard(
                           title: state.flow == 'create'
                               ? 'Creating passkey'
@@ -102,11 +104,11 @@ class PasskeyCeremonyOverlay extends ConsumerWidget {
                         ),
                         PasskeyCeremonyStatus.error => _ErrorCard(
                           controller: controller,
-                          message: state.errorMessage ??
+                          message:
+                              state.errorMessage ??
                               'The passkey request could not be completed.',
                         ),
-                        PasskeyCeremonyStatus.idle =>
-                          const SizedBox.shrink(),
+                        PasskeyCeremonyStatus.idle => const SizedBox.shrink(),
                       },
                     ),
                   ),
@@ -179,11 +181,7 @@ class _UnlockCardState extends ConsumerState<_UnlockCard> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Icon(
-          Icons.key,
-          size: 40,
-          color: theme.colorScheme.primary,
-        ),
+        Icon(Icons.key, size: 40, color: theme.colorScheme.primary),
         const SizedBox(height: 16),
         Text(
           'Unlock NexxPass',
@@ -229,9 +227,7 @@ class _UnlockCardState extends ConsumerState<_UnlockCard> {
         ],
         const SizedBox(height: 8),
         TextButton(
-          onPressed: _submitting
-              ? null
-              : () => widget.controller.cancel(),
+          onPressed: _submitting ? null : () => widget.controller.cancel(),
           child: const Text('Cancel'),
         ),
       ],
@@ -330,11 +326,7 @@ class _ProgressCard extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const SizedBox(
-          height: 40,
-          width: 40,
-          child: CircularProgressIndicator(),
-        ),
+        const SizedBox(height: 40, width: 40, child: RoundedSpinner()),
         const SizedBox(height: 24),
         Text(title, style: theme.textTheme.titleMedium),
         const SizedBox(height: 8),

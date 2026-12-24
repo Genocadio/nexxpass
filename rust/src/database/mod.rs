@@ -292,6 +292,36 @@ fn create_shared_schema(conn: &Connection) -> Result<(), NexxError> {
             version INTEGER NOT NULL,
             live    INTEGER NOT NULL
         );
+
+        -- Pulled items this device could not read, kept sealed exactly as they
+        -- arrived so a later build (or a rescue) can still reach them. They are
+        -- never imported, shown or pushed.
+        CREATE TABLE IF NOT EXISTS sync_quarantine (
+            item_id        TEXT NOT NULL,
+            version        INTEGER NOT NULL,
+            key_version    INTEGER NOT NULL,
+            blob           TEXT NOT NULL,
+            reason         TEXT NOT NULL,
+            quarantined_at INTEGER NOT NULL,
+            PRIMARY KEY (item_id, version)
+        );
+
+        -- Which records are used and how often (vault/usage.rs), sealed under
+        -- the DEK. This device only: never synced or exported.
+        CREATE TABLE IF NOT EXISTS usage_stats (
+            id         INTEGER PRIMARY KEY CHECK (id = 1),
+            nonce      BLOB NOT NULL,
+            ciphertext BLOB NOT NULL
+        );
+
+        -- The last synced plaintext of a record that has unsynced local edits,
+        -- sealed under the DEK. It is the common ancestor a pull merges local
+        -- and remote edits against, field by field.
+        CREATE TABLE IF NOT EXISTS sync_base (
+            item_id    TEXT PRIMARY KEY,
+            nonce      BLOB NOT NULL,
+            ciphertext BLOB NOT NULL
+        );
         ",
         free = throttle::DEFAULT_FREE_ATTEMPTS,
         base = throttle::DEFAULT_BASE_DELAY_SECS,
@@ -944,6 +974,126 @@ pub fn sync_outbox_acknowledge(
 
 pub fn sync_outbox_clear(conn: &Connection) -> Result<(), NexxError> {
     conn.execute("DELETE FROM sync_outbox", [])?;
+    conn.execute("DELETE FROM sync_base", [])?;
+    Ok(())
+}
+
+/// The pending outbox row for one item, if any.
+pub fn sync_outbox_get_for_item(
+    conn: &Connection,
+    item_id: &str,
+) -> Result<Option<SyncMutationRow>, NexxError> {
+    let mut stmt = conn.prepare(
+        "SELECT operation_id, op, item_id, base_version, key_version, blob, created_at
+         FROM sync_outbox WHERE item_id = ?1",
+    )?;
+    let mut rows = stmt.query(params![item_id])?;
+    if let Some(row) = rows.next()? {
+        Ok(Some(SyncMutationRow {
+            operation_id: row.get(0)?,
+            op: row.get(1)?,
+            item_id: row.get(2)?,
+            base_version: row.get(3)?,
+            key_version: row.get(4)?,
+            blob: row.get(5)?,
+            created_at: row.get(6)?,
+        }))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Item ids of the outbox rows with these operation ids (rows that exist).
+pub fn sync_outbox_item_ids_for_operations(
+    conn: &Connection,
+    operation_ids: &[String],
+) -> Result<Vec<String>, NexxError> {
+    let mut out = Vec::new();
+    let mut stmt = conn.prepare("SELECT item_id FROM sync_outbox WHERE operation_id = ?1")?;
+    for op_id in operation_ids {
+        let mut rows = stmt.query(params![op_id])?;
+        if let Some(row) = rows.next()? {
+            out.push(row.get(0)?);
+        }
+    }
+    Ok(out)
+}
+
+// ── Sync quarantine ───────────────────────────────────────────────────────
+
+pub fn sync_quarantine_add(
+    conn: &Connection,
+    item_id: &str,
+    version: i64,
+    key_version: i64,
+    blob: &str,
+    reason: &str,
+    now: i64,
+) -> Result<(), NexxError> {
+    conn.execute(
+        "INSERT OR REPLACE INTO sync_quarantine
+            (item_id, version, key_version, blob, reason, quarantined_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![item_id, version, key_version, blob, reason, now],
+    )?;
+    Ok(())
+}
+
+pub fn sync_quarantine_count(conn: &Connection) -> Result<i64, NexxError> {
+    Ok(conn.query_row("SELECT COUNT(*) FROM sync_quarantine", [], |r| r.get(0))?)
+}
+
+/// A newer readable version of an item supersedes every quarantined one.
+pub fn sync_quarantine_remove_item(conn: &Connection, item_id: &str) -> Result<(), NexxError> {
+    conn.execute(
+        "DELETE FROM sync_quarantine WHERE item_id = ?1",
+        params![item_id],
+    )?;
+    Ok(())
+}
+
+// ── Sync merge base ───────────────────────────────────────────────────────
+
+pub fn sync_base_exists(conn: &Connection, item_id: &str) -> Result<bool, NexxError> {
+    let n: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sync_base WHERE item_id = ?1",
+        params![item_id],
+        |r| r.get(0),
+    )?;
+    Ok(n > 0)
+}
+
+/// A sealed merge base: `(nonce, ciphertext)`.
+pub type SealedSyncBase = (Vec<u8>, Vec<u8>);
+
+pub fn sync_base_load(
+    conn: &Connection,
+    item_id: &str,
+) -> Result<Option<SealedSyncBase>, NexxError> {
+    let mut stmt = conn.prepare("SELECT nonce, ciphertext FROM sync_base WHERE item_id = ?1")?;
+    let mut rows = stmt.query(params![item_id])?;
+    if let Some(row) = rows.next()? {
+        Ok(Some((row.get(0)?, row.get(1)?)))
+    } else {
+        Ok(None)
+    }
+}
+
+pub fn sync_base_save(
+    conn: &Connection,
+    item_id: &str,
+    nonce: &[u8],
+    ciphertext: &[u8],
+) -> Result<(), NexxError> {
+    conn.execute(
+        "INSERT OR REPLACE INTO sync_base (item_id, nonce, ciphertext) VALUES (?1, ?2, ?3)",
+        params![item_id, nonce, ciphertext],
+    )?;
+    Ok(())
+}
+
+pub fn sync_base_remove(conn: &Connection, item_id: &str) -> Result<(), NexxError> {
+    conn.execute("DELETE FROM sync_base WHERE item_id = ?1", params![item_id])?;
     Ok(())
 }
 
@@ -1299,6 +1449,31 @@ pub fn sync_secrets_get(conn: &Connection) -> Result<Option<(Vec<u8>, Vec<u8>)>,
     } else {
         Ok(None)
     }
+}
+
+pub fn usage_stats_set(conn: &Connection, nonce: &[u8], ciphertext: &[u8]) -> Result<(), NexxError> {
+    conn.execute(
+        "INSERT INTO usage_stats (id, nonce, ciphertext) VALUES (1, ?1, ?2)
+         ON CONFLICT(id) DO UPDATE SET nonce = excluded.nonce, ciphertext = excluded.ciphertext",
+        params![nonce, ciphertext],
+    )?;
+    Ok(())
+}
+
+#[allow(clippy::type_complexity)]
+pub fn usage_stats_get(conn: &Connection) -> Result<Option<(Vec<u8>, Vec<u8>)>, NexxError> {
+    let mut stmt = conn.prepare("SELECT nonce, ciphertext FROM usage_stats WHERE id = 1")?;
+    let mut rows = stmt.query([])?;
+    if let Some(row) = rows.next()? {
+        Ok(Some((row.get(0)?, row.get(1)?)))
+    } else {
+        Ok(None)
+    }
+}
+
+pub fn usage_stats_clear(conn: &Connection) -> Result<(), NexxError> {
+    conn.execute("DELETE FROM usage_stats WHERE id = 1", [])?;
+    Ok(())
 }
 
 pub fn sync_secrets_clear(conn: &Connection) -> Result<(), NexxError> {

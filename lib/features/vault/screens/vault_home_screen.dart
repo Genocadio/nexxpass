@@ -20,6 +20,8 @@ import '../../../services/favicon_cache.dart';
 import '../../../services/sync/sync_conflict_service.dart';
 import '../../../services/sync/sync_engine.dart';
 import '../../../services/system_theme_service.dart';
+import '../../../services/usage_service.dart';
+import '../../../services/platform_service.dart';
 import '../../../services/vault_service.dart';
 import '../../../core/constants/settings_store.dart';
 import '../../../widgets/app_dock.dart';
@@ -42,12 +44,18 @@ import '../providers/vault_provider.dart';
 import '../widgets/sync_conflict_banner.dart';
 import '../widgets/sync_conflict_dialog.dart';
 import 'record_detail_screen.dart';
+import 'trash_screen.dart';
 import 'record_edit_screen.dart';
 import '../../../widgets/desktop_title_bar.dart';
 import '../../../widgets/macos_ui_ref_kit.dart';
+import '../../../core/utils/platform_ui.dart';
+import '../../../widgets/app_toast.dart';
+import '../../../widgets/rounded_spinner.dart';
 
 /// Navigation tabs on the home screen single dock.
-enum _HomeTab { vault, monitor, generator, settings }
+/// `trash` is a desktop section only (beside the sidebar); on phones
+/// Recently Deleted is a pushed page.
+enum _HomeTab { vault, monitor, generator, settings, trash }
 
 enum _MonitorCategory { leaked, weak, reused, stale, expiring, noTwoFactor }
 
@@ -79,42 +87,36 @@ const _dashboardScopes = <String>[
 
 /// The label a scope wears — as a card and as the list page's title.
 /// Icon, label and tone for a dashboard card.
-(String, IconData, Color) _scopeMeta(String scope, ColorScheme scheme) =>
-    switch (scope) {
-      'all' => ('All', CupertinoIcons.square_grid_2x2, scheme.onSurfaceVariant),
-      'favorite' => ('Favorites', CupertinoIcons.star_fill, AppColors.favorite),
-      'login' => ('Logins', CupertinoIcons.person_crop_circle, scheme.primary),
-      'passkey' => (
-        'Passkeys',
-        CupertinoIcons.person_badge_plus,
-        AppColors.passkey,
-      ),
-      'card' => ('Cards', CupertinoIcons.creditcard, scheme.secondary),
-      'identity' => (
-        'Identities',
-        CupertinoIcons.person_crop_rectangle,
-        scheme.tertiary,
-      ),
-      'authenticator' => ('2FA', CupertinoIcons.timer, AppColors.authenticator),
-      'secure_note' => (
-        'Secure notes',
-        CupertinoIcons.doc_text,
-        AppColors.secureNote,
-      ),
-      'ssh_key' => (
-        'SSH keys',
-        CupertinoIcons.chevron_left_slash_chevron_right,
-        AppColors.sshKey,
-      ),
-      'wifi' => ('Wi-Fi', CupertinoIcons.wifi, AppColors.wifi),
-      'database' => ('Databases', CupertinoIcons.cube_box, AppColors.database),
-      'api_credential' => (
-        'API',
-        CupertinoIcons.slider_horizontal_3,
-        AppColors.api,
-      ),
-      _ => ('Records', CupertinoIcons.folder, scheme.primary),
-    };
+(String, IconData, Color) _scopeMeta(
+  String scope,
+  ColorScheme scheme,
+) => switch (scope) {
+  'all' => ('All', CupertinoIcons.square_grid_2x2, scheme.onSurfaceVariant),
+  'favorite' => ('Favorites', CupertinoIcons.star_fill, AppColors.favorite),
+  'login' => ('Logins', CupertinoIcons.person_crop_circle, scheme.onSurface),
+  'passkey' => ('Passkeys', CupertinoIcons.person_badge_plus, scheme.onSurface),
+  'card' => ('Cards', CupertinoIcons.creditcard, scheme.onSurface),
+  'identity' => (
+    'Identities',
+    CupertinoIcons.person_crop_rectangle,
+    scheme.tertiary,
+  ),
+  'authenticator' => ('2FA', CupertinoIcons.timer, scheme.onSurface),
+  'secure_note' => ('Secure notes', CupertinoIcons.doc_text, scheme.onSurface),
+  'ssh_key' => (
+    'SSH keys',
+    CupertinoIcons.chevron_left_slash_chevron_right,
+    scheme.onSurface,
+  ),
+  'wifi' => ('Wi-Fi', CupertinoIcons.wifi, scheme.onSurface),
+  'database' => ('Databases', CupertinoIcons.cube_box, scheme.onSurface),
+  'api_credential' => (
+    'API',
+    CupertinoIcons.slider_horizontal_3,
+    scheme.onSurface,
+  ),
+  _ => ('Records', CupertinoIcons.folder, scheme.onSurface),
+};
 
 String _recordTypeLabel(String type) => switch (type) {
   'card' => 'Card',
@@ -307,9 +309,48 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   /// the card while there is something in it to look at.
   int _trashCount = 0;
 
+  /// Items by last use (copy, fill, open site), newest first: what the
+  /// Recent strip and the macOS list's Recent section show.
+  List<String> _recentUsedIds = const [];
+
+  void _onUsageChanged() => unawaited(_loadRecentUsed());
+
+  Future<void> _loadRecentUsed() async {
+    List<String> ids;
+    try {
+      ids = await UsageService.instance.recentlyUsed(limit: 12);
+    } catch (_) {
+      return; // usage only orders the strip; never break the dashboard
+    }
+    if (!mounted || listEquals(ids, _recentUsedIds)) return;
+    setState(() => _recentUsedIds = ids);
+  }
+
+  /// Up to [limit] recently used items in [folder] (null: all folders).
+  /// Before anything has been used, the recently edited ones stand in.
+  List<rust.RecordListItem> _recentlyUsed(
+    List<rust.RecordListItem> all,
+    String? folder, {
+    List<rust.RecordListItem> fallback = const [],
+    int limit = 5,
+  }) {
+    if (_recentUsedIds.isEmpty) return fallback;
+    final byId = {for (final r in all) r.uuid: r};
+    final out = <rust.RecordListItem>[];
+    for (final id in _recentUsedIds) {
+      final r = byId[id];
+      if (r == null || (folder != null && r.folderUuid != folder)) continue;
+      out.add(r);
+      if (out.length == limit) break;
+    }
+    return out.isEmpty ? fallback : out;
+  }
+
   @override
   void initState() {
     super.initState();
+    UsageService.instance.changes.addListener(_onUsageChanged);
+    unawaited(_loadRecentUsed());
     // The default folder is created once, when the vault is. Deleting it is
     // a real decision: nothing here brings it back, so a vault that ends up
     // with no folder at all simply shows the "Add folder" state.
@@ -386,6 +427,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
 
   @override
   void dispose() {
+    UsageService.instance.changes.removeListener(_onUsageChanged);
     if (SystemThemeService.onMenuCommand == _handleMacMenuCommand) {
       SystemThemeService.onMenuCommand = null;
     }
@@ -437,16 +479,15 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       perfLog('vaultHome.dashboardReady in ${started.elapsedMilliseconds}ms');
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            const SnackBar(
-              content: Text(
-                "Couldn't load your vault. It retries when you "
-                "come back to the vault.",
-              ),
+        AppToast.snack(
+          context,
+          const SnackBar(
+            content: Text(
+              "Couldn't load your vault. It retries when you "
+              "come back to the vault.",
             ),
-          );
+          ),
+        );
       }
       _setLoading(false);
     }
@@ -494,15 +535,14 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       } catch (_) {}
     }
     if (!mounted || savedCount == 0) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            'Saved $savedCount credential${savedCount > 1 ? "s" : ""} captured from autofill.',
-          ),
+    AppToast.snack(
+      context,
+      SnackBar(
+        content: Text(
+          'Saved $savedCount credential${savedCount > 1 ? "s" : ""} captured from autofill.',
         ),
-      );
+      ),
+    );
   }
 
   Future<void> _refreshList() async {
@@ -533,6 +573,18 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       );
     }
   }
+
+  /// A restore or purge in the embedded trash: recount, and once the trash
+  /// is empty leave the section (its sidebar item disappears with it).
+  Future<void> _afterTrashChange() async {
+    await _loadTrashCount();
+    if (mounted && _trashCount == 0 && _currentTab == _HomeTab.trash) {
+      setState(() => _currentTab = _HomeTab.vault);
+    }
+  }
+
+  bool get _isDesktopLayout =>
+      isDesktopUi || MediaQuery.sizeOf(context).width >= 768;
 
   /// Reads the Recently deleted count for the dashboard's trash card. A
   /// locked or failing trash lookup simply leaves the card hidden.
@@ -613,7 +665,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
   /// the local hash cache with 0 network calls.
   void _scheduleAutoBreachScan() {
     // Avoid real network calls during Flutter widget tests.
-    if (WidgetsBinding.instance.runtimeType.toString().contains('TestWidgets')) {
+    if (WidgetsBinding.instance.runtimeType.toString().contains(
+      'TestWidgets',
+    )) {
       return;
     }
     _autoBreachTimer?.cancel();
@@ -623,16 +677,13 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       if (currentRecords.isEmpty) return;
       unawaited(_runBreachScan(currentRecords));
     });
-    _periodicBreachTimer ??= Timer.periodic(
-      const Duration(minutes: 30),
-      (_) {
-        if (!mounted || _scanningBreaches) return;
-        if (!VaultService.instance.isUnlocked()) return;
-        final currentRecords = ref.read(recordsProvider);
-        if (currentRecords.isEmpty) return;
-        unawaited(_runBreachScan(currentRecords));
-      },
-    );
+    _periodicBreachTimer ??= Timer.periodic(const Duration(minutes: 30), (_) {
+      if (!mounted || _scanningBreaches) return;
+      if (!VaultService.instance.isUnlocked()) return;
+      final currentRecords = ref.read(recordsProvider);
+      if (currentRecords.isEmpty) return;
+      unawaited(_runBreachScan(currentRecords));
+    });
   }
 
   /// Returns the deduplicated set of record UUIDs that currently have at least
@@ -775,12 +826,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       final detail = item.daysLeft < 0
           ? 'Expired ${_expiryKindLabel(item.kind).toLowerCase()}'
           : 'Expiring in ${item.daysLeft} days';
-      addIssue(
-        item.uuid,
-        2,
-        CupertinoIcons.calendar_badge_minus,
-        detail,
-      );
+      addIssue(item.uuid, 2, CupertinoIcons.calendar_badge_minus, detail);
     }
 
     for (final item in stale) {
@@ -1063,7 +1109,8 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         await _refreshList();
       } catch (_) {}
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      AppToast.snack(
+        context,
         SnackBar(content: Text('"${title.isEmpty ? "Capture" : title}" saved')),
       );
     }
@@ -1093,19 +1140,20 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(30),
+              borderRadius: BorderRadius.circular(AppRadius.lg),
               child: _maybeBlur(
                 sigma: 28,
                 child: Container(
                   decoration: BoxDecoration(
                     // True fluid translucent frosted glass like our dock
                     color: dark
-                        ? const Color(0xFF181824)
-                              .withValues(alpha: skipBlur ? 0.96 : 0.88)
+                        ? AppPalette.surfaceDark.withValues(
+                            alpha: skipBlur ? 0.96 : 0.88,
+                          )
                         : Colors.white.withValues(
                             alpha: skipBlur ? 0.98 : 0.94,
                           ),
-                    borderRadius: BorderRadius.circular(30),
+                    borderRadius: BorderRadius.circular(AppRadius.lg),
                     border: Border.all(
                       color: dark
                           ? Colors.white.withValues(alpha: 0.16)
@@ -1137,7 +1185,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                             color: dark
                                 ? Colors.white.withValues(alpha: 0.25)
                                 : Colors.black.withValues(alpha: 0.18),
-                            borderRadius: BorderRadius.circular(10),
+                            borderRadius: BorderRadius.circular(AppRadius.md),
                           ),
                         ),
                         Text(
@@ -1221,18 +1269,19 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(30),
+              borderRadius: BorderRadius.circular(AppRadius.lg),
               child: _maybeBlur(
                 sigma: 28,
                 child: Container(
                   decoration: BoxDecoration(
                     color: dark
-                        ? const Color(0xFF181824)
-                              .withValues(alpha: skipBlur ? 0.96 : 0.88)
+                        ? AppPalette.surfaceDark.withValues(
+                            alpha: skipBlur ? 0.96 : 0.88,
+                          )
                         : Colors.white.withValues(
                             alpha: skipBlur ? 0.98 : 0.94,
                           ),
-                    borderRadius: BorderRadius.circular(30),
+                    borderRadius: BorderRadius.circular(AppRadius.lg),
                     border: Border.all(
                       color: dark
                           ? Colors.white.withValues(alpha: 0.16)
@@ -1263,7 +1312,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                             color: dark
                                 ? Colors.white.withValues(alpha: 0.25)
                                 : Colors.black.withValues(alpha: 0.18),
-                            borderRadius: BorderRadius.circular(10),
+                            borderRadius: BorderRadius.circular(AppRadius.md),
                           ),
                         ),
                         Container(
@@ -1273,7 +1322,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                             color: dark
                                 ? Colors.white.withValues(alpha: 0.08)
                                 : Colors.black.withValues(alpha: 0.05),
-                            shape: BoxShape.circle,
+                            borderRadius: AppRadius.radiusSm,
                             border: Border.all(
                               color: dark
                                   ? Colors.white.withValues(alpha: 0.14)
@@ -1318,7 +1367,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                               foregroundColor: theme.colorScheme.onPrimary,
                               padding: const EdgeInsets.symmetric(vertical: 14),
                               shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(16),
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.md,
+                                ),
                               ),
                             ),
                             onPressed: () async {
@@ -1365,15 +1416,15 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       if (_foldersLoaded) {
         unawaited(_migrateRootRecords());
       }
+      // A delete or restore anywhere moves a record in or out of the trash:
+      // the card's count follows at once (the count is cached in Rust).
+      unawaited(_loadTrashCount());
       if (_currentTab == _HomeTab.monitor) {
         _loadMonitorData(next);
       }
     });
 
-    final isDesktop =
-        (!kIsWeb &&
-            (Platform.isMacOS || Platform.isLinux || Platform.isWindows)) ||
-        MediaQuery.sizeOf(context).width >= 768;
+    final isDesktop = (isDesktopUi) || MediaQuery.sizeOf(context).width >= 768;
 
     if (isDesktop) {
       return _buildDesktopLayout(context, Theme.of(context).colorScheme);
@@ -1423,6 +1474,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
               _HomeTab.monitor => _buildMonitorTab(),
               _HomeTab.generator => _buildGeneratorTab(),
               _HomeTab.settings => _buildSettingsTab(),
+              _HomeTab.trash => _buildVaultTab(),
             },
           ),
         ),
@@ -1706,14 +1758,13 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
 
                 // Expanded mode: floating rounded sidebar pane matching Vault.png & Vault · dark.png
                 return Padding(
-                  padding: const EdgeInsets.all(10),
+                  padding: const EdgeInsets.all(MacosUiTokens.windowInset),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       SizedBox(
                         width: 224,
                         child: MacosFloatingPane(
-                          borderRadius: 24,
                           isSidebar: true,
                           child: _buildUiRefMacosSidebar(
                             context,
@@ -1722,7 +1773,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: MacosUiTokens.windowInset),
                       Expanded(
                         child: Column(
                           children: [
@@ -1759,16 +1810,16 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
             child: Material(
               color: Colors.transparent,
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(26),
+                borderRadius: BorderRadius.circular(AppRadius.lg),
                 child: BackdropFilter(
                   filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
                   child: Container(
                     width: 380,
                     decoration: BoxDecoration(
                       color: isDark
-                          ? const Color(0xFF181B28).withValues(alpha: 0.92)
+                          ? AppPalette.surfaceDark.withValues(alpha: 0.92)
                           : Colors.white.withValues(alpha: 0.88),
-                      borderRadius: BorderRadius.circular(26),
+                      borderRadius: BorderRadius.circular(AppRadius.lg),
                       border: Border.all(
                         color: MacosUiTokens.paneBorder(isDark),
                         width: 1.0,
@@ -1847,7 +1898,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           color: Colors.transparent,
           child: InkWell(
             onTap: onTap,
-            borderRadius: BorderRadius.circular(999),
+            borderRadius: BorderRadius.circular(AppRadius.sm),
             hoverColor: MacosUiTokens.pillFill(isDark),
             child: compact
                 ? Center(
@@ -1858,7 +1909,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                         width: 40,
                         height: 40,
                         decoration: BoxDecoration(
-                          shape: BoxShape.circle,
+                          borderRadius: AppRadius.radiusSm,
                           color: selected
                               ? MacosUiTokens.selectedPillFill(isDark)
                               : Colors.transparent,
@@ -1903,7 +1954,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                       color: selected
                           ? MacosUiTokens.selectedPillFill(isDark)
                           : Colors.transparent,
-                      borderRadius: BorderRadius.circular(999),
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
                     ),
                     child: Row(
                       children: [
@@ -1959,15 +2010,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       if (syncState == SyncState.syncing) return 'Syncing…';
       if (syncState == SyncState.offline) return 'Offline';
       if (syncState == SyncState.error) return 'Sync paused';
-      final ts = SettingsStore.syncLastSyncedAt;
-      if (ts == null) return 'Synced';
-      final diff = DateTime.now().difference(
-        DateTime.fromMillisecondsSinceEpoch(ts),
-      );
-      if (diff.inMinutes < 1) return 'Synced · just now';
-      if (diff.inHours < 1) return 'Synced · ${diff.inMinutes}m ago';
-      if (diff.inDays < 1) return 'Synced · ${diff.inHours}h ago';
-      return 'Synced · ${diff.inDays}d ago';
+      return 'Synced';
     }
 
     return Column(
@@ -2020,12 +2063,12 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                       ),
                       InkWell(
                         onTap: _createFolderFromHome,
-                        borderRadius: BorderRadius.circular(999),
+                        borderRadius: BorderRadius.circular(AppRadius.sm),
                         child: Container(
                           width: 22,
                           height: 22,
                           decoration: BoxDecoration(
-                            shape: BoxShape.circle,
+                            borderRadius: AppRadius.radiusXs,
                             color: MacosUiTokens.pillFill(isDark),
                             border: Border.all(
                               color: MacosUiTokens.paneBorder(isDark),
@@ -2144,8 +2187,8 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                   icon: CupertinoIcons.trash,
                   label: 'Recently Deleted',
                   count: _trashCount,
-                  selected: false,
-                  onTap: () => context.push('/trash'),
+                  selected: _currentTab == _HomeTab.trash,
+                  onTap: () => setState(() => _currentTab = _HomeTab.trash),
                 ),
             ],
           ),
@@ -2157,6 +2200,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
               ? Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    _buildMacNoticesButton(isDark, size: 32),
                     IconButton(
                       tooltip: syncLabel(),
                       icon: const Icon(CupertinoIcons.cloud, size: 17),
@@ -2180,9 +2224,10 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                 )
               : Row(
                   children: [
+                    _buildMacNoticesButton(isDark, size: 28),
                     Expanded(
                       child: InkWell(
-                        borderRadius: BorderRadius.circular(999),
+                        borderRadius: BorderRadius.circular(AppRadius.sm),
                         onTap: () => setState(() {
                           _currentTab = _HomeTab.settings;
                           _desktopSettingsCategory = SettingsCategory.sync;
@@ -2252,16 +2297,16 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     }
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final sidebarWidth = _isCompactDesktopSidebar(context) ? 68.0 : 224.0;
-    const items = <(String, String, IconData, Color)>[
-      ('login', 'Login', Icons.key_rounded, Color(0xFF0A63D6)),
-      ('card', 'Payment Card', CupertinoIcons.creditcard, Color(0xFFB4540A)),
-      ('identity', 'Identity', CupertinoIcons.person_crop_rectangle, Color(0xFF0F7B8A)),
-      ('authenticator', 'Authenticator\n(2FA)', CupertinoIcons.timer, Color(0xFF1A7F45)),
-      ('wifi', 'Wi-Fi', CupertinoIcons.wifi, Color(0xFF5F5F64)),
-      ('ssh_key', 'SSH Key', CupertinoIcons.chevron_left_slash_chevron_right, Color(0xFF2B2B30)),
-      ('api_credential', 'API Key', CupertinoIcons.slider_horizontal_3, Color(0xFF7A3FC0)),
-      ('secure_note', 'Secure Note', CupertinoIcons.doc_text, Color(0xFF8A6A00)),
-      ('database', 'Database', CupertinoIcons.cube_box, Color(0xFFC0392B)),
+    const items = <(String, String, IconData)>[
+      ('login', 'Login', Icons.key_rounded),
+      ('card', 'Payment Card', CupertinoIcons.creditcard),
+      ('identity', 'Identity', CupertinoIcons.person_crop_rectangle),
+      ('authenticator', 'Authenticator\n(2FA)', CupertinoIcons.timer),
+      ('wifi', 'Wi-Fi', CupertinoIcons.wifi),
+      ('ssh_key', 'SSH Key', CupertinoIcons.chevron_left_slash_chevron_right),
+      ('api_credential', 'API Key', CupertinoIcons.slider_horizontal_3),
+      ('secure_note', 'Secure Note', CupertinoIcons.doc_text),
+      ('database', 'Database', CupertinoIcons.cube_box),
     ];
 
     showDialog<void>(
@@ -2272,7 +2317,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         final card = Material(
           color: Colors.transparent,
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(26),
+            borderRadius: BorderRadius.circular(AppRadius.lg),
             child: BackdropFilter(
               filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
               child: Container(
@@ -2280,9 +2325,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                 padding: const EdgeInsets.fromLTRB(18, 20, 18, 16),
                 decoration: BoxDecoration(
                   color: isDark
-                      ? const Color(0xFF181B28).withValues(alpha: 0.92)
+                      ? AppPalette.surfaceDark.withValues(alpha: 0.92)
                       : Colors.white.withValues(alpha: 0.90),
-                  borderRadius: BorderRadius.circular(26),
+                  borderRadius: BorderRadius.circular(AppRadius.lg),
                   border: Border.all(color: MacosUiTokens.paneBorder(isDark)),
                   boxShadow: [
                     BoxShadow(
@@ -2305,9 +2350,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                       crossAxisSpacing: 8,
                       childAspectRatio: 0.96,
                       children: [
-                        for (final (type, label, icon, color) in items)
+                        for (final (type, label, icon) in items)
                           InkWell(
-                            borderRadius: BorderRadius.circular(18),
+                            borderRadius: BorderRadius.circular(AppRadius.md),
                             hoverColor: MacosUiTokens.selectedPillFill(isDark),
                             onTap: () {
                               Navigator.of(dialogContext).pop();
@@ -2323,12 +2368,15 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                                   width: 44,
                                   height: 44,
                                   decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: color,
+                                    borderRadius: AppRadius.radiusSm,
+                                    color: MacosUiTokens.pillFill(isDark),
+                                    border: Border.all(
+                                      color: MacosUiTokens.paneBorder(isDark),
+                                    ),
                                   ),
                                   child: Icon(
                                     icon,
-                                    color: Colors.white,
+                                    color: theme.colorScheme.onSurface,
                                     size: 20,
                                   ),
                                 ),
@@ -2379,7 +2427,6 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
 
   Widget _buildDesktopMainContent(BuildContext context, ColorScheme scheme) {
     Widget wrapFloating(Widget child) => MacosFloatingPane(
-      borderRadius: 24,
       child: Column(
         children: [
           const DesktopWindowDragRegion(child: SizedBox(height: 12)),
@@ -2401,6 +2448,12 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         ),
       ),
       _HomeTab.vault => _buildDesktopVaultPanes(context, scheme),
+      _HomeTab.trash =>
+        isMacOSUi
+            ? TrashScreen(embedded: true, onRestored: _afterTrashChange)
+            : wrapFloating(
+                TrashScreen(embedded: true, onRestored: _afterTrashChange),
+              ),
     };
   }
 
@@ -2413,7 +2466,6 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         : allFiltered.where((r) => r.folderUuid == _currentFolder).toList();
 
     final listPane = MacosFloatingPane(
-      borderRadius: 24,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -2443,124 +2495,161 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                         },
                       ),
                     ),
-                        const SizedBox(width: 8),
-                        Tooltip(
-                          message: 'Generate password',
-                          child: InkWell(
-                            onTap: _showFloatingGeneratorDialog,
-                            borderRadius: BorderRadius.circular(999),
-                            child: Container(
-                              width: 36,
-                              height: 36,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: MacosUiTokens.pillFill(isDark),
-                                border: Border.all(
-                                  color: MacosUiTokens.paneBorder(isDark),
-                                ),
-                              ),
-                              child: Icon(
-                                Icons.auto_awesome_outlined,
-                                size: 17,
-                                color: theme.colorScheme.onSurface,
-                              ),
+                    const SizedBox(width: 8),
+                    Tooltip(
+                      message: 'Generate password',
+                      child: InkWell(
+                        onTap: _showFloatingGeneratorDialog,
+                        borderRadius: BorderRadius.circular(AppRadius.sm),
+                        child: Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            borderRadius: AppRadius.radiusSm,
+                            color: MacosUiTokens.pillFill(isDark),
+                            border: Border.all(
+                              color: MacosUiTokens.paneBorder(isDark),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 6),
-                        Tooltip(
-                          message: 'New item',
-                          child: InkWell(
-                            onTap: () => _showUiRefNewItemPopover(context),
-                            borderRadius: BorderRadius.circular(999),
-                            child: Container(
-                              width: 36,
-                              height: 36,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: MacosUiTokens.pillFill(isDark),
-                                border: Border.all(
-                                  color: MacosUiTokens.paneBorder(isDark),
-                                ),
-                              ),
-                              child: Icon(
-                                Icons.add_rounded,
-                                size: 19,
-                                color: theme.colorScheme.onSurface,
-                              ),
-                            ),
+                          child: Icon(
+                            Icons.auto_awesome_outlined,
+                            size: 17,
+                            color: theme.colorScheme.onSurface,
                           ),
                         ),
-                      ],
+                      ),
                     ),
-                  ),
-                ],
-              ),
-                Expanded(
-                  child: records.isEmpty
-                      ? Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(24.0),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  CupertinoIcons.tray,
-                                  size: 38,
-                                  color: scheme.onSurfaceVariant.withValues(
-                                    alpha: 0.4,
-                                  ),
-                                ),
-                                const SizedBox(height: 12),
-                                Text(
-                                  _searchController.text.isNotEmpty
-                                      ? 'No matching records'
-                                      : 'No items here',
-                                  style: theme.textTheme.titleSmall?.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  _searchController.text.isNotEmpty
-                                      ? 'Try a different search term.'
-                                      : 'Click + to add an item.',
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: scheme.onSurfaceVariant.withValues(
-                                      alpha: 0.7,
-                                    ),
-                                  ),
-                                  textAlign: TextAlign.center,
-                                ),
-                              ],
+                    const SizedBox(width: 6),
+                    Tooltip(
+                      message: 'New item',
+                      child: InkWell(
+                        onTap: () => _showUiRefNewItemPopover(context),
+                        borderRadius: BorderRadius.circular(AppRadius.sm),
+                        child: Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            borderRadius: AppRadius.radiusSm,
+                            color: MacosUiTokens.pillFill(isDark),
+                            border: Border.all(
+                              color: MacosUiTokens.paneBorder(isDark),
                             ),
                           ),
-                        )
-                      : ListView.separated(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
+                          child: Icon(
+                            Icons.add_rounded,
+                            size: 19,
+                            color: theme.colorScheme.onSurface,
                           ),
-                          itemCount: records.length,
-                          separatorBuilder: (_, _) => const SizedBox(height: 2),
-                          itemBuilder: (context, i) {
-                            final rec = records[i];
-                            return _buildDesktopRecordTile(
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          Expanded(
+            child: records.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24.0),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            CupertinoIcons.tray,
+                            size: 38,
+                            color: scheme.onSurfaceVariant.withValues(
+                              alpha: 0.4,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            _searchController.text.isNotEmpty
+                                ? 'No matching records'
+                                : 'No items here',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            _searchController.text.isNotEmpty
+                                ? 'Try a different search term.'
+                                : 'Click + to add an item.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant.withValues(
+                                alpha: 0.7,
+                              ),
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : Builder(
+                    builder: (context) {
+                      // All Items opens on what was used last; the full list
+                      // follows. Scopes, folders and searches show just
+                      // their matches.
+                      final showRecent =
+                          _desktopScope == 'all' &&
+                          _currentFolder == null &&
+                          _searchController.text.isEmpty;
+                      final recent = showRecent
+                          ? _recentlyUsed(records, null, limit: 3)
+                          : const <rust.RecordListItem>[];
+                      Widget header(String text) => Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
+                        child: Text(
+                          text,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      );
+                      // Built lazily: only the rows on screen are made.
+                      final lead = <Widget>[
+                        if (recent.isNotEmpty) ...[
+                          header('Recent'),
+                          for (final rec in recent)
+                            _buildDesktopRecordTile(
                               record: rec,
                               scheme: scheme,
-                              isSelected: _selectedRecordUuid == rec.uuid,
-                            );
-                          },
+                              isSelected: false,
+                            ),
+                          header('All items'),
+                        ],
+                      ];
+                      return ListView.separated(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
                         ),
-                ),
-              ],
-            ),
-          );
+                        itemCount: lead.length + records.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 2),
+                        itemBuilder: (context, i) {
+                          if (i < lead.length) return lead[i];
+                          final rec = records[i - lead.length];
+                          return _buildDesktopRecordTile(
+                            record: rec,
+                            scheme: scheme,
+                            isSelected: _selectedRecordUuid == rec.uuid,
+                          );
+                        },
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
 
     Widget buildDetailPane({required bool showBackButton}) {
       return MacosFloatingPane(
-        borderRadius: 24,
         child: Column(
           children: [
             if (showBackButton)
@@ -2581,7 +2670,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                               _desktopEditorKind = null;
                               _desktopEditingUuid = null;
                             }),
-                            borderRadius: BorderRadius.circular(999),
+                            borderRadius: BorderRadius.circular(AppRadius.sm),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
@@ -2589,7 +2678,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                                   width: 34,
                                   height: 34,
                                   decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
+                                    borderRadius: AppRadius.radiusSm,
                                     color: MacosUiTokens.pillFill(isDark),
                                     border: Border.all(
                                       color: MacosUiTokens.paneBorder(isDark),
@@ -2652,7 +2741,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                       )
                     : _selectedRecordUuid != null
                     ? RecordDetailScreen(
-                        key: ValueKey('desktop_vault_detail_$_selectedRecordUuid'),
+                        key: ValueKey(
+                          'desktop_vault_detail_$_selectedRecordUuid',
+                        ),
                         uuid: _selectedRecordUuid!,
                         embedded: true,
                         onClose: () =>
@@ -2687,7 +2778,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             SizedBox(width: listWidth, child: listPane),
-            const SizedBox(width: 10),
+            const SizedBox(width: MacosUiTokens.windowInset),
             Expanded(child: buildDetailPane(showBackButton: false)),
           ],
         );
@@ -2734,12 +2825,12 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         color: isSelected
             ? MacosUiTokens.selectedPillFill(isDark)
             : Colors.transparent,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(AppRadius.md),
       ),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(AppRadius.md),
           hoverColor: MacosUiTokens.pillFill(isDark),
           onTap: () {
             setState(() {
@@ -2805,7 +2896,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                             color: isDark
                                 ? Colors.white.withValues(alpha: 0.06)
                                 : Colors.black.withValues(alpha: 0.04),
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: BorderRadius.circular(AppRadius.sm),
                             border: Border.all(
                               color: isDark
                                   ? Colors.white.withValues(alpha: 0.10)
@@ -2939,12 +3030,16 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                 backgroundColor: MacosUiTokens.accent(
                   theme.brightness == Brightness.dark,
                 ),
-                foregroundColor: Colors.white,
+                foregroundColor: MacosUiTokens.onAccent(
+                  theme.brightness == Brightness.dark,
+                ),
                 padding: const EdgeInsets.symmetric(
                   horizontal: 22,
                   vertical: 11,
                 ),
-                shape: const StadiumBorder(),
+                shape: const RoundedRectangleBorder(
+                  borderRadius: AppRadius.radiusSm,
+                ),
               ),
               onPressed: () =>
                   _showUiRefNewItemPopover(context, asDropdown: false),
@@ -3190,10 +3285,8 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         duration: const Duration(milliseconds: 220),
         switchInCurve: Curves.easeOutCubic,
         switchOutCurve: Curves.easeInCubic,
-        transitionBuilder: (child, animation) => FadeTransition(
-          opacity: animation,
-          child: child,
-        ),
+        transitionBuilder: (child, animation) =>
+            FadeTransition(opacity: animation, child: child),
         child: isSearchExpanded
             ? Row(
                 key: const ValueKey('dashboard-search-expanded'),
@@ -3267,9 +3360,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       height: 44,
       decoration: BoxDecoration(
         color: isDark
-            ? const Color(0xFF181824).withValues(alpha: skipBlur ? 0.94 : 0.82)
+            ? AppPalette.surfaceDark.withValues(alpha: skipBlur ? 0.94 : 0.82)
             : Colors.white.withValues(alpha: skipBlur ? 0.96 : 0.90),
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         border: Border.all(
           color: isOpen
               ? dotColor.withValues(alpha: 0.65)
@@ -3289,7 +3382,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
           onTap: onTap,
           child: Tooltip(
             message: isOpen ? 'Hide notices' : 'Show notices',
@@ -3313,9 +3406,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                       color: dotColor,
                       shape: BoxShape.circle,
                       border: Border.all(
-                        color: isDark
-                            ? const Color(0xFF181824)
-                            : Colors.white,
+                        color: isDark ? AppPalette.surfaceDark : Colors.white,
                         width: 1.3,
                       ),
                     ),
@@ -3328,13 +3419,163 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       ),
     );
     return ClipRRect(
-      borderRadius: BorderRadius.circular(22),
+      borderRadius: BorderRadius.circular(AppRadius.lg),
       child: skipBlur
           ? btn
           : BackdropFilter(
               filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
               child: btn,
             ),
+    );
+  }
+
+  /// Notices already handed to macOS, so each shows once and goes away
+  /// when it is resolved.
+  final Set<String> _systemNoticeIds = {};
+
+  /// macOS: a notice that arrives while NexxPass is in the background becomes
+  /// a system notification; one that clears takes its notification with it.
+  void _syncSystemNotices(List<_HomeNotice> notices) {
+    if (!isMacOSUi || !SettingsStore.systemNotices) return;
+    final ids = {for (final n in notices) n.id};
+    for (final gone in _systemNoticeIds.difference(ids).toList()) {
+      _systemNoticeIds.remove(gone);
+      unawaited(PlatformService.clearSystemNotice(gone));
+    }
+    final active =
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    for (final n in notices) {
+      if (_systemNoticeIds.add(n.id) && !active) {
+        unawaited(
+          PlatformService.postSystemNotice(
+            id: n.id,
+            title: n.title,
+            body: n.subtitle ?? '',
+          ),
+        );
+      }
+    }
+  }
+
+  /// macOS toolbar: a bell that appears only while there is a notice, with
+  /// a dot in the notice's colour. Opens the notices under it.
+  Widget _buildMacNoticesButton(bool isDark, {double size = 36}) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        SyncConflictStore.instance.conflictsNotifier,
+        SyncEngine.instance.stateNotifier,
+        SyncEngine.instance.lastErrorNotifier,
+      ]),
+      builder: (context, _) {
+        final notices = _collectHomeNotices(
+          SyncConflictStore.instance.conflictsNotifier.value,
+          SyncEngine.instance.stateNotifier.value,
+          SyncEngine.instance.lastErrorNotifier.value,
+        );
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _syncSystemNotices(notices);
+        });
+        if (notices.isEmpty) return const SizedBox.shrink();
+        final scheme = Theme.of(context).colorScheme;
+        final dot = notices.any((n) => n.color == scheme.error)
+            ? scheme.error
+            : AppColors.warningStrong;
+        return Padding(
+          padding: const EdgeInsets.only(right: 4),
+          child: Tooltip(
+            message: notices.length == 1
+                ? '1 notice'
+                : '${notices.length} notices',
+            child: Builder(
+              builder: (anchorContext) => InkWell(
+                onTap: () => _showMacNoticesPopover(anchorContext, notices),
+                borderRadius: AppRadius.radiusSm,
+                child: Container(
+                  width: size,
+                  height: size,
+                  decoration: BoxDecoration(
+                    borderRadius: AppRadius.radiusSm,
+                    color: MacosUiTokens.pillFill(isDark),
+                    border: Border.all(color: MacosUiTokens.paneBorder(isDark)),
+                  ),
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Icon(
+                        Icons.notifications_none_rounded,
+                        size: size * 0.5,
+                        color: scheme.onSurface,
+                      ),
+                      Positioned(
+                        top: size * 0.2,
+                        right: size * 0.22,
+                        child: Container(
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            color: dot,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _showMacNoticesPopover(
+    BuildContext anchorContext,
+    List<_HomeNotice> notices,
+  ) {
+    final box = anchorContext.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    final origin = box.localToGlobal(Offset.zero);
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: isDark ? 0.18 : 0.06),
+      builder: (dialogContext) {
+        // A notice's action closes the popover before it runs.
+        final inPopover = [
+          for (final n in notices)
+            _HomeNotice(
+              id: n.id,
+              title: n.title,
+              subtitle: n.subtitle,
+              icon: n.icon,
+              color: n.color,
+              actionLabel: n.actionLabel,
+              onAction: () {
+                Navigator.of(dialogContext).pop();
+                n.onAction();
+              },
+            ),
+        ];
+        final screen = MediaQuery.sizeOf(dialogContext);
+        const cardWidth = 340.0;
+        final left = origin.dx.clamp(8.0, screen.width - cardWidth - 8);
+        // The bell sits in the sidebar's bottom corner: the notices open
+        // upward from it, left edges lined up.
+        final below = origin.dy < screen.height / 2;
+        return Stack(
+          children: [
+            Positioned(
+              left: left,
+              width: cardWidth,
+              top: below ? origin.dy + box.size.height + 6 : null,
+              bottom: below ? null : screen.height - origin.dy + 6,
+              child: _buildFloatingNoticeCard(scheme, inPopover),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -3352,9 +3593,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     final card = Container(
       decoration: BoxDecoration(
         color: isDark
-            ? const Color(0xFF181824).withValues(alpha: skipBlur ? 0.96 : 0.88)
+            ? AppPalette.surfaceDark.withValues(alpha: skipBlur ? 0.96 : 0.88)
             : Colors.white.withValues(alpha: skipBlur ? 0.98 : 0.94),
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         border: Border.all(
           color: accent.withValues(alpha: isDark ? 0.45 : 0.35),
           width: 1.2,
@@ -3389,7 +3630,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     );
 
     return ClipRRect(
-      borderRadius: BorderRadius.circular(20),
+      borderRadius: BorderRadius.circular(AppRadius.lg),
       child: skipBlur
           ? card
           : BackdropFilter(
@@ -3411,7 +3652,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           height: 34,
           decoration: BoxDecoration(
             color: notice.color.withValues(alpha: isDark ? 0.20 : 0.12),
-            borderRadius: BorderRadius.circular(11),
+            borderRadius: BorderRadius.circular(AppRadius.sm),
           ),
           child: Icon(notice.icon, size: 18, color: notice.color),
         ),
@@ -3569,7 +3810,8 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
 
     // Type cards count the folder being browsed; scopes holding nothing are
     // hidden rather than shown as zeroes. Trash keeps its door.
-    final (scopeCounts, strip) = _dashboardStatsFor(all, _currentFolder);
+    final (scopeCounts, edited) = _dashboardStatsFor(all, _currentFolder);
+    final strip = _recentlyUsed(all, _currentFolder, fallback: edited);
     final cards = <Widget>[
       for (final scope in _dashboardScopes)
         if ((scopeCounts[scope] ?? 0) case final count when count > 0)
@@ -3657,9 +3899,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     final content = Container(
       decoration: BoxDecoration(
         color: isDark
-            ? const Color(0xFF181824).withValues(alpha: skipBlur ? 0.94 : 0.82)
+            ? AppPalette.surfaceDark.withValues(alpha: skipBlur ? 0.94 : 0.82)
             : Colors.white.withValues(alpha: skipBlur ? 0.96 : 0.90),
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         border: Border.all(
           color: isDark
               ? scheme.error.withValues(alpha: 0.38)
@@ -3677,8 +3919,13 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
           onTap: () async {
+            // On desktop the trash opens beside the sidebar, like any section.
+            if (_isDesktopLayout) {
+              setState(() => _currentTab = _HomeTab.trash);
+              return;
+            }
             await context.push('/trash');
             if (mounted) {
               await _refreshList();
@@ -3702,7 +3949,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                       color: scheme.error.withValues(
                         alpha: isDark ? 0.20 : 0.12,
                       ),
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(AppRadius.md),
                       border: Border.all(
                         color: scheme.error.withValues(
                           alpha: isDark ? 0.30 : 0.18,
@@ -3750,10 +3997,12 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       elevation: 0,
       color: Colors.transparent,
       margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+      ),
       clipBehavior: Clip.antiAlias,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         child: skipBlur
             ? content
             : BackdropFilter(
@@ -3810,78 +4059,80 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     return ValueListenableBuilder<List<SyncConflict>>(
       valueListenable: SyncConflictStore.instance.conflictsNotifier,
       builder: (context, conflicts, _) {
-    final bannerOffset = conflicts.isNotEmpty ? 56.0 : 0.0;
-    return Stack(
-      children: [
-        // 1. Records list scrolling continuously underneath the floating header
-        Positioned.fill(
-          child: records.isEmpty
-              ? LayoutBuilder(
-                  builder: (context, constraints) => SingleChildScrollView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: EdgeInsets.only(
-                      top: headerOffset + bannerOffset,
-                      bottom: 96,
-                    ),
-                    child: SizedBox(
-                      height: constraints.maxHeight > headerOffset
-                          ? constraints.maxHeight - headerOffset
-                          : constraints.maxHeight,
-                      child: _loading || !_foldersLoaded
-                          ? const Center(child: CircularProgressIndicator())
-                          : _EmptyState(
-                              isFiltered:
-                                  query.trim().isNotEmpty || scope != 'all',
-                              needsFolder: _folders.isEmpty,
-                              onAdd: () => context.push(_newRecordLocation()),
-                              onCreateFolder: _createFolderFromHome,
-                            ),
-                    ),
-                  ),
-                )
-              : ListView.builder(
-                  padding: EdgeInsets.only(
-                    top: headerOffset + bannerOffset,
-                    bottom: 96,
-                  ),
-                  itemCount: records.length,
-                  itemBuilder: (context, i) {
-                    final rec = records[i];
-                    return KeyedSubtree(
-                      key: ValueKey(rec.uuid),
-                      child: _VaultRecordCard(
-                        record: rec,
-                        scheme: scheme,
-                        onTap: () => context.push('/vault/record/${rec.uuid}'),
+        final bannerOffset = conflicts.isNotEmpty ? 56.0 : 0.0;
+        return Stack(
+          children: [
+            // 1. Records list scrolling continuously underneath the floating header
+            Positioned.fill(
+              child: records.isEmpty
+                  ? LayoutBuilder(
+                      builder: (context, constraints) => SingleChildScrollView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: EdgeInsets.only(
+                          top: headerOffset + bannerOffset,
+                          bottom: 96,
+                        ),
+                        child: SizedBox(
+                          height: constraints.maxHeight > headerOffset
+                              ? constraints.maxHeight - headerOffset
+                              : constraints.maxHeight,
+                          child: _loading || !_foldersLoaded
+                              ? const Center(child: RoundedSpinner())
+                              : _EmptyState(
+                                  isFiltered:
+                                      query.trim().isNotEmpty || scope != 'all',
+                                  needsFolder: _folders.isEmpty,
+                                  onAdd: () =>
+                                      context.push(_newRecordLocation()),
+                                  onCreateFolder: _createFolderFromHome,
+                                ),
+                        ),
                       ),
-                    );
-                  },
-                ),
-        ),
-
-        // 2. Floating header anchored at top
-        Positioned(
-          top: 0,
-          left: 0,
-          right: 0,
-          child: SafeArea(
-            bottom: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-              child: _buildFloatingListHeader(scope, scheme),
+                    )
+                  : ListView.builder(
+                      padding: EdgeInsets.only(
+                        top: headerOffset + bannerOffset,
+                        bottom: 96,
+                      ),
+                      itemCount: records.length,
+                      itemBuilder: (context, i) {
+                        final rec = records[i];
+                        return KeyedSubtree(
+                          key: ValueKey(rec.uuid),
+                          child: _VaultRecordCard(
+                            record: rec,
+                            scheme: scheme,
+                            onTap: () =>
+                                context.push('/vault/record/${rec.uuid}'),
+                          ),
+                        );
+                      },
+                    ),
             ),
-          ),
-        ),
 
-        // 3. Sync conflict banner just below the floating header
-        Positioned(
-          top: headerOffset,
-          left: 0,
-          right: 0,
-          child: const SyncConflictBanner(),
-        ),
-      ],
-    );
+            // 2. Floating header anchored at top
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                  child: _buildFloatingListHeader(scope, scheme),
+                ),
+              ),
+            ),
+
+            // 3. Sync conflict banner just below the floating header
+            Positioned(
+              top: headerOffset,
+              left: 0,
+              right: 0,
+              child: const SyncConflictBanner(),
+            ),
+          ],
+        );
       },
     );
   }
@@ -3930,10 +4181,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         height: 44,
         decoration: BoxDecoration(
           color: isDark
-              ? const Color(0xFF181824)
-                    .withValues(alpha: skipBlur ? 0.94 : 0.82)
+              ? AppPalette.surfaceDark.withValues(alpha: skipBlur ? 0.94 : 0.82)
               : Colors.white.withValues(alpha: skipBlur ? 0.96 : 0.90),
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
           border: Border.all(
             color: isDark
                 ? Colors.white.withValues(alpha: 0.16)
@@ -3983,7 +4233,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         ),
       );
       return ClipRRect(
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         child: skipBlur
             ? pill
             : BackdropFilter(
@@ -4008,9 +4258,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       height: 44,
       decoration: BoxDecoration(
         color: isDark
-            ? const Color(0xFF181824).withValues(alpha: skipBlur ? 0.94 : 0.82)
+            ? AppPalette.surfaceDark.withValues(alpha: skipBlur ? 0.94 : 0.82)
             : Colors.white.withValues(alpha: skipBlur ? 0.96 : 0.90),
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         border: Border.all(
           color: isDark
               ? Colors.white.withValues(alpha: 0.16)
@@ -4037,7 +4287,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       ),
     );
     return ClipRRect(
-      borderRadius: BorderRadius.circular(22),
+      borderRadius: BorderRadius.circular(AppRadius.lg),
       child: skipBlur
           ? btn
           : BackdropFilter(
@@ -4054,9 +4304,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       height: 44,
       decoration: BoxDecoration(
         color: isDark
-            ? const Color(0xFF181824).withValues(alpha: skipBlur ? 0.94 : 0.82)
+            ? AppPalette.surfaceDark.withValues(alpha: skipBlur ? 0.94 : 0.82)
             : Colors.white.withValues(alpha: skipBlur ? 0.96 : 0.90),
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         border: Border.all(
           color: isDark
               ? Colors.white.withValues(alpha: 0.16)
@@ -4127,7 +4377,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       ),
     );
     return ClipRRect(
-      borderRadius: BorderRadius.circular(22),
+      borderRadius: BorderRadius.circular(AppRadius.lg),
       child: skipBlur
           ? field
           : BackdropFilter(
@@ -4150,7 +4400,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         avatar: const Icon(Icons.create_new_folder_outlined, size: 18),
         label: const Text('Add folder'),
         backgroundColor: isDark
-            ? const Color(0xFF181824).withValues(alpha: 0.82)
+            ? AppPalette.surfaceDark.withValues(alpha: 0.82)
             : Colors.white.withValues(alpha: 0.90),
         side: BorderSide(
           color: isDark
@@ -4158,7 +4408,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
               : Colors.black.withValues(alpha: 0.10),
           width: 1.2,
         ),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.lg),
+        ),
         onPressed: _createFolderFromHome,
       );
 
@@ -4212,7 +4464,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         ),
       ),
       backgroundColor: isDark
-          ? const Color(0xFF181824).withValues(alpha: 0.82)
+          ? AppPalette.surfaceDark.withValues(alpha: 0.82)
           : Colors.white.withValues(alpha: 0.90),
       side: BorderSide(
         color: isDark
@@ -4220,7 +4472,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
             : Colors.black.withValues(alpha: 0.10),
         width: 1.2,
       ),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+      ),
       elevation: 0,
       pressElevation: 1,
       onPressed: _showFolderMenu,
@@ -4284,18 +4538,15 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     } on VaultError catch (e) {
       await _loadFolders();
       if (mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(e.userMessage)));
+        AppToast.snack(context, SnackBar(content: Text(e.userMessage)));
       }
     } catch (e) {
       await _loadFolders();
       if (mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(content: Text('Could not update folder: $e')),
-          );
+        AppToast.snack(
+          context,
+          SnackBar(content: Text('Could not update folder: $e')),
+        );
       }
     }
   }
@@ -4316,9 +4567,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       return true;
     } on VaultError catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(e.userMessage)));
+        AppToast.snack(context, SnackBar(content: Text(e.userMessage)));
       }
       return false;
     }
@@ -4357,11 +4606,11 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           sigma: 16,
           child: AlertDialog(
             backgroundColor: dark
-                ? const Color(0xFF14141E).withValues(alpha: 0.88)
+                ? AppPalette.surfaceDark.withValues(alpha: 0.88)
                 : Colors.white.withValues(alpha: 0.92),
             elevation: 0,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(24),
+              borderRadius: BorderRadius.circular(AppRadius.lg),
               side: BorderSide(
                 color: dark
                     ? Colors.white.withValues(alpha: 0.20)
@@ -4424,7 +4673,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                   backgroundColor: Theme.of(ctx).colorScheme.error,
                   foregroundColor: Colors.white,
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
                   ),
                 ),
                 onPressed: () => Navigator.of(ctx).pop(true),
@@ -4445,17 +4694,14 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       unawaited(_loadTrashCount());
     } on VaultError catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(e.userMessage)));
+        AppToast.snack(context, SnackBar(content: Text(e.userMessage)));
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(content: Text('Could not delete folder: $e')),
-          );
+        AppToast.snack(
+          context,
+          SnackBar(content: Text('Could not delete folder: $e')),
+        );
       }
     }
   }
@@ -4482,18 +4728,19 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(30),
+                borderRadius: BorderRadius.circular(AppRadius.lg),
                 child: _maybeBlur(
                   sigma: 28,
                   child: Container(
                     decoration: BoxDecoration(
                       color: dark
-                          ? const Color(0xFF14141E)
-                                .withValues(alpha: skipBlur ? 0.95 : 0.58)
+                          ? AppPalette.surfaceDark.withValues(
+                              alpha: skipBlur ? 0.95 : 0.58,
+                            )
                           : Colors.white.withValues(
                               alpha: skipBlur ? 0.97 : 0.55,
                             ),
-                      borderRadius: BorderRadius.circular(30),
+                      borderRadius: BorderRadius.circular(AppRadius.lg),
                       border: Border.all(
                         color: dark
                             ? Colors.white.withValues(alpha: 0.20)
@@ -4526,7 +4773,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                                 color: dark
                                     ? Colors.white.withValues(alpha: 0.25)
                                     : Colors.black.withValues(alpha: 0.18),
-                                borderRadius: BorderRadius.circular(10),
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.md,
+                                ),
                               ),
                             ),
                           ),
@@ -4581,7 +4830,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                                                   alpha: 0.45,
                                                 )),
                                     shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(18),
+                                      borderRadius: BorderRadius.circular(
+                                        AppRadius.md,
+                                      ),
                                       side: BorderSide(
                                         color: _currentFolder == null
                                             ? (dark
@@ -4606,7 +4857,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                                     ),
                                     child: ListTile(
                                       shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(18),
+                                        borderRadius: BorderRadius.circular(
+                                          AppRadius.md,
+                                        ),
                                       ),
                                       contentPadding:
                                           const EdgeInsets.symmetric(
@@ -4633,9 +4886,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                                                     : Colors.black.withValues(
                                                         alpha: 0.05,
                                                       )),
-                                          borderRadius: BorderRadius.circular(
-                                            12,
-                                          ),
+                                          borderRadius: AppRadius.radiusSm,
                                         ),
                                         child: Icon(
                                           Icons.folder_copy_rounded,
@@ -4680,7 +4931,8 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                                                           .withValues(
                                                             alpha: 0.10,
                                                           ),
-                                                shape: BoxShape.circle,
+                                                borderRadius:
+                                                    AppRadius.radiusXs,
                                               ),
                                               child: Icon(
                                                 Icons.check_rounded,
@@ -4707,7 +4959,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                                         ? Colors.white.withValues(alpha: 0.05)
                                         : Colors.white.withValues(alpha: 0.45),
                                     shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(18),
+                                      borderRadius: BorderRadius.circular(
+                                        AppRadius.md,
+                                      ),
                                       side: BorderSide(
                                         color: dark
                                             ? Colors.white.withValues(
@@ -4721,7 +4975,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                                     ),
                                     child: ListTile(
                                       shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(18),
+                                        borderRadius: BorderRadius.circular(
+                                          AppRadius.md,
+                                        ),
                                       ),
                                       contentPadding:
                                           const EdgeInsets.symmetric(
@@ -4739,9 +4995,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                                               : Colors.black.withValues(
                                                   alpha: 0.05,
                                                 ),
-                                          borderRadius: BorderRadius.circular(
-                                            12,
-                                          ),
+                                          borderRadius: AppRadius.radiusSm,
                                         ),
                                         child: Icon(
                                           Icons.create_new_folder_rounded,
@@ -4811,7 +5065,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                                         ? Colors.white.withValues(alpha: 0.04)
                                         : Colors.white.withValues(alpha: 0.35),
                                     shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(18),
+                                      borderRadius: BorderRadius.circular(
+                                        AppRadius.md,
+                                      ),
                                       side: BorderSide(
                                         color: dark
                                             ? Colors.white.withValues(
@@ -4825,7 +5081,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                                     ),
                                     child: ListTile(
                                       shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(18),
+                                        borderRadius: BorderRadius.circular(
+                                          AppRadius.md,
+                                        ),
                                       ),
                                       contentPadding:
                                           const EdgeInsets.symmetric(
@@ -4843,9 +5101,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                                               : AppColors.mainBlack.withValues(
                                                   alpha: 0.08,
                                                 ),
-                                          borderRadius: BorderRadius.circular(
-                                            12,
-                                          ),
+                                          borderRadius: AppRadius.radiusSm,
                                         ),
                                         child: Icon(
                                           Icons.add_rounded,
@@ -4916,7 +5172,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                 ? Colors.white.withValues(alpha: 0.05)
                 : Colors.white.withValues(alpha: 0.45)),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(AppRadius.md),
         side: BorderSide(
           color: isCurrent
               ? (dark
@@ -4929,7 +5185,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         ),
       ),
       child: ListTile(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.md),
+        ),
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
         leading: Container(
           width: 40,
@@ -4944,7 +5202,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                       : (dark
                             ? Colors.white.withValues(alpha: 0.08)
                             : Colors.black.withValues(alpha: 0.05))),
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(AppRadius.md),
           ),
           child: Icon(
             showFavorite ? Icons.folder_special_rounded : Icons.folder_rounded,
@@ -5063,7 +5321,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     }
 
     if (_loadingMonitor && health == null) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: RoundedSpinner());
     }
 
     final leakedCount = _breachedRecords.length;
@@ -5085,18 +5343,21 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       });
     }
 
-    final entries = <({
-      String uuid,
-      String title,
-      String subtitle,
-      String statusLabel,
-      String actionLabel,
-      bool primaryAction,
-      Color color,
-      IconData icon,
-      int severity,
-      int? strengthLevel,
-    })>[];
+    final entries =
+        <
+          ({
+            String uuid,
+            String title,
+            String subtitle,
+            String statusLabel,
+            String actionLabel,
+            bool primaryAction,
+            Color color,
+            IconData icon,
+            int severity,
+            int? strengthLevel,
+          })
+        >[];
 
     final redTone = MacosUiTokens.statusRed(isDark);
     final amberTone = MacosUiTokens.statusAmber(isDark);
@@ -5224,7 +5485,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
         decoration: BoxDecoration(
           color: MacosUiTokens.pillFill(isDark),
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
           border: Border.all(color: MacosUiTokens.paneBorder(isDark)),
         ),
         child: child,
@@ -5269,7 +5530,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                 SizedBox(
                   width: 56,
                   height: 56,
-                  child: CircularProgressIndicator(
+                  child: RoundedSpinner(
                     value: (score / 100).clamp(0.0, 1.0),
                     strokeWidth: 6.5,
                     strokeCap: StrokeCap.round,
@@ -5329,7 +5590,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                           decoration: BoxDecoration(
                             color: i == 5
                                 ? accent
-                                : accent.withValues(alpha: isDark ? 0.25 : 0.20),
+                                : accent.withValues(
+                                    alpha: isDark ? 0.25 : 0.20,
+                                  ),
                             borderRadius: BorderRadius.circular(4),
                           ),
                         ),
@@ -5380,7 +5643,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
           ),
           const SizedBox(height: 10),
           ClipRRect(
-            borderRadius: BorderRadius.circular(999),
+            borderRadius: BorderRadius.circular(AppRadius.sm),
             child: SizedBox(
               height: 8,
               child: Row(
@@ -5422,7 +5685,11 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
               legendDot(redTone, 'Leaked', leakedCount),
               legendDot(amberTone, 'Weak', weakCount),
               legendDot(purpleTone, 'Reused', reusedCount),
-              legendDot(redTone.withValues(alpha: 0.72), 'Expiring', expiringCount),
+              legendDot(
+                redTone.withValues(alpha: 0.72),
+                'Expiring',
+                expiringCount,
+              ),
               legendDot(tealTone, 'Old', staleCount),
             ],
           ),
@@ -5482,12 +5749,14 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                         onTap: _loadingMonitor
                             ? null
                             : () => _loadMonitorData(ref.read(recordsProvider)),
-                        customBorder: const CircleBorder(),
+                        customBorder: const RoundedRectangleBorder(
+                          borderRadius: AppRadius.radiusSm,
+                        ),
                         child: Container(
                           width: 36,
                           height: 36,
                           decoration: BoxDecoration(
-                            shape: BoxShape.circle,
+                            borderRadius: AppRadius.radiusSm,
                             color: MacosUiTokens.pillFill(isDark),
                             border: Border.all(
                               color: MacosUiTokens.paneBorder(isDark),
@@ -5529,8 +5798,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                       controller: _monitorSearchController,
                       focusNode: _monitorSearchFocusNode,
                       hintText: 'Search flagged items',
-                      onChanged: (v) =>
-                          setState(() => _monitorSearchQuery = v),
+                      onChanged: (v) => setState(() => _monitorSearchQuery = v),
                       onClear: () {
                         _monitorSearchController.clear();
                         setState(() => _monitorSearchQuery = '');
@@ -5539,9 +5807,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                   ),
                   const SizedBox(width: 8),
                   MacosGlassPillButton(
-                    label: _monitorSortByName
-                        ? 'Sort: Name'
-                        : 'Sort: Severity',
+                    label: _monitorSortByName ? 'Sort: Name' : 'Sort: Severity',
                     onPressed: () => setState(
                       () => _monitorSortByName = !_monitorSortByName,
                     ),
@@ -5715,7 +5981,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                 for (final item in filteredEntries)
                   InkWell(
                     onTap: () => openRecord(item.uuid),
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                         vertical: 10,
@@ -5734,7 +6000,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                             width: 34,
                             height: 34,
                             decoration: BoxDecoration(
-                              shape: BoxShape.circle,
+                              borderRadius: AppRadius.radiusSm,
                               color: item.color,
                             ),
                             child: Icon(
@@ -5784,7 +6050,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                                   color: item.color.withValues(
                                     alpha: isDark ? 0.22 : 0.14,
                                   ),
-                                  borderRadius: BorderRadius.circular(999),
+                                  borderRadius: BorderRadius.circular(
+                                    AppRadius.sm,
+                                  ),
                                 ),
                                 child: Text(
                                   item.statusLabel,
@@ -5826,8 +6094,10 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                                       onPressed: () => openRecord(item.uuid),
                                       style: FilledButton.styleFrom(
                                         backgroundColor: accent,
-                                        foregroundColor: Colors.white,
-                                        shape: const StadiumBorder(),
+                                        foregroundColor: AppPalette.on(accent),
+                                        shape: const RoundedRectangleBorder(
+                                          borderRadius: AppRadius.radiusSm,
+                                        ),
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 12,
                                           vertical: 6,
@@ -5896,11 +6166,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     final totalIssues = _uniqueFlaggedUuids(health).length;
 
     final isDesktopShell =
-        (!kIsWeb &&
-            (Platform.isMacOS || Platform.isWindows || Platform.isLinux)) ||
-        MediaQuery.sizeOf(context).width >= 768;
+        (isDesktopUi) || MediaQuery.sizeOf(context).width >= 768;
 
-    if (!kIsWeb && Platform.isMacOS) {
+    if (isMacOSUi) {
       return _buildMacosUiRefMonitorTab(
         context: context,
         health: health,
@@ -5965,7 +6233,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                     ),
                   )
                 : _loadingMonitor && health == null
-                ? const Center(child: CircularProgressIndicator())
+                ? const Center(child: RoundedSpinner())
                 : LayoutBuilder(
                     builder: (context, constraints) {
                       final maxW = constraints.maxWidth;
@@ -6025,7 +6293,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                                   SizedBox(
                                     width: 92,
                                     height: 92,
-                                    child: CircularProgressIndicator(
+                                    child: RoundedSpinner(
                                       value: (score / 100.0).clamp(0.0, 1.0),
                                       strokeWidth: 9,
                                       strokeCap: StrokeCap.round,
@@ -6075,7 +6343,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                                         color: scoreColor.withValues(
                                           alpha: 0.14,
                                         ),
-                                        borderRadius: BorderRadius.circular(20),
+                                        borderRadius: BorderRadius.circular(
+                                          AppRadius.lg,
+                                        ),
                                       ),
                                       child: Text(
                                         scoreLabel,
@@ -6224,9 +6494,9 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       height: 44,
       decoration: BoxDecoration(
         color: isDark
-            ? const Color(0xFF181824).withValues(alpha: skipBlur ? 0.94 : 0.82)
+            ? AppPalette.surfaceDark.withValues(alpha: skipBlur ? 0.94 : 0.82)
             : Colors.white.withValues(alpha: skipBlur ? 0.96 : 0.90),
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         border: Border.all(
           color: isDark
               ? Colors.white.withValues(alpha: 0.16)
@@ -6306,7 +6576,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
             const SizedBox(width: 8),
             Expanded(
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(22),
+                borderRadius: BorderRadius.circular(AppRadius.lg),
                 child: skipBlur
                     ? field
                     : BackdropFilter(
@@ -6345,9 +6615,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isDesktopShell =
-        (!kIsWeb &&
-            (Platform.isMacOS || Platform.isWindows || Platform.isLinux)) ||
-        MediaQuery.sizeOf(context).width >= 768;
+        (isDesktopUi) || MediaQuery.sizeOf(context).width >= 768;
     final isSplit =
         (isDesktopShell || maxW >= 720) &&
         category != _MonitorCategory.noTwoFactor;
@@ -6394,14 +6662,14 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       if (health != null)
         for (final group in health.reused)
           if (group.items
-              .where(
-                (item) => matchesText([
-                  formatRecordTitle(item.title),
-                  item.title,
-                  item.username,
-                ]),
-              )
-              .toList()
+                  .where(
+                    (item) => matchesText([
+                      formatRecordTitle(item.title),
+                      item.title,
+                      item.username,
+                    ]),
+                  )
+                  .toList()
               case final matched when matched.isNotEmpty)
             matched,
     ];
@@ -6616,13 +6884,13 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                         title: 'Long Time No Change (${staleItems.length})',
                         subtitle: 'Passwords unchanged for over 90 days',
                         icon: Icons.history_outlined,
-                        tone: AppColors.database,
+                        tone: AppColors.warningStrong,
                       ),
                     if (singleColumn)
                       for (final item in staleItems)
                         _MonitorRow(
                           icon: Icons.history_outlined,
-                          tone: AppColors.database,
+                          tone: AppColors.warningStrong,
                           title: formatRecordTitle(item.title),
                           subtitle: item.username.isNotEmpty
                               ? item.username
@@ -6637,7 +6905,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                             _MonitorRow(
                               margin: EdgeInsets.zero,
                               icon: Icons.history_outlined,
-                              tone: AppColors.database,
+                              tone: AppColors.warningStrong,
                               title: formatRecordTitle(item.title),
                               subtitle: item.username.isNotEmpty
                                   ? item.username
@@ -6766,8 +7034,8 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                 child: Container(
                   decoration: BoxDecoration(
                     color: isDark
-                        ? const Color(0xFF101018).withValues(alpha: 0.65)
-                        : const Color(0xFFFAFAFC).withValues(alpha: 0.72),
+                        ? AppPalette.surfaceDark.withValues(alpha: 0.65)
+                        : AppPalette.canvasLight.withValues(alpha: 0.72),
                     border: Border(
                       right: BorderSide(
                         color: isDark
@@ -6970,7 +7238,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                 title: 'Long Time No Change (${items.length})',
                 subtitle: 'Passwords unchanged for over 90 days',
                 icon: Icons.history_outlined,
-                tone: AppColors.database,
+                tone: AppColors.warningStrong,
               );
             }
             final item = items[i - 1];
@@ -6978,7 +7246,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
               key: ValueKey(item.uuid),
               child: _MonitorRow(
                 icon: Icons.history_outlined,
-                tone: AppColors.database,
+                tone: AppColors.warningStrong,
                 title: formatRecordTitle(item.title),
                 subtitle: item.username.isNotEmpty
                     ? item.username
@@ -7161,49 +7429,49 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       _buildSettingsSidebarItem(
         category: SettingsCategory.preferences,
         icon: CupertinoIcons.sun_min,
-        badgeColor: const Color(0xFF0A63D6),
+        badgeColor: scheme.onSurface,
         title: 'General',
         scheme: scheme,
       ),
       _buildSettingsSidebarItem(
         category: SettingsCategory.security,
         icon: CupertinoIcons.lock,
-        badgeColor: const Color(0xFF0A63D6),
+        badgeColor: scheme.onSurface,
         title: 'Security',
         scheme: scheme,
       ),
       _buildSettingsSidebarItem(
         category: SettingsCategory.sync,
         icon: CupertinoIcons.cloud,
-        badgeColor: const Color(0xFF0A63D6),
+        badgeColor: scheme.onSurface,
         title: 'Sync',
         scheme: scheme,
       ),
       _buildSettingsSidebarItem(
         category: SettingsCategory.autofill,
         icon: CupertinoIcons.doc_plaintext,
-        badgeColor: const Color(0xFF0A63D6),
+        badgeColor: scheme.onSurface,
         title: 'AutoFill',
         scheme: scheme,
       ),
       _buildSettingsSidebarItem(
         category: SettingsCategory.browserExtension,
         icon: CupertinoIcons.globe,
-        badgeColor: const Color(0xFF0A63D6),
+        badgeColor: scheme.onSurface,
         title: 'Browsers',
         scheme: scheme,
       ),
       _buildSettingsSidebarItem(
         category: SettingsCategory.importExport,
         icon: CupertinoIcons.arrow_up_arrow_down,
-        badgeColor: const Color(0xFF0A63D6),
+        badgeColor: scheme.onSurface,
         title: 'Import & Export',
         scheme: scheme,
       ),
       _buildSettingsSidebarItem(
         category: SettingsCategory.about,
         icon: CupertinoIcons.info_circle,
-        badgeColor: const Color(0xFF0A63D6),
+        badgeColor: scheme.onSurface,
         title: 'About',
         scheme: scheme,
       ),
@@ -7229,7 +7497,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
             color: Colors.transparent,
             child: InkWell(
               onTap: () => setState(() => _currentTab = _HomeTab.vault),
-              borderRadius: BorderRadius.circular(999),
+              borderRadius: BorderRadius.circular(AppRadius.sm),
               hoverColor: MacosUiTokens.pillFill(isDark),
               child: Container(
                 padding: EdgeInsets.symmetric(
@@ -7238,7 +7506,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                 ),
                 decoration: BoxDecoration(
                   color: MacosUiTokens.pillFill(isDark),
-                  borderRadius: BorderRadius.circular(999),
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
                   border: Border.all(color: MacosUiTokens.paneBorder(isDark)),
                 ),
                 child: compact
@@ -7261,12 +7529,16 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                             color: accent,
                           ),
                           const SizedBox(width: 6),
-                          Text(
-                            'Back to Vault',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: accent,
+                          Flexible(
+                            child: Text(
+                              'Back to Vault',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: accent,
+                              ),
                             ),
                           ),
                         ],
@@ -7297,7 +7569,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          borderRadius: BorderRadius.circular(999),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
           hoverColor: MacosUiTokens.pillFill(isDark),
           onTap: () {
             setState(() {
@@ -7314,7 +7586,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
               color: isSelected
                   ? MacosUiTokens.selectedPillFill(isDark)
                   : Colors.transparent,
-              borderRadius: BorderRadius.circular(999),
+              borderRadius: BorderRadius.circular(AppRadius.sm),
             ),
             child: compact
                 ? Center(
@@ -7413,12 +7685,12 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                     width: 44,
                     height: 44,
                     decoration: BoxDecoration(
-                      color: const Color(0xFF34C759).withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(10),
+                      color: AppColors.success.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(AppRadius.md),
                     ),
                     child: const Icon(
                       Icons.cloud_sync_outlined,
-                      color: Color(0xFF34C759),
+                      color: AppColors.success,
                       size: 26,
                     ),
                   ),
@@ -7472,7 +7744,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                     vertical: 12,
                   ),
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(AppRadius.sm),
                   ),
                 ),
                 onPressed: () async {
@@ -7577,7 +7849,7 @@ class _MonitorGrid extends StatelessWidget {
         'Needs rotation',
         staleCount,
         Icons.history_outlined,
-        staleCount > 0 ? AppColors.database : AppColors.success,
+        staleCount > 0 ? AppColors.warningStrong : AppColors.success,
       ),
       (
         _MonitorCategory.expiring,
@@ -7888,87 +8160,58 @@ class _SectionTitle extends StatelessWidget {
 }
 
 const _addTypeOptions = <_AddTypeOption>[
-  _AddTypeOption(
-    type: 'login',
-    label: 'Login',
-    icon: Icons.password_rounded,
-    lightTone: Color(0xFF2563EB),
-    darkTone: Color(0xFF60A5FA),
-  ),
+  _AddTypeOption(type: 'login', label: 'Login', icon: Icons.password_rounded),
   _AddTypeOption(
     type: 'card',
     label: 'Payment Card',
     icon: Icons.credit_card_rounded,
-    lightTone: Color(0xFF059669),
-    darkTone: Color(0xFF34D399),
   ),
   _AddTypeOption(
     type: 'identity',
     label: 'Identity',
     icon: Icons.badge_rounded,
-    lightTone: Color(0xFFD97706),
-    darkTone: Color(0xFFFBBF24),
   ),
   _AddTypeOption(
     type: 'authenticator',
     label: 'Authenticator (2FA)',
     icon: Icons.lock_clock_rounded,
-    lightTone: Color(0xFFDC2626),
-    darkTone: Color(0xFFF87171),
   ),
   _AddTypeOption(
     type: 'wifi',
     label: 'Wi-Fi',
     icon: Icons.wifi_password_rounded,
-    lightTone: Color(0xFF0284C7),
-    darkTone: Color(0xFF38BDF8),
   ),
   _AddTypeOption(
     type: 'sshKey',
     label: 'SSH Key',
     icon: Icons.terminal_rounded,
-    lightTone: Color(0xFF7C3AED),
-    darkTone: Color(0xFFA78BFA),
   ),
   _AddTypeOption(
     type: 'apiCredential',
     label: 'API',
     icon: Icons.webhook_rounded,
-    lightTone: Color(0xFF0D9488),
-    darkTone: Color(0xFF2DD4BF),
   ),
   _AddTypeOption(
     type: 'secureNote',
     label: 'Secure Note',
     icon: Icons.note_alt_rounded,
-    lightTone: Color(0xFFEA580C),
-    darkTone: Color(0xFFFB923C),
   ),
-  _AddTypeOption(
-    type: 'database',
-    label: 'Database',
-    icon: Icons.dns_rounded,
-    lightTone: Color(0xFF4F46E5),
-    darkTone: Color(0xFF818CF8),
-  ),
+  _AddTypeOption(type: 'database', label: 'Database', icon: Icons.dns_rounded),
 ];
 
 class _AddTypeOption {
   final String type;
   final String label;
   final IconData icon;
-  final Color lightTone;
-  final Color darkTone;
 
   const _AddTypeOption({
     required this.type,
     required this.label,
     required this.icon,
-    required this.lightTone,
-    required this.darkTone,
   });
 
-  Color tone(bool isDark) => isDark ? darkTone : lightTone;
+  /// Neutral: types are told apart by icon (see [AppColors.forRecordType]).
+  Color tone(bool isDark) => AppPalette.ink(isDark);
 }
 
 class _DesktopAddPanel extends StatefulWidget {
@@ -7997,7 +8240,7 @@ class _DesktopAddPanelState extends State<_DesktopAddPanel> {
     return Material(
       color: Colors.transparent,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         child: _maybeBlur(
           sigma: 24,
           child: Container(
@@ -8005,9 +8248,9 @@ class _DesktopAddPanelState extends State<_DesktopAddPanel> {
             constraints: BoxConstraints(maxHeight: widget.maxHeight),
             decoration: BoxDecoration(
               color: isDark
-                  ? const Color(0xFF181824).withValues(alpha: 0.94)
+                  ? AppPalette.surfaceDark.withValues(alpha: 0.94)
                   : Colors.white.withValues(alpha: 0.96),
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(AppRadius.lg),
               border: Border.all(
                 color: isDark
                     ? Colors.white.withValues(alpha: 0.14)
@@ -8123,13 +8366,13 @@ class _AddOptionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return ClipRRect(
-      borderRadius: BorderRadius.circular(20),
+      borderRadius: BorderRadius.circular(AppRadius.lg),
       child: Material(
         color: isDark
             ? Colors.white.withValues(alpha: 0.055)
             : Colors.black.withValues(alpha: 0.035),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
           side: BorderSide(
             color: isDark
                 ? Colors.white.withValues(alpha: 0.10)
@@ -8139,7 +8382,7 @@ class _AddOptionCard extends StatelessWidget {
         ),
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
           splashColor: tone.withValues(alpha: 0.16),
           highlightColor: tone.withValues(alpha: 0.08),
           child: Padding(
@@ -8152,7 +8395,7 @@ class _AddOptionCard extends StatelessWidget {
                   width: 46,
                   height: 46,
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(15),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
                     gradient: LinearGradient(
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
@@ -8215,18 +8458,7 @@ class _RecentCard extends StatelessWidget {
         : record.username.trim().isNotEmpty
         ? record.username
         : _recordTypeLabel(record.recordType);
-    final tone = switch (record.recordType) {
-      'card' => scheme.secondary,
-      'identity' => scheme.tertiary,
-      'authenticator' => AppColors.authenticator,
-      'secure_note' => AppColors.secureNote,
-      'ssh_key' => AppColors.sshKey,
-      'wifi' => AppColors.wifi,
-      'database' => AppColors.database,
-      'api_credential' => AppColors.api,
-      'passkey' => AppColors.passkey,
-      _ => scheme.primary,
-    };
+    final tone = scheme.onSurface;
     final icon = switch (record.recordType) {
       'card' => Icons.credit_card_outlined,
       'identity' => Icons.badge_outlined,
@@ -8246,9 +8478,9 @@ class _RecentCard extends StatelessWidget {
     final card = Container(
       decoration: BoxDecoration(
         color: isDark
-            ? const Color(0xFF181824).withValues(alpha: skipBlur ? 0.94 : 0.82)
+            ? AppPalette.surfaceDark.withValues(alpha: skipBlur ? 0.94 : 0.82)
             : Colors.white.withValues(alpha: skipBlur ? 0.96 : 0.90),
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(AppRadius.md),
         border: Border.all(
           color: isDark
               ? Colors.white.withValues(alpha: 0.16)
@@ -8266,7 +8498,7 @@ class _RecentCard extends StatelessWidget {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(AppRadius.md),
           onTap: () => context.push('/vault/record/${record.uuid}'),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
@@ -8280,7 +8512,7 @@ class _RecentCard extends StatelessWidget {
                     height: 36,
                     decoration: BoxDecoration(
                       color: tone.withValues(alpha: isDark ? 0.20 : 0.14),
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(AppRadius.md),
                       border: Border.all(
                         color: tone.withValues(alpha: isDark ? 0.30 : 0.18),
                         width: 1,
@@ -8330,7 +8562,7 @@ class _RecentCard extends StatelessWidget {
     return SizedBox(
       width: 168,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(AppRadius.md),
         child: skipBlur
             ? card
             : BackdropFilter(
@@ -8493,9 +8725,7 @@ class _DesktopCompactGeneratorState extends State<_DesktopCompactGenerator> {
         TextSpan(
           text: ch,
           style: TextStyle(
-            color: isDigit
-                ? digitColor
-                : (isLetter ? textColor : symbolColor),
+            color: isDigit ? digitColor : (isLetter ? textColor : symbolColor),
           ),
         ),
       );
@@ -8511,7 +8741,7 @@ class _DesktopCompactGeneratorState extends State<_DesktopCompactGenerator> {
     final accent = MacosUiTokens.accent(isDark);
     final symbolColor = isDark
         ? const Color(0xFFF59E0B)
-        : const Color(0xFFA65A00);
+        : AppPalette.amberLight;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -8522,7 +8752,7 @@ class _DesktopCompactGeneratorState extends State<_DesktopCompactGenerator> {
           padding: const EdgeInsets.fromLTRB(16, 10, 10, 10),
           decoration: BoxDecoration(
             color: MacosUiTokens.pillFill(isDark),
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(AppRadius.lg),
             border: Border.all(color: MacosUiTokens.paneBorder(isDark)),
           ),
           child: Row(
@@ -8536,7 +8766,7 @@ class _DesktopCompactGeneratorState extends State<_DesktopCompactGenerator> {
                           child: SizedBox(
                             width: 16,
                             height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
+                            child: RoundedSpinner(strokeWidth: 2),
                           ),
                         ),
                       )
@@ -8563,12 +8793,14 @@ class _DesktopCompactGeneratorState extends State<_DesktopCompactGenerator> {
                 message: 'Regenerate',
                 child: InkWell(
                   onTap: _loading ? null : _generate,
-                  customBorder: const CircleBorder(),
+                  customBorder: const RoundedRectangleBorder(
+                    borderRadius: AppRadius.radiusSm,
+                  ),
                   child: Container(
                     width: 36,
                     height: 36,
                     decoration: BoxDecoration(
-                      shape: BoxShape.circle,
+                      borderRadius: AppRadius.radiusSm,
                       color: MacosUiTokens.pillFill(isDark),
                       border: Border.all(
                         color: MacosUiTokens.paneBorder(isDark),
@@ -8705,16 +8937,16 @@ class _DesktopCompactGeneratorState extends State<_DesktopCompactGenerator> {
               message: _copied ? 'Copied' : 'Copy',
               child: InkWell(
                 onTap: _copy,
-                customBorder: const CircleBorder(),
+                customBorder: const RoundedRectangleBorder(
+                  borderRadius: AppRadius.radiusSm,
+                ),
                 child: Container(
                   width: 36,
                   height: 36,
                   decoration: BoxDecoration(
-                    shape: BoxShape.circle,
+                    borderRadius: AppRadius.radiusSm,
                     color: MacosUiTokens.pillFill(isDark),
-                    border: Border.all(
-                      color: MacosUiTokens.paneBorder(isDark),
-                    ),
+                    border: Border.all(color: MacosUiTokens.paneBorder(isDark)),
                   ),
                   child: Icon(
                     _copied
@@ -8731,8 +8963,10 @@ class _DesktopCompactGeneratorState extends State<_DesktopCompactGenerator> {
               onPressed: () => _copy(closeAfter: true),
               style: FilledButton.styleFrom(
                 backgroundColor: accent,
-                foregroundColor: Colors.white,
-                shape: const StadiumBorder(),
+                foregroundColor: AppPalette.on(accent),
+                shape: const RoundedRectangleBorder(
+                  borderRadius: AppRadius.radiusSm,
+                ),
                 padding: const EdgeInsets.symmetric(
                   horizontal: 20,
                   vertical: 10,
@@ -8785,35 +9019,27 @@ class _VaultRecordCard extends StatelessWidget {
       'passkey' => Icons.vpn_key_outlined,
       _ => Icons.key_outlined,
     };
-    final tone = switch (record.recordType) {
-      'card' => scheme.secondary,
-      'identity' => scheme.tertiary,
-      'authenticator' => AppColors.authenticator,
-      'secure_note' => AppColors.secureNote,
-      'ssh_key' => AppColors.sshKey,
-      'wifi' => AppColors.wifi,
-      'database' => AppColors.database,
-      'api_credential' => AppColors.api,
-      'passkey' => AppColors.passkey,
-      _ => scheme.primary,
-    };
+    final tone = scheme.onSurface;
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isAndroid = !kIsWeb && Platform.isAndroid;
 
     return Card(
       margin: const EdgeInsets.fromLTRB(14, 4, 14, 6),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.md),
+      ),
       color: Colors.transparent,
       elevation: 0,
       clipBehavior: Clip.antiAlias,
       child: Container(
         decoration: BoxDecoration(
           color: isDark
-              ? const Color(0xFF181824)
-                    .withValues(alpha: isAndroid ? 0.96 : 0.88)
+              ? AppPalette.surfaceDark.withValues(
+                  alpha: isAndroid ? 0.96 : 0.88,
+                )
               : Colors.white.withValues(alpha: isAndroid ? 0.98 : 0.94),
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(AppRadius.md),
           border: Border.all(
             color: isDark
                 ? Colors.white.withValues(alpha: 0.16)
@@ -8935,7 +9161,7 @@ class _VaultRecordCard extends StatelessWidget {
                               color: isDark
                                   ? Colors.white.withValues(alpha: 0.06)
                                   : Colors.black.withValues(alpha: 0.04),
-                              borderRadius: BorderRadius.circular(10),
+                              borderRadius: BorderRadius.circular(AppRadius.md),
                               border: Border.all(
                                 color: isDark
                                     ? Colors.white.withValues(alpha: 0.10)
@@ -9025,15 +9251,18 @@ class _TypeCountCard extends StatelessWidget {
       elevation: 0,
       color: Colors.transparent,
       margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+      ),
       clipBehavior: Clip.antiAlias,
       child: Container(
         decoration: BoxDecoration(
           color: isDark
-              ? const Color(0xFF181824)
-                    .withValues(alpha: isAndroid ? 0.96 : 0.88)
+              ? AppPalette.surfaceDark.withValues(
+                  alpha: isAndroid ? 0.96 : 0.88,
+                )
               : Colors.white.withValues(alpha: isAndroid ? 0.98 : 0.94),
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
           border: Border.all(
             color: isDark
                 ? Colors.white.withValues(alpha: 0.16)
@@ -9052,7 +9281,7 @@ class _TypeCountCard extends StatelessWidget {
           color: Colors.transparent,
           child: InkWell(
             onTap: onTap,
-            borderRadius: BorderRadius.circular(22),
+            borderRadius: BorderRadius.circular(AppRadius.lg),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
               child: FittedBox(
@@ -9068,7 +9297,7 @@ class _TypeCountCard extends StatelessWidget {
                       height: 32,
                       decoration: BoxDecoration(
                         color: tone.withValues(alpha: isDark ? 0.20 : 0.12),
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(AppRadius.md),
                         border: Border.all(
                           color: tone.withValues(alpha: isDark ? 0.30 : 0.18),
                           width: 1,
@@ -9187,9 +9416,9 @@ class _RecordWarningInfo {
 
   Color color(bool isDark) {
     return switch (severity) {
-      3 => isDark ? const Color(0xFFFF6B63) : const Color(0xFFC4261D),
-      2 => isDark ? const Color(0xFFF59E0B) : const Color(0xFFA65A00),
-      _ => isDark ? const Color(0xFF9CA3AF) : const Color(0xFF6B6B70),
+      3 => isDark ? AppPalette.redDark : AppPalette.redLight,
+      2 => isDark ? const Color(0xFFF59E0B) : AppPalette.amberLight,
+      _ => isDark ? Color(0xFF9A9AA0) : const Color(0xFF6B6B70),
     };
   }
 }

@@ -24,6 +24,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   });
 
   @protected
+  List<RecordUsage> dco_decode_list_record_usage(dynamic raw);
+
+  @protected
+  RecordUsage dco_decode_record_usage(dynamic raw);
+
+  @protected
+  List<RecordUsage> sse_decode_list_record_usage(SseDeserializer deserializer);
+
+  @protected
+  RecordUsage sse_decode_record_usage(SseDeserializer deserializer);
+
+  @protected
+  void sse_encode_list_record_usage(
+    List<RecordUsage> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_record_usage(RecordUsage self, SseSerializer serializer);
+
+  @protected
   Map<String, Uint8List> dco_decode_Map_String_list_prim_u_8_strict_None(
     dynamic raw,
   );

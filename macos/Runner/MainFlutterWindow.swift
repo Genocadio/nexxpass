@@ -7,6 +7,7 @@ import CryptoKit
 import ServiceManagement
 import CoreImage
 import QuartzCore
+import UserNotifications
 
 class MainFlutterWindow: NSWindow, NSWindowDelegate {
   static weak var shared: MainFlutterWindow?
@@ -402,6 +403,46 @@ class MacOSPlatformChannelHandler {
       }
       result(true)
 
+    // Vault notices (sync conflicts, sync errors, expiring cards) as macOS
+    // notifications. One per notice id, so a repeat replaces the last one.
+    // No vault data goes in: only the notice's own title and short line.
+    case "postNotice":
+      guard let args = call.arguments as? [String: Any],
+            let id = args["id"] as? String,
+            let title = args["title"] as? String else {
+        result(false)
+        return
+      }
+      let body = (args["body"] as? String) ?? ""
+      let center = UNUserNotificationCenter.current()
+      center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+        guard granted else {
+          DispatchQueue.main.async { result(false) }
+          return
+        }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.threadIdentifier = "nexxpass.notices"
+        let request = UNNotificationRequest(
+          identifier: "nexxpass.notice.\(id)", content: content, trigger: nil)
+        center.add(request) { error in
+          DispatchQueue.main.async { result(error == nil) }
+        }
+      }
+
+    case "clearNotice":
+      guard let args = call.arguments as? [String: Any],
+            let id = args["id"] as? String else {
+        result(false)
+        return
+      }
+      let ids = ["nexxpass.notice.\(id)"]
+      let center = UNUserNotificationCenter.current()
+      center.removeDeliveredNotifications(withIdentifiers: ids)
+      center.removePendingNotificationRequests(withIdentifiers: ids)
+      result(true)
+
     case "performUninstallCleanup":
       let args = call.arguments as? [String: Any]
       let deleteVaultData = args?["deleteVaultData"] as? Bool ?? false
@@ -467,8 +508,6 @@ class MacOSAutofillHandler {
   static let appGroupIdentifier = "group.com.nexxserve.nexxpass"
   private let channelName = "com.nexxserve.nexxpass/autofill_host"
   private let ipcKeychainService = "com.nexxserve.nexxpass.autofill.ipc"
-  private let ipcRequestNotification = Notification.Name("com.nexxserve.nexxpass.autofill.request")
-  private let ipcResponseNotification = Notification.Name("com.nexxserve.nexxpass.autofill.response")
   private var channel: FlutterMethodChannel?
   private var ipcObserverRegistered = false
 
@@ -519,87 +558,236 @@ class MacOSAutofillHandler {
     }
   }
 
-  /// Listens for on-demand single-credential & passkey ceremony requests from the Credential Provider
-  /// extension and responds with an AES-256-GCM sealed payload in memory.
+  // MARK: - Fill socket
+  //
+  // The Credential Provider extension asks for one secret at a time over a
+  // Unix socket named `fill` in the App Group container. A frame is a 4-byte
+  // little-endian length, then JSON. Before reading a byte the peer's code
+  // signature is checked from the socket's audit token (FillPeer), so only our
+  // own extension, inside this app, gets an answer; the extension checks the
+  // same of us. Replies are {"value": "..."} or {"error": "..."}.
+
+  static let fillSocketName = "fill"
+  private static let maxFillRequest = 64 * 1024
+  private let fillQueue = DispatchQueue(label: "com.nexxserve.nexxpass.autofill.fill", qos: .userInitiated)
+  private var fillListenFd: Int32 = -1
+
+  typealias FillReply = ([String: Any]) -> Void
+
+  static var credentialProviderURL: URL? {
+    Bundle.main.builtInPlugInsURL?.appendingPathComponent("NexxPassCredentialProvider.appex")
+  }
+
   private func registerOnDemandIPCObserver() {
     guard !ipcObserverRegistered else { return }
     ipcObserverRegistered = true
+    removeLegacyIPCKeys()
+    startFillSocket()
+  }
 
-    DistributedNotificationCenter.default().addObserver(
-      forName: ipcRequestNotification,
-      object: nil,
-      queue: .main
-    ) { [weak self] notification in
-      guard let self = self,
-            let userInfo = notification.userInfo,
-            let requestId = userInfo["requestId"] as? String,
-            !requestId.isEmpty else {
+  private func startFillSocket() {
+    guard let container = FileManager.default.containerURL(
+      forSecurityApplicationGroupIdentifier: Self.appGroupIdentifier
+    ) else {
+      NSLog("[NexxPass] fill socket: no App Group container")
+      return
+    }
+    let path = container.appendingPathComponent(Self.fillSocketName).path
+
+    fillQueue.async { [weak self] in
+      guard let self = self else { return }
+      unlink(path)
+      let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+      guard fd >= 0 else { return }
+
+      var addr = sockaddr_un()
+      addr.sun_family = sa_family_t(AF_UNIX)
+      let pathBytes = Array(path.utf8CString)
+      guard pathBytes.count <= MemoryLayout.size(ofValue: addr.sun_path) else {
+        NSLog("[NexxPass] fill socket: path too long")
+        close(fd)
         return
       }
-      let action = (userInfo["action"] as? String) ?? "resolve_password"
-      switch action {
-      case "register_passkey":
-        let rpId = (userInfo["rpId"] as? String) ?? ""
-        let userName = (userInfo["userName"] as? String) ?? ""
-        let userHandleB64u = (userInfo["userHandleB64u"] as? String) ?? ""
-        let clientDataHashB64u = (userInfo["clientDataHashB64u"] as? String) ?? ""
-        let recordUuid = userInfo["recordUuid"] as? String
-        self.handlePasskeyRegistrationRequest(
-          requestId: requestId,
-          rpId: rpId,
-          userName: userName,
-          userHandleB64u: userHandleB64u,
-          clientDataHashB64u: clientDataHashB64u,
-          recordUuid: recordUuid
-        )
-      case "authenticate_passkey":
-        let rpId = (userInfo["rpId"] as? String) ?? ""
-        let credentialIdB64u = (userInfo["credentialIdB64u"] as? String) ?? ""
-        let clientDataHashB64u = (userInfo["clientDataHashB64u"] as? String) ?? ""
-        self.handlePasskeyAssertionRequest(
-          requestId: requestId,
-          rpId: rpId,
-          credentialIdB64u: credentialIdB64u,
-          clientDataHashB64u: clientDataHashB64u
-        )
-      default:
-        guard let uuid = userInfo["uuid"] as? String, !uuid.isEmpty else { return }
-        self.handleOnDemandCredentialRequest(requestId: requestId, uuid: uuid)
+      withUnsafeMutableBytes(of: &addr.sun_path) { raw in
+        raw.baseAddress?.copyMemory(from: pathBytes, byteCount: pathBytes.count)
+      }
+      let bound = withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+          bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+        }
+      }
+      guard bound == 0, chmod(path, 0o600) == 0, listen(fd, 8) == 0 else {
+        NSLog("[NexxPass] fill socket: bind/listen failed (\(errno))")
+        close(fd)
+        return
+      }
+      self.fillListenFd = fd
+
+      while self.fillListenFd >= 0 {
+        let client = accept(fd, nil, nil)
+        if client < 0 {
+          if errno == EINTR { continue }
+          break
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+          self?.serveFillClient(client)
+        }
       }
     }
   }
 
-  private func handleOnDemandCredentialRequest(requestId: String, uuid: String) {
-    let fillEnabled = UserDefaults.standard.object(forKey: "nexxpass_autofill_enabled") as? Bool ?? true
-    guard fillEnabled, let channel = self.channel else {
-      postIPCResponse(requestId: requestId, sealedBase64: nil, error: "locked_or_disabled")
+  private func serveFillClient(_ fd: Int32) {
+    var noSigPipe: Int32 = 1
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+    var tv = timeval(tv_sec: 5, tv_usec: 0)
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+    guard let appex = Self.credentialProviderURL,
+          let appexId = Bundle(url: appex)?.bundleIdentifier,
+          FillPeer.check(fd, bundleURL: appex, identifier: appexId)
+    else {
+      NSLog("[NexxPass] fill socket: refused a peer that is not our extension")
+      close(fd)
+      return
+    }
+    guard let header = Self.readExactly(fd, 4) else {
+      close(fd)
+      return
+    }
+    let size = Int(header.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }.littleEndian)
+    guard size > 0, size <= Self.maxFillRequest,
+          let body = Self.readExactly(fd, size),
+          let request = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+    else {
+      close(fd)
       return
     }
 
-    channel.invokeMethod("resolveCredentialPassword", arguments: ["uuid": uuid]) { [weak self] response in
-      guard let self = self else { return }
-      guard let password = response as? String, !password.isEmpty else {
-        self.postIPCResponse(requestId: requestId, sealedBase64: nil, error: "vault_locked_or_not_found")
+    // Answers once, whichever path finishes; the socket closes after.
+    let lock = NSLock()
+    var answered = false
+    let reply: FillReply = { response in
+      lock.lock()
+      if answered {
+        lock.unlock()
         return
       }
-      self.sealAndPostIPCResponse(requestId: requestId, plaintext: password)
+      answered = true
+      lock.unlock()
+      DispatchQueue.global(qos: .userInitiated).async {
+        if var data = try? JSONSerialization.data(withJSONObject: response) {
+          var length = UInt32(data.count).littleEndian
+          _ = Self.writeAll(fd, Data(bytes: &length, count: 4) + data)
+          data.resetBytes(in: 0..<data.count)
+        }
+        close(fd)
+      }
+    }
+
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else {
+        reply(["error": "unavailable"])
+        return
+      }
+      self.dispatchFillRequest(request, reply: reply)
+    }
+  }
+
+  private func dispatchFillRequest(_ request: [String: Any], reply: @escaping FillReply) {
+    let action = (request["action"] as? String) ?? "resolve_password"
+    switch action {
+    case "register_passkey":
+      handlePasskeyRegistrationRequest(
+        reply: reply,
+        rpId: (request["rpId"] as? String) ?? "",
+        userName: (request["userName"] as? String) ?? "",
+        userHandleB64u: (request["userHandleB64u"] as? String) ?? "",
+        clientDataHashB64u: (request["clientDataHashB64u"] as? String) ?? "",
+        recordUuid: request["recordUuid"] as? String
+      )
+    case "authenticate_passkey":
+      handlePasskeyAssertionRequest(
+        reply: reply,
+        rpId: (request["rpId"] as? String) ?? "",
+        credentialIdB64u: (request["credentialIdB64u"] as? String) ?? "",
+        clientDataHashB64u: (request["clientDataHashB64u"] as? String) ?? ""
+      )
+    case "resolve_password":
+      guard let uuid = request["uuid"] as? String, !uuid.isEmpty else {
+        reply(["error": "bad_request"])
+        return
+      }
+      handleOnDemandCredentialRequest(reply: reply, uuid: uuid)
+    default:
+      reply(["error": "bad_request"])
+    }
+  }
+
+  private static func readExactly(_ fd: Int32, _ count: Int) -> Data? {
+    var data = Data(count: count)
+    var got = 0
+    let ok = data.withUnsafeMutableBytes { buf -> Bool in
+      while got < count {
+        let n = read(fd, buf.baseAddress! + got, count - got)
+        if n <= 0 { return false }
+        got += n
+      }
+      return true
+    }
+    return ok ? data : nil
+  }
+
+  private static func writeAll(_ fd: Int32, _ data: Data) -> Bool {
+    data.withUnsafeBytes { buf in
+      var sent = 0
+      while sent < buf.count {
+        let n = write(fd, buf.baseAddress! + sent, buf.count - sent)
+        if n <= 0 { return false }
+        sent += n
+      }
+      return true
+    }
+  }
+
+  /// Per-request keys the old notification channel left in the keychain.
+  private func removeLegacyIPCKeys() {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: ipcKeychainService,
+    ]
+    SecItemDelete(query as CFDictionary)
+  }
+
+  private var fillEnabled: Bool {
+    UserDefaults.standard.object(forKey: "nexxpass_autofill_enabled") as? Bool ?? true
+  }
+
+  private func handleOnDemandCredentialRequest(reply: @escaping FillReply, uuid: String) {
+    guard fillEnabled, let channel = self.channel else {
+      reply(["error": "locked_or_disabled"])
+      return
+    }
+    channel.invokeMethod("resolveCredentialPassword", arguments: ["uuid": uuid]) { response in
+      guard let password = response as? String, !password.isEmpty else {
+        reply(["error": "vault_locked_or_not_found"])
+        return
+      }
+      reply(["value": password])
     }
   }
 
   private func handlePasskeyRegistrationRequest(
-    requestId: String,
+    reply: @escaping FillReply,
     rpId: String,
     userName: String,
     userHandleB64u: String,
     clientDataHashB64u: String,
     recordUuid: String?
   ) {
-    let fillEnabled = UserDefaults.standard.object(forKey: "nexxpass_autofill_enabled") as? Bool ?? true
     guard fillEnabled, let channel = self.channel else {
-      postIPCResponse(requestId: requestId, sealedBase64: nil, error: "locked_or_disabled")
+      reply(["error": "locked_or_disabled"])
       return
     }
-
     var args: [String: Any] = [
       "rpId": rpId,
       "userName": userName,
@@ -609,103 +797,37 @@ class MacOSAutofillHandler {
     if let recordUuid = recordUuid, !recordUuid.isEmpty {
       args["recordUuid"] = recordUuid
     }
-
-    channel.invokeMethod("registerPasskeyFromExtension", arguments: args) { [weak self] response in
-      guard let self = self else { return }
-      guard let responseJson = response as? String, !responseJson.isEmpty else {
-        self.postIPCResponse(requestId: requestId, sealedBase64: nil, error: "passkey_registration_failed")
+    channel.invokeMethod("registerPasskeyFromExtension", arguments: args) { response in
+      guard let json = response as? String, !json.isEmpty else {
+        reply(["error": "passkey_registration_failed"])
         return
       }
-      self.sealAndPostIPCResponse(requestId: requestId, plaintext: responseJson)
+      reply(["value": json])
     }
   }
 
   private func handlePasskeyAssertionRequest(
-    requestId: String,
+    reply: @escaping FillReply,
     rpId: String,
     credentialIdB64u: String,
     clientDataHashB64u: String
   ) {
-    let fillEnabled = UserDefaults.standard.object(forKey: "nexxpass_autofill_enabled") as? Bool ?? true
     guard fillEnabled, let channel = self.channel else {
-      postIPCResponse(requestId: requestId, sealedBase64: nil, error: "locked_or_disabled")
+      reply(["error": "locked_or_disabled"])
       return
     }
-
     let args: [String: Any] = [
       "rpId": rpId,
       "credentialIdB64u": credentialIdB64u,
       "clientDataHashB64u": clientDataHashB64u
     ]
-
-    channel.invokeMethod("authenticatePasskeyFromExtension", arguments: args) { [weak self] response in
-      guard let self = self else { return }
-      guard let responseJson = response as? String, !responseJson.isEmpty else {
-        self.postIPCResponse(requestId: requestId, sealedBase64: nil, error: "passkey_assertion_failed")
+    channel.invokeMethod("authenticatePasskeyFromExtension", arguments: args) { response in
+      guard let json = response as? String, !json.isEmpty else {
+        reply(["error": "passkey_assertion_failed"])
         return
       }
-      self.sealAndPostIPCResponse(requestId: requestId, plaintext: responseJson)
+      reply(["value": json])
     }
-  }
-
-  private func sealAndPostIPCResponse(requestId: String, plaintext: String) {
-    guard let keyData = loadEphemeralIPCKey(requestId: requestId) else {
-      postIPCResponse(requestId: requestId, sealedBase64: nil, error: "missing_ipc_key")
-      return
-    }
-    var plainBytes = Array(plaintext.utf8)
-    defer {
-      for i in plainBytes.indices {
-        plainBytes[i] = 0
-      }
-    }
-    do {
-      let key = SymmetricKey(data: keyData)
-      let sealedBox = try AES.GCM.seal(Data(plainBytes), using: key)
-      if let combined = sealedBox.combined {
-        postIPCResponse(
-          requestId: requestId,
-          sealedBase64: combined.base64EncodedString(),
-          error: nil
-        )
-      } else {
-        postIPCResponse(requestId: requestId, sealedBase64: nil, error: "seal_failed")
-      }
-    } catch {
-      postIPCResponse(requestId: requestId, sealedBase64: nil, error: "seal_failed")
-    }
-  }
-
-  private func loadEphemeralIPCKey(requestId: String) -> Data? {
-    let query: [String: Any] = [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: ipcKeychainService,
-      kSecAttrAccount as String: requestId,
-      kSecReturnData as String: true,
-      kSecMatchLimit as String: kSecMatchLimitOne
-    ]
-    var item: CFTypeRef?
-    let status = SecItemCopyMatching(query as CFDictionary, &item)
-    if status == errSecSuccess, let data = item as? Data {
-      return data
-    }
-    return nil
-  }
-
-  private func postIPCResponse(requestId: String, sealedBase64: String?, error: String?) {
-    var info: [String: Any] = ["requestId": requestId]
-    if let sealedBase64 = sealedBase64 {
-      info["sealed"] = sealedBase64
-    }
-    if let error = error {
-      info["error"] = error
-    }
-    DistributedNotificationCenter.default().postNotificationName(
-      ipcResponseNotification,
-      object: nil,
-      userInfo: info,
-      deliverImmediately: true
-    )
   }
 
   private func handle(call: FlutterMethodCall, result: @escaping FlutterResult) {

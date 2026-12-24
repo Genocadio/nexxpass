@@ -22,6 +22,40 @@
 
     <main class="cards">
       <section class="card">
+        <div class="card-copy">
+          <h2 data-i18n="optSuggestionsTitle">Show suggestions</h2>
+          <p data-i18n="optSuggestionsBody">When NexxPass shows its list of logins and password suggestions on a page.</p>
+        </div>
+        <div class="choice-list" role="radiogroup" aria-labelledby="menuTriggerLabel">
+          <span id="menuTriggerLabel" class="visually-hidden" data-i18n="optSuggestionsTitle">Show suggestions</span>
+          <label class="choice"><input type="radio" name="menuTrigger" value="click">
+            <span><strong data-i18n="optTriggerClick">When I click a login field</strong>
+            <small data-i18n="optTriggerClickHint">Also opens with the down arrow. Stays closed when there is nothing to suggest.</small></span></label>
+          <label class="choice"><input type="radio" name="menuTrigger" value="icon">
+            <span><strong data-i18n="optTriggerIcon">Only when I click the NexxPass icon</strong>
+            <small data-i18n="optTriggerIconHint">The icon in the field opens the list.</small></span></label>
+          <label class="choice"><input type="radio" name="menuTrigger" value="off">
+            <span><strong data-i18n="optTriggerOff">Off</strong>
+            <small data-i18n="optTriggerOffHint">No icons in fields. Right-click a field or use the keyboard shortcut instead.</small></span></label>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-copy">
+          <h2 data-i18n="optKindsTitle">Also suggest</h2>
+          <p data-i18n="optKindsBody">Besides logins, on forms that clearly ask for them. The right-click menu works either way.</p>
+        </div>
+        <div class="choice-list">
+          <label class="choice"><input type="checkbox" id="suggestCards">
+            <span><strong data-i18n="optKindCards">Payment cards</strong>
+            <small data-i18n="optKindCardsHint">On card number, expiry and security code fields.</small></span></label>
+          <label class="choice"><input type="checkbox" id="suggestIdentities">
+            <span><strong data-i18n="optKindIdentities">Addresses and contact info</strong>
+            <small data-i18n="optKindIdentitiesHint">On address and contact forms, and your saved email on sign-up forms. Never on a lone email or phone field.</small></span></label>
+        </div>
+      </section>
+
+      <section class="card">
         <div class="card-row">
           <div class="card-copy">
             <h2>Default Browser Password Manager</h2>

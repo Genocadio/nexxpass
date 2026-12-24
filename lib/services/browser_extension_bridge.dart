@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -13,6 +14,7 @@ import '../features/biometric/biometric_unlock_service.dart';
 import '../features/vault/providers/vault_provider.dart' show formatRecordTitle;
 import 'platform_service.dart';
 import 'totp_service.dart';
+import 'usage_service.dart';
 import 'vault_service.dart';
 
 /// Per-browser isolated session state so Chrome, Firefox, Brave, etc.
@@ -193,10 +195,9 @@ class BrowserExtensionBridge {
   ) async {
     final id = (request['id'] as String?) ?? '';
     final action = (request['action'] as String?) ?? '';
-    final browserKey =
-        ((request['_callerBrowser'] as String?) ?? 'default')
-            .trim()
-            .toLowerCase();
+    final browserKey = ((request['_callerBrowser'] as String?) ?? 'default')
+        .trim()
+        .toLowerCase();
     final session = _sessionFor(browserKey.isEmpty ? 'default' : browserKey);
     final rawParams =
         (request['params'] as Map?)?.cast<String, dynamic>() ??
@@ -269,7 +270,8 @@ class BrowserExtensionBridge {
           'id': resp['id'] ?? id,
           'success': true,
           'encryptedData': encData,
-          'timestamp': resp['timestamp'] ?? DateTime.now().millisecondsSinceEpoch,
+          'timestamp':
+              resp['timestamp'] ?? DateTime.now().millisecondsSinceEpoch,
         };
       }
 
@@ -292,7 +294,9 @@ class BrowserExtensionBridge {
           if (!VaultService.instance.isUnlocked()) {
             final rawPassword = params['masterPassword'] as String?;
             if (rawPassword != null && rawPassword.isNotEmpty) {
-              final passwordBytes = Uint8List.fromList(utf8.encode(rawPassword));
+              final passwordBytes = Uint8List.fromList(
+                utf8.encode(rawPassword),
+              );
               try {
                 await VaultService.instance.unlockVault(passwordBytes);
                 _onUnlocked?.call();
@@ -489,7 +493,8 @@ class BrowserExtensionBridge {
         final hostMatches = itemHost != null && _hostsMatch(domain, itemHost);
         // Authenticator records added by hand often have no URL. On a 2FA form
         // they can still match by title.
-        final titleMatches = formKind == 'totp' &&
+        final titleMatches =
+            formKind == 'totp' &&
             itemHost == null &&
             _titleMatchesDomain(item.title, domain);
         if (!hostMatches && !titleMatches) {
@@ -512,8 +517,46 @@ class BrowserExtensionBridge {
       return true;
     }).toList();
 
+    // Best match first:
+    //  1. an entry saved for this exact site before one for a parent domain;
+    //  2. the one last used on this site (the account you usually pick here);
+    //  3. used often and lately (usage score, fades by half each month);
+    //  4. favourites, then the most recently changed, then by title.
+    // Usage is this device's own (UsageService), never synced.
+    final requestHost = domain == null ? null : _extractHost(domain);
+    bool exactHost(rust.RecordListItem item) =>
+        requestHost != null &&
+        _extractHost(item.primaryUri ?? item.url) == requestHost;
+    final usage = await UsageService.instance.stats();
+    final now = UsageService.instance.clock();
+    String? lastHere;
+    if (requestHost != null) {
+      DateTime? newest;
+      for (final item in matches) {
+        final u = usage[item.uuid];
+        if (u == null || u.lastHost.isEmpty) continue;
+        if (u.lastHost != requestHost &&
+            !_hostsMatch(requestHost, u.lastHost)) {
+          continue;
+        }
+        if (newest == null || u.lastUsedAt.isAfter(newest)) {
+          newest = u.lastUsedAt;
+          lastHere = item.uuid;
+        }
+      }
+    }
+    double score(rust.RecordListItem item) =>
+        usage[item.uuid]?.scoreOn(now) ?? 0;
     matches.sort((a, b) {
+      final ea = exactHost(a), eb = exactHost(b);
+      if (ea != eb) return ea ? -1 : 1;
+      final la = a.uuid == lastHere, lb = b.uuid == lastHere;
+      if (la != lb) return la ? -1 : 1;
+      final byUse = score(b).compareTo(score(a));
+      if (byUse != 0) return byUse;
       if (a.favorite != b.favorite) return a.favorite ? -1 : 1;
+      final byRecent = b.updatedAt.compareTo(a.updatedAt);
+      if (byRecent != 0) return byRecent;
       return a.title.toLowerCase().compareTo(b.title.toLowerCase());
     });
 
@@ -523,6 +566,28 @@ class BrowserExtensionBridge {
 
     for (final item in selected) {
       final entry = _projectItem(item);
+      // An identity's list subtitle is its email, or its name when it has no
+      // email. The extension shows one under the other ("ana@x.com · Ana
+      // Silva"), so it gets both. Name and email only: phone and address are
+      // read when the person picks the identity (fillCredential).
+      if (item.recordType == 'identity' &&
+          (formKind == 'identity' || formKind == 'any')) {
+        try {
+          final ident = (await VaultService.instance.getRecord(item.uuid))
+              .identity;
+          if (ident != null) {
+            final parts = [
+              ident.givenName,
+              ident.familyName,
+            ].map((p) => p.trim()).where((p) => p.isNotEmpty);
+            final fullName = ident.fullName.trim().isNotEmpty
+                ? ident.fullName.trim()
+                : parts.join(' ');
+            entry['fullName'] = fullName;
+            entry['email'] = ident.email.trim();
+          }
+        } catch (_) {}
+      }
       // Live 2FA codes are only attached on 2FA forms. Offering a code on a
       // username/password form is a false suggestion.
       if (item.hasTotp && (formKind == 'totp' || formKind == 'any')) {
@@ -616,7 +681,16 @@ class BrowserExtensionBridge {
         record.recordType == rust.RecordType.identity ||
         record.identity != null;
 
-    if (!isCard && !isIdentity && domain != null && domain.isNotEmpty) {
+    // A login is only released for the site asking for it. The extension's
+    // background sends `unboundDomain` only for its own popup (copying an
+    // entry on a page that has no site, e.g. a browser settings page); page
+    // requests always carry the browser-reported site.
+    final unboundDomain = params['unboundDomain'] == true;
+    if (!isCard && !isIdentity && (domain == null || domain.isEmpty)) {
+      if (!unboundDomain) {
+        return _err(id, 'INVALID_PARAMS', 'Missing domain.');
+      }
+    } else if (!isCard && !isIdentity) {
       final candidateUris = <String>[
         if (record.url != null && record.url!.isNotEmpty) record.url!,
         ...record.uris.map((u) => u.uri),
@@ -624,7 +698,7 @@ class BrowserExtensionBridge {
       ];
       final allowed = candidateUris.any((raw) {
         final host = _extractHost(raw);
-        return host != null && _hostsMatch(domain, host);
+        return host != null && _hostsMatch(domain!, host);
       });
       if (!allowed) {
         return _err(
@@ -634,6 +708,15 @@ class BrowserExtensionBridge {
         );
       }
     }
+
+    // Released: this is a use (filled on a page, or copied from the popup).
+    // Kept on this device only and never touches the record.
+    unawaited(
+      UsageService.instance.recordUse(
+        record.uuid,
+        host: (domain == null || domain.isEmpty) ? null : domain,
+      ),
+    );
 
     final customFieldsList = record.customFields
         .map(
@@ -910,10 +993,18 @@ class BrowserExtensionBridge {
       final updated = rust.Record(
         uuid: existing.uuid,
         title: existing.title,
-        username: (!isCard && !isIdentity && !preserveExistingIdentity && username.isNotEmpty)
+        username:
+            (!isCard &&
+                !isIdentity &&
+                !preserveExistingIdentity &&
+                username.isNotEmpty)
             ? username
             : existing.username,
-        password: (!isCard && !isIdentity && !preserveExistingIdentity && password.isNotEmpty)
+        password:
+            (!isCard &&
+                !isIdentity &&
+                !preserveExistingIdentity &&
+                password.isNotEmpty)
             ? password
             : existing.password,
         url: existing.url ?? effectiveUrl,
@@ -1270,10 +1361,23 @@ class BrowserExtensionBridge {
       assertionOptionsJson: effectiveRequestJson,
       credentialId: credentialId,
     );
+    unawaited(
+      UsageService.instance.recordUse(
+        result.recordUuid,
+        host: Uri.tryParse(origin)?.host,
+      ),
+    );
     return _ok(id, {
       'recordUuid': result.recordUuid,
       'assertionResponseJson': result.responseJson,
     });
+  }
+
+  static String _schemeOf(String? raw) {
+    final value = raw?.trim().toLowerCase() ?? '';
+    if (value.startsWith('https://')) return 'https';
+    if (value.startsWith('http://')) return 'http';
+    return '';
   }
 
   static Map<String, dynamic> _projectItem(rust.RecordListItem item) {
@@ -1284,6 +1388,8 @@ class BrowserExtensionBridge {
       'recordType': item.recordType,
       'cardBrand': item.cardBrand ?? '',
       'domain': _extractHost(item.primaryUri ?? item.url) ?? '',
+      // Lets the extension warn before filling an https login into an http page.
+      'scheme': _schemeOf(item.primaryUri ?? item.url),
       'hasTotp': item.hasTotp,
       'favorite': item.favorite,
     };
@@ -1445,10 +1551,13 @@ class BrowserExtensionBridge {
     final host = _extractHost(domain) ?? '';
     if (host.isEmpty) return false;
     final registrable = _registrableDomain(host);
-    final label = (registrable.isNotEmpty ? registrable : host).split('.').first;
+    final label = (registrable.isNotEmpty ? registrable : host)
+        .split('.')
+        .first;
     if (label.length < 3) return false;
     if (cleanTitle == host || cleanTitle.contains(host)) return true;
-    final words = cleanTitle.split(RegExp(r'[^a-z0-9]+'))
+    final words = cleanTitle
+        .split(RegExp(r'[^a-z0-9]+'))
         .where((w) => w.isNotEmpty)
         .toList();
     return words.contains(label);

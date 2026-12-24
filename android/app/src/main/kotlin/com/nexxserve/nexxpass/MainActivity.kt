@@ -101,9 +101,9 @@ class MainActivity : FlutterFragmentActivity() {
      * Single background thread for Keystore and encrypted-storage work.
      *
      * Flutter delivers `MethodChannel` callbacks on the main thread, so any
-     * handler that touches the Android Keystore or EncryptedSharedPreferences
+     * handler that touches the Android Keystore or Keystore-encrypted prefs
      * would otherwise block the UI.  A first-time `KeyGenerator.generateKey()`
-     * or the creation of an EncryptedSharedPreferences master key is a hardware
+     * or the first use of the prefs' Keystore key is a hardware
      * round-trip that can take hundreds of milliseconds, which is long enough to
      * drop frames and, on slow devices, trip an ANR.
      */
@@ -444,6 +444,10 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        com.nexxserve.nexxpass.sync.BackgroundSync.attach(
+            this,
+            flutterEngine.dartExecutor.binaryMessenger,
+        )
         deviceLockChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "com.nexxserve.nexxpass/device_lock"
@@ -597,6 +601,16 @@ class MainActivity : FlutterFragmentActivity() {
                         .apply()
                     result.success(null)
                 }
+                "isSaveOffersEnabled" -> result.success(autofillPrefs.getBoolean(
+                    NexxPassAutofillService.PREF_SAVE_ENABLED, true
+                ))
+                "setSaveOffersEnabled" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: true
+                    autofillPrefs.edit()
+                        .putBoolean(NexxPassAutofillService.PREF_SAVE_ENABLED, enabled)
+                        .apply()
+                    result.success(null)
+                }
                 "isInlineSuggestions" -> result.success(autofillPrefs.getBoolean(
                     NexxPassAutofillService.PREF_INLINE_SUGGESTIONS, true
                 ))
@@ -650,8 +664,28 @@ class MainActivity : FlutterFragmentActivity() {
                     openAutofillSettings()
                     result.success(null)
                 }
-                // Reading the queue decrypts with EncryptedSharedPreferences,
-                // which may build a Keystore master key on first use.
+                // Content-provider queries into other apps: off the main thread.
+                "browserAutofillStatus" -> offMainThread(
+                    work = {
+                        com.nexxserve.nexxpass.autofill.BrowserAutofillStatus.check(this).map {
+                            mapOf(
+                                "package" to it.browser.packageName,
+                                "label" to it.browser.label,
+                                "usesAutofillService" to it.usesAutofillService,
+                            )
+                        }
+                    },
+                    onSuccess = { result.success(it) },
+                    onFailure = { result.success(emptyList<Map<String, Any>>()) }
+                )
+                "openBrowserAutofillSettings" -> {
+                    val pkg = call.argument<String>("package").orEmpty()
+                    result.success(
+                        com.nexxserve.nexxpass.autofill.BrowserAutofillStatus.openSettings(this, pkg)
+                    )
+                }
+                // Reading the queue decrypts with KeystorePrefs, which may
+                // make its Keystore key (and migrate old data) on first use.
                 "drainPendingSaves" -> offMainThread(
                     work = {
                         com.nexxserve.nexxpass.autofill.EncryptedPrefsHelper
@@ -827,6 +861,7 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun cleanUpFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
+        com.nexxserve.nexxpass.sync.BackgroundSync.detach()
         FlutterEngineCache.getInstance().remove(NexxPassAutofillService.ENGINE_ID)
         super.cleanUpFlutterEngine(flutterEngine)
     }

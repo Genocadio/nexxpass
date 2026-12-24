@@ -6,6 +6,8 @@ import 'package:nexxpass/features/autofill/screens/autofill_settings_screen.dart
 
 import '../../helpers/autofill_platform_service_fake.dart';
 
+import 'package:nexxpass/widgets/app_switch.dart';
+
 void main() {
   group('NexxPass Autofill Settings Screen', () {
     tearDown(() {
@@ -90,8 +92,8 @@ void main() {
       await tester.pumpWidget(wrap(fake));
       await tester.pumpAndSettle();
 
-      final toggle = find.byType(SwitchListTile);
-      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+      final toggle = find.byType(AppSwitchListTile).first;
+      expect(tester.widget<AppSwitchListTile>(toggle).value, isTrue);
 
       await tester.tap(toggle);
       await tester.pumpAndSettle();
@@ -100,9 +102,57 @@ void main() {
       expect(fake.openSettingsCalls, 0);
     });
 
+    testWidgets('a browser not handing forms to NexxPass is pointed out', (
+      WidgetTester tester,
+    ) async {
+      final fake = FakeAutofillPlatformService(active: true)
+        ..browsers = const [
+          BrowserAutofillMode(
+            packageName: 'com.android.chrome',
+            label: 'Chrome',
+            usesAutofillService: false,
+          ),
+          BrowserAutofillMode(
+            packageName: 'com.brave.browser',
+            label: 'Brave',
+            usesAutofillService: true,
+          ),
+        ];
+      await tester.pumpWidget(wrap(fake));
+      await tester.pumpAndSettle();
+
+      expect(find.text("Chrome isn't using NexxPass"), findsOneWidget);
+      expect(find.textContaining('Brave'), findsNothing);
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      expect(fake.openedBrowsers, ['com.android.chrome']);
+    });
+
+    testWidgets('offer to save persists through the service', (
+      WidgetTester tester,
+    ) async {
+      final fake = FakeAutofillPlatformService()..saveOffers = false;
+      await tester.pumpWidget(wrap(fake));
+      await tester.pumpAndSettle();
+
+      final toggle = find.byKey(const Key('autofill_save_offers'));
+      expect(tester.widget<AppSwitchListTile>(toggle).value, isFalse);
+
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+
+      expect(fake.saveOffers, isTrue);
+      expect(tester.widget<AppSwitchListTile>(toggle).value, isTrue);
+    });
+
     testWidgets('suggestion style switches between keyboard and below field', (
       WidgetTester tester,
     ) async {
+      // The whole settings list on screen at once (it is lazily built).
+      tester.view.physicalSize = const Size(1080, 3200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       final fake = FakeAutofillPlatformService(inlineSuggestions: true);
       await tester.pumpWidget(wrap(fake));
       await tester.pumpAndSettle();
@@ -128,6 +178,10 @@ void main() {
     testWidgets('excluded apps can be added and removed on Android', (
       WidgetTester tester,
     ) async {
+      // The whole settings list on screen at once (it is lazily built).
+      tester.view.physicalSize = const Size(1080, 3200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       final fake = FakeAutofillPlatformService()
         ..installedApps = [
           {'packageName': 'com.mybank.mobile', 'label': 'My Bank'},

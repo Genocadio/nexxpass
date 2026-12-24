@@ -16,6 +16,8 @@ import '../../../services/vault_service.dart';
 import '../../../widgets/filled_button_spinner.dart';
 import '../../../widgets/new_folder_dialog.dart';
 import '../../vault/providers/vault_provider.dart';
+import '../../../core/utils/platform_ui.dart';
+import '../../../widgets/rounded_spinner.dart';
 
 const _monthNames = [
   'Jan',
@@ -394,7 +396,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                   height: 44,
                   decoration: BoxDecoration(
                     color: primaryAccent.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
                     border: Border.all(
                       color: primaryAccent.withValues(alpha: 0.20),
                     ),
@@ -476,7 +478,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                 key: const Key('nxp_decrypt_submit_button'),
                 style: FilledButton.styleFrom(
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
                   ),
                 ),
                 onPressed: () {
@@ -751,15 +753,15 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
       backgroundColor: Colors.transparent,
       elevation: 0,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(28),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
           child: Material(
             color: isDark
-                ? const Color(0xFF181C2C).withValues(alpha: 0.96)
+                ? AppPalette.surfaceDark.withValues(alpha: 0.96)
                 : Colors.white.withValues(alpha: 0.96),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(28),
+              borderRadius: BorderRadius.circular(AppRadius.lg),
               side: BorderSide(
                 color: isDark
                     ? Colors.white.withValues(alpha: 0.14)
@@ -793,7 +795,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                         height: 38,
                         decoration: BoxDecoration(
                           color: primaryAccent.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.circular(AppRadius.md),
                           border: Border.all(
                             color: primaryAccent.withValues(alpha: 0.20),
                           ),
@@ -917,7 +919,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
       backgroundColor: isDark ? Colors.white : AppColors.mainBlack,
       foregroundColor: isDark ? AppColors.mainBlack : Colors.white,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadius.md),
         side: BorderSide(color: isDark ? Colors.white24 : Colors.transparent),
       ),
     );
@@ -1030,10 +1032,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                 ? const SizedBox(
                     width: 16,
                     height: 16,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
+                    child: RoundedSpinner(strokeWidth: 2, color: Colors.white),
                   )
                 : const Icon(Icons.file_download, size: 18),
             label: Text(_loading ? 'Importing…' : 'Import Vault'),
@@ -1048,7 +1047,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const CircularProgressIndicator(),
+          const RoundedSpinner(),
           const SizedBox(height: 16),
           Text('Writing to your vault…', style: theme.textTheme.bodyMedium),
         ],
@@ -1063,7 +1062,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
   /// one that creates it.
   Widget _buildFolderRequired(ThemeData theme, ColorScheme colorScheme) {
     if (!_foldersLoaded) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: RoundedSpinner());
     }
     return Center(
       child: Column(
@@ -1616,7 +1615,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
                   ? AppColors.mainBlack
                   : Colors.white,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(AppRadius.md),
                 side: BorderSide(
                   color: theme.brightness == Brightness.dark
                       ? Colors.white24
@@ -1626,7 +1625,7 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
               padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
             ),
           ),
-          if (kIsWeb || !Platform.isMacOS) ...[
+          if (!isMacOSUi) ...[
             const SizedBox(height: 12),
             OutlinedButton.icon(
               onPressed: _loading || _pickerOpening || _transferOpening
@@ -1640,9 +1639,12 @@ class _ImportDataDialogState extends ConsumerState<ImportDataDialog> {
               ),
               style: OutlinedButton.styleFrom(
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(AppRadius.md),
                 ),
-                padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 28,
+                  vertical: 16,
+                ),
               ),
             ),
           ],

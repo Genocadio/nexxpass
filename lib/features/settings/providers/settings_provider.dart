@@ -1,11 +1,9 @@
-import 'dart:io';
-
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/settings_store.dart';
 import '../../../services/system_theme_service.dart';
+import '../../../core/utils/platform_ui.dart';
 
 /// A [StateNotifier] that persists every state change to [SettingsStore].
 ///
@@ -90,6 +88,23 @@ final localOnlyClipboardProvider =
         (v) => SettingsStore.localOnlyClipboard = v,
       ),
     );
+
+/// Android autofill: copy a login's 2FA code after it is filled.
+final autofillCopyTotpProvider =
+    StateNotifierProvider<PersistedNotifier<bool>, bool>(
+      (ref) => PersistedNotifier<bool>(
+        SettingsStore.autofillCopyTotp,
+        (v) => SettingsStore.autofillCopyTotp = v,
+      ),
+    );
+
+/// Order suggestions by use (this device only, sealed in the vault).
+final trackUsageProvider = StateNotifierProvider<PersistedNotifier<bool>, bool>(
+  (ref) => PersistedNotifier<bool>(
+    SettingsStore.trackUsage,
+    (v) => SettingsStore.trackUsage = v,
+  ),
+);
 
 /// Unlock throttling: consecutive failed unlock attempts allowed before a delay
 /// begins. Rust owns this value (`vault::throttle`); the setting screen mirrors
@@ -205,17 +220,16 @@ Color resolveAccentColor(String setting, {bool isMac = false}) {
     case 'monochrome':
       return const Color(0xFF111114);
     case 'system':
+      return isMac ? const Color(0xFF007AFF) : const Color(0xFF111114);
     default:
-      return isMac
-          ? const Color(0xFF007AFF)
-          : const Color(0xFF111114);
+      return const Color(0xFF111114);
   }
 }
 
 /// Current resolved accent color used by the app theme.
 final accentColorProvider = Provider<Color>((ref) {
   final setting = ref.watch(accentColorSettingProvider);
-  final isMac = !kIsWeb && Platform.isMacOS;
+  final isMac = isMacOSUi;
 
   if (setting == 'system') {
     if (isMac) {
@@ -250,85 +264,88 @@ final syncServerUrlProvider =
     );
 
 /// Timestamp (milliseconds since epoch) of last successful sync.
-final syncLastSyncedAtProvider =
-    StateProvider<int?>((ref) => SettingsStore.syncLastSyncedAt);
+final syncLastSyncedAtProvider = StateProvider<int?>(
+  (ref) => SettingsStore.syncLastSyncedAt,
+);
 
 /// Whether NexxPass opens automatically at login on macOS (SMAppService / LaunchAgent).
 /// Default: ON. Synced bidirectionally with the native macOS Menu Bar & Login Items.
 final launchAtLoginProvider =
     StateNotifierProvider<PersistedNotifier<bool>, bool>((ref) {
-  final notifier = PersistedNotifier<bool>(
-    SettingsStore.launchAtLogin,
-    (v) {
-      SettingsStore.launchAtLogin = v;
-      SystemThemeService.setLaunchAtLogin(v);
-    },
-  );
-  void nativeListener() {
-    notifier.syncFromNative(
-      SystemThemeService.launchAtLoginNotifier.value,
-      (v) => SettingsStore.launchAtLogin = v,
-    );
-  }
+      final notifier = PersistedNotifier<bool>(SettingsStore.launchAtLogin, (
+        v,
+      ) {
+        SettingsStore.launchAtLogin = v;
+        SystemThemeService.setLaunchAtLogin(v);
+      });
+      void nativeListener() {
+        notifier.syncFromNative(
+          SystemThemeService.launchAtLoginNotifier.value,
+          (v) => SettingsStore.launchAtLogin = v,
+        );
+      }
 
-  SystemThemeService.launchAtLoginNotifier.addListener(nativeListener);
-  ref.onDispose(
-    () => SystemThemeService.launchAtLoginNotifier.removeListener(nativeListener),
-  );
-  return notifier;
-});
+      SystemThemeService.launchAtLoginNotifier.addListener(nativeListener);
+      ref.onDispose(
+        () => SystemThemeService.launchAtLoginNotifier.removeListener(
+          nativeListener,
+        ),
+      );
+      return notifier;
+    });
 
 /// Whether NexxPass stays running stably in the background on macOS when the main
 /// window is closed (prevents macOS App Nap so Menu Bar Quick Access, AutoFill IPC,
 /// and Cloud Sync stay responsive). Default: ON.
 final keepInBackgroundProvider =
     StateNotifierProvider<PersistedNotifier<bool>, bool>((ref) {
-  final notifier = PersistedNotifier<bool>(
-    SettingsStore.keepInBackground,
-    (v) {
-      SettingsStore.keepInBackground = v;
-      SystemThemeService.setKeepInBackground(v);
-    },
-  );
-  void nativeListener() {
-    notifier.syncFromNative(
-      SystemThemeService.keepInBackgroundNotifier.value,
-      (v) => SettingsStore.keepInBackground = v,
-    );
-  }
+      final notifier = PersistedNotifier<bool>(SettingsStore.keepInBackground, (
+        v,
+      ) {
+        SettingsStore.keepInBackground = v;
+        SystemThemeService.setKeepInBackground(v);
+      });
+      void nativeListener() {
+        notifier.syncFromNative(
+          SystemThemeService.keepInBackgroundNotifier.value,
+          (v) => SettingsStore.keepInBackground = v,
+        );
+      }
 
-  SystemThemeService.keepInBackgroundNotifier.addListener(nativeListener);
-  ref.onDispose(
-    () =>
-        SystemThemeService.keepInBackgroundNotifier.removeListener(nativeListener),
-  );
-  return notifier;
-});
+      SystemThemeService.keepInBackgroundNotifier.addListener(nativeListener);
+      ref.onDispose(
+        () => SystemThemeService.keepInBackgroundNotifier.removeListener(
+          nativeListener,
+        ),
+      );
+      return notifier;
+    });
 
 /// Whether NexxPass shows its Quick Access icon in the macOS Menu Bar.
 /// Default: ON. Synced bidirectionally with the native `NSStatusItem`.
 final menuBarEnabledProvider =
     StateNotifierProvider<PersistedNotifier<bool>, bool>((ref) {
-  final notifier = PersistedNotifier<bool>(
-    SettingsStore.menuBarEnabled,
-    (v) {
-      SettingsStore.menuBarEnabled = v;
-      SystemThemeService.setMenuBarEnabled(v);
-    },
-  );
-  void nativeListener() {
-    notifier.syncFromNative(
-      SystemThemeService.menuBarEnabledNotifier.value,
-      (v) => SettingsStore.menuBarEnabled = v,
-    );
-  }
+      final notifier = PersistedNotifier<bool>(SettingsStore.menuBarEnabled, (
+        v,
+      ) {
+        SettingsStore.menuBarEnabled = v;
+        SystemThemeService.setMenuBarEnabled(v);
+      });
+      void nativeListener() {
+        notifier.syncFromNative(
+          SystemThemeService.menuBarEnabledNotifier.value,
+          (v) => SettingsStore.menuBarEnabled = v,
+        );
+      }
 
-  SystemThemeService.menuBarEnabledNotifier.addListener(nativeListener);
-  ref.onDispose(
-    () => SystemThemeService.menuBarEnabledNotifier.removeListener(nativeListener),
-  );
-  return notifier;
-});
+      SystemThemeService.menuBarEnabledNotifier.addListener(nativeListener);
+      ref.onDispose(
+        () => SystemThemeService.menuBarEnabledNotifier.removeListener(
+          nativeListener,
+        ),
+      );
+      return notifier;
+    });
 
 /// Browser extension support enabled (macOS only). Default: ON.
 /// Persisted to SharedPreferences.
@@ -397,9 +414,6 @@ class SettingsState {
 }
 
 /// Combined settings provider
-final settingsProvider =
-    StateNotifierProvider<SettingsNotifier, SettingsState>(
-      (ref) => SettingsNotifier(ref),
-    );
-
-
+final settingsProvider = StateNotifierProvider<SettingsNotifier, SettingsState>(
+  (ref) => SettingsNotifier(ref),
+);

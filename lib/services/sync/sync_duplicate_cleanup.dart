@@ -68,11 +68,12 @@ bool isConflictCopyTitle(String title) => title.contains(conflictCopySuffix);
 
 Object? _normalizeDuplicateJson(Object? value) {
   if (value is Map) {
-    final keys = value.keys
-        .map((key) => key.toString())
-        .where((key) => !_volatileDuplicateKeys.contains(key))
-        .toList()
-      ..sort();
+    final keys =
+        value.keys
+            .map((key) => key.toString())
+            .where((key) => !_volatileDuplicateKeys.contains(key))
+            .toList()
+          ..sort();
     return <String, Object?>{
       for (final key in keys) key: _normalizeDuplicateJson(value[key]),
     };
@@ -91,7 +92,7 @@ Object? _normalizeDuplicateJson(Object? value) {
 @visibleForTesting
 Map<String, Object?> canonicalDuplicatePayload(Map<String, dynamic> record) {
   final normalized = (_normalizeDuplicateJson(record) as Map<String, Object?>)
-      ..remove('attachments');
+    ..remove('attachments');
   final title = normalized['title'];
   if (title is String) {
     normalized['title'] = normalizeConflictCopyTitle(title);

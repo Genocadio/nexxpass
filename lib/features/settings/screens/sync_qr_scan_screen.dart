@@ -63,9 +63,9 @@ class _SyncQrScanScreenState extends State<SyncQrScanScreen>
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF18181B),
+      backgroundColor: AppPalette.canvasDark,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.lg)),
       ),
       builder: (ctx) => Padding(
         padding: EdgeInsets.only(
@@ -80,7 +80,11 @@ class _SyncQrScanScreenState extends State<SyncQrScanScreen>
           children: [
             Row(
               children: [
-                const Icon(Icons.link_rounded, color: Color(0xFF38BDF8), size: 24),
+                const Icon(
+                  Icons.link_rounded,
+                  color: AppPalette.inkDark,
+                  size: 24,
+                ),
                 const SizedBox(width: 10),
                 const Text(
                   'Enter Pairing Code',
@@ -109,23 +113,32 @@ class _SyncQrScanScreenState extends State<SyncQrScanScreen>
               style: const TextStyle(color: Colors.white),
               decoration: InputDecoration(
                 hintText: 'nexxpass://pair?server=...&account=...',
-                hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.3)),
+                hintStyle: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.3),
+                ),
                 filled: true,
                 fillColor: Colors.white.withValues(alpha: 0.08),
                 border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  borderSide: BorderSide(
+                    color: Colors.white.withValues(alpha: 0.2),
+                  ),
                 ),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
               ),
             ),
             const SizedBox(height: 16),
             FilledButton(
               style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFF38BDF8),
+                backgroundColor: AppPalette.inkDark,
                 foregroundColor: Colors.black,
                 padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                ),
               ),
               onPressed: () {
                 final code = textController.text.trim();
@@ -154,7 +167,7 @@ class _SyncQrScanScreenState extends State<SyncQrScanScreen>
 
   @override
   Widget build(BuildContext context) {
-    const syncAccent = Color(0xFF38BDF8);
+    const syncAccent = AppPalette.inkDark;
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -185,7 +198,7 @@ class _SyncQrScanScreenState extends State<SyncQrScanScreen>
           IconButton(
             icon: Icon(
               _torchOn ? Icons.flash_on : Icons.flash_off,
-              color: _torchOn ? Colors.amber : Colors.white,
+              color: _torchOn ? AppColors.warningStrong : Colors.white,
             ),
             tooltip: _torchOn ? 'Turn flash off' : 'Turn flash on',
             onPressed: _toggleTorch,
@@ -201,10 +214,8 @@ class _SyncQrScanScreenState extends State<SyncQrScanScreen>
             controller: _controller,
             onDetect: _onDetect,
             tapToFocus: true,
-            errorBuilder: (context, error) => _SyncScanError(
-              error: error,
-              onManual: _showManualEntrySheet,
-            ),
+            errorBuilder: (context, error) =>
+                _SyncScanError(error: error, onManual: _showManualEntrySheet),
           ),
 
           // 2. Viewfinder Reticle with Sync Cyan Accent
@@ -238,8 +249,10 @@ class _SyncQrScanScreenState extends State<SyncQrScanScreen>
                       ),
                       decoration: BoxDecoration(
                         color: Colors.black.withValues(alpha: 0.65),
-                        borderRadius: AppRadius.pillAll,
-                        border: Border.all(color: syncAccent.withValues(alpha: 0.4)),
+                        borderRadius: AppRadius.radiusSm,
+                        border: Border.all(
+                          color: syncAccent.withValues(alpha: 0.4),
+                        ),
                       ),
                       child: const Row(
                         mainAxisSize: MainAxisSize.min,
@@ -267,15 +280,19 @@ class _SyncQrScanScreenState extends State<SyncQrScanScreen>
                       icon: const Icon(Icons.keyboard_outlined, size: 18),
                       label: const Text('Enter pairing code manually'),
                       style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF27272A).withValues(alpha: 0.9),
+                        backgroundColor: AppPalette.surfaceDark.withValues(
+                          alpha: 0.9,
+                        ),
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(
                           horizontal: 24,
                           vertical: 14,
                         ),
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          side: BorderSide(color: Colors.white.withValues(alpha: 0.15)),
+                          borderRadius: BorderRadius.circular(AppRadius.md),
+                          side: BorderSide(
+                            color: Colors.white.withValues(alpha: 0.15),
+                          ),
                         ),
                       ),
                     ),
@@ -434,7 +451,11 @@ class _SyncScanError extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.no_photography_outlined, size: 54, color: Colors.white70),
+            const Icon(
+              Icons.no_photography_outlined,
+              size: 54,
+              color: Colors.white70,
+            ),
             const SizedBox(height: 16),
             const Text(
               'Camera Unavailable',
@@ -453,7 +474,7 @@ class _SyncScanError extends StatelessWidget {
             const SizedBox(height: 20),
             FilledButton(
               style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFF38BDF8),
+                backgroundColor: AppPalette.inkDark,
                 foregroundColor: Colors.black,
               ),
               onPressed: onManual,

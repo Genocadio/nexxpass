@@ -100,7 +100,7 @@ class _QrScanScreenState extends State<QrScanScreen>
           IconButton(
             icon: Icon(
               _torchOn ? Icons.flash_on : Icons.flash_off,
-              color: _torchOn ? Colors.amber : Colors.white,
+              color: _torchOn ? AppColors.warningStrong : Colors.white,
             ),
             tooltip: _torchOn ? 'Turn flash off' : 'Turn flash on',
             onPressed: _toggleTorch,
@@ -153,7 +153,7 @@ class _QrScanScreenState extends State<QrScanScreen>
                       ),
                       decoration: BoxDecoration(
                         color: Colors.black.withValues(alpha: 0.6),
-                        borderRadius: AppRadius.pillAll,
+                        borderRadius: AppRadius.radiusSm,
                         border: Border.all(color: Colors.white24),
                       ),
                       child: const Row(

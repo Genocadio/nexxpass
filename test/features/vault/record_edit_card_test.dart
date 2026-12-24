@@ -14,39 +14,57 @@ void main() {
 
   setUp(() async {
     fakeVault = FakeVaultService(hasVault: true);
-    await fakeVault.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
+    await fakeVault.unlockVault(
+      Uint8List.fromList('testpassword123'.codeUnits),
+    );
     // The real app files every record in a folder; seed one so saves pass
     // the editor's folder guard.
     await fakeVault.addFolder(name: 'Personal');
     VaultService.instance = fakeVault;
   });
 
-  Future<void> pumpEditor(WidgetTester tester, {String? uuid, String? initialKind}) async {
+  Future<void> pumpEditor(
+    WidgetTester tester, {
+    String? uuid,
+    String? initialKind,
+  }) async {
     await tester.pumpWidget(
       ProviderScope(
-        child: MaterialApp(home: RecordEditScreen(uuid: uuid, initialKind: initialKind)),
+        child: MaterialApp(
+          home: RecordEditScreen(uuid: uuid, initialKind: initialKind),
+        ),
       ),
     );
     await tester.pumpAndSettle();
   }
 
-  testWidgets('a new card keeps its number, expiry and per-URI modes',
-      (tester) async {
+  testWidgets('a new card keeps its number, expiry and per-URI modes', (
+    tester,
+  ) async {
     await pumpEditor(tester, initialKind: 'card');
 
     await tester.enterText(find.widgetWithText(TextField, 'Title *'), 'Visa');
     await tester.enterText(
-        find.widgetWithText(TextField, 'Name on card'), 'ADA LOVELACE');
+      find.widgetWithText(TextField, 'Name on card'),
+      'ADA LOVELACE',
+    );
     await tester.enterText(
-        find.widgetWithText(TextField, 'Card number *'), '4111 1111 1111 1111');
+      find.widgetWithText(TextField, 'Card number *'),
+      '4111 1111 1111 1111',
+    );
     await tester.enterText(
-        find.widgetWithText(TextField, 'Security code'), '123');
+      find.widgetWithText(TextField, 'Security code'),
+      '123',
+    );
     await tester.enterText(
-        find.widgetWithText(TextField, 'Brand (optional)'), 'Visa');
+      find.widgetWithText(TextField, 'Brand (optional)'),
+      'Visa',
+    );
+    await tester.enterText(find.widgetWithText(TextField, 'Expiry month'), '3');
     await tester.enterText(
-        find.widgetWithText(TextField, 'Expiry month'), '3');
-    await tester.enterText(
-        find.widgetWithText(TextField, 'Expiry year'), '2029');
+      find.widgetWithText(TextField, 'Expiry year'),
+      '2029',
+    );
 
     // One web URI plus one native app URI, each with its own match mode. The
     // card form is taller than the test viewport, so each control is scrolled
@@ -72,12 +90,14 @@ void main() {
 
     await tapVisible(find.text('Add'));
     await tester.enterText(
-        find.widgetWithText(TextFormField, 'URL or app').first,
-        'https://shop.example.com');
+      find.widgetWithText(TextFormField, 'URL or app').first,
+      'https://shop.example.com',
+    );
     await tapVisible(find.text('Add'));
     await tester.enterText(
-        find.widgetWithText(TextFormField, 'URL or app').last,
-        'androidapp://com.example.shop');
+      find.widgetWithText(TextFormField, 'URL or app').last,
+      'androidapp://com.example.shop',
+    );
     await tapVisible(find.text('Domain — subdomains included').last);
     await tapVisible(find.text('Exact — whole URL').last);
 
@@ -101,13 +121,16 @@ void main() {
     expect(saved.password, isEmpty);
   });
 
-  testWidgets('a bad card number is rejected before anything is written',
-      (tester) async {
+  testWidgets('a bad card number is rejected before anything is written', (
+    tester,
+  ) async {
     await pumpEditor(tester, initialKind: 'card');
 
     await tester.enterText(find.widgetWithText(TextField, 'Title *'), 'Bad');
     await tester.enterText(
-        find.widgetWithText(TextField, 'Card number *'), '4111');
+      find.widgetWithText(TextField, 'Card number *'),
+      '4111',
+    );
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
 
@@ -126,28 +149,34 @@ void main() {
     expect(await fakeVault.listRecords(), isEmpty);
   });
 
-  testWidgets('editing a card loads its fields and leaves the type intact',
-      (tester) async {
-    final uuid = await fakeVault.addRecord(rust.NewRecord(
-      title: 'Visa',
-      username: '',
-      password: '',
-      url: 'https://shop.example.com',
-      tags: const [],
-      recordType: rust.RecordType.card,
-      card: const rust.CardData(
-        cardholderName: 'ADA LOVELACE',
-        number: '4111111111111111',
-        expMonth: 3,
-        expYear: 2029,
-        code: '123',
-        brand: 'Visa',
+  testWidgets('editing a card loads its fields and leaves the type intact', (
+    tester,
+  ) async {
+    final uuid = await fakeVault.addRecord(
+      rust.NewRecord(
+        title: 'Visa',
+        username: '',
+        password: '',
+        url: 'https://shop.example.com',
+        tags: const [],
+        recordType: rust.RecordType.card,
+        card: const rust.CardData(
+          cardholderName: 'ADA LOVELACE',
+          number: '4111111111111111',
+          expMonth: 3,
+          expYear: 2029,
+          code: '123',
+          brand: 'Visa',
+        ),
+        uris: const [
+          rust.RecordUri(
+            uri: 'https://shop.example.com',
+            matchMode: 'domain',
+            pattern: '',
+          ),
+        ],
       ),
-      uris: const [
-        rust.RecordUri(
-            uri: 'https://shop.example.com', matchMode: 'domain', pattern: ''),
-      ],
-    ));
+    );
 
     await pumpEditor(tester, uuid: uuid);
 
@@ -162,7 +191,9 @@ void main() {
     );
 
     await tester.enterText(
-        find.widgetWithText(TextField, 'Security code'), '456');
+      find.widgetWithText(TextField, 'Security code'),
+      '456',
+    );
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
 
@@ -173,8 +204,9 @@ void main() {
     expect(saved.uris.single.uri, 'https://shop.example.com');
   });
 
-  testWidgets('the kind from the dock add menu preselects the form',
-      (tester) async {
+  testWidgets('the kind from the dock add menu preselects the form', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(
@@ -190,18 +222,21 @@ void main() {
     expect(find.text('Add card'), findsOneWidget);
   });
 
-  testWidgets('a legacy login with only a url shows one editable URI',
-      (tester) async {
-    final uuid = await fakeVault.addRecord(rust.NewRecord(
-      title: 'github.com',
-      username: 'ada',
-      password: 'hunter2',
-      url: 'https://github.com',
-      tags: const [],
-      recordType: rust.RecordType.login,
-      card: null,
-      uris: const [],
-    ));
+  testWidgets('a legacy login with only a url shows one editable URI', (
+    tester,
+  ) async {
+    final uuid = await fakeVault.addRecord(
+      rust.NewRecord(
+        title: 'github.com',
+        username: 'ada',
+        password: 'hunter2',
+        url: 'https://github.com',
+        tags: const [],
+        recordType: rust.RecordType.login,
+        card: null,
+        uris: const [],
+      ),
+    );
 
     await pumpEditor(tester, uuid: uuid);
 
@@ -209,7 +244,8 @@ void main() {
     expect(
       tester
           .widget<TextFormField>(
-              find.widgetWithText(TextFormField, 'URL or app'))
+            find.widgetWithText(TextFormField, 'URL or app'),
+          )
           .initialValue,
       'https://github.com',
     );
@@ -221,15 +257,17 @@ void main() {
     // is deleted while the form is on screen. The save must not write a
     // root record or fail — it re-files into the surviving default.
     final work = await fakeVault.addFolder(name: 'Work');
-    final uuid = await fakeVault.addRecord(rust.NewRecord(
-      title: 'Console',
-      username: 'ada',
-      password: 'hunter2',
-      tags: const [],
-      recordType: rust.RecordType.login,
-      folderUuid: work,
-      uris: const [],
-    ));
+    final uuid = await fakeVault.addRecord(
+      rust.NewRecord(
+        title: 'Console',
+        username: 'ada',
+        password: 'hunter2',
+        tags: const [],
+        recordType: rust.RecordType.login,
+        folderUuid: work,
+        uris: const [],
+      ),
+    );
     final personal = (await fakeVault.listFolders())
         .firstWhere((f) => f.uuid != work)
         .uuid;
@@ -238,13 +276,18 @@ void main() {
     await fakeVault.deleteFolder(work);
 
     await tester.enterText(
-        find.widgetWithText(TextField, 'Title *'), 'Console renamed');
+      find.widgetWithText(TextField, 'Title *'),
+      'Console renamed',
+    );
     await tapSave(tester);
 
     final saved = await fakeVault.getRecord(uuid);
     expect(saved.title, 'Console renamed');
-    expect(saved.folderUuid, personal,
-        reason: 'a deleted folder is replaced by the default, not the root');
+    expect(
+      saved.folderUuid,
+      personal,
+      reason: 'a deleted folder is replaced by the default, not the root',
+    );
   });
 }
 

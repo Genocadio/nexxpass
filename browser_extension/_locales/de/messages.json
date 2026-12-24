@@ -1,0 +1,647 @@
+{
+  "extName": {
+    "message": "NexxPass"
+  },
+  "extDescription": {
+    "message": "Sicherer Passwort- und Passkey-Manager für Chrome und Firefox"
+  },
+  "copy2faTitle": {
+    "message": "Klicken, um den 2FA-Code zu kopieren"
+  },
+  "copied": {
+    "message": "✓ Kopiert"
+  },
+  "accessOffTitle": {
+    "message": "Unterstützung deaktiviert"
+  },
+  "accessApprovalTitle": {
+    "message": "Freigabe erforderlich"
+  },
+  "accessRevokedTitle": {
+    "message": "Zugriff entzogen"
+  },
+  "accessOffBody": {
+    "message": "Die Browsererweiterung ist in NexxPass unter Einstellungen → Browser deaktiviert."
+  },
+  "accessApprovalBody": {
+    "message": "Dieser Browser muss in NexxPass freigegeben werden, bevor er automatisch ausfüllen kann."
+  },
+  "accessRevokedBody": {
+    "message": "Der Zugriff dieses Browsers wurde in NexxPass entfernt. Fordere den Zugriff erneut an oder deinstalliere die Erweiterung."
+  },
+  "requestAccess": {
+    "message": "Zugriff anfordern"
+  },
+  "waitingApproval": {
+    "message": "Warte auf Freigabe…"
+  },
+  "accessNotApproved": {
+    "message": "Die Zugriffsanfrage wurde nicht genehmigt."
+  },
+  "lockedTitle": {
+    "message": "NexxPass ist gesperrt"
+  },
+  "lockedBody": {
+    "message": "Entsperre mit Touch ID oder deinem Master-Passwort, um automatisch auszufüllen."
+  },
+  "unlockNexxPass": {
+    "message": "NexxPass entsperren"
+  },
+  "unlocking": {
+    "message": "Wird entsperrt…"
+  },
+  "finishUnlocking": {
+    "message": "Schließe das Entsperren in der NexxPass-Menüleiste ab…"
+  },
+  "stillLocked": {
+    "message": "Der Tresor bleibt gesperrt."
+  },
+  "useStrongPassword": {
+    "message": "Dieses starke Passwort verwenden"
+  },
+  "passkeyFor": {
+    "message": "Passkey · $ACCOUNT$",
+    "placeholders": {
+      "account": {
+        "content": "$1",
+        "example": "alex@example.com"
+      }
+    }
+  },
+  "passkey": {
+    "message": "Passkey"
+  },
+  "clickToFill": {
+    "message": "Zum Ausfüllen klicken"
+  },
+  "paymentCard": {
+    "message": "Zahlungskarte"
+  },
+  "identity": {
+    "message": "Identität"
+  },
+  "insecurePageWarning": {
+    "message": "Diese Seite ist nicht sicher (http). Zum Ausfüllen erneut klicken."
+  },
+  "no2faFor": {
+    "message": "Keine 2FA-Codes für $SITE$ gefunden.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
+  },
+  "noCards": {
+    "message": "Keine Zahlungskarten in NexxPass gespeichert."
+  },
+  "noIdentities": {
+    "message": "Keine Identitäten in NexxPass gespeichert."
+  },
+  "noLoginsFor": {
+    "message": "Keine gespeicherten Zugangsdaten für $SITE$.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
+  },
+  "unlockDesktopToAutofill": {
+    "message": "Entsperre die NexxPass-App, um automatisch auszufüllen."
+  },
+  "searchVault": {
+    "message": "Tresor durchsuchen…"
+  },
+  "searchVaultFallback": {
+    "message": "Klicke in der Symbolleiste auf das NexxPass-Symbol, um zu suchen."
+  },
+  "saveAttach2faTitle": {
+    "message": "2FA-Code hinzufügen?"
+  },
+  "saveUpdateTitle": {
+    "message": "Gespeichertes Passwort aktualisieren?"
+  },
+  "saveAuthenticatorTitle": {
+    "message": "2FA-Authenticator speichern?"
+  },
+  "saveCardTitle": {
+    "message": "Diese Karte speichern?"
+  },
+  "saveIdentityTitle": {
+    "message": "Diese Identität speichern?"
+  },
+  "saveLoginTitle": {
+    "message": "Diese Zugangsdaten speichern?"
+  },
+  "saveFailed": {
+    "message": "Speichern in NexxPass fehlgeschlagen."
+  },
+  "newLabel": {
+    "message": "Neu"
+  },
+  "attach2fa": {
+    "message": "2FA hinzufügen"
+  },
+  "update": {
+    "message": "Aktualisieren"
+  },
+  "saveAsNew": {
+    "message": "Als neu speichern"
+  },
+  "notNow": {
+    "message": "Nicht jetzt"
+  },
+  "fieldCard": {
+    "message": "Karte"
+  },
+  "fieldName": {
+    "message": "Name"
+  },
+  "fieldUsername": {
+    "message": "Benutzername"
+  },
+  "fieldPassword": {
+    "message": "Passwort"
+  },
+  "fieldFolder": {
+    "message": "Ordner"
+  },
+  "folderPersonal": {
+    "message": "Persönlich"
+  },
+  "save": {
+    "message": "Speichern"
+  },
+  "neverForSite": {
+    "message": "Nie für diese Website"
+  },
+  "savePasskeyFor": {
+    "message": "Passkey für $SITE$ speichern?",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
+  },
+  "accountLabel": {
+    "message": "Konto: $ACCOUNT$",
+    "placeholders": {
+      "account": {
+        "content": "$1",
+        "example": "alex@example.com"
+      }
+    }
+  },
+  "useBrowser": {
+    "message": "Browser verwenden"
+  },
+  "saveInNexxPass": {
+    "message": "In NexxPass speichern"
+  },
+  "saving": {
+    "message": "Wird gespeichert…"
+  },
+  "passkeySaveFailed": {
+    "message": "Passkey konnte nicht gespeichert werden."
+  },
+  "signInWithPasskey": {
+    "message": "Mit Passkey anmelden ($SITE$)",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
+  },
+  "unlockToViewPasskeys": {
+    "message": "NexxPass entsperren, um Passkeys anzuzeigen"
+  },
+  "useBrowserDevice": {
+    "message": "Browser / Gerät verwenden"
+  },
+  "iconLocked": {
+    "message": "NexxPass (Tresor gesperrt — zum Entsperren klicken)"
+  },
+  "iconLabel": {
+    "message": "Mit NexxPass ausfüllen"
+  },
+  "extensionReloaded": {
+    "message": "Die NexxPass-Erweiterung wurde neu geladen. Bitte lade diese Seite neu."
+  },
+  "openDesktopApp": {
+    "message": "Öffne die NexxPass-App, um fortzufahren."
+  },
+  "reconnecting": {
+    "message": "Die NexxPass-Erweiterung verbindet sich neu. Bitte versuche es erneut."
+  },
+  "menuLabel": {
+    "message": "NexxPass-Vorschläge"
+  },
+  "menuAnnouncement": {
+    "message": "NexxPass: $COUNT$ Vorschläge. Mit der Pfeiltaste nach unten auswählen.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "popupOneMatch": {
+    "message": "1 Zugang passt"
+  },
+  "popupMatchCount": {
+    "message": "$COUNT$ Zugänge passen",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "popupCopiedCardNumber": {
+    "message": "✓ Kartennummer kopiert"
+  },
+  "popupCopiedPassword": {
+    "message": "✓ Passwort kopiert"
+  },
+  "popupApprovalBody": {
+    "message": "NexxPass fragt nach, bevor neue Browser zugelassen werden. Fordere Zugriff an, um dich zu verbinden."
+  },
+  "popupRevokedBody": {
+    "message": "Der Zugriff dieses Browsers wurde in den NexxPass-Einstellungen entfernt."
+  },
+  "popupCannotReach": {
+    "message": "Die NexxPass-App ist nicht erreichbar."
+  },
+  "popupVaultTitle": {
+    "message": "NexxPass-Tresor"
+  },
+  "popupCheckingMatches": {
+    "message": "Suche passende Einträge…"
+  },
+  "popupAllItems": {
+    "message": "Alle gespeicherten Einträge"
+  },
+  "popupSavedCount": {
+    "message": "$COUNT$ gespeicherte Einträge",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "popupNoLoginsForSite": {
+    "message": "Keine Zugangsdaten für diese Website"
+  },
+  "popupAddLoginForSite": {
+    "message": "Zugangsdaten für diese Website hinzufügen"
+  },
+  "popupAddNewItem": {
+    "message": "Neuen Eintrag hinzufügen"
+  },
+  "popupGeneratePassword": {
+    "message": "Passwort generieren"
+  },
+  "popupNoMatches": {
+    "message": "Keine Einträge für „$QUERY$“",
+    "placeholders": {
+      "query": {
+        "content": "$1",
+        "example": "github"
+      }
+    }
+  },
+  "popupNoItems": {
+    "message": "Noch keine gespeicherten Einträge."
+  },
+  "popupUntitled": {
+    "message": "Ohne Titel"
+  },
+  "popupCopyFill2fa": {
+    "message": "2FA-Code kopieren und ausfüllen"
+  },
+  "popupTotpFailed": {
+    "message": "2FA-Code konnte nicht erzeugt werden"
+  },
+  "popupTotpCopyFailed": {
+    "message": "2FA-Code konnte nicht kopiert werden"
+  },
+  "popupCannotAccess": {
+    "message": "Auf den Eintrag kann nicht zugegriffen werden"
+  },
+  "popupCannotFill": {
+    "message": "Auf dieser Seite kann nicht ausgefüllt werden"
+  },
+  "popupPasswordReady": {
+    "message": "✓ Passwort kopiert und bereit"
+  },
+  "popupPasswordCopied": {
+    "message": "✓ Passwort kopiert"
+  },
+  "popupCopyFailed": {
+    "message": "Kopieren fehlgeschlagen"
+  },
+  "popupSavedLogin": {
+    "message": "Gespeicherte Zugangsdaten"
+  },
+  "popupCardEnding": {
+    "message": "Karte •••• $LAST4$",
+    "placeholders": {
+      "last4": {
+        "content": "$1",
+        "example": "4242"
+      }
+    }
+  },
+  "popupSavedCard": {
+    "message": "Gespeicherte Karte"
+  },
+  "popupSavedIdentity": {
+    "message": "Gespeicherte Identität"
+  },
+  "popupSaved": {
+    "message": "✓ In NexxPass gespeichert"
+  },
+  "popupErrLogin": {
+    "message": "Gib einen Benutzernamen, ein Passwort oder ein 2FA-Geheimnis ein."
+  },
+  "popupErrCard": {
+    "message": "Gib eine Kartennummer oder den Namen des Karteninhabers ein."
+  },
+  "popupErrIdentity": {
+    "message": "Fülle mindestens ein Identitätsfeld aus."
+  },
+  "popupSaveItemFailed": {
+    "message": "Eintrag konnte nicht gespeichert werden."
+  },
+  "popupConnecting": {
+    "message": "Verbinde mit NexxPass…"
+  },
+  "popupNotRunningTitle": {
+    "message": "NexxPass läuft nicht"
+  },
+  "popupNotRunningBody": {
+    "message": "Öffne die NexxPass-App, um deinen Tresor zu verbinden."
+  },
+  "popupRetry": {
+    "message": "Verbindung erneut versuchen"
+  },
+  "popupSettings": {
+    "message": "Einstellungen"
+  },
+  "popupCheckAgain": {
+    "message": "Erneut prüfen"
+  },
+  "popupMasterPassword": {
+    "message": "Master-Passwort"
+  },
+  "popupUnlockTitle": {
+    "message": "Mit Touch ID oder Master-Passwort entsperren"
+  },
+  "popupTouchIdHint": {
+    "message": "Leeres Feld: Touch ID"
+  },
+  "popupCheckingSite": {
+    "message": "Website wird geprüft…"
+  },
+  "popupSearchVaultLabel": {
+    "message": "Tresor durchsuchen"
+  },
+  "popupExtensionSettings": {
+    "message": "Erweiterungseinstellungen"
+  },
+  "popupLockVault": {
+    "message": "Tresor sperren"
+  },
+  "popupClearSearch": {
+    "message": "Suche löschen"
+  },
+  "popupGeneratorTitle": {
+    "message": "Passwortgenerator"
+  },
+  "popupClose": {
+    "message": "Schließen"
+  },
+  "popupRegenerate": {
+    "message": "Neu erzeugen"
+  },
+  "popupRegeneratePassword": {
+    "message": "Passwort neu erzeugen"
+  },
+  "popupCopyPassword": {
+    "message": "Passwort kopieren"
+  },
+  "popupLength": {
+    "message": "Länge"
+  },
+  "popupFillCopy": {
+    "message": "Ausfüllen und kopieren"
+  },
+  "popupAddItem": {
+    "message": "Eintrag hinzufügen"
+  },
+  "popupItemType": {
+    "message": "Eintragstyp"
+  },
+  "popupTypeLogin": {
+    "message": "Zugangsdaten"
+  },
+  "popupFieldTitle": {
+    "message": "Titel"
+  },
+  "popupFieldWebsite": {
+    "message": "Website"
+  },
+  "popupFieldUsernameOrEmail": {
+    "message": "Benutzername oder E-Mail"
+  },
+  "popupFieldTotp": {
+    "message": "2FA-Geheimnis (optional)"
+  },
+  "popupFieldCardholder": {
+    "message": "Karteninhaber"
+  },
+  "popupFieldCardNumber": {
+    "message": "Kartennummer"
+  },
+  "popupFieldMonth": {
+    "message": "Monat"
+  },
+  "popupFieldYear": {
+    "message": "Jahr"
+  },
+  "popupFieldFullName": {
+    "message": "Vollständiger Name"
+  },
+  "popupFieldEmail": {
+    "message": "E-Mail"
+  },
+  "popupFieldPhone": {
+    "message": "Telefon"
+  },
+  "popupFieldStreet": {
+    "message": "Straße und Hausnummer"
+  },
+  "popupTitleExample": {
+    "message": "z. B. GitHub"
+  },
+  "popupEnterPassword": {
+    "message": "Passwort eingeben"
+  },
+  "popupShowHide": {
+    "message": "Passwort ein- oder ausblenden"
+  },
+  "popupTotpPlaceholder": {
+    "message": "Base32-Geheimnis oder otpauth://-URI"
+  },
+  "popupCardholderPlaceholder": {
+    "message": "Vollständiger Name auf der Karte"
+  },
+  "popupCancel": {
+    "message": "Abbrechen"
+  },
+  "ctxShowSuggestions": {
+    "message": "NexxPass-Vorschläge anzeigen"
+  },
+  "ctxUseAsUsername": {
+    "message": "Als Benutzernamenfeld für diese Website verwenden"
+  },
+  "ctxUseAsPassword": {
+    "message": "Als Passwortfeld für diese Website verwenden"
+  },
+  "ctxForgetFields": {
+    "message": "Gewählte Felder für diese Website vergessen"
+  },
+  "cmdFillDescription": {
+    "message": "NexxPass-Vorschläge für das aktive Feld anzeigen"
+  },
+  "fieldRemembered": {
+    "message": "NexxPass verwendet dieses Feld ab jetzt auf dieser Website."
+  },
+  "fieldChosenForPage": {
+    "message": "NexxPass verwendet dieses Feld auf dieser Seite."
+  },
+  "fieldsForgotten": {
+    "message": "NexxPass hat die gewählten Felder für diese Website vergessen."
+  },
+  "genNewSuggestion": {
+    "message": "Neuer Vorschlag"
+  },
+  "genOptions": {
+    "message": "Passwortoptionen"
+  },
+  "genLength": {
+    "message": "Länge"
+  },
+  "genUppercase": {
+    "message": "Großbuchstaben"
+  },
+  "genDigits": {
+    "message": "Ziffern"
+  },
+  "genSymbols": {
+    "message": "Sonderzeichen"
+  },
+  "optSuggestionsTitle": {
+    "message": "Vorschläge anzeigen"
+  },
+  "optSuggestionsBody": {
+    "message": "Wann NexxPass seine Liste mit Zugangsdaten und Passwortvorschlägen auf einer Seite zeigt."
+  },
+  "optTriggerClick": {
+    "message": "Wenn ich in ein Feld klicke oder tippe"
+  },
+  "optTriggerClickHint": {
+    "message": "Wird beim Tippen eingegrenzt. Öffnet sich auch mit der Pfeiltaste nach unten. Bleibt zu, wenn nichts passt."
+  },
+  "optTriggerIcon": {
+    "message": "Nur wenn ich auf das NexxPass-Symbol klicke"
+  },
+  "optTriggerIconHint": {
+    "message": "Das Symbol im Feld öffnet die Liste."
+  },
+  "optTriggerOff": {
+    "message": "Aus"
+  },
+  "optTriggerOffHint": {
+    "message": "Keine Symbole in Feldern. Klicke mit der rechten Maustaste auf ein Feld oder nutze das Tastenkürzel."
+  },
+  "browserPmNotice": {
+    "message": "Chromes eigenes Autofill ist auch an (Passwörter, Adressen oder Karten), daher sehen Sie evtl. zwei Vorschlagslisten. Ausschalten?"
+  },
+  "browserPmTurnOff": {
+    "message": "Ausschalten"
+  },
+  "browserPmDismiss": {
+    "message": "Nicht jetzt"
+  },
+  "suggestionsCount": {
+    "message": "$COUNT$ Vorschläge",
+    "description": "Number of suggestions left while typing",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "fillsFields": {
+    "message": "Füllt: $LIST$",
+    "description": "Under an address or card: what a pick fills",
+    "placeholders": {
+      "list": {
+        "content": "$1"
+      }
+    }
+  },
+  "fillName": {
+    "message": "Name"
+  },
+  "fillEmail": {
+    "message": "E-Mail"
+  },
+  "fillPhone": {
+    "message": "Telefon"
+  },
+  "fillAddress": {
+    "message": "Adresse"
+  },
+  "fillCompany": {
+    "message": "Firma"
+  },
+  "fillCardNumber": {
+    "message": "Kartennummer"
+  },
+  "fillExpiry": {
+    "message": "Ablaufdatum"
+  },
+  "fillCardName": {
+    "message": "Name auf der Karte"
+  },
+  "fillSecurityCode": {
+    "message": "Sicherheitscode"
+  },
+  "useThisEmail": {
+    "message": "Diese E-Mail verwenden"
+  },
+  "optKindsTitle": {
+    "message": "Außerdem vorschlagen"
+  },
+  "optKindsBody": {
+    "message": "Neben Anmeldungen, auf Formularen, die eindeutig danach fragen. Das Rechtsklickmenü funktioniert immer."
+  },
+  "optKindCards": {
+    "message": "Zahlungskarten"
+  },
+  "optKindCardsHint": {
+    "message": "In Feldern für Kartennummer, Ablaufdatum und Sicherheitscode."
+  },
+  "optKindIdentities": {
+    "message": "Adressen und Kontaktdaten"
+  },
+  "optKindIdentitiesHint": {
+    "message": "In Adress- und Kontaktformularen und Ihre gespeicherte E-Mail bei der Registrierung. Nie in einem einzelnen E-Mail- oder Telefonfeld."
+  }
+}

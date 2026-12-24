@@ -204,7 +204,6 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
             ],
           ),
         ),
-
       ),
     );
   }

@@ -88,67 +88,75 @@ void main() {
     });
   }
 
-  testWidgets('locked vault – unlock with password then attach to existing login', (tester) async {
-    // Create a login record that will appear as a candidate.
-    final loginUuid = await fakeVault.addRecord(
-      rust.NewRecord(
-        title: 'Example login',
-        username: 'ada@example.com',
-        password: 'hunter2',
-        url: 'https://example.com',
-        tags: const [],
-        recordType: rust.RecordType.login,
-        uris: const [],
-      ),
-    );
+  testWidgets(
+    'locked vault – unlock with password then attach to existing login',
+    (tester) async {
+      // Create a login record that will appear as a candidate.
+      final loginUuid = await fakeVault.addRecord(
+        rust.NewRecord(
+          title: 'Example login',
+          username: 'ada@example.com',
+          password: 'hunter2',
+          url: 'https://example.com',
+          tags: const [],
+          recordType: rust.RecordType.login,
+          uris: const [],
+        ),
+      );
 
-    // Start the ceremony; vault is locked → needsUnlock.
-    await startCreate();
-    expect(controller.state.status, PasskeyCeremonyStatus.needsUnlock);
+      // Start the ceremony; vault is locked → needsUnlock.
+      await startCreate();
+      expect(controller.state.status, PasskeyCeremonyStatus.needsUnlock);
 
-    await pumpOverlay(tester);
-    // Unlock using password.
-    await controller.submitPassword('testpassword123');
-    await tester.pumpAndSettle();
-    // The ceremony should now find candidates and move to chooseTarget.
-    expect(controller.state.status, PasskeyCeremonyStatus.chooseTarget);
-    // UI reflects the attach picker.
-    expect(find.text('Save passkey for'), findsOneWidget);
-    expect(find.text('Example login'), findsOneWidget);
-    // Choose the existing login.
-    await tester.tap(find.text('Example login'));
-    await tester.pumpAndSettle();
-    // The fake vault should have recorded the attachment.
-    expect(fakeVault.lastRegisteredRecordUuid, loginUuid);
-    expect((await fakeVault.getRecord(loginUuid)).passkey, isNotNull);
-    // Success card disappears after the auto‑dismiss delay.
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pump();
-    expect(find.text('Save passkey for'), findsNothing);
-  });
+      await pumpOverlay(tester);
+      // Unlock using password.
+      await controller.submitPassword('testpassword123');
+      await tester.pumpAndSettle();
+      // The ceremony should now find candidates and move to chooseTarget.
+      expect(controller.state.status, PasskeyCeremonyStatus.chooseTarget);
+      // UI reflects the attach picker.
+      expect(find.text('Save passkey for'), findsOneWidget);
+      expect(find.text('Example login'), findsOneWidget);
+      // Choose the existing login.
+      await tester.tap(find.text('Example login'));
+      await tester.pumpAndSettle();
+      // The fake vault should have recorded the attachment.
+      expect(fakeVault.lastRegisteredRecordUuid, loginUuid);
+      expect((await fakeVault.getRecord(loginUuid)).passkey, isNotNull);
+      // Success card disappears after the auto‑dismiss delay.
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(find.text('Save passkey for'), findsNothing);
+    },
+  );
 
-  testWidgets('locked vault – unlock with biometric then create standalone entry', (tester) async {
-    // No existing login records – the ceremony will go straight to creation.
-    await startCreate();
-    expect(controller.state.status, PasskeyCeremonyStatus.needsUnlock);
+  testWidgets(
+    'locked vault – unlock with biometric then create standalone entry',
+    (tester) async {
+      // No existing login records – the ceremony will go straight to creation.
+      await startCreate();
+      expect(controller.state.status, PasskeyCeremonyStatus.needsUnlock);
 
-    await pumpOverlay(tester);
-    // Unlock via biometric.
-    final unlockFuture = controller.submitBiometric();
-    await tester.pump(const Duration(milliseconds: 50));
-    expect(controller.state.status, PasskeyCeremonyStatus.done);
-    // Verify a new record was created (the fake vault records the last UUID).
-    expect(fakeVault.lastRegisteredRecordUuid, isNull); // standalone create
-    expect(fakeVault.lastRegisteredOrigin, 'https://example.com');
-    expect(fakeVault.lastRegisteredFolderUuid, isNotNull);
-    // Dismiss success.
-    await tester.pump(const Duration(seconds: 1));
-    await unlockFuture;
-    await tester.pump();
-    expect(find.text('Done'), findsNothing);
-  });
+      await pumpOverlay(tester);
+      // Unlock via biometric.
+      final unlockFuture = controller.submitBiometric();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(controller.state.status, PasskeyCeremonyStatus.done);
+      // Verify a new record was created (the fake vault records the last UUID).
+      expect(fakeVault.lastRegisteredRecordUuid, isNull); // standalone create
+      expect(fakeVault.lastRegisteredOrigin, 'https://example.com');
+      expect(fakeVault.lastRegisteredFolderUuid, isNotNull);
+      // Dismiss success.
+      await tester.pump(const Duration(seconds: 1));
+      await unlockFuture;
+      await tester.pump();
+      expect(find.text('Done'), findsNothing);
+    },
+  );
 
-  testWidgets('unlocked vault – attach to existing login entry', (tester) async {
+  testWidgets('unlocked vault – attach to existing login entry', (
+    tester,
+  ) async {
     // Unlock the vault manually.
     await fakeVault.unlockVault(encodeMasterPassword('testpassword123'));
     // Seed a login record.
@@ -173,7 +181,7 @@ void main() {
     expect(fakeVault.lastRegisteredRecordUuid, loginUuid);
     expect((await fakeVault.getRecord(loginUuid)).passkey, isNotNull);
     await tester.pump(const Duration(seconds: 1));
-await tester.pump();
+    await tester.pump();
   });
 
   testWidgets('unlocked vault – create new standalone entry', (tester) async {

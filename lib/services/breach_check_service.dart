@@ -177,7 +177,10 @@ class BreachCheckService {
 
   /// Checks a single [password] against HIBP using k-Anonymity.
   /// Returns the number of times it appeared in known breaches (0 if clean).
-  Future<int> checkPassword(String password, {bool forceRefresh = false}) async {
+  Future<int> checkPassword(
+    String password, {
+    bool forceRefresh = false,
+  }) async {
     if (password.isEmpty) return 0;
     await _ensureHashCacheLoaded();
     final hash = sha1Hex(password);
@@ -233,7 +236,9 @@ class BreachCheckService {
         if (pw.isEmpty) continue;
         checkedLogins++;
         final hash = sha1Hex(pw);
-        recordsByHash.putIfAbsent(hash, () => <rust.RecordListItem>[]).add(item);
+        recordsByHash
+            .putIfAbsent(hash, () => <rust.RecordListItem>[])
+            .add(item);
       } catch (_) {
         // Skip records that cannot be decrypted/read individually.
       }
@@ -265,7 +270,8 @@ class BreachCheckService {
     // new, changed, or TTL-expired hashes for k-Anonymity prefix lookup.
     for (final hash in recordsByHash.keys) {
       final cached = _hashCache[hash];
-      final isFresh = !forceRefresh &&
+      final isFresh =
+          !forceRefresh &&
           cached != null &&
           (nowMs - cached.checkedAtMs) < ttlMs;
       if (isFresh) {

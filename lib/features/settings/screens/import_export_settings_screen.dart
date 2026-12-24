@@ -1,6 +1,3 @@
-import 'dart:io';
-
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -8,6 +5,7 @@ import '../../../widgets/macos_ui_ref_kit.dart';
 import '../widgets/export_vault_dialog.dart';
 import '../widgets/import_data_dialog.dart';
 import '../widgets/settings_frosted_widgets.dart';
+import '../../../core/utils/platform_ui.dart';
 
 class ImportExportSettingsScreen extends ConsumerWidget {
   final bool showAppBar;
@@ -23,7 +21,7 @@ class ImportExportSettingsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (!showAppBar && !kIsWeb && Platform.isMacOS) {
+    if (!showAppBar && isMacOSUi) {
       final theme = Theme.of(context);
       return Material(
         color: Colors.transparent,
@@ -43,8 +41,7 @@ class ImportExportSettingsScreen extends ConsumerWidget {
               children: [
                 MacosSettingsRow(
                   title: 'Import data',
-                  subtitle:
-                      'Bitwarden, Chrome/Browser CSV, 1Password (.1pux), NexxPass',
+                  subtitle: 'Bitwarden, Chrome/Browser CSV, 1Password (.1pux), NexxPass',
                   trailing: MacosGlassPillButton(
                     label: 'Import…',
                     onPressed: () => _showImportDialog(context),

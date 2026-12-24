@@ -35,7 +35,8 @@ class AppLogo extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final effectiveColor = color ?? (isDark ? Colors.white : const Color(0xFF111114));
+    final effectiveColor =
+        color ?? (isDark ? Colors.white : const Color(0xFF111114));
 
     final logoImage = Image.asset(
       'assets/images/logo.png',
@@ -45,11 +46,7 @@ class AppLogo extends StatelessWidget {
       fit: BoxFit.contain,
       errorBuilder: (context, error, stackTrace) {
         // Fallback icon in case assets are unavailable during bare-widget unit tests
-        return Icon(
-          Icons.lock_rounded,
-          size: size,
-          color: effectiveColor,
-        );
+        return Icon(Icons.lock_rounded, size: size, color: effectiveColor);
       },
     );
 
@@ -58,7 +55,8 @@ class AppLogo extends StatelessWidget {
     }
 
     final effectiveRadius = borderRadius ?? (size * 0.28);
-    final effectiveBg = containerColor ??
+    final effectiveBg =
+        containerColor ??
         (isDark
             ? Colors.white.withValues(alpha: 0.10)
             : const Color(0xFF111114).withValues(alpha: 0.08));

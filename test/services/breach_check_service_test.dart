@@ -46,7 +46,10 @@ ABCDEF1234567890ABCDEF1234567890ABC:42
       final parsed = BreachCheckService.parseRangeResponse(body);
       expect(parsed['1E4C9B93F3F0682250B6CF8331B7EE68FD8'], equals(3861493));
       expect(parsed['ABCDEF1234567890ABCDEF1234567890ABC'], equals(42));
-      expect(parsed.containsKey('00000000000000000000000000000000000'), isFalse);
+      expect(
+        parsed.containsKey('00000000000000000000000000000000000'),
+        isFalse,
+      );
     });
 
     test('sends only 5-char SHA-1 prefix, deduplicates passwords, and caches lookups', () async {
@@ -82,7 +85,8 @@ ABCDEF1234567890ABCDEF1234567890ABC:42
       final progressEvents = <(int, int)>[];
       final result = await service.scanRecords(
         items,
-        recordLoader: (uuid) async => _fullRecord(uuid, uuid, passwords[uuid] ?? ''),
+        recordLoader: (uuid) async =>
+            _fullRecord(uuid, uuid, passwords[uuid] ?? ''),
         onProgress: (done, total) => progressEvents.add((done, total)),
       );
 
@@ -98,7 +102,8 @@ ABCDEF1234567890ABCDEF1234567890ABC:42
       // Second scan should hit prefix cache with 0 additional fetches.
       final second = await service.scanRecords(
         items,
-        recordLoader: (uuid) async => _fullRecord(uuid, uuid, passwords[uuid] ?? ''),
+        recordLoader: (uuid) async =>
+            _fullRecord(uuid, uuid, passwords[uuid] ?? ''),
       );
       expect(second.breached.length, equals(2));
       expect(requestedPrefixes.length, equals(2));
@@ -130,7 +135,8 @@ ABCDEF1234567890ABCDEF1234567890ABC:42
 
       final result = await service.scanRecords(
         items,
-        recordLoader: (uuid) async => _fullRecord(uuid, uuid, passwords[uuid] ?? ''),
+        recordLoader: (uuid) async =>
+            _fullRecord(uuid, uuid, passwords[uuid] ?? ''),
       );
 
       expect(result.hadNetworkErrors, isTrue);
@@ -156,10 +162,7 @@ ABCDEF1234567890ABCDEF1234567890ABC:42
         },
       );
 
-      final passwords = {
-        'u1': 'password',
-        'u2': 'Clean-Pass-Alpha-1234!',
-      };
+      final passwords = {'u1': 'password', 'u2': 'Clean-Pass-Alpha-1234!'};
       final items = [
         _listItem('u1', 'Site1', 'a@b.com'),
         _listItem('u2', 'Site2', 'a@b.com'),
@@ -168,7 +171,8 @@ ABCDEF1234567890ABCDEF1234567890ABC:42
       final first = await service.scanRecords(
         items,
         background: true,
-        recordLoader: (uuid) async => _fullRecord(uuid, uuid, passwords[uuid] ?? ''),
+        recordLoader: (uuid) async =>
+            _fullRecord(uuid, uuid, passwords[uuid] ?? ''),
       );
       expect(first.networkPrefixesFetched, equals(2));
       expect(first.breached.length, equals(1));
@@ -179,7 +183,8 @@ ABCDEF1234567890ABCDEF1234567890ABC:42
       final second = await service.scanRecords(
         items,
         background: true,
-        recordLoader: (uuid) async => _fullRecord(uuid, uuid, passwords[uuid] ?? ''),
+        recordLoader: (uuid) async =>
+            _fullRecord(uuid, uuid, passwords[uuid] ?? ''),
       );
       expect(second.networkPrefixesFetched, equals(1));
       expect(second.breached.length, equals(1));

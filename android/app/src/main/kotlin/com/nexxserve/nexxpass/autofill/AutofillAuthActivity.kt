@@ -14,7 +14,6 @@ import androidx.fragment.app.FragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.Executors
 
 /**
  * In-place unlock for Autofill, matching Bitwarden / KeePassDX:
@@ -28,7 +27,7 @@ class AutofillAuthActivity : FragmentActivity() {
         private const val KEY_VALIDATED = "com.nexxserve.nexxpass.KEY_VALIDATED"
     }
 
-    private val executor = Executors.newSingleThreadExecutor()
+    private val executor = AutofillWorker.newExecutor("nexxpass-autofill-auth")
 
     private val unlockCascade = VaultUnlockCascade(
         activity = this,

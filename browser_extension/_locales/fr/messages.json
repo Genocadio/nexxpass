@@ -1,0 +1,647 @@
+{
+  "extName": {
+    "message": "NexxPass"
+  },
+  "extDescription": {
+    "message": "Gestionnaire sécurisé de mots de passe et de clés d’accès pour Chrome et Firefox"
+  },
+  "copy2faTitle": {
+    "message": "Cliquer pour copier le code 2FA"
+  },
+  "copied": {
+    "message": "✓ Copié"
+  },
+  "accessOffTitle": {
+    "message": "Prise en charge désactivée"
+  },
+  "accessApprovalTitle": {
+    "message": "Approbation requise"
+  },
+  "accessRevokedTitle": {
+    "message": "Accès révoqué"
+  },
+  "accessOffBody": {
+    "message": "La prise en charge des extensions est désactivée dans NexxPass, Réglages → Navigateurs."
+  },
+  "accessApprovalBody": {
+    "message": "Ce navigateur doit être approuvé dans NexxPass avant le remplissage automatique."
+  },
+  "accessRevokedBody": {
+    "message": "L’accès de ce navigateur a été retiré dans NexxPass. Demandez à nouveau l’accès ou désinstallez l’extension."
+  },
+  "requestAccess": {
+    "message": "Demander l’accès"
+  },
+  "waitingApproval": {
+    "message": "En attente d’approbation…"
+  },
+  "accessNotApproved": {
+    "message": "La demande d’accès n’a pas été approuvée."
+  },
+  "lockedTitle": {
+    "message": "NexxPass est verrouillé"
+  },
+  "lockedBody": {
+    "message": "Déverrouillez avec Touch ID ou votre mot de passe principal pour remplir automatiquement."
+  },
+  "unlockNexxPass": {
+    "message": "Déverrouiller NexxPass"
+  },
+  "unlocking": {
+    "message": "Déverrouillage…"
+  },
+  "finishUnlocking": {
+    "message": "Terminez le déverrouillage dans la barre de menus NexxPass…"
+  },
+  "stillLocked": {
+    "message": "Le coffre reste verrouillé."
+  },
+  "useStrongPassword": {
+    "message": "Utiliser ce mot de passe fort"
+  },
+  "passkeyFor": {
+    "message": "Clé d’accès · $ACCOUNT$",
+    "placeholders": {
+      "account": {
+        "content": "$1",
+        "example": "alex@example.com"
+      }
+    }
+  },
+  "passkey": {
+    "message": "Clé d’accès"
+  },
+  "clickToFill": {
+    "message": "Cliquer pour remplir"
+  },
+  "paymentCard": {
+    "message": "Carte de paiement"
+  },
+  "identity": {
+    "message": "Identité"
+  },
+  "insecurePageWarning": {
+    "message": "Cette page n’est pas sécurisée (http). Cliquez à nouveau pour remplir."
+  },
+  "no2faFor": {
+    "message": "Aucun code 2FA trouvé pour $SITE$.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
+  },
+  "noCards": {
+    "message": "Aucune carte de paiement enregistrée dans NexxPass."
+  },
+  "noIdentities": {
+    "message": "Aucune identité enregistrée dans NexxPass."
+  },
+  "noLoginsFor": {
+    "message": "Aucun identifiant enregistré pour $SITE$.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
+  },
+  "unlockDesktopToAutofill": {
+    "message": "Déverrouillez l’application NexxPass pour remplir automatiquement."
+  },
+  "searchVault": {
+    "message": "Rechercher dans le coffre…"
+  },
+  "searchVaultFallback": {
+    "message": "Cliquez sur l’icône NexxPass dans la barre d’outils pour rechercher."
+  },
+  "saveAttach2faTitle": {
+    "message": "Ajouter le code 2FA ?"
+  },
+  "saveUpdateTitle": {
+    "message": "Mettre à jour le mot de passe enregistré ?"
+  },
+  "saveAuthenticatorTitle": {
+    "message": "Enregistrer l’authentificateur 2FA ?"
+  },
+  "saveCardTitle": {
+    "message": "Enregistrer cette carte ?"
+  },
+  "saveIdentityTitle": {
+    "message": "Enregistrer cette identité ?"
+  },
+  "saveLoginTitle": {
+    "message": "Enregistrer cet identifiant ?"
+  },
+  "saveFailed": {
+    "message": "Impossible d’enregistrer dans NexxPass."
+  },
+  "newLabel": {
+    "message": "Nouveau"
+  },
+  "attach2fa": {
+    "message": "Ajouter la 2FA"
+  },
+  "update": {
+    "message": "Mettre à jour"
+  },
+  "saveAsNew": {
+    "message": "Enregistrer comme nouveau"
+  },
+  "notNow": {
+    "message": "Pas maintenant"
+  },
+  "fieldCard": {
+    "message": "Carte"
+  },
+  "fieldName": {
+    "message": "Nom"
+  },
+  "fieldUsername": {
+    "message": "Nom d’utilisateur"
+  },
+  "fieldPassword": {
+    "message": "Mot de passe"
+  },
+  "fieldFolder": {
+    "message": "Dossier"
+  },
+  "folderPersonal": {
+    "message": "Personnel"
+  },
+  "save": {
+    "message": "Enregistrer"
+  },
+  "neverForSite": {
+    "message": "Jamais pour ce site"
+  },
+  "savePasskeyFor": {
+    "message": "Enregistrer la clé d’accès pour $SITE$ ?",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
+  },
+  "accountLabel": {
+    "message": "Compte : $ACCOUNT$",
+    "placeholders": {
+      "account": {
+        "content": "$1",
+        "example": "alex@example.com"
+      }
+    }
+  },
+  "useBrowser": {
+    "message": "Utiliser le navigateur"
+  },
+  "saveInNexxPass": {
+    "message": "Enregistrer dans NexxPass"
+  },
+  "saving": {
+    "message": "Enregistrement…"
+  },
+  "passkeySaveFailed": {
+    "message": "Impossible d’enregistrer la clé d’accès."
+  },
+  "signInWithPasskey": {
+    "message": "Se connecter avec une clé d’accès ($SITE$)",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
+  },
+  "unlockToViewPasskeys": {
+    "message": "Déverrouillez NexxPass pour voir les clés d’accès"
+  },
+  "useBrowserDevice": {
+    "message": "Utiliser le navigateur / l’appareil"
+  },
+  "iconLocked": {
+    "message": "NexxPass (coffre verrouillé — cliquer pour déverrouiller)"
+  },
+  "iconLabel": {
+    "message": "Remplir avec NexxPass"
+  },
+  "extensionReloaded": {
+    "message": "L’extension NexxPass a été rechargée. Actualisez cette page."
+  },
+  "openDesktopApp": {
+    "message": "Ouvrez l’application NexxPass pour continuer."
+  },
+  "reconnecting": {
+    "message": "L’extension NexxPass se reconnecte. Réessayez."
+  },
+  "menuLabel": {
+    "message": "Suggestions NexxPass"
+  },
+  "menuAnnouncement": {
+    "message": "NexxPass : $COUNT$ suggestions. Appuyez sur la flèche bas pour choisir.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "popupOneMatch": {
+    "message": "1 identifiant correspond"
+  },
+  "popupMatchCount": {
+    "message": "$COUNT$ identifiants correspondent",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "popupCopiedCardNumber": {
+    "message": "✓ Numéro de carte copié"
+  },
+  "popupCopiedPassword": {
+    "message": "✓ Mot de passe copié"
+  },
+  "popupApprovalBody": {
+    "message": "NexxPass demande une autorisation avant d’accepter un nouveau navigateur. Demandez l’accès pour vous connecter."
+  },
+  "popupRevokedBody": {
+    "message": "L’accès de ce navigateur a été retiré dans les réglages de NexxPass."
+  },
+  "popupCannotReach": {
+    "message": "Impossible de joindre l’application NexxPass."
+  },
+  "popupVaultTitle": {
+    "message": "Coffre NexxPass"
+  },
+  "popupCheckingMatches": {
+    "message": "Recherche de correspondances…"
+  },
+  "popupAllItems": {
+    "message": "Tous les éléments enregistrés"
+  },
+  "popupSavedCount": {
+    "message": "$COUNT$ éléments enregistrés",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "popupNoLoginsForSite": {
+    "message": "Aucun identifiant pour ce site"
+  },
+  "popupAddLoginForSite": {
+    "message": "Ajouter un identifiant pour ce site"
+  },
+  "popupAddNewItem": {
+    "message": "Ajouter un élément"
+  },
+  "popupGeneratePassword": {
+    "message": "Générer un mot de passe"
+  },
+  "popupNoMatches": {
+    "message": "Aucun élément correspondant à « $QUERY$ »",
+    "placeholders": {
+      "query": {
+        "content": "$1",
+        "example": "github"
+      }
+    }
+  },
+  "popupNoItems": {
+    "message": "Aucun élément enregistré pour l’instant."
+  },
+  "popupUntitled": {
+    "message": "Sans titre"
+  },
+  "popupCopyFill2fa": {
+    "message": "Copier et remplir le code 2FA"
+  },
+  "popupTotpFailed": {
+    "message": "Impossible de générer le code 2FA"
+  },
+  "popupTotpCopyFailed": {
+    "message": "Impossible de copier le code 2FA"
+  },
+  "popupCannotAccess": {
+    "message": "Impossible d’accéder à l’élément"
+  },
+  "popupCannotFill": {
+    "message": "Impossible de remplir sur cette page"
+  },
+  "popupPasswordReady": {
+    "message": "✓ Mot de passe copié et prêt"
+  },
+  "popupPasswordCopied": {
+    "message": "✓ Mot de passe copié"
+  },
+  "popupCopyFailed": {
+    "message": "Échec de la copie"
+  },
+  "popupSavedLogin": {
+    "message": "Identifiant enregistré"
+  },
+  "popupCardEnding": {
+    "message": "Carte •••• $LAST4$",
+    "placeholders": {
+      "last4": {
+        "content": "$1",
+        "example": "4242"
+      }
+    }
+  },
+  "popupSavedCard": {
+    "message": "Carte enregistrée"
+  },
+  "popupSavedIdentity": {
+    "message": "Identité enregistrée"
+  },
+  "popupSaved": {
+    "message": "✓ Enregistré dans NexxPass"
+  },
+  "popupErrLogin": {
+    "message": "Saisissez un nom d’utilisateur, un mot de passe ou un secret 2FA."
+  },
+  "popupErrCard": {
+    "message": "Saisissez un numéro de carte ou le nom du titulaire."
+  },
+  "popupErrIdentity": {
+    "message": "Remplissez au moins un champ d’identité."
+  },
+  "popupSaveItemFailed": {
+    "message": "Échec de l’enregistrement de l’élément."
+  },
+  "popupConnecting": {
+    "message": "Connexion à NexxPass…"
+  },
+  "popupNotRunningTitle": {
+    "message": "NexxPass n’est pas lancé"
+  },
+  "popupNotRunningBody": {
+    "message": "Ouvrez l’application NexxPass pour connecter votre coffre."
+  },
+  "popupRetry": {
+    "message": "Réessayer la connexion"
+  },
+  "popupSettings": {
+    "message": "Réglages"
+  },
+  "popupCheckAgain": {
+    "message": "Vérifier à nouveau"
+  },
+  "popupMasterPassword": {
+    "message": "Mot de passe principal"
+  },
+  "popupUnlockTitle": {
+    "message": "Déverrouiller avec Touch ID ou le mot de passe principal"
+  },
+  "popupTouchIdHint": {
+    "message": "Champ vide : Touch ID"
+  },
+  "popupCheckingSite": {
+    "message": "Vérification du site…"
+  },
+  "popupSearchVaultLabel": {
+    "message": "Rechercher dans le coffre"
+  },
+  "popupExtensionSettings": {
+    "message": "Réglages de l’extension"
+  },
+  "popupLockVault": {
+    "message": "Verrouiller le coffre"
+  },
+  "popupClearSearch": {
+    "message": "Effacer la recherche"
+  },
+  "popupGeneratorTitle": {
+    "message": "Générateur de mots de passe"
+  },
+  "popupClose": {
+    "message": "Fermer"
+  },
+  "popupRegenerate": {
+    "message": "Régénérer"
+  },
+  "popupRegeneratePassword": {
+    "message": "Régénérer le mot de passe"
+  },
+  "popupCopyPassword": {
+    "message": "Copier le mot de passe"
+  },
+  "popupLength": {
+    "message": "Longueur"
+  },
+  "popupFillCopy": {
+    "message": "Remplir et copier"
+  },
+  "popupAddItem": {
+    "message": "Ajouter un élément"
+  },
+  "popupItemType": {
+    "message": "Type d’élément"
+  },
+  "popupTypeLogin": {
+    "message": "Identifiant"
+  },
+  "popupFieldTitle": {
+    "message": "Titre"
+  },
+  "popupFieldWebsite": {
+    "message": "Site web"
+  },
+  "popupFieldUsernameOrEmail": {
+    "message": "Nom d’utilisateur ou e-mail"
+  },
+  "popupFieldTotp": {
+    "message": "Secret 2FA (facultatif)"
+  },
+  "popupFieldCardholder": {
+    "message": "Titulaire de la carte"
+  },
+  "popupFieldCardNumber": {
+    "message": "Numéro de carte"
+  },
+  "popupFieldMonth": {
+    "message": "Mois"
+  },
+  "popupFieldYear": {
+    "message": "Année"
+  },
+  "popupFieldFullName": {
+    "message": "Nom complet"
+  },
+  "popupFieldEmail": {
+    "message": "E-mail"
+  },
+  "popupFieldPhone": {
+    "message": "Téléphone"
+  },
+  "popupFieldStreet": {
+    "message": "Adresse"
+  },
+  "popupTitleExample": {
+    "message": "ex. GitHub"
+  },
+  "popupEnterPassword": {
+    "message": "Saisissez le mot de passe"
+  },
+  "popupShowHide": {
+    "message": "Afficher ou masquer le mot de passe"
+  },
+  "popupTotpPlaceholder": {
+    "message": "Secret Base32 ou URI otpauth://"
+  },
+  "popupCardholderPlaceholder": {
+    "message": "Nom complet sur la carte"
+  },
+  "popupCancel": {
+    "message": "Annuler"
+  },
+  "ctxShowSuggestions": {
+    "message": "Afficher les suggestions NexxPass"
+  },
+  "ctxUseAsUsername": {
+    "message": "Utiliser comme champ nom d’utilisateur sur ce site"
+  },
+  "ctxUseAsPassword": {
+    "message": "Utiliser comme champ mot de passe sur ce site"
+  },
+  "ctxForgetFields": {
+    "message": "Oublier les champs choisis pour ce site"
+  },
+  "cmdFillDescription": {
+    "message": "Afficher les suggestions NexxPass pour le champ actif"
+  },
+  "fieldRemembered": {
+    "message": "NexxPass utilisera désormais ce champ sur ce site."
+  },
+  "fieldChosenForPage": {
+    "message": "NexxPass utilisera ce champ sur cette page."
+  },
+  "fieldsForgotten": {
+    "message": "NexxPass a oublié les champs choisis pour ce site."
+  },
+  "genNewSuggestion": {
+    "message": "Nouvelle suggestion"
+  },
+  "genOptions": {
+    "message": "Options du mot de passe"
+  },
+  "genLength": {
+    "message": "Longueur"
+  },
+  "genUppercase": {
+    "message": "Majuscules"
+  },
+  "genDigits": {
+    "message": "Chiffres"
+  },
+  "genSymbols": {
+    "message": "Symboles"
+  },
+  "optSuggestionsTitle": {
+    "message": "Afficher les suggestions"
+  },
+  "optSuggestionsBody": {
+    "message": "Quand NexxPass affiche sa liste d’identifiants et de mots de passe suggérés sur une page."
+  },
+  "optTriggerClick": {
+    "message": "Quand je clique ou tape dans un champ"
+  },
+  "optTriggerClickHint": {
+    "message": "Se réduit pendant la saisie. S’ouvre aussi avec la flèche du bas. Reste fermé si rien ne correspond."
+  },
+  "optTriggerIcon": {
+    "message": "Seulement quand je clique sur l’icône NexxPass"
+  },
+  "optTriggerIconHint": {
+    "message": "L’icône dans le champ ouvre la liste."
+  },
+  "optTriggerOff": {
+    "message": "Désactivé"
+  },
+  "optTriggerOffHint": {
+    "message": "Aucune icône dans les champs. Faites un clic droit sur un champ ou utilisez le raccourci clavier."
+  },
+  "browserPmNotice": {
+    "message": "Le remplissage automatique de Chrome est aussi activé (mots de passe, adresses ou cartes) : vous pourriez voir deux listes de suggestions. Le désactiver ?"
+  },
+  "browserPmTurnOff": {
+    "message": "Désactiver"
+  },
+  "browserPmDismiss": {
+    "message": "Plus tard"
+  },
+  "suggestionsCount": {
+    "message": "$COUNT$ suggestions",
+    "description": "Number of suggestions left while typing",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "fillsFields": {
+    "message": "Remplit : $LIST$",
+    "description": "Under an address or card: what a pick fills",
+    "placeholders": {
+      "list": {
+        "content": "$1"
+      }
+    }
+  },
+  "fillName": {
+    "message": "nom"
+  },
+  "fillEmail": {
+    "message": "e-mail"
+  },
+  "fillPhone": {
+    "message": "téléphone"
+  },
+  "fillAddress": {
+    "message": "adresse"
+  },
+  "fillCompany": {
+    "message": "entreprise"
+  },
+  "fillCardNumber": {
+    "message": "numéro de carte"
+  },
+  "fillExpiry": {
+    "message": "expiration"
+  },
+  "fillCardName": {
+    "message": "nom sur la carte"
+  },
+  "fillSecurityCode": {
+    "message": "code de sécurité"
+  },
+  "useThisEmail": {
+    "message": "Utiliser cet e-mail"
+  },
+  "optKindsTitle": {
+    "message": "Suggérer aussi"
+  },
+  "optKindsBody": {
+    "message": "En plus des identifiants, sur les formulaires qui les demandent clairement. Le clic droit fonctionne dans tous les cas."
+  },
+  "optKindCards": {
+    "message": "Cartes de paiement"
+  },
+  "optKindCardsHint": {
+    "message": "Sur les champs numéro de carte, expiration et code de sécurité."
+  },
+  "optKindIdentities": {
+    "message": "Adresses et coordonnées"
+  },
+  "optKindIdentitiesHint": {
+    "message": "Sur les formulaires d’adresse et de contact, et votre e-mail enregistré à l’inscription. Jamais sur un champ e-mail ou téléphone isolé."
+  }
+}

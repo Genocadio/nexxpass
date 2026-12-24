@@ -21,7 +21,9 @@ void main() {
 
   setUp(() async {
     fakeVault = FakeVaultService(hasVault: true);
-    await fakeVault.unlockVault(Uint8List.fromList('testpassword123'.codeUnits));
+    await fakeVault.unlockVault(
+      Uint8List.fromList('testpassword123'.codeUnits),
+    );
     // Every record lives in a folder; the vault's only one receives saves.
     await fakeVault.addFolder(name: 'Personal');
     await fakeVault.addRecord(
@@ -31,9 +33,10 @@ void main() {
         password: existingPassword,
         url: 'https://google.com',
         tags: ['web'],
-          recordType: rust.RecordType.login,
-          card: null,
-          uris: const <rust.RecordUri>[],),
+        recordType: rust.RecordType.login,
+        card: null,
+        uris: const <rust.RecordUri>[],
+      ),
     );
     VaultService.instance = fakeVault;
 
@@ -63,32 +66,34 @@ void main() {
   }
 
   testWidgets(
-      'conflicting capture asks before writing; Update overwrites in place',
-      (tester) async {
-    await tester.pumpWidget(
-      const ProviderScope(child: MaterialApp(home: VaultHomeScreen())),
-    );
-    await tester.pumpAndSettle();
+    'conflicting capture asks before writing; Update overwrites in place',
+    (tester) async {
+      await tester.pumpWidget(
+        const ProviderScope(child: MaterialApp(home: VaultHomeScreen())),
+      );
+      await tester.pumpAndSettle();
 
-    // The dialog is offered instead of a silent duplicate/overwrite.
-    expect(find.text('Update saved login?'), findsOneWidget);
-    expect(find.textContaining('already saved'), findsOneWidget);
+      // The dialog is offered instead of a silent duplicate/overwrite.
+      expect(find.text('Update saved login?'), findsOneWidget);
+      expect(find.textContaining('already saved'), findsOneWidget);
 
-    // Nothing has been written yet.
-    expect((await fakeVault.listRecords()).length, 1);
-    expect(await storedPassword(), existingPassword);
+      // Nothing has been written yet.
+      expect((await fakeVault.listRecords()).length, 1);
+      expect(await storedPassword(), existingPassword);
 
-    await tester.tap(find.text('Update'));
-    await tester.pumpAndSettle();
+      await tester.tap(find.text('Update'));
+      await tester.pumpAndSettle();
 
-    expect(find.text('Update saved login?'), findsNothing);
-    final records = await fakeVault.listRecords();
-    expect(records.length, 1);
-    expect(await storedPassword(), capturedPassword);
-  });
+      expect(find.text('Update saved login?'), findsNothing);
+      final records = await fakeVault.listRecords();
+      expect(records.length, 1);
+      expect(await storedPassword(), capturedPassword);
+    },
+  );
 
-  testWidgets('Discard writes nothing and keeps the vault record intact',
-      (tester) async {
+  testWidgets('Discard writes nothing and keeps the vault record intact', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       const ProviderScope(child: MaterialApp(home: VaultHomeScreen())),
     );

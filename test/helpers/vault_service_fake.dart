@@ -204,15 +204,13 @@ class FakeVaultService extends VaultService {
 
     final expected = switch (r.recordType) {
       rust.RecordType.login ||
-      rust.RecordType.authenticator =>
-        hasLogin && payloadCount == 1,
+      rust.RecordType.authenticator => hasLogin && payloadCount == 1,
       rust.RecordType.passkey => r.passkey != null && payloadCount == 0,
       rust.RecordType.secureNote => r.secureNote != null && payloadCount == 1,
       rust.RecordType.card => r.card != null && payloadCount == 1,
       rust.RecordType.identity =>
         r.identity != null &&
-            (payloadCount == 1 ||
-                (r.card != null && payloadCount == 2)),
+            (payloadCount == 1 || (r.card != null && payloadCount == 2)),
       rust.RecordType.sshKey => r.sshKey != null && payloadCount == 1,
       rust.RecordType.wifi => r.wifi != null && payloadCount == 1,
       rust.RecordType.database => r.database != null && payloadCount == 1,
@@ -262,7 +260,10 @@ class FakeVaultService extends VaultService {
   }
 
   @override
-  Future<void> unlockVault(Uint8List password, {Uint8List? fallbackPassword}) async {
+  Future<void> unlockVault(
+    Uint8List password, {
+    Uint8List? fallbackPassword,
+  }) async {
     // Ordering matters and is asserted in tests: an open backoff window refuses
     // the attempt before the password is even looked at.
     if (throttleRetryAfterSecs > 0) {
@@ -306,6 +307,46 @@ class FakeVaultService extends VaultService {
 
   @override
   Future<List<rust.RecordListItem>> listRecords() async => storedSummaries;
+
+  // ── Usage (mirrors vault/usage.rs closely enough for ordering tests) ─────
+
+  /// Every `recordUsage` call, in order: (uuid, host).
+  final List<(String, String?)> usageCalls = [];
+
+  /// The stored usage book. Tests may seed it directly.
+  final Map<String, rust.RecordUsage> usageBook = {};
+
+  @override
+  Future<void> recordUsage(String uuid, {String? host}) async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    usageCalls.add((uuid, host));
+    final prev = usageBook[uuid];
+    usageBook[uuid] = rust.RecordUsage(
+      uuid: uuid,
+      lastUsedAt: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      lastHost: (host == null || host.isEmpty) ? (prev?.lastHost ?? '') : host,
+      useCount: (prev?.useCount ?? 0) + 1,
+      score: (prev?.score ?? 0) + 1,
+    );
+  }
+
+  @override
+  Future<List<rust.RecordUsage>> listUsage() async {
+    if (!_isUnlocked) throw const VaultLockedError();
+    return usageBook.values.toList()
+      ..sort((a, b) => b.score.compareTo(a.score));
+  }
+
+  @override
+  Future<int> pruneUsage(List<String> liveUuids) async {
+    final live = liveUuids.toSet();
+    final before = usageBook.length;
+    usageBook.removeWhere((id, _) => !live.contains(id));
+    return before - usageBook.length;
+  }
+
+  @override
+  Future<void> clearUsage() async => usageBook.clear();
 
   @override
   Future<rust.Record> getRecord(String uuid) async {
@@ -435,6 +476,7 @@ class FakeVaultService extends VaultService {
   @override
   Future<void> deleteRecord(String uuid) async {
     _records.removeWhere((r) => r.uuid == uuid);
+    usageBook.remove(uuid);
     _folderByRecord.remove(uuid);
     _attachmentsByRecord.remove(uuid);
     _trashedAtByRecord.remove(uuid);
@@ -969,8 +1011,8 @@ class FakeVaultService extends VaultService {
     // the batch; mirror that so tests cannot pass on a dangling folder.
     final destination =
         (folderUuid != null && _folders.any((f) => f.uuid == folderUuid))
-            ? folderUuid
-            : null;
+        ? folderUuid
+        : null;
     lastAppliedFolderUuid = destination;
     lastKeptExportFolders = groupByExportFolder;
     if (onApplyImport != null) {
@@ -1252,8 +1294,7 @@ class FakeVaultService extends VaultService {
     // A record trashed by a folder deletion has no folder left; restore
     // re-files it into the first live folder, like the Rust side.
     final current = _folderByRecord[uuid];
-    final alive =
-        current != null && _folders.any((f) => f.uuid == current);
+    final alive = current != null && _folders.any((f) => f.uuid == current);
     if (!alive) {
       final folders = _folders.toList()
         ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
@@ -1556,7 +1597,10 @@ class FakeVaultService extends VaultService {
   String Function()? onExportVaultJson;
 
   @override
-  Future<void> verifyMasterPassword(List<int> password, {List<int>? fallbackPassword}) async {
+  Future<void> verifyMasterPassword(
+    List<int> password, {
+    List<int>? fallbackPassword,
+  }) async {
     if (!_isUnlocked) throw const VaultLockedError();
     if (failMasterPasswordVerification) {
       throw const InvalidMasterPasswordError();
@@ -1587,29 +1631,39 @@ class FakeVaultService extends VaultService {
     if (onExportVaultJson != null) {
       return onExportVaultJson!();
     }
-    final activeRecords = _records.where((r) => !_trashedAtByRecord.containsKey(r.uuid)).toList();
+    final activeRecords = _records
+        .where((r) => !_trashedAtByRecord.containsKey(r.uuid))
+        .toList();
     final data = {
       'format': 'nexxpass_json',
       'version': 1,
       'exported_at': DateTime.now().toUtc().toIso8601String(),
-      'folders': _folders.map((f) => {
-        'uuid': f.uuid,
-        'name': f.name,
-        'parent_uuid': f.parentUuid,
-        'created_at': f.createdAt.toInt(),
-        'updated_at': f.updatedAt.toInt(),
-        'favorite': f.favorite,
-      }).toList(),
-      'records': activeRecords.map((r) => {
-        'uuid': r.uuid,
-        'record_type': r.recordType.name,
-        'title': r.title,
-        'username': r.username,
-        'password': r.password,
-        'folder_uuid': r.folderUuid,
-        'created_at': r.createdAt.toInt(),
-        'updated_at': r.updatedAt.toInt(),
-      }).toList(),
+      'folders': _folders
+          .map(
+            (f) => {
+              'uuid': f.uuid,
+              'name': f.name,
+              'parent_uuid': f.parentUuid,
+              'created_at': f.createdAt.toInt(),
+              'updated_at': f.updatedAt.toInt(),
+              'favorite': f.favorite,
+            },
+          )
+          .toList(),
+      'records': activeRecords
+          .map(
+            (r) => {
+              'uuid': r.uuid,
+              'record_type': r.recordType.name,
+              'title': r.title,
+              'username': r.username,
+              'password': r.password,
+              'folder_uuid': r.folderUuid,
+              'created_at': r.createdAt.toInt(),
+              'updated_at': r.updatedAt.toInt(),
+            },
+          )
+          .toList(),
     };
     return const JsonEncoder.withIndent('  ').convert(data);
   }
@@ -1707,86 +1761,88 @@ class FakeVaultService extends VaultService {
           return null;
         }
       },
-      passkeyRegisterHandler: ({
-        required String rpId,
-        required String userName,
-        required String userHandleB64u,
-        required String clientDataHashB64u,
-        String? recordUuid,
-      }) async {
-        if (!_isUnlocked) return null;
-        try {
-          final cleanRpId = _normaliseDomain(rpId);
-          if (cleanRpId.isEmpty) return null;
-          final effectiveUserHandle = userHandleB64u.isNotEmpty
-              ? userHandleB64u
-              : base64Url.encode(utf8.encode(userName)).replaceAll('=', '');
-          final creationOptions = jsonEncode({
-            'rp': {'id': cleanRpId, 'name': cleanRpId},
-            'user': {
-              'id': effectiveUserHandle,
-              'name': userName,
-              'displayName': userName,
-            },
-            'challenge': clientDataHashB64u,
-            'pubKeyCredParams': [
-              {'type': 'public-key', 'alg': -7},
-            ],
-            'authenticatorSelection': {
-              'residentKey': 'required',
-              'userVerification': 'preferred',
-            },
-            'userVerified': true,
-          });
-          final result = await registerPasskey(
-            origin: 'https://$cleanRpId',
-            creationOptionsJson: creationOptions,
-            recordUuid: (recordUuid != null && recordUuid.isNotEmpty)
-                ? recordUuid
-                : null,
-          );
-          await syncMacAutofill();
-          return result.responseJson;
-        } catch (_) {
-          return null;
-        }
-      },
-      passkeyAssertionHandler: ({
-        required String rpId,
-        required String credentialIdB64u,
-        required String clientDataHashB64u,
-      }) async {
-        if (!_isUnlocked) return null;
-        try {
-          final cleanRpId = _normaliseDomain(rpId);
-          if (cleanRpId.isEmpty || credentialIdB64u.isEmpty) return null;
-          final paddedHash = clientDataHashB64u.padRight(
-            (clientDataHashB64u.length + 3) & ~3,
-            '=',
-          );
-          final clientDataHashBytes = Uint8List.fromList(
-            base64Url.decode(paddedHash),
-          );
-          final assertionOptions = jsonEncode({
-            'rpId': cleanRpId,
-            'challenge': clientDataHashB64u,
-            'allowCredentials': [
-              {'type': 'public-key', 'id': credentialIdB64u},
-            ],
-            'userVerification': 'preferred',
-            'userVerified': true,
-          });
-          final result = await authenticatePasskey(
-            origin: 'https://$cleanRpId',
-            assertionOptionsJson: assertionOptions,
-            credentialId: credentialIdB64u,
-            clientDataHash: clientDataHashBytes,
-          );
-          return result.responseJson;
-        } catch (_) {
-          return null;
-        }
-      },
+      passkeyRegisterHandler:
+          ({
+            required String rpId,
+            required String userName,
+            required String userHandleB64u,
+            required String clientDataHashB64u,
+            String? recordUuid,
+          }) async {
+            if (!_isUnlocked) return null;
+            try {
+              final cleanRpId = _normaliseDomain(rpId);
+              if (cleanRpId.isEmpty) return null;
+              final effectiveUserHandle = userHandleB64u.isNotEmpty
+                  ? userHandleB64u
+                  : base64Url.encode(utf8.encode(userName)).replaceAll('=', '');
+              final creationOptions = jsonEncode({
+                'rp': {'id': cleanRpId, 'name': cleanRpId},
+                'user': {
+                  'id': effectiveUserHandle,
+                  'name': userName,
+                  'displayName': userName,
+                },
+                'challenge': clientDataHashB64u,
+                'pubKeyCredParams': [
+                  {'type': 'public-key', 'alg': -7},
+                ],
+                'authenticatorSelection': {
+                  'residentKey': 'required',
+                  'userVerification': 'preferred',
+                },
+                'userVerified': true,
+              });
+              final result = await registerPasskey(
+                origin: 'https://$cleanRpId',
+                creationOptionsJson: creationOptions,
+                recordUuid: (recordUuid != null && recordUuid.isNotEmpty)
+                    ? recordUuid
+                    : null,
+              );
+              await syncMacAutofill();
+              return result.responseJson;
+            } catch (_) {
+              return null;
+            }
+          },
+      passkeyAssertionHandler:
+          ({
+            required String rpId,
+            required String credentialIdB64u,
+            required String clientDataHashB64u,
+          }) async {
+            if (!_isUnlocked) return null;
+            try {
+              final cleanRpId = _normaliseDomain(rpId);
+              if (cleanRpId.isEmpty || credentialIdB64u.isEmpty) return null;
+              final paddedHash = clientDataHashB64u.padRight(
+                (clientDataHashB64u.length + 3) & ~3,
+                '=',
+              );
+              final clientDataHashBytes = Uint8List.fromList(
+                base64Url.decode(paddedHash),
+              );
+              final assertionOptions = jsonEncode({
+                'rpId': cleanRpId,
+                'challenge': clientDataHashB64u,
+                'allowCredentials': [
+                  {'type': 'public-key', 'id': credentialIdB64u},
+                ],
+                'userVerification': 'preferred',
+                'userVerified': true,
+              });
+              final result = await authenticatePasskey(
+                origin: 'https://$cleanRpId',
+                assertionOptionsJson: assertionOptions,
+                credentialId: credentialIdB64u,
+                clientDataHash: clientDataHashBytes,
+              );
+              return result.responseJson;
+            } catch (_) {
+              return null;
+            }
+          },
     );
     final records = await listRecords();
     final syncList = <Map<String, dynamic>>[];
@@ -1804,7 +1860,9 @@ class FakeVaultService extends VaultService {
         candidateDomains.add(cleanHost);
       }
       if (rec.recordType != 'login') continue;
-      if (cleanHost.isEmpty || cleanHost.contains(' ') || !cleanHost.contains('.')) {
+      if (cleanHost.isEmpty ||
+          cleanHost.contains(' ') ||
+          !cleanHost.contains('.')) {
         continue;
       }
       syncList.add({
@@ -1832,7 +1890,9 @@ class FakeVaultService extends VaultService {
                     : pk.title);
           final userHandleB64u = base64Url
               .encode(
-                utf8.encode(displayUser.isNotEmpty ? displayUser : pk.recordUuid),
+                utf8.encode(
+                  displayUser.isNotEmpty ? displayUser : pk.recordUuid,
+                ),
               )
               .replaceAll('=', '');
           syncList.add({

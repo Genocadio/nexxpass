@@ -895,12 +895,16 @@ mod tests {
         let cached = || {
             crate::vault::state::with_session(|s| {
                 Ok((
-                    s.trash_cache.lock().unwrap().as_ref().map(|v| {
-                        v.iter().map(|i| i.uuid.clone()).collect::<Vec<_>>()
-                    }),
-                    s.list_cache.lock().unwrap().as_ref().map(|v| {
-                        v.iter().map(|i| i.uuid.clone()).collect::<Vec<_>>()
-                    }),
+                    s.trash_cache
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .map(|v| v.iter().map(|i| i.uuid.clone()).collect::<Vec<_>>()),
+                    s.list_cache
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .map(|v| v.iter().map(|i| i.uuid.clone()).collect::<Vec<_>>()),
                 ))
             })
             .expect("session")

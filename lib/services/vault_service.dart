@@ -905,7 +905,10 @@ class RustVaultService extends VaultService {
       for (final rec in records) {
         if (rec.archived) continue;
         favByUuid[rec.uuid] = rec.favorite;
-        final cleanHost = _extractCleanHost(rec.url, fallbackTitle: rec.title);
+        final cleanHost = _extractCleanHost(
+          rec.primaryUri,
+          fallbackTitle: rec.title,
+        );
         if (cleanHost.isNotEmpty) {
           candidateDomains.add(cleanHost);
         }

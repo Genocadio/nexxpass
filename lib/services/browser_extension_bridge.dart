@@ -110,7 +110,9 @@ class BrowserExtensionBridge {
               'username': item.recordType == 'card'
                   ? (item.cardBrand ?? 'Payment card')
                   : item.username,
-              'domain': _extractHost(item.primaryUri ?? item.url) ?? item.title,
+              'domain':
+                  _extractHost(item.primaryUri ?? item.primaryUri) ??
+                  item.title,
               'favorite': item.favorite,
               'hasTotp': item.hasTotp || item.recordType == 'authenticator',
               'isPasskey': item.recordType == 'passkey',
@@ -489,7 +491,7 @@ class BrowserExtensionBridge {
           domain.isNotEmpty &&
           formKind != 'card' &&
           formKind != 'identity') {
-        final itemHost = _extractHost(item.primaryUri ?? item.url);
+        final itemHost = _extractHost(item.primaryUri ?? item.primaryUri);
         final hostMatches = itemHost != null && _hostsMatch(domain, itemHost);
         // Authenticator records added by hand often have no URL. On a 2FA form
         // they can still match by title.
@@ -526,7 +528,7 @@ class BrowserExtensionBridge {
     final requestHost = domain == null ? null : _extractHost(domain);
     bool exactHost(rust.RecordListItem item) =>
         requestHost != null &&
-        _extractHost(item.primaryUri ?? item.url) == requestHost;
+        _extractHost(item.primaryUri ?? item.primaryUri) == requestHost;
     final usage = await UsageService.instance.stats();
     final now = UsageService.instance.clock();
     String? lastHere;
@@ -1387,9 +1389,9 @@ class BrowserExtensionBridge {
       'username': item.username,
       'recordType': item.recordType,
       'cardBrand': item.cardBrand ?? '',
-      'domain': _extractHost(item.primaryUri ?? item.url) ?? '',
+      'domain': _extractHost(item.primaryUri ?? item.primaryUri) ?? '',
       // Lets the extension warn before filling an https login into an http page.
-      'scheme': _schemeOf(item.primaryUri ?? item.url),
+      'scheme': _schemeOf(item.primaryUri ?? item.primaryUri),
       'hasTotp': item.hasTotp,
       'favorite': item.favorite,
     };

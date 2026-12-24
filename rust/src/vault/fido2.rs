@@ -588,9 +588,15 @@ pub fn prf_output(secret: &[u8], input: &[u8]) -> Result<[u8; 32], NexxError> {
 /// `{first, second?}` as base64url, the JSON form of `prf.results`.
 pub fn prf_results_json(secret: &[u8], eval: &PrfEval) -> Result<Json, NexxError> {
     let mut out = serde_json::Map::new();
-    out.insert("first".into(), json!(b64u_encode(&prf_output(secret, &eval.first)?)));
+    out.insert(
+        "first".into(),
+        json!(b64u_encode(&prf_output(secret, &eval.first)?)),
+    );
     if let Some(second) = &eval.second {
-        out.insert("second".into(), json!(b64u_encode(&prf_output(secret, second)?)));
+        out.insert(
+            "second".into(),
+            json!(b64u_encode(&prf_output(secret, second)?)),
+        );
     }
     Ok(Json::Object(out))
 }

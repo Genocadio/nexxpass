@@ -1,8 +1,8 @@
 //! Usage tracking on a real vault: sealed, per device, never touching records.
 
 use crate::api::core::{
-    add_record, create_vault, delete_record, get_record, list_records, lock_vault, set_db_path, unlock_vault,
-    usage_clear, usage_forget, usage_list, usage_prune, usage_record, NewRecord,
+    add_record, create_vault, delete_record, get_record, list_records, lock_vault, set_db_path,
+    unlock_vault, usage_clear, usage_forget, usage_list, usage_prune, usage_record, NewRecord,
 };
 
 const PASS: &[u8] = b"usage-test";
@@ -54,8 +54,14 @@ fn uses_are_listed_most_used_first_and_records_stay_untouched() {
         assert_eq!(after.updated_at, before.updated_at);
         let listed_after = list_records().unwrap();
         assert_eq!(
-            listed_before.iter().map(|r| (r.uuid.clone(), r.updated_at)).collect::<Vec<_>>(),
-            listed_after.iter().map(|r| (r.uuid.clone(), r.updated_at)).collect::<Vec<_>>()
+            listed_before
+                .iter()
+                .map(|r| (r.uuid.clone(), r.updated_at))
+                .collect::<Vec<_>>(),
+            listed_after
+                .iter()
+                .map(|r| (r.uuid.clone(), r.updated_at))
+                .collect::<Vec<_>>()
         );
     });
 }
@@ -69,7 +75,9 @@ fn stored_sealed_and_only_readable_while_unlocked() {
         // On disk: ciphertext only, no record id or site in the clear.
         let conn = rusqlite::Connection::open(db).unwrap();
         let blob: Vec<u8> = conn
-            .query_row("SELECT ciphertext FROM usage_stats WHERE id = 1", [], |r| r.get(0))
+            .query_row("SELECT ciphertext FROM usage_stats WHERE id = 1", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         let text = String::from_utf8_lossy(&blob);
         assert!(!text.contains(&mail) && !text.contains("mail.example"));
@@ -78,7 +86,11 @@ fn stored_sealed_and_only_readable_while_unlocked() {
         assert!(usage_list().is_err(), "locked: nothing to read");
         assert!(usage_record(mail.clone(), None).is_err());
         unlock_vault(db.to_string(), PASS.to_vec()).unwrap();
-        assert_eq!(usage_list().unwrap().len(), 1, "kept across lock and unlock");
+        assert_eq!(
+            usage_list().unwrap().len(),
+            1,
+            "kept across lock and unlock"
+        );
     });
 }
 
@@ -92,7 +104,14 @@ fn prune_forget_clear_and_junk_ids() {
         assert!(usage_record("../etc".into(), None).is_err());
 
         assert_eq!(usage_prune(vec![a.clone()]).unwrap(), 1);
-        assert_eq!(usage_list().unwrap().iter().map(|u| u.uuid.clone()).collect::<Vec<_>>(), vec![a.clone()]);
+        assert_eq!(
+            usage_list()
+                .unwrap()
+                .iter()
+                .map(|u| u.uuid.clone())
+                .collect::<Vec<_>>(),
+            vec![a.clone()]
+        );
         usage_forget(a.clone()).unwrap();
         assert!(usage_list().unwrap().is_empty());
 

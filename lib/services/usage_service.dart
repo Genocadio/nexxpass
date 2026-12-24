@@ -210,8 +210,8 @@ class UsageStat {
     required this.useCount,
     required this.score,
     required this.scoreAt,
-    DateTime? countedAt,
-  }) : _countedAt = countedAt;
+    this._countedAt,
+  });
 
   final DateTime lastUsedAt;
 

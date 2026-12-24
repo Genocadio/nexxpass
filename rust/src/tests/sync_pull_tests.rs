@@ -275,9 +275,14 @@ fn trash_state_syncs_and_both_lists_follow() {
         })
         .expect("add record");
         crate::api::core::trash_record(record_id.clone()).expect("trash");
-        let trashed_blob =
-            sync_encrypt_record(record_id.clone(), account_id.clone(), 2, 1, sync_key.clone())
-                .expect("encrypt trashed record");
+        let trashed_blob = sync_encrypt_record(
+            record_id.clone(),
+            account_id.clone(),
+            2,
+            1,
+            sync_key.clone(),
+        )
+        .expect("encrypt trashed record");
 
         // The "other device": the same record, live again, caches warm.
         crate::api::core::restore_record(record_id.clone()).expect("restore");

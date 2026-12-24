@@ -72,7 +72,10 @@ mod tests {
         for digest in [std, b64(&[0xfb; 32]), hex] {
             assert_eq!(
                 parse_app_uri(&format!("android://{digest}@com.bank.app/")),
-                Some(AppUri::Pinned { package: "com.bank.app".into(), cert: vec![0xfb; 32] })
+                Some(AppUri::Pinned {
+                    package: "com.bank.app".into(),
+                    cert: vec![0xfb; 32]
+                })
             );
         }
         assert_eq!(
@@ -82,7 +85,10 @@ mod tests {
         // A digest that is not 32 bytes is kept, and never matches.
         assert_eq!(
             parse_app_uri("android://AAAA@com.bank.app"),
-            Some(AppUri::Pinned { package: "com.bank.app".into(), cert: vec![] })
+            Some(AppUri::Pinned {
+                package: "com.bank.app".into(),
+                cert: vec![]
+            })
         );
         assert_eq!(parse_app_uri("https://bank.example"), None);
     }
@@ -105,7 +111,10 @@ mod tests {
 
     #[test]
     fn a_bare_package_entry_stands_aside_once_pinned() {
-        let uris = vec![uri("androidapp://com.bank.app"), uri(&facet("com.bank.app", &[&REAL]))];
+        let uris = vec![
+            uri("androidapp://com.bank.app"),
+            uri(&facet("com.bank.app", &[&REAL])),
+        ];
         with_vault(vec![login("Bank", uris)], || {
             assert!(titles(facet("com.bank.app", &[&FAKE])).is_empty());
             assert_eq!(titles(facet("com.bank.app", &[&REAL])), ["Bank"]);
@@ -114,11 +123,14 @@ mod tests {
 
     #[test]
     fn unpinned_logins_keep_matching_by_package() {
-        with_vault(vec![login("Chat", vec![uri("androidapp://com.chat.app")])], || {
-            assert_eq!(titles("com.chat.app".to_string()), ["Chat"]);
-            assert_eq!(titles(facet("com.chat.app", &[&FAKE])), ["Chat"]);
-            assert!(titles(facet("com.other.app", &[&FAKE])).is_empty());
-        });
+        with_vault(
+            vec![login("Chat", vec![uri("androidapp://com.chat.app")])],
+            || {
+                assert_eq!(titles("com.chat.app".to_string()), ["Chat"]);
+                assert_eq!(titles(facet("com.chat.app", &[&FAKE])), ["Chat"]);
+                assert!(titles(facet("com.other.app", &[&FAKE])).is_empty());
+            },
+        );
     }
 
     #[test]

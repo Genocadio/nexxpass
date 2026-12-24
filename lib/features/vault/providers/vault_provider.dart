@@ -190,7 +190,7 @@ final filteredRecordsProvider = Provider<List<rust.RecordListItem>>((ref) {
         (r.cardBrand ?? '').toLowerCase().contains(query) ||
         // The site itself: "github" has to find the record you saved for
         // github.com even when its title is something else entirely.
-        (r.url ?? '').toLowerCase().contains(query) ||
+        (r.primaryUri ?? '').toLowerCase().contains(query) ||
         // Notes and tags are part of the list projection now, so searching
         // "recovery" finds the entry whose notes say so. The reserved star
         // and passkey tags are skipped: searching them must not dump every row.

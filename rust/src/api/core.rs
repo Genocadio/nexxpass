@@ -15,6 +15,7 @@
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
+use flutter_rust_bridge::frb;
 use rand::rngs::OsRng;
 use rand::RngCore;
 use std::collections::{HashMap, HashSet};
@@ -300,6 +301,7 @@ pub struct LinkedRecordRef {
 ///
 /// Every field is a `String` rather than an `Option` so the Flutter layer can
 /// bind a text controller to it directly; an unset field is the empty string.
+#[frb]
 #[derive(Debug, Clone, Default)]
 pub struct IdentityData {
     pub email: String,
@@ -312,6 +314,7 @@ pub struct IdentityData {
     pub street_address: String,
     pub extended_address: String,
     /// Street line 3 (Bitwarden `address3`).
+    #[frb(default = "")]
     pub address_line3: String,
     pub full_address: String,
     pub locality: String,
@@ -375,6 +378,7 @@ pub struct ExpiringItem {
 }
 
 /// A full password record as seen by the Flutter layer.
+#[frb]
 #[derive(Debug, Clone)]
 pub struct Record {
     pub uuid: String,
@@ -386,9 +390,12 @@ pub struct Record {
     pub totp_secret: Option<String>,
     pub uris: Vec<RecordUri>,
     pub notes: Option<String>,
+    #[frb(default = "const []")]
     pub tags: Vec<String>,
     /// First-class favourite flag (replaces the old `fav` tag convention).
+    #[frb(default = false)]
     pub favorite: bool,
+    #[frb(default = false)]
     pub archived: bool,
     pub created_at: i64,
     pub updated_at: i64,
@@ -407,16 +414,21 @@ pub struct Record {
     /// payload or stand alone on a `Passkey`-type record.
     pub passkey: Option<PasskeyData>,
     /// User-defined fields, available on every record type.
+    #[frb(default = "const []")]
     pub custom_fields: Vec<CustomField>,
     /// Security question/answer pairs, available on every record type.
+    #[frb(default = "const []")]
     pub security_questions: Vec<SecurityQuestion>,
     /// Previous passwords, available on every record type.
+    #[frb(default = "const []")]
     pub password_history: Vec<PasswordHistoryEntry>,
+    #[frb(default = "const []")]
     pub linked_records: Vec<LinkedRecordRef>,
     /// Folder this record lives in; `None` means the vault root.
     pub folder_uuid: Option<String>,
     /// Attachment metadata. The bytes are fetched separately by `aid`, so a
     /// record read never pulls a multi-megabyte file with it.
+    #[frb(default = "const []")]
     pub attachments: Vec<AttachmentInfo>,
     /// Unix seconds when the record was trashed, or `None` when live.
     pub trashed_at: Option<i64>,
@@ -426,6 +438,7 @@ pub struct Record {
 ///
 /// [`Default`] is an empty login record, so callers only spell out the fields
 /// they care about via `..Default::default()`.
+#[frb]
 #[derive(Debug, Clone)]
 pub struct NewRecord {
     pub title: String,
@@ -437,9 +450,12 @@ pub struct NewRecord {
     pub totp_secret: Option<String>,
     pub uris: Vec<RecordUri>,
     pub notes: Option<String>,
+    #[frb(default = "const []")]
     pub tags: Vec<String>,
     /// First-class favourite flag (replaces the old `fav` tag convention).
+    #[frb(default = false)]
     pub favorite: bool,
+    #[frb(default = false)]
     pub archived: bool,
     pub record_type: RecordType,
     /// Credential material for `Login` / `Authenticator` records; `None` for
@@ -456,11 +472,15 @@ pub struct NewRecord {
     /// payload or stand alone on a `Passkey`-type record.
     pub passkey: Option<PasskeyData>,
     /// User-defined fields, available on every record type.
+    #[frb(default = "const []")]
     pub custom_fields: Vec<CustomField>,
     /// Security question/answer pairs, available on every record type.
+    #[frb(default = "const []")]
     pub security_questions: Vec<SecurityQuestion>,
     /// Previous passwords, available on every record type.
+    #[frb(default = "const []")]
     pub password_history: Vec<PasswordHistoryEntry>,
+    #[frb(default = "const []")]
     pub linked_records: Vec<LinkedRecordRef>,
     /// Folder this record lives in; `None` means the vault root.
     pub folder_uuid: Option<String>,
@@ -607,6 +627,7 @@ fn effective_login_from_record(record: &Record) -> Option<LoginData> {
 }
 
 /// Summary used for the list view (no sensitive fields).
+#[frb]
 #[derive(Debug, Clone)]
 pub struct RecordListItem {
     pub uuid: String,
@@ -622,10 +643,13 @@ pub struct RecordListItem {
     /// 2FA badge (and the 2FA filter can match linked logins) without
     /// decrypting the secret itself — a boolean leaks nothing the list view
     /// does not already imply for an authenticator record.
+    #[frb(default = false)]
     pub has_totp: bool,
     /// First-class favourite flag, projected so the list can sort/filter on
     /// it without a per-row read.
+    #[frb(default = false)]
     pub favorite: bool,
+    #[frb(default = false)]
     pub archived: bool,
     /// The record's primary site, projected from the already-decrypted
     /// plaintext (first URI of `login.uris`) so the list can match a search on
@@ -637,6 +661,7 @@ pub struct RecordListItem {
     /// them like title and username. They are already decrypted while the
     /// list is built, so this widens nothing but Dart-side memory — and it
     /// stays a projection (no second read, no new crypto surface).
+    #[frb(default = "const []")]
     pub tags: Vec<String>,
     pub notes: Option<String>,
     /// Folder this record lives in; `None` means the vault root. The list can
@@ -2081,10 +2106,26 @@ fn apply_record_change(
     uuid: &str,
     record: Option<&RecordPlaintext>,
 ) {
-    let warm = session.list_cache.lock().map(|g| g.is_some()).unwrap_or(false)
-        && session.trash_cache.lock().map(|g| g.is_some()).unwrap_or(false)
-        && session.autofill_cache.lock().map(|g| g.is_some()).unwrap_or(false)
-        && session.expiry_cache.lock().map(|g| g.is_some()).unwrap_or(false);
+    let warm = session
+        .list_cache
+        .lock()
+        .map(|g| g.is_some())
+        .unwrap_or(false)
+        && session
+            .trash_cache
+            .lock()
+            .map(|g| g.is_some())
+            .unwrap_or(false)
+        && session
+            .autofill_cache
+            .lock()
+            .map(|g| g.is_some())
+            .unwrap_or(false)
+        && session
+            .expiry_cache
+            .lock()
+            .map(|g| g.is_some())
+            .unwrap_or(false);
     if !warm {
         session.invalidate_projection_cache();
         return;
@@ -2105,7 +2146,11 @@ fn apply_record_change(
 
     if let Ok(mut guard) = session.list_cache.lock() {
         if let Some(items) = guard.as_mut() {
-            upsert(items, |i| i.uuid == uuid, live.map(project_record_list_item));
+            upsert(
+                items,
+                |i| i.uuid == uuid,
+                live.map(project_record_list_item),
+            );
         }
     }
     if let Ok(mut guard) = session.trash_cache.lock() {
@@ -4857,7 +4902,10 @@ fn usage_conn(session: &VaultSession) -> Result<rusqlite::Connection, NexxError>
     )
 }
 
-fn usage_load(session: &VaultSession, conn: &rusqlite::Connection) -> Result<crate::vault::usage::UsageBook, NexxError> {
+fn usage_load(
+    session: &VaultSession,
+    conn: &rusqlite::Connection,
+) -> Result<crate::vault::usage::UsageBook, NexxError> {
     use crate::vault::usage::UsageBook;
     let Some((nonce, ciphertext)) = database::usage_stats_get(conn)? else {
         return Ok(UsageBook::new());
@@ -4929,7 +4977,11 @@ pub fn usage_list() -> Result<Vec<RecordUsage>, NexxError> {
                 score: crate::vault::usage::decay(e.score, e.score_at, now),
             })
             .collect();
-        out.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+        out.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         Ok(out)
     })
 }
@@ -7355,12 +7407,7 @@ pub(crate) fn parse_app_caller(raw: &str) -> AppCaller {
     if let Some((certs, package)) = split_facet(raw) {
         return AppCaller {
             package,
-            certs: Some(
-                certs
-                    .split(',')
-                    .filter_map(decode_cert_digest)
-                    .collect(),
-            ),
+            certs: Some(certs.split(',').filter_map(decode_cert_digest).collect()),
         };
     }
     AppCaller {
@@ -7449,7 +7496,6 @@ fn decode_cert_digest(raw: &str) -> Option<Vec<u8>> {
     (bytes.len() == 32).then_some(bytes)
 }
 
-
 /// Drop a leading `http(s)://` and any trailing slashes, changing nothing else.
 fn strip_scheme(value: &str) -> String {
     let s = value.trim();
@@ -7503,7 +7549,7 @@ fn uri_entry_score(
                     && caller
                         .certs
                         .as_ref()
-                        .is_some_and(|certs| certs.iter().any(|c| *c == cert))
+                        .is_some_and(|certs| certs.contains(&cert))
             }
         };
         return if matches { SCORE_EXACT_HOST } else { 0 };

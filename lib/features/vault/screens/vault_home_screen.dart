@@ -567,7 +567,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
     if (ref.read(websiteIconsEnabledProvider)) {
       FaviconCache.instance.warm(
         records
-            .map((r) => extractDomain(r.url, title: r.title))
+            .map((r) => extractDomain(r.primaryUri, title: r.title))
             .whereType<String>()
             .toSet(),
       );
@@ -2850,7 +2850,11 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                     child: Icon(icon, color: tone, size: 17),
                   )
                 else
-                  VaultFavicon(url: record.url, title: record.title, size: 34),
+                  VaultFavicon(
+                    url: record.primaryUri,
+                    title: record.title,
+                    size: 34,
+                  ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -2916,7 +2920,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                     record.favorite ||
                     isInsecureRecordUri(
                       primaryUri: record.primaryUri,
-                      url: record.url,
+                      url: record.primaryUri,
                       title: record.title,
                     )) ...[
                   const SizedBox(width: 6),
@@ -2938,7 +2942,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
                         ),
                       if (isInsecureRecordUri(
                         primaryUri: record.primaryUri,
-                        url: record.url,
+                        url: record.primaryUri,
                         title: record.title,
                       ))
                         const Padding(
@@ -6680,7 +6684,7 @@ class _VaultHomeScreenState extends ConsumerState<VaultHomeScreen> {
             formatRecordTitle(item.title),
             item.title,
             item.username,
-            item.url ?? '',
+            item.primaryUri ?? '',
           ]),
         )
         .toList();
@@ -8505,7 +8509,11 @@ class _RecentCard extends StatelessWidget {
             child: Row(
               children: [
                 if (record.recordType == 'login')
-                  VaultFavicon(url: record.url, title: record.title, size: 36)
+                  VaultFavicon(
+                    url: record.primaryUri,
+                    title: record.title,
+                    size: 36,
+                  )
                 else
                   Container(
                     width: 36,
@@ -9070,7 +9078,7 @@ class _VaultRecordCard extends StatelessWidget {
                     )
                   else
                     VaultFavicon(
-                      url: record.url,
+                      url: record.primaryUri,
                       title: record.title,
                       size: 48,
                     ),
@@ -9097,7 +9105,7 @@ class _VaultRecordCard extends StatelessWidget {
                           style: Theme.of(context).textTheme.bodyMedium
                               ?.copyWith(color: scheme.onSurfaceVariant),
                         ),
-                        if ((record.primaryUri ?? record.url ?? '')
+                        if ((record.primaryUri ?? record.primaryUri ?? '')
                                 .trim()
                                 .isNotEmpty &&
                             !isCard) ...[
@@ -9105,7 +9113,7 @@ class _VaultRecordCard extends StatelessWidget {
                           Builder(
                             builder: (_) {
                               final uriInfo = formatUriDisplay(
-                                (record.primaryUri ?? record.url)!,
+                                (record.primaryUri ?? record.primaryUri)!,
                               );
                               return Row(
                                 mainAxisSize: MainAxisSize.min,

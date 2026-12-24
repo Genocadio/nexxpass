@@ -107,7 +107,7 @@ class FakeVaultService extends VaultService {
       archived: r.archived,
       // Same site/tags/notes projection the real list returns, so a
       // search test tests the real filter rather than a stub.
-      url: r.url ?? _firstWebUri(r.uris),
+      primaryUri: r.url ?? _firstWebUri(r.uris),
       tags: r.passkey != null && !r.tags.contains('passkey')
           ? [...r.tags, 'passkey']
           : r.tags,
@@ -1850,8 +1850,9 @@ class FakeVaultService extends VaultService {
     final favByUuid = <String, bool>{};
     for (final rec in records) {
       favByUuid[rec.uuid] = rec.favorite;
-      final candidate = (rec.url != null && rec.url!.trim().isNotEmpty)
-          ? rec.url!.trim()
+      final candidate =
+          (rec.primaryUri != null && rec.primaryUri!.trim().isNotEmpty)
+          ? rec.primaryUri!.trim()
           : rec.title.trim();
       final cleanHost = _normaliseDomain(candidate);
       if (cleanHost.isNotEmpty &&

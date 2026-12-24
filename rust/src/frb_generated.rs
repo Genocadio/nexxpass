@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1718730405;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1475517230;
 
 // Section: executor
 
@@ -3598,6 +3598,38 @@ fn wire__crate__api__core__sync_pull_finalize_impl(
         },
     )
 }
+fn wire__crate__api__core__sync_quarantine_count_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "sync_quarantine_count",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::errors::NexxError>((move || {
+                    let output_ok = crate::api::core::sync_quarantine_count()?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__core__sync_reconcile_attachments_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -5472,6 +5504,18 @@ impl SseDecode for Vec<crate::api::core::RecordUri> {
     }
 }
 
+impl SseDecode for Vec<crate::api::core::RecordUsage> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::core::RecordUsage>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::core::SecurityQuestion> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -6295,6 +6339,24 @@ impl SseDecode for crate::api::core::RecordUri {
     }
 }
 
+impl SseDecode for crate::api::core::RecordUsage {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_uuid = <String>::sse_decode(deserializer);
+        let mut var_lastUsedAt = <i64>::sse_decode(deserializer);
+        let mut var_lastHost = <String>::sse_decode(deserializer);
+        let mut var_useCount = <u32>::sse_decode(deserializer);
+        let mut var_score = <f64>::sse_decode(deserializer);
+        return crate::api::core::RecordUsage {
+            uuid: var_uuid,
+            last_used_at: var_lastUsedAt,
+            last_host: var_lastHost,
+            use_count: var_useCount,
+            score: var_score,
+        };
+    }
+}
+
 impl SseDecode for crate::api::core::SecureNoteData {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -6885,66 +6947,69 @@ fn pde_ffi_dispatcher_primary_impl(
             wire__crate__api__core__sync_outbox_get_pending_impl(port, ptr, rust_vec_len, data_len)
         }
         103 => wire__crate__api__core__sync_pull_finalize_impl(port, ptr, rust_vec_len, data_len),
-        104 => wire__crate__api__core__sync_reconcile_attachments_impl(
+        104 => {
+            wire__crate__api__core__sync_quarantine_count_impl(port, ptr, rust_vec_len, data_len)
+        }
+        105 => wire__crate__api__core__sync_reconcile_attachments_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        105 => {
+        106 => {
             wire__crate__api__core__sync_record_conflicts_impl(port, ptr, rust_vec_len, data_len)
         }
-        106 => wire__crate__api__core__sync_record_duplicate_fingerprints_impl(
+        107 => wire__crate__api__core__sync_record_duplicate_fingerprints_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        107 => wire__crate__api__core__sync_secrets_clear_impl(port, ptr, rust_vec_len, data_len),
-        108 => wire__crate__api__core__sync_secrets_get_impl(port, ptr, rust_vec_len, data_len),
-        109 => wire__crate__api__core__sync_secrets_set_impl(port, ptr, rust_vec_len, data_len),
-        110 => wire__crate__api__core__sync_state_get_impl(port, ptr, rust_vec_len, data_len),
-        111 => wire__crate__api__core__sync_state_migrate_from_prefs_impl(
+        108 => wire__crate__api__core__sync_secrets_clear_impl(port, ptr, rust_vec_len, data_len),
+        109 => wire__crate__api__core__sync_secrets_get_impl(port, ptr, rust_vec_len, data_len),
+        110 => wire__crate__api__core__sync_secrets_set_impl(port, ptr, rust_vec_len, data_len),
+        111 => wire__crate__api__core__sync_state_get_impl(port, ptr, rust_vec_len, data_len),
+        112 => wire__crate__api__core__sync_state_migrate_from_prefs_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        112 => wire__crate__api__core__sync_version_get_impl(port, ptr, rust_vec_len, data_len),
-        113 => wire__crate__api__core__sync_version_get_all_impl(port, ptr, rust_vec_len, data_len),
-        114 => wire__crate__api__core__sync_version_remove_impl(port, ptr, rust_vec_len, data_len),
-        115 => wire__crate__api__core__sync_version_set_impl(port, ptr, rust_vec_len, data_len),
-        116 => {
+        113 => wire__crate__api__core__sync_version_get_impl(port, ptr, rust_vec_len, data_len),
+        114 => wire__crate__api__core__sync_version_get_all_impl(port, ptr, rust_vec_len, data_len),
+        115 => wire__crate__api__core__sync_version_remove_impl(port, ptr, rust_vec_len, data_len),
+        116 => wire__crate__api__core__sync_version_set_impl(port, ptr, rust_vec_len, data_len),
+        117 => {
             wire__crate__api__core__sync_version_set_batch_impl(port, ptr, rust_vec_len, data_len)
         }
-        117 => wire__crate__api__totp__totp_code_default_impl(port, ptr, rust_vec_len, data_len),
-        118 => wire__crate__api__totp__totp_setup_default_impl(port, ptr, rust_vec_len, data_len),
-        119 => wire__crate__api__core__trash_record_impl(port, ptr, rust_vec_len, data_len),
-        120 => wire__crate__api__core__unlock_policy_impl(port, ptr, rust_vec_len, data_len),
-        121 => {
+        118 => wire__crate__api__totp__totp_code_default_impl(port, ptr, rust_vec_len, data_len),
+        119 => wire__crate__api__totp__totp_setup_default_impl(port, ptr, rust_vec_len, data_len),
+        120 => wire__crate__api__core__trash_record_impl(port, ptr, rust_vec_len, data_len),
+        121 => wire__crate__api__core__unlock_policy_impl(port, ptr, rust_vec_len, data_len),
+        122 => {
             wire__crate__api__core__unlock_throttle_state_impl(port, ptr, rust_vec_len, data_len)
         }
-        122 => wire__crate__api__core__unlock_vault_impl(port, ptr, rust_vec_len, data_len),
-        123 => wire__crate__api__core__unlock_with_biometric_secret_impl(
+        123 => wire__crate__api__core__unlock_vault_impl(port, ptr, rust_vec_len, data_len),
+        124 => wire__crate__api__core__unlock_with_biometric_secret_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        124 => wire__crate__api__core__update_folder_impl(port, ptr, rust_vec_len, data_len),
-        125 => wire__crate__api__core__update_record_impl(port, ptr, rust_vec_len, data_len),
-        126 => wire__crate__api__core__update_record_tags_impl(port, ptr, rust_vec_len, data_len),
-        127 => wire__crate__api__core__upsert_folder_impl(port, ptr, rust_vec_len, data_len),
-        128 => wire__crate__api__core__vault_exists_impl(port, ptr, rust_vec_len, data_len),
-        129 => {
+        125 => wire__crate__api__core__update_folder_impl(port, ptr, rust_vec_len, data_len),
+        126 => wire__crate__api__core__update_record_impl(port, ptr, rust_vec_len, data_len),
+        127 => wire__crate__api__core__update_record_tags_impl(port, ptr, rust_vec_len, data_len),
+        128 => wire__crate__api__core__upsert_folder_impl(port, ptr, rust_vec_len, data_len),
+        129 => wire__crate__api__core__usage_clear_impl(port, ptr, rust_vec_len, data_len),
+        130 => wire__crate__api__core__usage_forget_impl(port, ptr, rust_vec_len, data_len),
+        131 => wire__crate__api__core__usage_list_impl(port, ptr, rust_vec_len, data_len),
+        132 => wire__crate__api__core__usage_prune_impl(port, ptr, rust_vec_len, data_len),
+        133 => wire__crate__api__core__usage_record_impl(port, ptr, rust_vec_len, data_len),
+        134 => wire__crate__api__core__vault_exists_impl(port, ptr, rust_vec_len, data_len),
+        135 => {
             wire__crate__api__core__verify_master_password_impl(port, ptr, rust_vec_len, data_len)
         }
-        130 => wire__crate__api__core__wifi_data_default_impl(port, ptr, rust_vec_len, data_len),
-        201 => wire__crate__api__core__usage_clear_impl(port, ptr, rust_vec_len, data_len),
-        202 => wire__crate__api__core__usage_forget_impl(port, ptr, rust_vec_len, data_len),
-        203 => wire__crate__api__core__usage_list_impl(port, ptr, rust_vec_len, data_len),
-        204 => wire__crate__api__core__usage_prune_impl(port, ptr, rust_vec_len, data_len),
-        205 => wire__crate__api__core__usage_record_impl(port, ptr, rust_vec_len, data_len),
+        136 => wire__crate__api__core__wifi_data_default_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -8037,6 +8102,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::core::RecordUri>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::core::RecordUsage {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.uuid.into_into_dart().into_dart(),
+            self.last_used_at.into_into_dart().into_dart(),
+            self.last_host.into_into_dart().into_dart(),
+            self.use_count.into_into_dart().into_dart(),
+            self.score.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::core::RecordUsage {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::core::RecordUsage>
+    for crate::api::core::RecordUsage
+{
+    fn into_into_dart(self) -> crate::api::core::RecordUsage {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::core::SecureNoteData {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -9006,6 +9092,16 @@ impl SseEncode for Vec<crate::api::core::RecordUri> {
     }
 }
 
+impl SseEncode for Vec<crate::api::core::RecordUsage> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::core::RecordUsage>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::core::SecurityQuestion> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -9594,6 +9690,17 @@ impl SseEncode for crate::api::core::RecordUri {
     }
 }
 
+impl SseEncode for crate::api::core::RecordUsage {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.uuid, serializer);
+        <i64>::sse_encode(self.last_used_at, serializer);
+        <String>::sse_encode(self.last_host, serializer);
+        <u32>::sse_encode(self.use_count, serializer);
+        <f64>::sse_encode(self.score, serializer);
+    }
+}
+
 impl SseEncode for crate::api::core::SecureNoteData {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -9821,79 +9928,6 @@ impl SseEncode for crate::api::core::WifiData {
         <Option<String>>::sse_encode(self.ca_certificate_attachment_uuid, serializer);
         <Option<String>>::sse_encode(self.client_certificate_attachment_uuid, serializer);
         <Option<String>>::sse_encode(self.private_key_attachment_uuid, serializer);
-    }
-}
-
-impl SseDecode for Vec<crate::api::core::RecordUsage> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut len_ = <i32>::sse_decode(deserializer);
-        let mut ans_ = Vec::with_capacity(len_ as usize);
-        for idx_ in 0..len_ {
-            ans_.push(<crate::api::core::RecordUsage>::sse_decode(deserializer));
-        }
-        return ans_;
-    }
-}
-
-impl SseDecode for crate::api::core::RecordUsage {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_uuid = <String>::sse_decode(deserializer);
-        let mut var_lastUsedAt = <i64>::sse_decode(deserializer);
-        let mut var_lastHost = <String>::sse_decode(deserializer);
-        let mut var_useCount = <u32>::sse_decode(deserializer);
-        let mut var_score = <f64>::sse_decode(deserializer);
-        return crate::api::core::RecordUsage {
-            uuid: var_uuid,
-            last_used_at: var_lastUsedAt,
-            last_host: var_lastHost,
-            use_count: var_useCount,
-            score: var_score,
-        };
-    }
-}
-
-impl flutter_rust_bridge::IntoDart for crate::api::core::RecordUsage {
-    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        [
-            self.uuid.into_into_dart().into_dart(),
-            self.last_used_at.into_into_dart().into_dart(),
-            self.last_host.into_into_dart().into_dart(),
-            self.use_count.into_into_dart().into_dart(),
-            self.score.into_into_dart().into_dart(),
-        ]
-        .into_dart()
-    }
-}
-
-impl SseEncode for Vec<crate::api::core::RecordUsage> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i32>::sse_encode(self.len() as _, serializer);
-        for item in self {
-            <crate::api::core::RecordUsage>::sse_encode(item, serializer);
-        }
-    }
-}
-
-impl SseEncode for crate::api::core::RecordUsage {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <String>::sse_encode(self.uuid, serializer);
-        <i64>::sse_encode(self.last_used_at, serializer);
-        <String>::sse_encode(self.last_host, serializer);
-        <u32>::sse_encode(self.use_count, serializer);
-        <f64>::sse_encode(self.score, serializer);
-    }
-}
-
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::core::RecordUsage {}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::core::RecordUsage>
-    for crate::api::core::RecordUsage
-{
-    fn into_into_dart(self) -> crate::api::core::RecordUsage {
-        self
     }
 }
 

@@ -14,7 +14,7 @@ void main() {
       hasTotp: false,
       attachmentCount: 0,
       tags: const ['work'],
-      url: null,
+      primaryUri: null,
       notes: null,
     ),
     rust.RecordListItem(
@@ -28,7 +28,7 @@ void main() {
       tags: const ['finance'],
       // The site and the notes are part of the projection now: a search
       // for either has to find this record.
-      url: 'https://vault.example.com',
+      primaryUri: 'https://vault.example.com',
       notes: 'recovery codes are stored offline',
     ),
   ];

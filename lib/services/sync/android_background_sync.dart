@@ -11,11 +11,10 @@ import 'package:flutter/services.dart';
 /// done without the keys) or "failed" (the job retries with backoff).
 class AndroidBackgroundSync {
   AndroidBackgroundSync({
-    required Future<String> Function() syncNow,
+    required this._syncNow,
     MethodChannel? channel,
     bool? isAndroid,
-  }) : _syncNow = syncNow,
-       _channel =
+  }) : _channel =
            channel ??
            const MethodChannel('com.nexxserve.nexxpass/background_sync'),
        _enabled = isAndroid ?? (!kIsWeb && Platform.isAndroid);

@@ -22,7 +22,7 @@ void main() {
         hasTotp: false,
         attachmentCount: 0,
         tags: const [],
-        url: 'https://github.com',
+        primaryUri: 'https://github.com',
         notes: null,
       ),
       rust.RecordListItem(
@@ -34,7 +34,7 @@ void main() {
         hasTotp: false,
         attachmentCount: 0,
         tags: const ['work', 'fav'],
-        url: 'https://github.com',
+        primaryUri: 'https://github.com',
         notes: null,
       ),
       rust.RecordListItem(
@@ -46,7 +46,7 @@ void main() {
         hasTotp: false,
         attachmentCount: 0,
         tags: const [],
-        url: null,
+        primaryUri: null,
         notes: null,
       ),
     ];

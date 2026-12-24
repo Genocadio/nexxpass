@@ -1451,7 +1451,11 @@ pub fn sync_secrets_get(conn: &Connection) -> Result<Option<(Vec<u8>, Vec<u8>)>,
     }
 }
 
-pub fn usage_stats_set(conn: &Connection, nonce: &[u8], ciphertext: &[u8]) -> Result<(), NexxError> {
+pub fn usage_stats_set(
+    conn: &Connection,
+    nonce: &[u8],
+    ciphertext: &[u8],
+) -> Result<(), NexxError> {
     conn.execute(
         "INSERT INTO usage_stats (id, nonce, ciphertext) VALUES (1, ?1, ?2)
          ON CONFLICT(id) DO UPDATE SET nonce = excluded.nonce, ciphertext = excluded.ciphertext",

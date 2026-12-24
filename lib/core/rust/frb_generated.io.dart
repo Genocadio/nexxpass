@@ -24,27 +24,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   });
 
   @protected
-  List<RecordUsage> dco_decode_list_record_usage(dynamic raw);
-
-  @protected
-  RecordUsage dco_decode_record_usage(dynamic raw);
-
-  @protected
-  List<RecordUsage> sse_decode_list_record_usage(SseDeserializer deserializer);
-
-  @protected
-  RecordUsage sse_decode_record_usage(SseDeserializer deserializer);
-
-  @protected
-  void sse_encode_list_record_usage(
-    List<RecordUsage> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_record_usage(RecordUsage self, SseSerializer serializer);
-
-  @protected
   Map<String, Uint8List> dco_decode_Map_String_list_prim_u_8_strict_None(
     dynamic raw,
   );
@@ -249,6 +228,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RecordUri> dco_decode_list_record_uri(dynamic raw);
 
   @protected
+  List<RecordUsage> dco_decode_list_record_usage(dynamic raw);
+
+  @protected
   List<SecurityQuestion> dco_decode_list_security_question(dynamic raw);
 
   @protected
@@ -391,6 +373,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RecordUri dco_decode_record_uri(dynamic raw);
+
+  @protected
+  RecordUsage dco_decode_record_usage(dynamic raw);
 
   @protected
   SecureNoteData dco_decode_secure_note_data(dynamic raw);
@@ -712,6 +697,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RecordUri> sse_decode_list_record_uri(SseDeserializer deserializer);
 
   @protected
+  List<RecordUsage> sse_decode_list_record_usage(SseDeserializer deserializer);
+
+  @protected
   List<SecurityQuestion> sse_decode_list_security_question(
     SseDeserializer deserializer,
   );
@@ -900,6 +888,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RecordUri sse_decode_record_uri(SseDeserializer deserializer);
+
+  @protected
+  RecordUsage sse_decode_record_usage(SseDeserializer deserializer);
 
   @protected
   SecureNoteData sse_decode_secure_note_data(SseDeserializer deserializer);
@@ -1314,6 +1305,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_record_usage(
+    List<RecordUsage> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_security_question(
     List<SecurityQuestion> self,
     SseSerializer serializer,
@@ -1552,6 +1549,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_record_uri(RecordUri self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_record_usage(RecordUsage self, SseSerializer serializer);
 
   @protected
   void sse_encode_secure_note_data(

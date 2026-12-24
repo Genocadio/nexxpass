@@ -8,29 +8,9 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `apply_import_inner`, `as_bytes`, `attachment_info`, `attachment_manifest_entries`, `authenticator_subtitle`, `boot_time_ms`, `build_import_login`, `canonical_username`, `civil_from_days`, `clean_folder_name`, `commit_pull_page_state`, `compute_password_health`, `conflict_copy_payload`, `contains_word`, `days_from_civil`, `days_until`, `db_path`, `decrypt_sync_item_json`, `decrypt_sync_items`, `decrypt_v2_envelopes`, `delete_record_attachments`, `derive_account_recovery_key`, `display_username`, `domain_match_score`, `effective_login_from_record`, `effective_login`, `encrypt_sync_blob_payload`, `enforce_unlock_throttle`, `ensure_attachment_sync_ids_for_session`, `existing_key`, `expiry_month_end_days`, `export_record_json_for_session`, `extract_domain_label`, `extract_package_label`, `folder_from_plaintext`, `from_stored_api_credential`, `from_stored_attachments`, `from_stored_card`, `from_stored_custom_fields`, `from_stored_database`, `from_stored_identity`, `from_stored_linked_records`, `from_stored_login`, `from_stored_passkey`, `from_stored_password_history`, `from_stored_secure_note`, `from_stored_security_questions`, `from_stored_ssh_key`, `from_stored_uris`, `from_stored_wifi`, `generate`, `header_is_v2`, `import_dedupe_key`, `incoming_key`, `incoming_url`, `incoming_username`, `insert_plaintext_record`, `is_android_uri`, `is_generic_package_label`, `iso_date`, `join_address`, `json_is_empty`, `load_all_decrypted`, `load_folders_decrypted`, `load_passkey_projections`, `load_plaintext_by_uuid`, `load_record_by_uuid`, `load_record_v2_with_rid`, `looks_like_package`, `merge_fields`, `merge_plaintext`, `non_empty`, `normalise_domain`, `normalize_url`, `notes_match_score`, `now_unix`, `package_match_score_fields`, `package_match_score`, `parse_imported_records`, `parse_iso_date`, `parse_uri_match_mode`, `persist_record_plaintext`, `primary_uri`, `project_autofill_item`, `project_record_list_item`, `purge_expired_trash_with_envelopes`, `record_expiry_candidates`, `record_from_plaintext`, `record_type_name`, `record_unlock_failure`, `record_url`, `registrable_domain`, `require_v2`, `rewrite_plaintext_record`, `rewrite_record_v2`, `sanitize_filename`, `set_record_trashed`, `slot_aad`, `stored_record_type`, `strip_scheme`, `sync_attachment_aad`, `sync_attachment_padding_valid`, `title_match_score`, `title_user_key`, `to_stored_api_credential`, `to_stored_attachments`, `to_stored_card`, `to_stored_custom_fields`, `to_stored_database`, `to_stored_format`, `to_stored_identity`, `to_stored_linked_records`, `to_stored_login`, `to_stored_passkey`, `to_stored_password_history`, `to_stored_secure_note`, `to_stored_security_questions`, `to_stored_ssh_key`, `to_stored_uris`, `to_stored_wifi`, `union_json_lists`, `unlock_policy_for`, `update_folder_inner`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `update_passkey_cache_for_record`, `uri_entry_score`, `uri_match_mode_name`, `user_url_key`, `validate_record_payload`, `vault_db_path`, `verify_master_password_throttled`, `verify_schema_consistency`, `verify_vault_integrity`, `warm_caches_after_unlock`, `warm_session_caches`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BiometricSecret`, `NexxPassExportPayload`, `StoredRecord`, `SyncFolderPayload`, `SyncImportPayload`, `SyncItemKind`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
-
-/// Notes one use of a record (filled, copied, opened, signed in with), from
-/// `host` when it came from a site. Never changes the record itself.
-Future<void> usageRecord({required String uuid, String? host}) =>
-    RustLib.instance.api.crateApiCoreUsageRecord(uuid: uuid, host: host);
-
-/// Every used record with its score as of now, most used first.
-Future<List<RecordUsage>> usageList() =>
-    RustLib.instance.api.crateApiCoreUsageList();
-
-/// Drops usage of records that no longer exist (purged from the trash).
-Future<int> usagePrune({required List<String> liveUuids}) =>
-    RustLib.instance.api.crateApiCoreUsagePrune(liveUuids: liveUuids);
-
-/// Forgets one record's usage.
-Future<void> usageForget({required String uuid}) =>
-    RustLib.instance.api.crateApiCoreUsageForget(uuid: uuid);
-
-/// "Clear usage history": suggestions go back to the vault's own order.
-Future<void> usageClear() => RustLib.instance.api.crateApiCoreUsageClear();
+// These functions are ignored because they are not marked as `pub`: `apply_import_inner`, `apply_record_change`, `as_bytes`, `attachment_info`, `attachment_manifest_entries`, `authenticator_subtitle`, `boot_time_ms`, `build_import_login`, `canonical_username`, `capture_sync_base`, `civil_from_days`, `clean_folder_name`, `commit_pull_page_state`, `compute_password_health`, `conflict_copy_payload`, `contains_word`, `days_from_civil`, `days_until`, `db_path`, `decode_cert_digest`, `decrypt_one_sync_item`, `decrypt_sync_item_json`, `decrypt_sync_items`, `decrypt_v2_envelopes`, `delete_record_attachments`, `derive_account_recovery_key`, `display_username`, `domain_match_score`, `effective_login_from_record`, `effective_login`, `encrypt_sync_blob_payload`, `enforce_unlock_throttle`, `ensure_attachment_sync_ids_for_session`, `existing_key`, `expiry_month_end_days`, `export_record_json_for_session`, `extract_domain_label`, `extract_package_label`, `folder_from_plaintext`, `from_stored_api_credential`, `from_stored_attachments`, `from_stored_card`, `from_stored_custom_fields`, `from_stored_database`, `from_stored_identity`, `from_stored_linked_records`, `from_stored_login`, `from_stored_passkey`, `from_stored_password_history`, `from_stored_secure_note`, `from_stored_security_questions`, `from_stored_ssh_key`, `from_stored_uris`, `from_stored_wifi`, `generate`, `header_is_v2`, `import_dedupe_key`, `incoming_key`, `incoming_url`, `incoming_username`, `insert_plaintext_record`, `is_generic_package_label`, `iso_date`, `join_address`, `json_is_empty`, `load_all_decrypted`, `load_folders_decrypted`, `load_passkey_projections`, `load_plaintext_by_uuid`, `load_record_by_uuid`, `load_record_v2_with_rid`, `load_sync_base`, `looks_like_package`, `materialize_conflict_copy_in`, `merge_fields`, `merge_plaintext`, `non_empty`, `normalise_domain`, `normalize_url`, `notes_match_score`, `now_unix`, `package_match_score_fields`, `package_match_score`, `package_part`, `parse_app_caller`, `parse_app_uri`, `parse_imported_records`, `parse_iso_date`, `parse_sync_keys`, `parse_uri_match_mode`, `persist_record_plaintext`, `primary_uri`, `project_autofill_item`, `project_record_list_item`, `purge_expired_trash_with_envelopes`, `reconcile_pulled_records_with_pending_edits`, `record_expiry_candidates`, `record_from_plaintext`, `record_quarantine`, `record_type_name`, `record_unlock_failure`, `record_url`, `require_v2`, `rewrite_plaintext_record`, `rewrite_record_v2_synced`, `rewrite_record_v2`, `sanitize_filename`, `save_sync_base`, `set_record_trashed`, `slot_aad`, `split_facet`, `stored_record_type`, `strip_scheme`, `sync_attachment_aad`, `sync_attachment_padding_valid`, `sync_base_aad`, `title_match_score`, `title_user_key`, `to_stored_api_credential`, `to_stored_attachments`, `to_stored_card`, `to_stored_custom_fields`, `to_stored_database`, `to_stored_format`, `to_stored_identity`, `to_stored_linked_records`, `to_stored_login`, `to_stored_passkey`, `to_stored_password_history`, `to_stored_secure_note`, `to_stored_security_questions`, `to_stored_ssh_key`, `to_stored_uris`, `to_stored_wifi`, `union_json_lists`, `unlock_policy_for`, `update_folder_inner`, `update_manifest_after_write`, `update_manifest_v2_after_write`, `update_passkey_cache_for_record`, `uri_entry_score`, `uri_match_mode_name`, `usage_conn`, `usage_forget_in`, `usage_load`, `usage_store`, `user_url_key`, `validate_record_payload`, `vault_db_path`, `verify_master_password_throttled`, `verify_schema_consistency`, `verify_vault_integrity`, `warm_caches_after_unlock`, `warm_session_caches`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppCaller`, `AppUri`, `BiometricSecret`, `DecryptedItem`, `DecryptedSyncItems`, `ItemFailure`, `NexxPassExportPayload`, `StoredRecord`, `SyncFolderPayload`, `SyncImportPayload`, `SyncItemKind`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// Register (or update) the vault database path.
 Future<void> setDbPath({required String path}) =>
@@ -604,6 +584,26 @@ Future<Uint8List?> syncSecretsGet() =>
 Future<void> syncSecretsClear() =>
     RustLib.instance.api.crateApiCoreSyncSecretsClear();
 
+/// Notes one use of a record (filled, copied, opened, signed in with), from
+/// `host` when it came from a site. Never changes the record itself.
+Future<void> usageRecord({required String uuid, String? host}) =>
+    RustLib.instance.api.crateApiCoreUsageRecord(uuid: uuid, host: host);
+
+/// Every used record with its score as of now, most used first.
+Future<List<RecordUsage>> usageList() =>
+    RustLib.instance.api.crateApiCoreUsageList();
+
+/// Drops usage of records that no longer exist (purged from the trash).
+Future<int> usagePrune({required List<String> liveUuids}) =>
+    RustLib.instance.api.crateApiCoreUsagePrune(liveUuids: liveUuids);
+
+/// Forgets one record's usage.
+Future<void> usageForget({required String uuid}) =>
+    RustLib.instance.api.crateApiCoreUsageForget(uuid: uuid);
+
+/// "Clear usage history": suggestions go back to the vault's own order.
+Future<void> usageClear() => RustLib.instance.api.crateApiCoreUsageClear();
+
 /// Encrypt one existing vault record into its NPSSv1 blob without returning its
 /// decrypted JSON to Dart.
 Future<String> syncEncryptRecord({
@@ -619,6 +619,10 @@ Future<String> syncEncryptRecord({
   keyVersion: keyVersion,
   syncKey: syncKey,
 );
+
+/// Number of pulled items set aside because this device could not read them.
+Future<PlatformInt64> syncQuarantineCount() =>
+    RustLib.instance.api.crateApiCoreSyncQuarantineCount();
 
 /// Compare an authenticated remote item to its local record without returning
 /// decrypted item data across the Flutter bridge.
@@ -1708,7 +1712,7 @@ class IdentityData {
     required this.familyName,
     required this.streetAddress,
     required this.extendedAddress,
-    this.addressLine3 = '',
+    this.addressLine3 = r"",
     required this.fullAddress,
     required this.locality,
     required this.region,
@@ -2929,9 +2933,6 @@ class RecordListItem {
   /// skipped.
   final String? primaryUri;
 
-  /// Alias for [primaryUri] used by call sites shared with full records.
-  final String? url;
-
   /// Free-text notes and tags, projected so the list screen can search
   /// them like title and username. They are already decrypted while the
   /// list is built, so this widens nothing but Dart-side memory — and it
@@ -2965,8 +2966,7 @@ class RecordListItem {
     this.folderUuid,
     required this.attachmentCount,
     this.trashedAt,
-    String? url,
-  }) : url = url ?? primaryUri;
+  });
 
   @override
   int get hashCode =>
@@ -3056,6 +3056,48 @@ class RecordUri {
           uri == other.uri &&
           matchMode == other.matchMode &&
           pattern == other.pattern;
+}
+
+/// How much and how lately one record is used, for ordering suggestions.
+class RecordUsage {
+  final String uuid;
+
+  /// Unix seconds of the last use.
+  final PlatformInt64 lastUsedAt;
+
+  /// Site of the last use, empty if it wasn't from a site.
+  final String lastHost;
+  final int useCount;
+
+  /// Often-and-lately score as of now: each use adds 1, halving monthly.
+  final double score;
+
+  const RecordUsage({
+    required this.uuid,
+    required this.lastUsedAt,
+    required this.lastHost,
+    required this.useCount,
+    required this.score,
+  });
+
+  @override
+  int get hashCode =>
+      uuid.hashCode ^
+      lastUsedAt.hashCode ^
+      lastHost.hashCode ^
+      useCount.hashCode ^
+      score.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RecordUsage &&
+          runtimeType == other.runtimeType &&
+          uuid == other.uuid &&
+          lastUsedAt == other.lastUsedAt &&
+          lastHost == other.lastHost &&
+          useCount == other.useCount &&
+          score == other.score;
 }
 
 class SecureNoteData {
@@ -3595,46 +3637,4 @@ class WifiData {
           clientCertificateAttachmentUuid ==
               other.clientCertificateAttachmentUuid &&
           privateKeyAttachmentUuid == other.privateKeyAttachmentUuid;
-}
-
-/// How much and how lately one record is used, for ordering suggestions.
-class RecordUsage {
-  final String uuid;
-
-  /// Unix seconds of the last use.
-  final PlatformInt64 lastUsedAt;
-
-  /// Site of the last use, empty if it wasn't from a site.
-  final String lastHost;
-  final int useCount;
-
-  /// Often-and-lately score as of now: each use adds 1, halving monthly.
-  final double score;
-
-  const RecordUsage({
-    required this.uuid,
-    required this.lastUsedAt,
-    required this.lastHost,
-    required this.useCount,
-    required this.score,
-  });
-
-  @override
-  int get hashCode =>
-      uuid.hashCode ^
-      lastUsedAt.hashCode ^
-      lastHost.hashCode ^
-      useCount.hashCode ^
-      score.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is RecordUsage &&
-          runtimeType == other.runtimeType &&
-          uuid == other.uuid &&
-          lastUsedAt == other.lastUsedAt &&
-          lastHost == other.lastHost &&
-          useCount == other.useCount &&
-          score == other.score;
 }

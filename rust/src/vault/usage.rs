@@ -69,7 +69,9 @@ pub fn decay(score: f64, from: i64, to: i64) -> f64 {
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_ID_LEN
-        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// Lowercase host, without a port or trailing dot; empty if it isn't one.
@@ -78,7 +80,9 @@ pub fn clean_host(host: &str) -> String {
     let h = h.split(':').next().unwrap_or("").to_string();
     if h.is_empty()
         || h.len() > MAX_HOST_LEN
-        || !h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+        || !h
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
     {
         return String::new();
     }
@@ -87,7 +91,10 @@ pub fn clean_host(host: &str) -> String {
 
 impl UsageBook {
     pub fn new() -> Self {
-        Self { version: BOOK_VERSION, entries: BTreeMap::new() }
+        Self {
+            version: BOOK_VERSION,
+            entries: BTreeMap::new(),
+        }
     }
 
     /// Notes one use of `id` at `now` (from `host`, if any). Returns false
@@ -224,7 +231,10 @@ mod tests {
         assert_eq!(e.last_host, "y.com");
         book.record("a", None, 100 + SAME_USE_WINDOW_SECS);
         assert_eq!(book.entries["a"].use_count, 2);
-        assert_eq!(book.entries["a"].last_host, "y.com", "a use without a site keeps the last site");
+        assert_eq!(
+            book.entries["a"].last_host, "y.com",
+            "a use without a site keeps the last site"
+        );
     }
 
     #[test]
@@ -270,7 +280,13 @@ mod tests {
         for i in 0..MAX_ENTRIES {
             book.entries.insert(
                 format!("r{i}"),
-                UsageEntry { last_used_at: 1, use_count: 1, score: 1.0, score_at: 1, last_host: String::new() },
+                UsageEntry {
+                    last_used_at: 1,
+                    use_count: 1,
+                    score: 1.0,
+                    score_at: 1,
+                    last_host: String::new(),
+                },
             );
         }
         book.record("r0", None, 1_000); // a second use: now the highest score
@@ -287,7 +303,10 @@ mod tests {
         let back = UsageBook::from_bytes(&book.to_bytes().unwrap());
         assert_eq!(back, book);
         assert_eq!(UsageBook::from_bytes(b"not json"), UsageBook::new());
-        assert_eq!(UsageBook::from_bytes(br#"{"version":99,"entries":{}}"#), UsageBook::new());
+        assert_eq!(
+            UsageBook::from_bytes(br#"{"version":99,"entries":{}}"#),
+            UsageBook::new()
+        );
         let bad = br#"{"version":1,"entries":{"a":{"last_used_at":1,"use_count":1,"score":-5,"score_at":1},
             "../x":{"last_used_at":1,"use_count":1,"score":1,"score_at":1}}}"#;
         assert!(UsageBook::from_bytes(bad).entries.is_empty());

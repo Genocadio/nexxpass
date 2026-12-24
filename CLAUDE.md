@@ -1,0 +1,155 @@
+# CLAUDE.md — NexxPass Engineering & Refactoring Guide
+
+This file governs all code changes, refactoring, dead-code removal, and documentation updates in **NexxPass** (`/Users/pro/work/password/nexxpass`) and its integration with **NexxPassSync** (`../NexxPassSync`).
+
+---
+
+## 1. Non-Negotiable Principles
+
+1. **Zero Feature Loss**: Refactoring must be strictly behavior-preserving. Never drop, simplify away, or silently degrade existing features, platform workarounds (e.g., Chromium compat-mode inline-chip handling, macOS `LOCAL_PEERTOKEN` checks, FIDO CXP/CXF transfer, WebAuthn PRF), or edge-case guards.
+2. **Fail Closed on Security**: Never introduce silent fallbacks that weaken security (e.g., stripping Keychain `SecAccessControl`, trusting unverified `webDomain`, skipping BLAKE3 manifest checks, or downgrading cryptographic verification).
+3. **Small, Cohesive Modules**: Prefer clear, single-responsibility files over monoliths. Keep business logic pure and unit-testable, separate from platform/UI shells.
+4. **No Dead Code, No Clutter**: Remove unused code, obsolete plumbing, duplicate helpers, and stale status docs as part of the change—never leave commented-out code blocks or shadow implementations behind.
+5. **Docs Stay in Sync**: Whenever architecture, build steps, security boundaries, or platform capabilities change, update the canonical docs in the same commit/PR.
+
+---
+
+## 2. Repository Map & Ownership Boundaries
+
+| Path | Language / Role | Ownership Rules |
+|---|---|---|
+| `rust/src/` | Rust (`nexxpass_core`) | Single source of truth for vault crypto (Argon2id, XChaCha20-Poly1305), SQLite v2 envelopes, BLAKE3 tamper-evident manifest, FIDO2/WebAuthn + PRF, 3-way sync merge, importers, CXF. DEK stays inside `VAULT_STATE` and never crosses FFI. |
+| `lib/` | Flutter / Dart | UI, state (`flutter_riverpod`), routing (`go_router`), sync orchestration (`lib/services/sync/`), browser extension bridge. Never hand-edit `lib/core/rust/frb_generated*` or `*.freezed.dart`. |
+| `macos/` | Swift + build scripts | Native windowing, Menu Bar Quick-Access (`⇧⌘K`), Touch ID biometrics, `nexxpass_native_host`, `NexxPassCredentialProvider.appex`, `FillPeer.swift` (compiled into both app and `.appex`). |
+| `android/` | Kotlin + XML | `AutofillService`, `AccessibilityAutofillService`, `CredentialProviderService` (Android 14+ passkeys), `KeystorePrefs`/`SealedValues`, StrongBox biometrics, `BackgroundSync` (`WorkManager`), CXP/CXF export. |
+| `browser_extension/` | JS (MV3 + JSDoc TS check) | Chromium & Firefox extension: autofill, form capture, page-world WebAuthn passkey hook, X25519+AES-GCM native messaging IPC. |
+| `docs/` | Markdown specs | Evergreen technical specifications, threat model, architecture, and platform guides. |
+| `../NexxPassSync/` | Rust (`axum` + `sqlx`) | Zero-knowledge sync server (`NPSSv1`), PostgreSQL migrations, Caddy/Docker deploy. Keep protocol changes strictly synchronized with `lib/services/sync/`. |
+
+---
+
+## 3. Clean Code & File Structure Standards
+
+### Target File Sizes & Modularity
+- **Target size**: ~150–500 LOC per source file. Treat **> 800 LOC** as a refactor trigger when adding features.
+- **No god-objects**: Platform entrypoints (`MainFlutterWindow.swift`, `MainActivity.kt`, `NexxPassAutofillService.kt`, `vault_home_screen.dart`) should act as thin coordinators wiring focused modules—not hold parsing, crypto, UI dialogs, and IPC inline.
+- **Co-locate by feature/domain**: Group related files under domain folders (`autofill/`, `passkey/`, `security/`, `sync/`, `importers/`), keeping pure logic free of OS/UI dependencies so it runs in fast JVM / Dart / Rust unit tests (e.g., `SealedValues.kt` separated from `KeystorePrefs.kt`).
+- **One source of truth across processes/targets**: Shared verification logic (like `macos/Runner/FillPeer.swift`) must be compiled into both sides rather than copy-pasted.
+
+### Approved Decomposition Map for Existing Monoliths
+When refactoring any oversized file below, split along these boundaries **without changing public APIs, FRB signatures, method-channel names, or user-visible behavior**:
+
+| Monolith (Current LOC) | Target Decomposition |
+|---|---|
+| `rust/src/api/core.rs` (~10,170) | Split by domain under `rust/src/api/` (`vault.rs`, `records.rs`, `folders.rs`, `attachments.rs`, `autofill.rs`, `fido2.rs`, `sync.rs`, `import_export.rs`, `usage.rs`) and re-export cleanly for `flutter_rust_bridge`. |
+| `lib/features/vault/screens/vault_home_screen.dart` (~9,420) | Extract list/grid views, filter/sort controller, bulk actions, sidebar/dock, and record row widgets into `lib/features/vault/widgets/` and `controllers/`. |
+| `lib/features/vault/screens/record_edit_screen.dart` (~5,500) | Split per-record-type form sections (`login`, `card`, `identity`, `note`, `passkey`), URI/TOTP editors, and attachment picker into `lib/features/vault/widgets/edit/`. |
+| `lib/features/vault/screens/record_detail_screen.dart` (~2,950) | Split detail header, field renderers, passkey section, history viewer, and copy/TOTP actions into `lib/features/vault/widgets/detail/`. |
+| `macos/Runner/MainFlutterWindow.swift` (~3,800) | Extract `MacOSPlatformChannelHandler.swift`, `MacOSAutofillHandler.swift`, `MacOSBiometricHandler.swift`, `MacOSMenuBarAgent.swift`, and `MacOSBackgroundManager.swift` into `macos/Runner/` (and register in `Runner.xcodeproj/project.pbxproj`). |
+| `rust/src/vault/importers.rs` (~3,670) | Split into `rust/src/vault/importers/` (`mod.rs`, `bitwarden.rs`, `keepass.rs`, `onepassword.rs`, `chrome_csv.rs`, `firefox_csv.rs`, `apple_csv.rs`, `common.rs`). |
+| `android/.../autofill/NexxPassAutofillService.kt` (~3,490) | Extract `AutofillEngineManager.kt`, `AutofillStructureParser.kt`, `AutofillValueExtractor.kt`, `AutofillDatasetBuilder.kt`, `AutofillSaveInfoBuilder.kt`, and `AutofillSaveCoordinator.kt`; keep `NexxPassAutofillService.kt` as a ~450 LOC service shell. |
+| `lib/services/sync/sync_engine.dart` (~3,270) | Extract `sync_pull_coordinator.dart`, `sync_push_coordinator.dart`, `sync_attachment_sync.dart`, and `sync_scheduler.dart`; keep `SyncEngine` as the public facade. |
+| `android/.../MainActivity.kt` (~1,490) | Extract `BiometricChannelHandler.kt`, `ClipboardChannelHandler.kt`, and `PlatformSecurityHelper.kt` from `MainActivity.kt`. |
+
+---
+
+## 4. Dead Code & Unnecessary Code Removal Protocol
+
+Before deleting **any** symbol, file, method channel, or dependency, run this checklist:
+
+1. **Cross-Layer Reference Audit**: Search across **all** layers—Dart (`lib/`), Rust (`rust/`), Swift (`macos/`), Kotlin (`android/`), JS (`browser_extension/`), manifests (`AndroidManifest.xml`, `Info.plist`, `*.entitlements`, `manifest.json`), build scripts (`macos/build_*.sh`, `project.pbxproj`, `build.gradle.kts`), and `test/`.
+   - Method channels and FRB bindings are string-dispatched; always grep for channel names and method strings on *both* sides before removing handlers.
+2. **Known Cleanup Candidates (Verify Before Removing)**:
+   - Legacy `passkeyChannel` plumbing in `android/.../MainActivity.kt` if fully superseded by `PasskeyTrampolineActivity.kt`.
+   - `LegacyEncryptedPrefs.kt` and `androidx.security:security-crypto:1.1.0-alpha06` in `android/app/build.gradle.kts` **only after** the migration window to `KeystorePrefs` is declared closed.
+   - Unused imports, dead helper methods, orphaned widgets, and stale `// TODO` or debug print blocks.
+3. **Refactoring Safety Rule**:
+   - Move/extract code in one clean commit, verify all test suites pass, then remove obsolete wrappers/dead code in a follow-up step so diffs stay easy to review and bisect.
+
+---
+
+## 5. Critical Invariants (Do Not Regress)
+
+### Vault & Rust Core
+- Local SQLite v2 stores padded XChaCha20-Poly1305 envelopes keyed only by integer row IDs; **BLAKE3 manifest verification** must fail closed (`VaultIntegrityError`) on any missing/tampered row.
+- Keep record encryption/decryption and DEK (`Zeroizing<[u8; 32]>`) inside Rust; never pass raw DEK across FFI.
+- Preserve fixed product AAGUID (`f73cfca6-65db-4109-b343-2fd549433015`) and WebAuthn PRF UV-enforcement in `rust/src/vault/fido2.rs`.
+
+### Sync (`NPSSv1` + `NexxPassSync`)
+- Zero bearer tokens/cookies: all authenticated requests use canonical Ed25519 signing + timestamp (clock-adjusted via `SyncLease`) + nonce.
+- Preserve signed tombstones (`delete_proof`), O(1) 128-bit checkpoint digest + client `checkpoint_mac`, atomic Rust `syncCommitPullPage`, 3-way field-level merge (`sync_merge.rs` keeping login tuples atomic), `SyncLiveEvents` SSE reconnect catch-up, and `SyncRotation` crash-safe pending key storage.
+- Keep `NexxPassSync` post-auth per-device/per-account rate limits and `StreamCounter` caps intact (`#![forbid(unsafe_code)]`, `unwrap_used = "deny"`, `expect_used = "deny"`).
+
+### macOS
+- **Apple Dev Certificate Boundary**: Native AutoFill/Passkeys entitlement (`com.apple.developer.authentication-services.autofill-credential-provider`) is gated behind `NEXXPASS_APPEX_PROFILE` in `macos/build_credential_provider.sh`. Keep `build_credential_provider.sh` compiling universal (`-parse-as-library -application-extension -Xlinker -e -Xlinker _NSExtensionMain`) and `build_native_host.sh` carrying **zero entitlements**.
+- Both sides of the App Group `fill` socket must verify peers via `FillPeer.check` (`LOCAL_PEERTOKEN` audit token + bundle path + Team ID).
+- Keep browser native messaging parent-browser verification (Apple Team ID pinning + TOFU) and ephemeral X25519+AES-GCM IPC intact.
+- Keep `NSPasteboard` concealed/transient/auto-generated + `.currentHostOnly` + `changeCount`-verified auto-clear intact.
+
+### Android
+- Never trust `AssistStructure.ViewNode.webDomain` without `OriginTrust` (pinned browser cert or SSRF-hardened `AssetLinks`).
+- Keep lazy decryption on pick (`AutofillPickActivity` + `AutofillPickGuard`), `AutofillLaunchGuard` tokens on exported activities, Chromium compat-mode inline-chip handling, `FLAG_SECURE`, `filterTouchesWhenObscured`, StrongBox-first Keystore biometrics, `KeystorePrefs`/`SealedValues`, `AlarmManager` clipboard clearing, and zero-knowledge `BackgroundSync` (`WorkManager` never touches storage when locked).
+
+---
+
+## 6. Documentation Hygiene & Consolidation Policy
+
+### Strict Anti-Sprawl Rule
+- **NEVER create new root-level status/changelog/handoff markdown files** (no `*_SUMMARY.md`, `*_STATUS*.md`, `*_FINAL.md`, `TODAY_*.md`, `*_QUICK_START.md`, `*_CHECKLIST.md`).
+- Only two markdown files belong in the repository root:
+  - `README.md` — concise project overview, architecture summary, quick build/test instructions, and index to `docs/`.
+  - `CLAUDE.md` — this engineering/agent guide.
+- All technical documentation lives in `docs/` with clear, evergreen filenames (one doc per topic, no duplicates).
+
+### Root Doc Consolidation Cleanup
+The repo root currently holds **19 overlapping historical status/summary files** (`BROWSER_EXTENSION_*.md`, `EXTENSION_*.md`, `DEVELOPER_HANDOFF.md`, `DEVELOPMENT_ROADMAP.md`, `DOCUMENTS_CREATED_TODAY.md`, `FEATURES_REQUIRING_DEV_LICENSE.md`, `FIREFOX_COMPATIBILITY_FIX.md`, `MACOS_AND_PASSKEYS_GUIDE.md`, `MACOS_BROWSER_EXTENSION_SETTINGS*.md`, `MACOS_BUILD_FIXES.md`, `QUICK_START_EXTENSION.md`, `README_CURRENT_STATUS.md`, `SUMMARY_TODAY_CHANGES.md`, `TODAY_WORK_SUMMARY.md`).
+When cleaning up documentation:
+1. Audit each root `.md` file for any still-accurate setup, troubleshooting, or design facts not yet in `docs/`.
+2. Fold surviving facts into the canonical doc:
+   - Overview & quick start → `README.md`
+   - Architecture & file layout → `docs/architecture.md`
+   - Crypto & vault format → `docs/crypto-spec.md`, `docs/vault-format.md`
+   - Browser extension setup & protocol → `docs/BROWSER_EXTENSION_INTEGRATION.md`
+   - macOS dev-cert boundary & `.appex` build → `docs/macos-no-devlicense.md`
+   - Android autofill & passkeys → `docs/autofill-review.md`
+   - Credential transfer (CXP/CXF) → `docs/credential-transfer.md`
+   - Sync protocol → `docs/zero-knowledge-sync-server-plan.md` (kept aligned with `../NexxPassSync/README.md`)
+   - Current project status / roadmap → `docs/status.md`
+3. Delete the redundant root `.md` files and fix any broken links in `README.md` and `docs/`.
+
+---
+
+## 7. Mandatory Verification Gate
+
+Every refactoring, dead-code removal, or feature change **must** pass all relevant checks before completion:
+
+```bash
+# 1. Rust core (from nexxpass/rust)
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+
+# 2. Flutter / Dart (from nexxpass/)
+flutter analyze
+flutter test
+
+# 3. Android JVM unit tests (from nexxpass/android)
+./gradlew :app:testDebugUnitTest
+
+# 4. Browser extension (from nexxpass/browser_extension)
+npm test
+npm run typecheck
+npm run test:e2e
+
+# 5. macOS native helpers & appex build (on macOS, from nexxpass/)
+bash macos/build_native_host.sh
+bash macos/build_credential_provider.sh
+
+# 6. NexxPassSync server (when sync code changes, from NexxPassSync/backend)
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+> **If you touch Rust FRB APIs (`rust/src/api/`)**: regenerate bindings via `flutter_rust_bridge_codegen` rather than hand-editing `lib/core/rust/frb_generated*`.
+> **If you split Swift files in `macos/Runner/`**: add/remove file references in `macos/Runner.xcodeproj/project.pbxproj` and verify `flutter build macos --debug` succeeds.

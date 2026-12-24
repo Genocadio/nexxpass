@@ -102,14 +102,15 @@ Before deleting **any** symbol, file, method channel, or dependency, run this ch
 - All technical documentation lives in `docs/` with clear, evergreen filenames (one doc per topic, no duplicates).
 
 ### Root Doc Consolidation
-The 19 historical status/summary files that used to sit in the repository
-root were audited and removed; their surviving facts now live in `README.md`,
+The historical status/summary files that used to sit in the repository root
+(19 `.md`, 2 `.txt`), in `browser_extension/` (9) and a duplicate in `docs/`
+were audited and removed; their surviving facts now live in `README.md`,
 `docs/macos-no-devlicense.md`, `docs/BROWSER_EXTENSION_INTEGRATION.md` and
 `docs/status.md`. Where facts belong:
 - Overview & quick start → `README.md`
 - Architecture & file layout → `docs/architecture.md`
 - Crypto & vault format → `docs/crypto-spec.md`, `docs/vault-format.md`
-- Browser extension setup & protocol → `docs/BROWSER_EXTENSION_INTEGRATION.md`
+- Browser extension setup, protocol, packaging & icons → `docs/BROWSER_EXTENSION_INTEGRATION.md` (`browser_extension/` keeps only its short `README.md` and `src/content/README.md`)
 - macOS dev-cert boundary & `.appex` build → `docs/macos-no-devlicense.md`
 - Android autofill & passkeys → `docs/autofill-review.md`
 - Credential transfer (CXP/CXF) → `docs/credential-transfer.md`

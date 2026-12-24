@@ -1,347 +1,172 @@
-# Browser Extension Integration Guide
+# Browser Extension
 
-How the NexxPass browser extension talks to the desktop app, and how to load
-it during development.
+How the NexxPass browser extension works, how it talks to the desktop app,
+and how to develop, test and package it. This is the single reference for
+the extension; `browser_extension/README.md` only points here.
 
-## Current implementation
+## Components
 
-- **Native host**: `nexxpass_native_host`, written in Swift
-  (`macos/NativeMessagingHost/nexxpass_native_host.swift`), built by
-  `macos/build_native_host.sh` into `NexxPass.app/Contents/MacOS/` with no
-  entitlements. The app writes the host manifest into each browser's
-  `NativeMessagingHosts/` folder.
-- **Caller check**: the host identifies the parent browser. Known browsers are
-  pinned by bundle ID and Apple Team ID; any other browser is shown to the
-  user and pinned on approval (trust on first use). Pairing state is kept per
-  browser.
-- **Channel**: the extension (`browser_extension/src/lib/native-messaging.js`)
-  opens an ephemeral X25519 ECDH + HKDF-SHA256 + AES-256-GCM channel per
-  session; its keys are non-extractable Web Crypto keys. Requests are also
-  HMAC-SHA256 signed.
-- **Relay**: the host forwards each request to the running app over an
-  authenticated Unix domain socket and starts the app in menu-bar mode if it
-  is not running.
-- macOS signing and entitlement details: `docs/macos-no-devlicense.md`.
+| Piece | Where | Role |
+|---|---|---|
+| Extension (MV3) | `browser_extension/` | Content scripts detect fields and show suggestions, the save banner and the inline menu; the background worker owns the native connection; popup and options pages |
+| Content modules | `browser_extension/src/content/` | One module per concern (detection, fill, menu, save banner, passkeys, …); map in `src/content/README.md` |
+| Native host | `macos/NativeMessagingHost/nexxpass_native_host.swift`, built by `macos/build_native_host.sh` | Started by the browser; checks the caller, relays to the app |
+| App side | `macos/Runner/BrowserExtensionManager.swift` → `lib/services/browser_extension_bridge.dart` | Socket server in the app; the Dart bridge authenticates and answers requests |
+| Settings | `lib/features/settings/screens/browser_extension_settings_screen.dart` | Support mode, connected browsers, setup guide |
+
+Supported browsers: Chrome, Edge, Brave, Chromium, Vivaldi (Chromium
+manifest) and Firefox 142+. macOS signing details:
+`docs/macos-no-devlicense.md`.
+
+## Transport
+
+1. The browser starts `nexxpass_native_host` and speaks native messaging:
+   each message is a 4-byte little-endian length followed by UTF-8 JSON, at
+   most 1 MiB either way.
+2. The host identifies its parent browser. Known browsers are pinned by
+   bundle ID and Apple Team ID; any other browser is shown to the user with
+   its name, bundle ID and Team ID and pinned on approval (trust on first
+   use), per browser.
+3. The host forwards the request over a Unix socket to the running app
+   (`~/Library/Containers/com.nexxserve.nexxpass/Data/.nxp.sock`, falling
+   back to `~/.nxp.sock`). If the app is not running it starts it in
+   menu-bar mode and waits for the socket.
+4. The app adds the caller's browser key (`_callerBrowser`) and hands the
+   request to `BrowserExtensionBridge.handleRequest`. Each browser has its
+   own session: keys and seen nonces.
+
+## Session
+
+```
+ping            → {status: ready, vaultStatus: locked|unlocked}     (public)
+handshake       → ephemeral channel key                              (public)
+unlockVault     → session key for signing                            (public)
+…any other action, signed, params encrypted
+lockVault                                                            (public)
+```
+
+- **Handshake**: the extension sends a raw 32-byte X25519 public key
+  (`clientPublicKey`). The app answers with its own (`serverPublicKey`) and a
+  16-byte `hkdfSalt`; both sides derive an AES-256-GCM key with HKDF-SHA256
+  (info `nexxpass-ipc-v2`), cipher id `X25519-HKDF-SHA256-AES256GCM`. The
+  extension keeps its keys non-extractable in Web Crypto
+  (`src/lib/native-messaging.js`). A new handshake replaces the key.
+- **Unlock**: if the vault is locked the app tries Touch ID first, then shows
+  its own unlock prompt (window or menu bar). On success it issues a random
+  session key for that browser, returned over the encrypted channel.
+- **Locking the vault** clears every browser's session key and seen nonces;
+  channel keys survive so the next unlock can still be encrypted.
+
+## Request format
+
+```json
+{
+  "version": "1.0",
+  "id": "uuid",
+  "action": "searchCredentials",
+  "timestamp": 1735000000000,
+  "nonce": "random",
+  "encryptedParams": {"iv": "…", "ct": "…", "tag": "…"},
+  "signature": "hex HMAC-SHA256"
+}
+```
+
+- **Signature**: HMAC-SHA256 with the session key over the canonical JSON of
+  the request without `signature`. Required for every non-public action
+  (and for `generatePassword` once a session exists).
+- **Freshness**: `timestamp` must be within 5 minutes; a `nonce` already
+  seen in the session is refused.
+- **Encryption**: `encryptedParams` is AES-GCM under the channel key with AAD
+  `id|action|timestamp|nonce`. When a request is encrypted, its successful
+  answer is too: `encryptedData` with AAD `id|action`. A request may instead
+  carry plaintext `params`; the extension encrypts whenever it has a channel.
+- **Response**: `{version, id, success, data | encryptedData, error:
+  {code, message}, timestamp}`.
+
+## Actions
+
+| Action | Params | Notes |
+|---|---|---|
+| `ping` | — | Public. App and vault state |
+| `handshake` | `clientPublicKey` | Public. Channel key (above) |
+| `getVaultStatus` | — | Public |
+| `unlockVault` | `masterPassword` (optional, encrypted) | Public. Touch ID / app prompt first |
+| `lockVault` | — | Public |
+| `searchCredentials` | `domain`, `query`, `formKind`, `limit` | Suggestions for a page; no secrets |
+| `fillCredential` | `credentialId`, `domain`, `unboundDomain` | Returns the secret for one record; domain-checked |
+| `getTotpCode` | `credentialId` | Current code |
+| `saveCredential` | `recordType`, `title`, `url`, `domain`, `username`, `password`, `totp`/`totpSecret`, `existingId`, identity and card fields, `customFields` | Create or update a login, identity or card |
+| `generatePassword` | `length`, `useUppercase`, `useLowercase`, `useNumbers`, `useSymbols`, `excludeAmbiguous` | |
+| `getVaultMetadata` | `includeArchived` | Counts and folders, no secrets |
+| `discoverPasskeys` | `rpId`, `origin`, `includeParentDomains` | |
+| `registerPasskey` | `origin`, `requestJson` | WebAuthn create, run by the Rust core |
+| `authenticatePasskey` | `credentialId`, `origin`, `requestJson` | WebAuthn get |
+
+## Errors
+
+From the app: `VAULT_LOCKED`, `INVALID_PARAMS`, `MISSING_SIGNATURE`,
+`INVALID_SIGNATURE`, `INVALID_NONCE`, `REPLAY_DETECTED`,
+`HANDSHAKE_REQUIRED` (channel key missing or decryption failed: redo the
+handshake), `UNKNOWN_ACTION`, `INTERNAL_ERROR`.
+
+From the host and the app's gatekeeping: `INVALID_JSON`, `APP_NOT_RUNNING`,
+`APP_NOT_READY`, `EXTENSION_DISABLED` (support is off), `APPROVAL_REQUIRED`
+(this browser is not approved yet), `BROWSER_NOT_ALLOWED`,
+`EXTENSION_REVOKED`.
+
+## Desktop settings
+
+Settings → Browser Extension:
+
+- **Support mode**: *Off* (no extension may connect), *Ask each time* (a new
+  browser asks first) or *Allow all*.
+- **Connected browsers** with details, and **Revoke access** per browser.
+- **Setup guide** and troubleshooting. The app writes the host manifest into
+  each browser's `NativeMessagingHosts/` folder (sandbox exceptions in
+  `macos/Runner/*.entitlements`).
 
 ## Development
 
 ```bash
 cd browser_extension
-npm ci                 # dev tooling only (TypeScript for the type check, web-ext)
+npm ci                 # dev tooling only (TypeScript, web-ext)
 npm test               # unit tests
 npm run typecheck      # JSDoc type check
 npm run test:e2e       # content-script end-to-end checks
-npm run build          # Chromium package; build-firefox for Firefox
+npm run dev            # web-ext run
 ```
 
 Load it unpacked:
 
 - **Chrome / Edge / Brave**: `chrome://extensions` → Developer mode → Load
-  unpacked → the `browser_extension/` folder.
-- **Firefox (142 or newer)**: `about:debugging#/runtime/this-firefox` → Load
+  unpacked → `browser_extension/`. Background logs: *Inspect views →
+  service worker*.
+- **Firefox (142+)**: `about:debugging#/runtime/this-firefox` → Load
   Temporary Add-on → `browser_extension/manifest.json`.
 
-The manifest declares both `background.service_worker` (used by Chromium) and
-`background.scripts` (used by Firefox, which ignores the service worker key);
-keep both. The desktop app must be running for anything that needs the vault.
+The development manifest declares both `background.service_worker`
+(Chromium) and `background.scripts` (Firefox); keep both. The desktop app
+must be running for anything that needs the vault.
 
-## Original design notes
+## Packaging
 
-The sections below are the original integration plan. The HMAC request format
-still applies; the plan for a Rust host and the checklist predate the Swift
-host and the encrypted channel described above.
+`npm run pack:all` (`build_packages.sh`) writes store packages to
+`browser_extension/dist/` with a manifest per store:
 
-## Overview
+- **Chromium**: `service_worker` only, no `gecko` block, no unpacked `key`,
+  no Firefox-only theme icons.
+- **Firefox (AMO)**: `background.scripts` and the gecko ID
+  (`nexxpass@nexxserve.com`), no Chrome public key.
 
-The browser extension communicates with the NexxPass desktop app through the Chrome/Firefox **native messaging API**. This requires:
+## Icons
 
-1. **Extension Side** (completed): Sends signed JSON messages via `chrome.runtime.sendNativeMessage()`
-2. **Native Host Side** (implemented in Swift, see above): Listens on stdin, validates the caller, relays to the app
+The source is the app's white mark, `assets/images/logo_white.png`; never
+redraw it or swap in a generic lock.
 
-## Integration Checklist
-
-- [ ] Implement native messaging host binary
-- [ ] Register native host with operating system (macOS/Linux/Windows)
-- [ ] Validate HMAC signatures from extension
-- [ ] Relay requests to Rust core FFI
-- [ ] Implement session key management
-- [ ] Test with browser extension
-
-## Implementation Steps
-
-### 1. Create Native Messaging Host (Rust)
-
-The native host should be a standalone binary that:
-- Reads JSON from stdin (one message per line)
-- Validates HMAC-SHA256 signatures
-- Calls Rust core functions via FFI
-- Writes JSON responses to stdout
-
-**Location**: `rust/src/bin/nexxpass_native_host.rs`
-
-```rust
-// Skeleton implementation
-use serde_json::{json, Value};
-use std::io::{self, BufRead, BufReader, Write};
-
-fn main() {
-    let stdin = io::stdin();
-    let reader = BufReader::new(stdin);
-
-    for line in reader.lines() {
-        if let Ok(line) = line {
-            // Parse JSON
-            if let Ok(request) = serde_json::from_str::<Value>(&line) {
-                // Validate signature
-                let response = handle_request(&request);
-                
-                // Write response
-                if let Ok(response_json) = serde_json::to_string(&response) {
-                    let _ = writeln!(io::stdout(), "{}", response_json);
-                }
-            }
-        }
-    }
-}
-
-fn handle_request(request: &Value) -> Value {
-    let action = request["action"].as_str().unwrap_or("");
-    
-    match action {
-        "ping" => json!({ "success": true, "data": { "version": "1.0.0" } }),
-        "getVaultStatus" => handle_get_vault_status(request),
-        "searchCredentials" => handle_search_credentials(request),
-        "fillCredential" => handle_fill_credential(request),
-        "generatePassword" => handle_generate_password(request),
-        _ => json!({ "success": false, "error": { "code": "UNKNOWN_ACTION" } })
-    }
-}
-
-fn handle_get_vault_status(request: &Value) -> Value {
-    // Check if vault is locked/unlocked
-    // Call Rust core if needed
-    json!({
-        "success": true,
-        "data": {
-            "status": "unlocked",
-            "hasActiveSession": true
-        }
-    })
-}
-
-fn handle_search_credentials(request: &Value) -> Value {
-    let domain = request["params"]["domain"].as_str().unwrap_or("");
-    
-    // Call Rust core: vault::api::search_by_domain(domain)
-    // Return matching credentials
-    json!({
-        "success": true,
-        "data": {
-            "credentials": []
-        }
-    })
-}
-
-fn handle_fill_credential(request: &Value) -> Value {
-    let cred_id = request["params"]["credentialId"].as_str().unwrap_or("");
-    let domain = request["params"]["domain"].as_str().unwrap_or("");
-    
-    // Call Rust core: vault::api::get_credential(cred_id)
-    // Validate domain matches
-    // Return decrypted credential
-    json!({
-        "success": true,
-        "data": {
-            "username": "user",
-            "password": "pass"
-        }
-    })
-}
-
-fn handle_generate_password(request: &Value) -> Value {
-    // Call Rust core: generator::generate(options)
-    json!({
-        "success": true,
-        "data": {
-            "password": "GeneratedPassword123!"
-        }
-    })
-}
-```
-
-### 2. Signature Validation
-
-The extension sends HMAC-SHA256 signed messages. The native host must validate:
-
-```rust
-use hmac::{Hmac, Mac};
-use sha2::Sha256;
-use std::str;
-
-type HmacSha256 = Hmac<Sha256>;
-
-fn validate_signature(message: &Value, session_key: &[u8]) -> Result<(), String> {
-    // Get and remove signature
-    let mut msg = message.clone();
-    let provided_sig = msg["signature"]
-        .as_str()
-        .ok_or("Missing signature")?
-        .to_string();
-    
-    // Serialize message (canonical JSON: sorted keys, no spaces)
-    let canonical = serde_json::to_string(&msg)?;
-    
-    // Compute expected signature
-    let mut mac = HmacSha256::new_from_slice(session_key)
-        .map_err(|_| "Invalid key")?;
-    mac.update(canonical.as_bytes());
-    let expected_sig = hex::encode(mac.finalize().into_bytes());
-    
-    // Constant-time comparison
-    if constant_time_eq(provided_sig.as_bytes(), expected_sig.as_bytes()) {
-        Ok(())
-    } else {
-        Err("Signature mismatch".to_string())
-    }
-}
-
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut result = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        result |= x ^ y;
-    }
-    result == 0
-}
-```
-
-### 3. Platform-Specific Registration
-
-#### macOS
-
-Create native host registration file at:
-```
-~/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.nexxserve.nexxpass.json
-```
-
-Or for Firefox:
-```
-~/Library/Application Support/Firefox/Profiles/[PROFILE]/native-messaging-hosts/com.nexxserve.nexxpass.json
-```
-
-Content:
-```json
-{
-  "name": "com.nexxserve.nexxpass",
-  "description": "NexxPass native messaging host",
-  "path": "/Applications/NexxPass.app/Contents/MacOS/nexxpass_native_host",
-  "type": "stdio",
-  "allowed_origins": [
-    "chrome-extension://YOUR_EXTENSION_ID/",
-    "moz-extension://YOUR_EXTENSION_ID/"
-  ]
-}
-```
-
-**In build process**: Add post-install hook to register the native host:
-```bash
-# build.sh or similar
-mkdir -p "$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts"
-cp browser_extension/native-host-config.json \
-   "$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.nexxserve.nexxpass.json"
-```
-
-#### Linux
-
-```
-~/.config/google-chrome/NativeMessagingHosts/com.nexxserve.nexxpass.json
-~/.config/google-chrome/NativeMessagingHosts/com.nexxserve.nexxpass.json (Firefox)
-```
-
-#### Windows
-
-```
-%LOCALAPPDATA%\Google\Chrome\User Data\NativeMessagingHosts\com.nexxserve.nexxpass.json
-%APPDATA%\Mozilla\Firefox\Profiles\[PROFILE]\native-messaging-hosts\com.nexxserve.nexxpass.json
-```
-
-### 4. Integration with Existing Flutter App
-
-The native host runs as a **separate process** listening on stdin/stdout. It should:
-
-1. **Share vault state** with the main app (vault locked/unlocked)
-2. **Call Rust core** via the same FFI bindings Flutter uses
-3. **Not require** Flutter to be running (can run independently)
-
-Option A: **Shared vault state via file/socket**
-```rust
-// Native host reads vault state from a socket/IPC channel
-// Same as Flutter app
-let vault = VaultManager::get_shared_instance();
-```
-
-Option B: **Separate vault instances**
-```rust
-// Each process has its own vault instance
-// Trade-off: simpler, but vault state can diverge
-```
-
-**Recommendation**: Use shared vault state. See architecture for IPC approach.
-
-### 5. Testing
-
-```bash
-# Build native host
-cargo build --bin nexxpass_native_host --release
-
-# Test with a simple JSON request
-echo '{"version":"1.0","id":"test","action":"ping","params":{},"timestamp":1694529600000,"nonce":"abc","signature":""}' | \
-  ./target/release/nexxpass_native_host
-
-# Expected output:
-# {"version":"1.0","id":"test","success":true,"data":{"version":"1.0.0"},...}
-```
-
-### 6. Error Handling
-
-The native host should handle:
-- **Malformed JSON**: Return error response
-- **Invalid signatures**: Reject request, log security event
-- **Vault locked**: Return `VAULT_LOCKED` error
-- **Credential not found**: Return `CREDENTIAL_NOT_FOUND`
-- **Timeouts**: Respond with error if taking too long
-
-See `NATIVE_MESSAGING_PROTOCOL.md` for error codes.
-
-### 7. Security Best Practices
-
-1. **Validate all inputs**: Don't assume JSON is well-formed
-2. **Constant-time comparison**: Use for signature validation (prevent timing attacks)
-3. **Rate limiting**: Limit requests per second from extension
-4. **Audit logging**: Log all credential access via native messaging
-5. **Session management**: Vault remains unlocked for 15 minutes, then auto-locks
-6. **No caching**: Don't cache passwords in the native host process
-
-## Integration Timeline
-
-**Week 1**: Implement basic native host + signature validation
-**Week 2**: Integrate with Rust core, test with extension
-**Week 3**: Platform registration (macOS/Linux/Windows), hardening
-
-## Related Files
-
-- `browser_extension/NATIVE_MESSAGING_PROTOCOL.md` - Message spec
-- `browser_extension/src/lib/native-messaging.js` - Extension client
-- `rust/src/api/core.rs` - Rust FFI interface
-- `docs/architecture.md` - System architecture
-
-## Next Steps
-
-1. Review `NATIVE_MESSAGING_PROTOCOL.md` in detail
-2. Start with skeleton implementation in `rust/src/bin/nexxpass_native_host.rs`
-3. Test message flow without FFI first
-4. Integrate with Rust core FFI
-5. Platform registration and testing
-
+- Toolbar and popup: the white mark on a solid black circle, transparent
+  outside, at 16, 32, 48 and 128 px (`assets/icons/icon-{size}.png`).
+- Fields: `assets/icons/logo-white.png`, an exact copy of the app logo; the
+  only image the manifest exposes to web pages.
+- Regenerate with Python and Pillow, from the project root:
+  `python3 browser_extension/assets/icons/create_lock_icons.py`. Reload the
+  extension and refresh open pages afterwards.

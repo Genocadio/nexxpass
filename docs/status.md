@@ -748,7 +748,7 @@ These features have code in place but need further integration or testing.
 | Import fixtures — 1PUX, Bitwarden JSON, CSV, 1Password JSON (`import_fixture_tests.rs`) | 4 | ✅ All pass |
 | Import updates — renamed titles / URL variants pair as duplicates, merges fold in new fields, chained merges accumulate (`import_update_tests.rs`) | 3 | ✅ All pass |
 | Importer units (`vault/importers/tests/`) | 28 | ✅ All pass |
-| Credential transfer — CXF parse/build, composition, round-trip (`vault/cxf.rs`) | 14 | ✅ All pass |
+| Credential transfer — CXF parse/build, composition, round-trip (`vault/cxf/`) | 14 | ✅ All pass |
 | Cache invalidation (`cache_invalidation_tests.rs`) | 6 | ✅ All pass |
 | Password health — weak/reuse/2FA, no secret crosses the bridge (`health_tests.rs`) | 3 | ✅ All pass |
 | Public API units (`api/tests.rs`, `api/sync_attachments.rs`) | 13 | ✅ All pass |

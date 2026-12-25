@@ -125,9 +125,11 @@ else to a coded `PlatformException`.
 The activity draws with `FLAG_SECURE` and the translucent theme, like the
 passkey trampoline.
 
-## The CXF codec (`rust/src/vault/cxf.rs`)
+## The CXF codec (`rust/src/vault/cxf/`)
 
-One module owns both directions, so the two can never drift: `parse()` turns
+One module owns both directions, so the two can never drift (`import.rs` +
+`import_credentials.rs` read, `export.rs` + `export_credentials.rs` write,
+side by side with their tests in `tests.rs`): `parse()` turns
 a CXF document into `ImportedRecord`s for the existing import pipeline, and
 `build()` serializes decrypted `RecordPlaintext`s into a document.
 `looks_like_cxf()` (exporter header + `accounts` + major version) runs
@@ -235,7 +237,7 @@ their community forums, 2024–2026). Their only passkey-migration path is the
 Credential Exchange standard (CXP/CXF), i.e. the same **From Another App**
 flow documented above: 1Password for iOS/Android appears in the system
 selector and hands over passkeys as CXF `passkey` credentials, which the
-`cxf.rs` codec already imports. No `.1pux`/1Password-JSON parser change can
+`cxf` codec already imports. No `.1pux`/1Password-JSON parser change can
 recover a passkey that the export format does not carry; CSV likewise.
 
 ### Wire-format notes

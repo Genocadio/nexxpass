@@ -64,6 +64,7 @@ part '../widgets/home/home_list_page.dart';
 part '../widgets/home/home_folders.dart';
 part '../widgets/home/home_folder_menu.dart';
 part '../widgets/home/home_monitor_macos.dart';
+part '../widgets/home/home_monitor_macos_entries.dart';
 part '../widgets/home/home_monitor_tab.dart';
 part '../widgets/home/home_monitor_details.dart';
 part '../widgets/home/home_settings.dart';

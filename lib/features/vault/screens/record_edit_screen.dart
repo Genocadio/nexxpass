@@ -37,6 +37,8 @@ part '../widgets/edit/edit_folder_attachments.dart';
 part '../widgets/edit/edit_kind_selector.dart';
 part '../widgets/edit/edit_editor_view.dart';
 part '../widgets/edit/edit_macos_view.dart';
+part '../widgets/edit/edit_macos_kit.dart';
+part '../widgets/edit/edit_macos_type_fields.dart';
 part '../widgets/edit/edit_password_generator.dart';
 part '../widgets/edit/edit_payloads.dart';
 

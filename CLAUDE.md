@@ -56,6 +56,7 @@ When refactoring any oversized file below, split along these boundaries **withou
 | `lib/services/vault_service.dart` | **Done**: the `VaultService` interface (~395 LOC) with `part` files in `lib/services/vault/`: `rust_vault_service.dart` (`RustVaultService`: session, unlock, biometric, policy) composed from private mixins `rust_vault_mac_autofill`, `rust_vault_records`, `rust_vault_folders`, `rust_vault_passkeys`, `rust_vault_transfer`, plus `vault_error_mapping.dart`. |
 | `lib/services/browser_extension_bridge.dart` | **Done**: `BrowserExtensionBridge` (~450 LOC: sessions, init, menu bar, `handleRequest` dispatch) with library-private functions in `lib/services/browser_extension/`: `bridge_ipc_crypto` (handshake, AES-GCM, request verification), `bridge_matching`, `bridge_credentials`, `bridge_save_credential`, `bridge_passkeys`. |
 | `rust/src/vault/cxf.rs` | **Done**: `rust/src/vault/cxf/` — `mod.rs` (docs, exporter constants, `looks_like_cxf`, re-exports of `parse` / `build`), `import.rs`, `import_credentials.rs`, `export.rs`, `export_credentials.rs`, tests in `tests.rs`. |
+| `rust/src/database/mod.rs` | **Done**: `rust/src/database/` — `mod.rs` (row types, `AppMeta`, re-exports so `crate::database::*` paths are unchanged), `schema.rs` (open, create, migrate), `vault_rows.rs` (header, records, folders, attachments, manifests), `meta.rs` (app / biometric meta, sealed sync secrets, usage stats), `sync_outbox.rs` (outbox, quarantine, merge bases, versions), `sync_state.rs` (watermark, pull commit, digest), tests in `tests.rs`. |
 
 ---
 

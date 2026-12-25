@@ -157,16 +157,16 @@ single-threaded without spawning competing worker threads on 2 GB devices. Good.
 
 ### 3.4 SQLite and device stability
 
-- `rust/src/database/mod.rs:168-190`: schema init cached per path behind a `Mutex`
+- `rust/src/database/schema.rs` (`open_db`): schema init cached per path behind a `Mutex`
   (`INITIALIZED_DATABASES`), with an early return at `:177-179` on subsequent opens;
   `journal_mode=WAL` only on first open. **No `busy_timeout` found.** Because SQLite's
   `busy_timeout` is per-connection (unlike `journal_mode=WAL`), it must be applied on
   **every** connection open before the `:177` early return (and in `open_db_v2` at `:194`).
 - Every Rust API call opens a **new connection** (every `database::open` in `rust/src/api/`); no pooling.
-- `database/mod.rs:521-531` — `SELECT rid, envelope FROM records`, no LIMIT/pagination.
+- `database/vault_rows.rs` (`load_all_envelopes`) — `SELECT rid, envelope FROM records`, no LIMIT/pagination.
 - `records.rs` — `list_records()` decrypts all records, warms caches, then
   **clones the entire cached `Vec<RecordListItem>`** on every call (`:2116-2119,2128-2131`).
-- v2 schema is `(rid, envelope)` only (`database/mod.rs:363-366`) — no indexes for
+- v2 schema is `(rid, envelope)` only (`database/schema.rs`, `create_v2_schema`) — no indexes for
   content filtering; all search/sort happens after decryption.
 
 ### 3.5 Autofill & sync
@@ -224,7 +224,7 @@ single-threaded without spawning competing worker threads on 2 GB devices. Good.
 | P0-3 | `HashMap` for attachment lookup in manifest verification | `manifest.rs:316-321` | All tamper tests pass; unlock time improves on 200+ attachment vault |
 | P0-4 | Debounce search ≤150 ms | `vault_home_screen.dart:2060-2067` | Identical results; no perceptible lag |
 | P0-5 | Gate `_loadFolders()` to initial load, folder mutations, and remote sync deltas (preserving `_migrateRootRecords()`) | `vault_home_screen.dart:424-435,501-528,1087-1095` | Folder chips and root-record migration stay correct across create/rename/move/delete/sync |
-| P0-6 | Set per-connection SQLite `busy_timeout` before early return in `open_db` and in `open_db_v2`; test concurrent sync + UI writes | `database/mod.rs:170-207` | Applied to every connection; no "database is locked" under concurrent load on device |
+| P0-6 | Set per-connection SQLite `busy_timeout` before early return in `open_db` and in `open_db_v2`; test concurrent sync + UI writes | `database/schema.rs` (`open_db`, `open_db_v2`) | Applied to every connection; no "database is locked" under concurrent load on device |
 
 ### P1 — medium effort
 
@@ -233,7 +233,7 @@ single-threaded without spawning competing worker threads on 2 GB devices. Good.
 | P1-1 | Reduce or conditionally replace large blurs on low-end | `vault_home_screen.dart:2111,3266,5341` + ~30 sites | Visual A/B before merge |
 | P1-2 | Move credential-export icon decode & `RegisterExportRequest.create` off main thread | `transfer/CredentialTransferBridge.kt` | Framework APIs may need Looper; test API 26/28/30/34 |
 | P1-3 | Reuse envelopes loaded in `verify_vault_integrity()` for cache warming; avoid eager AEAD decryption of all attachment blobs at unlock (keep manifest BLAKE3 verification, verify attachment AEAD on open) | `core.rs:1704,1730,2095-2110,6842-6855` | All tamper tests pass; first autofill and `/vault` load stay under budget without double SQLite read |
-| P1-4 | Paginated/limited list API; stop cloning full cached list | `records.rs` (`list_records`), `database/mod.rs:521-531` | UI pagination design needed |
+| P1-4 | Paginated/limited list API; stop cloning full cached list | `records.rs` (`list_records`), `database/vault_rows.rs` (`load_all_envelopes`) | UI pagination design needed |
 | P1-5 | Tighten R8 keeps; add `strip="symbols"`, `lto="thin"`, `codegen-units=1` to release profile | `proguard-rules.pro:41-64`, `Cargo.toml` | Full release-device smoke test of autofill, passkeys, biometrics |
 | P1-6 | Release autofill engine only at `TRIM_MEMORY_MODERATE/COMPLETE` | `NexxPassAutofillService.onTrimMemory` | No memory regression on 2 GB devices |
 | P1-7 | Batch autofill secret retrieval (or include top-3 dataset values in `fillForPackage`) to cut 5 sequential bridge hops down to ≤2 | `AutofillDatasetBuilder.kt`, `AutofillCardDatasetBuilder.kt`, `AutofillIdentityDatasetBuilder.kt` (fill responses and datasets) | Secrets only returned when unlocked and limited to capped top datasets; match & fill behaviour identical |

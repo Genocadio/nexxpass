@@ -53,6 +53,7 @@ When refactoring any oversized file below, split along these boundaries **withou
 | `lib/features/settings/screens/sync_settings_screen.dart` | **Done**: screen and state (~590 LOC: lifecycle, device loading, `build`) with `part` files in `lib/features/settings/widgets/sync/`: `sync_pairing_actions`, `sync_account_actions` (revoke, turn off, rotate key), `sync_devices_list`, and the dialogs `sync_pairing_dialog`, `sync_pairing_auth_dialog`, `sync_invite_qr_dialog`. |
 | `lib/features/settings/widgets/import_data_dialog.dart` | **Done**: dialog and state (~340 LOC: fields, derived getters, `build`) with `part` files in `lib/features/settings/widgets/import/`: `import_file_source`, `import_scan_apply`, `import_dialog_body`, `import_folder_choice`, `import_conflict_review`, `import_summary_views`. |
 | `lib/features/onboarding/screens/link_account_screen.dart` | **Done**: screen and state (~680 LOC: lifecycle, `build`) with `part` files in `lib/features/onboarding/widgets/link/`: `link_pairing_session`, `link_scan_join`, `link_recovery_import`, `link_password_dialogs`. |
+| `lib/services/vault_service.dart` | **Done**: the `VaultService` interface (~395 LOC) with `part` files in `lib/services/vault/`: `rust_vault_service.dart` (`RustVaultService`: session, unlock, biometric, policy) composed from private mixins `rust_vault_mac_autofill`, `rust_vault_records`, `rust_vault_folders`, `rust_vault_passkeys`, `rust_vault_transfer`, plus `vault_error_mapping.dart`. |
 
 ---
 

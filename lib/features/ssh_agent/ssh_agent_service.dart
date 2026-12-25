@@ -154,13 +154,13 @@ class SshAgentService {
   bool get _isMacOS => !kIsWeb && Platform.isMacOS;
 
   /// Connects the channel and starts the socket when the setting is on.
+  /// With it off, `stop` clears a socket and `~/.nxp-ssh.sock` left behind
+  /// by a crash, a force-quit, or turning the agent off elsewhere.
   /// macOS only; a no-op elsewhere.
   Future<void> initialize() async {
     if (!_isMacOS) return;
     _channel.setMethodCallHandler(_onNativeCall);
-    if (SettingsStore.sshAgentEnabled) {
-      await _invokeStatus('start');
-    }
+    await _invokeStatus(SettingsStore.sshAgentEnabled ? 'start' : 'stop');
   }
 
   Future<SshAgentStatus> status() => _invokeStatus('status');

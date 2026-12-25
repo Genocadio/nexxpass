@@ -124,8 +124,11 @@ for that single path allows (`Release.entitlements`, `DebugProfile.entitlements`
 
 The app never replaces a file at that path unless it is a symlink. If
 another file is in the way, the settings pane says so and shows the full
-socket path to use instead. Turning the agent off removes both the socket
-and the link.
+socket path to use instead. Turning the agent off, or quitting NexxPass,
+removes both the socket and the link. After a crash or force-quit, the next
+launch with the agent off removes them. Neither is removed while something
+still answers on the socket, since a second NexxPass instance shares the
+same container path.
 
 The agent is available while NexxPass runs, in the menu bar included. With
 the vault locked it offers no keys.

@@ -179,7 +179,12 @@ final class MacOSSshAgent {
     return fd
   }
 
-  private func stop() {
+  /// Closes the listener and tidies the socket file and `~/.nxp-ssh.sock`.
+  /// Called when the agent is turned off, when the app quits, and at launch
+  /// with the agent off (to clear what a crash or force-quit left behind).
+  /// Leaves both alone while something else still answers on the socket:
+  /// another NexxPass instance shares this container and path.
+  func stop() {
     stateLock.lock()
     let fd = listenFd
     listenFd = -1
@@ -188,8 +193,31 @@ final class MacOSSshAgent {
       shutdown(fd, SHUT_RDWR)
       close(fd)
     }
+    guard !Self.socketIsLive(Self.socketPath) else { return }
     unlink(Self.socketPath)
     removeLink()
+  }
+
+  /// Whether a listener answers at `path`. Only a refused connection or a
+  /// missing file counts as dead; any other error keeps the files.
+  private static func socketIsLive(_ path: String) -> Bool {
+    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard fd >= 0 else { return true }
+    defer { close(fd) }
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let pathBytes = Array(path.utf8CString)
+    guard pathBytes.count <= MemoryLayout.size(ofValue: addr.sun_path) else { return false }
+    withUnsafeMutableBytes(of: &addr.sun_path) { raw in
+      raw.baseAddress?.copyMemory(from: pathBytes, byteCount: pathBytes.count)
+    }
+    let connected = withUnsafePointer(to: &addr) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+      }
+    }
+    if connected == 0 { return true }
+    return errno != ECONNREFUSED && errno != ENOENT
   }
 
   /// Points `~/.nxp-ssh.sock` at the socket. Never replaces a file that is

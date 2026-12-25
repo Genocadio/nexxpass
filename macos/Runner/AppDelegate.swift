@@ -98,6 +98,12 @@ class AppDelegate: FlutterAppDelegate {
     }
   }
 
+  override func applicationWillTerminate(_ notification: Notification) {
+    // Leave no `~/.nxp-ssh.sock` pointing at a closed socket.
+    MacOSSshAgent.shared.stop()
+    super.applicationWillTerminate(notification)
+  }
+
   override func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
     // Keep NexxPass alive in the macOS Menu Bar (NSStatusItem) when the main window is closed
     // unless the user explicitly disabled background execution.

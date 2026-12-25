@@ -48,7 +48,9 @@ Large entrypoints are thin coordinators over focused files (see CLAUDE.md §3):
   `biometric`, `passwords`, `autofill`, `match_ranks`, `fido2`, `usage`,
   `sync*`, `import*`, `export`, shared `types`). FRB generates one Dart file
   per module under `lib/core/rust/api/`; Dart imports them all through
-  `lib/core/rust_api.dart`. Importers live in `rust/src/vault/importers/`.
+  `lib/core/rust_api.dart`. Importers live in `rust/src/vault/importers/`,
+  the CXF codec in `rust/src/vault/cxf/`, and SQLite access in
+  `rust/src/database/` (schema, vault rows, metadata, sync outbox, sync state).
 - **macOS** (`macos/Runner/`): `MainFlutterWindow.swift` owns the window only
   and registers `MacOSPlatformChannelHandler`, `MacOSAutofillHandler`,
   `MacOSBiometricHandler`, `MacOSMenuBarAgent` (+ `MacOSMenuBarViews`,
@@ -59,10 +61,15 @@ Large entrypoints are thin coordinators over focused files (see CLAUDE.md §3):
   `PlatformSecurityHelper` and `transfer/CredentialTransferBridge`;
   `autofill/NexxPassAutofillService` is a shell over the parser, value
   extractor, engine manager, dataset builders and save coordinator.
-- **Flutter**: `SyncEngine` keeps its pipeline in `part` files under
-  `lib/services/sync/`; the vault home, record edit and record detail screens
+- **Flutter**: `RustVaultService` is composed from private mixins in
+  `lib/services/vault/`; the browser extension bridge keeps its handlers
+  and IPC crypto in `lib/services/browser_extension/`; `SyncEngine` keeps
+  its pipeline in `part` files under `lib/services/sync/`; the vault home, record edit and record detail screens
   keep their sections in `part` files under
-  `lib/features/vault/widgets/{home,edit,detail}/`.
+  `lib/features/vault/widgets/{home,edit,detail}/`; the sync settings screen,
+  import dialog and link-account screen likewise use
+  `lib/features/settings/widgets/{sync,import}/` and
+  `lib/features/onboarding/widgets/link/`.
 
 ## Layer Separation
 

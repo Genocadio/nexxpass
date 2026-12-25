@@ -182,7 +182,7 @@ pub fn sync_outbox_get_pending() -> Result<Vec<SyncMutationItem>, NexxError> {
 pub fn sync_outbox_acknowledge(operation_ids: Vec<String>) -> Result<(), NexxError> {
     let path = db_path()?;
     let mut conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
-    let tx = conn.transaction()?;
+    let tx = database::write_tx(&mut conn)?;
     // Once an item's pending edit is gone its merge base is stale. (A newer
     // edit that replaced the row has its own operation id and keeps it.)
     let items = database::sync_outbox_item_ids_for_operations(&tx, &operation_ids)?;
@@ -271,7 +271,7 @@ pub fn sync_state_get() -> Result<SyncStateSnapshot, NexxError> {
 pub fn sync_digest_apply_updates(updates: Vec<SyncPullVersionUpdate>) -> Result<String, NexxError> {
     let path = db_path()?;
     let mut conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
-    let tx = conn.transaction()?;
+    let tx = database::write_tx(&mut conn)?;
     let now = now_unix();
     let digest_updates: Vec<(String, i64, bool)> = updates
         .iter()
@@ -347,7 +347,7 @@ pub fn sync_state_migrate_from_prefs(
 pub fn sync_pull_finalize(target_seq: i64, expected_digest: String) -> Result<bool, NexxError> {
     let path = db_path()?;
     let mut conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
-    let tx = conn.transaction()?;
+    let tx = database::write_tx(&mut conn)?;
     let finalized = database::sync_state_finalize(&tx, target_seq, &expected_digest)?;
     if finalized {
         tx.commit()?;

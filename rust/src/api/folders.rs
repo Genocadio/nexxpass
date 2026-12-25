@@ -78,7 +78,7 @@ pub fn add_folder(name: String, parent_uuid: Option<String>) -> Result<String, N
             updated_at: now,
         };
 
-        let tx = conn.transaction()?;
+        let tx = database::write_tx(&mut conn)?;
         let fid = database::insert_folder(&tx, &[])?;
         let envelope = blobs::encrypt_folder(&session.dek, &header_bytes, fid as u64, &folder)?;
         database::update_folder(&tx, fid, &envelope)?;
@@ -130,7 +130,7 @@ pub fn upsert_folder(
         let now = now_unix();
         let existing = folders.iter().find(|(_, f)| f.uuid == uuid);
 
-        let tx = conn.transaction()?;
+        let tx = database::write_tx(&mut conn)?;
         if let Some((fid, prev)) = existing {
             let mut updated = prev.clone();
             updated.name = clean_folder_name(&name)?;
@@ -196,7 +196,7 @@ pub fn set_folder_favorite(uuid: String, favorite: bool) -> Result<(), NexxError
             .ok_or(NexxError::FolderNotFound)?;
 
         let now = now_unix();
-        let tx = conn.transaction()?;
+        let tx = database::write_tx(&mut conn)?;
 
         // Starring one folder retires the rest; unstarring only touches the
         // one that had it.
@@ -283,7 +283,7 @@ fn update_folder_inner(
         folder.parent_uuid = parent_uuid;
         folder.updated_at = now_unix();
 
-        let tx = conn.transaction()?;
+        let tx = database::write_tx(&mut conn)?;
         let envelope = blobs::encrypt_folder(&session.dek, &header_bytes, fid as u64, &folder)?;
         database::update_folder(&tx, fid, &envelope)?;
         let hash = blake3::hash(&envelope).to_hex().to_string();
@@ -338,7 +338,7 @@ pub fn delete_folder(uuid: String) -> Result<(), NexxError> {
 
         let stored_records = load_all_decrypted(&conn, &header, &header_bytes, &session.dek)?;
         let now = now_unix();
-        let tx = conn.transaction()?;
+        let tx = database::write_tx(&mut conn)?;
 
         for s in stored_records {
             let in_subtree = s

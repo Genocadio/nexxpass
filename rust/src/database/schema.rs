@@ -331,3 +331,12 @@ pub fn vacuum(conn: &Connection) -> Result<(), NexxError> {
     conn.execute_batch("VACUUM;")?;
     Ok(())
 }
+
+/// Begin a transaction that writes. It takes the write lock up front
+/// (`BEGIN IMMEDIATE`), so a busy database waits for the busy timeout. A
+/// default (deferred) transaction starts as a read and fails at once with
+/// "database is locked" when it later tries to write after another
+/// connection has written: SQLite does not wait in that case.
+pub fn write_tx(conn: &mut Connection) -> rusqlite::Result<rusqlite::Transaction<'_>> {
+    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+}

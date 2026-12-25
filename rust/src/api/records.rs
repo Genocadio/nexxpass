@@ -246,7 +246,7 @@ pub fn add_record(record: NewRecord) -> Result<String, NexxError> {
         }
 
         if header_is_v2(&header) {
-            let tx = conn.transaction()?;
+            let tx = database::write_tx(&mut conn)?;
             let rid = database::insert_envelope(&tx, &[])?;
             rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
             tx.commit()?;
@@ -448,7 +448,7 @@ fn persist_record_plaintext(
 ) -> Result<(), NexxError> {
     if header_is_v2(header) {
         let rid = v2_rid.ok_or(NexxError::RecordNotFound)?;
-        let tx = conn.transaction()?;
+        let tx = database::write_tx(conn)?;
         rewrite_record_v2(&tx, dek, header_bytes, rid, pt)?;
         tx.commit()?;
         return Ok(());
@@ -496,7 +496,7 @@ pub fn delete_record(uuid: String) -> Result<(), NexxError> {
             let existing = load_record_by_uuid(&conn, &header, &header_bytes, session, &uuid)?;
             let rid = existing.rid.ok_or(NexxError::RecordNotFound)?;
 
-            let tx = conn.transaction()?;
+            let tx = database::write_tx(&mut conn)?;
             // Attachment blobs belong to the record; purging it purges them.
             delete_record_attachments(&tx, &existing.plaintext)?;
             database::delete_envelope(&tx, rid)?;

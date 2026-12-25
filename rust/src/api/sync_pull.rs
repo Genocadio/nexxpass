@@ -245,7 +245,7 @@ fn reconcile_pulled_records_with_pending_edits(
         if !header_is_v2(&header) {
             return Ok(());
         }
-        let tx = conn.transaction()?;
+        let tx = database::write_tx(&mut conn)?;
         let mut keep_local: HashSet<String> = HashSet::new();
         let mut adopt_remote_attachments: HashSet<String> = HashSet::new();
         let mut wrote = false;
@@ -466,7 +466,7 @@ pub fn sync_commit_pull_page(
         // the page is ACKed. Use the same transaction as a normal import.
         let path = db_path()?;
         let mut conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
-        let tx = conn.transaction()?;
+        let tx = database::write_tx(&mut conn)?;
         commit_pull_page_state(&tx, &commit)?;
         tx.commit()?;
         return Ok(record_results);

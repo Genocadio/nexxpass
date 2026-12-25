@@ -76,7 +76,7 @@ pub fn add_attachment(
             created_at: now,
         };
 
-        let tx = conn.transaction()?;
+        let tx = database::write_tx(&mut conn)?;
         let aid = database::insert_attachment(&tx, &[])?;
         let envelope =
             blobs::encrypt_attachment(&session.dek, &header_bytes, aid as u64, &meta, &data)?;
@@ -162,7 +162,7 @@ pub fn delete_attachment(uuid: String, aid: i64) -> Result<(), NexxError> {
         }
         pt.updated_at = now_unix();
 
-        let tx = conn.transaction()?;
+        let tx = database::write_tx(&mut conn)?;
         database::delete_attachment_row(&tx, aid)?;
         rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
         tx.commit()?;

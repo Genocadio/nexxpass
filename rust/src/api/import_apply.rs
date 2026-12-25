@@ -231,7 +231,7 @@ pub(crate) fn apply_import_inner(
         }
 
         if header_is_v2(&header) {
-            let tx = conn.transaction()?;
+            let tx = database::write_tx(&mut conn)?;
             let mut new_manifest_entries = Vec::new();
             let mut merged_manifest_entries = Vec::new();
             let mut new_folder_manifest = Vec::new();
@@ -465,7 +465,7 @@ pub(crate) fn apply_import_inner(
             }
             tx.commit()?;
         } else {
-            let tx = conn.transaction()?;
+            let tx = database::write_tx(&mut conn)?;
             let mut new_manifest_entries = Vec::new();
             let mut merged_manifest_entries: Vec<ManifestEntry> = Vec::new();
             // v1 identifies rows by uuid, and merging must bump the version of

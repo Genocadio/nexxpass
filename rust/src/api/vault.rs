@@ -431,7 +431,7 @@ pub fn migrate_vault_to_v2(db_path: String, master_password: Vec<u8>) -> Result<
     database::backup_to(&conn, &backup_path)?;
 
     // Rewrite everything in a single transaction.
-    let tx = conn.transaction()?;
+    let tx = database::write_tx(&mut conn)?;
     database::drop_format_tables(&tx)?;
     database::create_v2_schema(&tx)?;
     database::set_schema_version(&tx, database::SCHEMA_VERSION_V2)?;
@@ -511,7 +511,7 @@ pub fn change_master_password(
     let old_header = VaultHeader::from_bytes(&header_bytes)?;
     let dek = verify_master_password_throttled(&conn, &old_password, &old_header)?;
 
-    let tx = conn.transaction()?;
+    let tx = database::write_tx(&mut conn)?;
 
     // Build the new header: the master slot is re-wrapped with a fresh nonce.
     // v1 also drops any biometric slot (AAD coupling); v2 keeps it.

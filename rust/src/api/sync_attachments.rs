@@ -124,7 +124,7 @@ pub(crate) fn ensure_attachment_sync_ids_for_session(
         }
     }
     if changed {
-        let tx = conn.transaction()?;
+        let tx = database::write_tx(&mut conn)?;
         rewrite_record_v2_synced(&tx, &session.dek, &header_bytes, rid, &plaintext)?;
         tx.commit()?;
         session.invalidate_projection_cache();
@@ -338,7 +338,7 @@ pub fn sync_import_attachment(
             mime: mime.clone(),
             created_at,
         };
-        let tx = conn.transaction()?;
+        let tx = database::write_tx(&mut conn)?;
         let aid = if let Some(index) = attachment_index {
             record_plaintext.attachments[index].aid as i64
         } else {
@@ -406,7 +406,7 @@ pub fn sync_clone_attachments(
             ));
         }
 
-        let tx = conn.transaction()?;
+        let tx = database::write_tx(&mut conn)?;
         for source_ref in &source_plaintext.attachments {
             let source_envelope = database::load_attachment(&tx, source_ref.aid as i64)?
                 .ok_or(NexxError::AttachmentNotFound)?;
@@ -494,7 +494,7 @@ pub fn sync_reconcile_attachments(
         record_plaintext
             .attachments
             .retain(|attachment| keep.contains(&attachment.sync_id));
-        let tx = conn.transaction()?;
+        let tx = database::write_tx(&mut conn)?;
         for aid in removed {
             database::delete_attachment_row(&tx, aid)?;
         }

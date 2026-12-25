@@ -24,7 +24,7 @@ fn insert_plaintext_record(
     pt: &RecordPlaintext,
 ) -> Result<Option<i64>, NexxError> {
     if header_is_v2(header) {
-        let tx = conn.transaction()?;
+        let tx = database::write_tx(conn)?;
         let rid = database::insert_envelope(&tx, &[])?;
         rewrite_record_v2(&tx, dek, header_bytes, rid, pt)?;
         tx.commit()?;
@@ -66,7 +66,7 @@ fn rewrite_plaintext_record(
 ) -> Result<(), NexxError> {
     if header_is_v2(header) {
         let rid = existing_rid.ok_or(NexxError::RecordNotFound)?;
-        let tx = conn.transaction()?;
+        let tx = database::write_tx(conn)?;
         rewrite_record_v2(&tx, dek, header_bytes, rid, pt)?;
         tx.commit()?;
         return Ok(());

@@ -48,6 +48,30 @@ final RegExp _canonicalUuid = RegExp(
 );
 
 @visibleForTesting
+/// SQLite's "database is locked" / "busy": another connection held the
+/// vault past the busy timeout. Worth one quiet retry.
+bool isBusyDatabaseError(Object error) {
+  if (error is! rust_errors.NexxError_StorageError) return false;
+  final m = error.field0.toLowerCase();
+  return m.contains('database is locked') || m.contains('database is busy');
+}
+
+/// A sentence for the sync notice when a cycle fails in an unexpected way.
+/// Never the raw exception text: that names internal types.
+String syncUnexpectedErrorMessage(Object error) {
+  if (error is rust_errors.NexxError_StorageError) {
+    return 'Couldn\'t save synced changes on this device. '
+        'NexxPass will try again.';
+  }
+  if (error is rust_errors.NexxError_CryptoError) {
+    return 'A synced item couldn\'t be decrypted. NexxPass will try again.';
+  }
+  if (error is rust_errors.NexxError_VaultLocked) {
+    return 'Sync paused because the vault locked.';
+  }
+  return 'Sync stopped unexpectedly. NexxPass will try again.';
+}
+
 String syncImportFailureMessage(Object error) {
   if (error is rust_errors.NexxError_CryptoError) {
     return 'Import failed: ${error.field0}';

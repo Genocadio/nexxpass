@@ -51,6 +51,7 @@ extension _SyncRun on SyncEngine {
       stateNotifier.value = SyncState.idle;
     }
     var retriedAfterDeviceReEnrollment = false;
+    var retriedAfterBusyDatabase = false;
     var followedRotation = false;
 
     try {
@@ -318,7 +319,14 @@ extension _SyncRun on SyncEngine {
           return;
         } catch (e, st) {
           debugPrint('[SyncEngine] Unexpected error: $e\n$st');
-          _setSyncError('${e.runtimeType}: $e');
+          // Another part of the app held the database for longer than the
+          // busy timeout: nothing for the person to do, so try once more.
+          if (!retriedAfterBusyDatabase && isBusyDatabaseError(e)) {
+            retriedAfterBusyDatabase = true;
+            await Future<void>.delayed(const Duration(seconds: 2));
+            continue;
+          }
+          _setSyncError(syncUnexpectedErrorMessage(e));
           return;
         }
       }

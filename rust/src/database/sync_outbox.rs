@@ -30,7 +30,7 @@ pub fn sync_outbox_save_batch(
     conn: &mut Connection,
     mutations: &[SyncMutationRow],
 ) -> Result<(), NexxError> {
-    let tx = conn.transaction()?;
+    let tx = write_tx(conn)?;
     for mutation in mutations {
         sync_outbox_save(&tx, mutation)?;
     }

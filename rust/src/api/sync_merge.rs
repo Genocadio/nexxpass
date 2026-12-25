@@ -298,7 +298,7 @@ pub fn sync_materialize_conflict_copy(
         let header_bytes = database::load_header(&conn)?;
         let header = VaultHeader::from_bytes(&header_bytes)?;
         require_v2(&header)?;
-        let tx = conn.transaction()?;
+        let tx = database::write_tx(&mut conn)?;
         let uuid =
             materialize_conflict_copy_in(&tx, session, &header, &header_bytes, remote, &suffix)?;
         tx.commit()?;

@@ -162,3 +162,39 @@ fn prefs_migration_replay_is_idempotent_and_preserves_newer_sqlite_state() {
     assert_eq!(replayed.pull_continuation_token, "old-token");
     assert_eq!(replayed.sync_seed_state, "done");
 }
+
+/// A read-then-write transaction must not fail with "database is locked"
+/// when another connection writes at the same time: a deferred transaction
+/// does, because SQLite cannot upgrade a stale read to a write. With
+/// [write_tx] the other writer waits for the busy timeout instead.
+#[test]
+fn write_transactions_wait_for_a_concurrent_writer() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("contention.sqlite");
+    let path = path.to_str().unwrap().to_string();
+    open_db(&path)
+        .unwrap()
+        .execute_batch("CREATE TABLE t (v INTEGER); INSERT INTO t VALUES (0);")
+        .unwrap();
+
+    let mut reader = open_db(&path).unwrap();
+    let mut writer = open_db(&path).unwrap();
+    std::thread::scope(|s| {
+        let tx = write_tx(&mut reader).unwrap();
+        let v: i64 = tx.query_row("SELECT v FROM t", [], |r| r.get(0)).unwrap();
+        let other = s.spawn(|| {
+            let w = write_tx(&mut writer)?;
+            w.execute("UPDATE t SET v = v + 100", [])?;
+            w.commit()
+        });
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        tx.execute("UPDATE t SET v = ?1", [v + 1]).unwrap();
+        tx.commit().unwrap();
+        other.join().unwrap().unwrap();
+    });
+    let v: i64 = open_db(&path)
+        .unwrap()
+        .query_row("SELECT v FROM t", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(v, 101);
+}

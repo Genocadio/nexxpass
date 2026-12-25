@@ -49,7 +49,7 @@ pub fn restore_record(uuid: String) -> Result<(), NexxError> {
             pt.folder_uuid = folders.first().map(|(_, f)| f.uuid.clone());
         }
 
-        let tx = conn.transaction()?;
+        let tx = database::write_tx(&mut conn)?;
         rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
         tx.commit()?;
         update_passkey_cache_for_record(session, &uuid, Some(&pt));
@@ -70,7 +70,7 @@ fn set_record_trashed(uuid: String, trashed_at: Option<i64>) -> Result<(), NexxE
         let mut pt = existing.plaintext;
         pt.trashed_at = trashed_at;
 
-        let tx = conn.transaction()?;
+        let tx = database::write_tx(&mut conn)?;
         rewrite_record_v2(&tx, &session.dek, &header_bytes, rid, &pt)?;
         tx.commit()?;
         update_passkey_cache_for_record(session, &uuid, Some(&pt));

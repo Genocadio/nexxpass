@@ -4,6 +4,7 @@ import com.nexxserve.nexxpass.autofill.AutofillEngineManager
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.app.KeyguardManager
 import android.util.Log
 import android.view.ContextThemeWrapper
@@ -35,15 +36,27 @@ import java.util.concurrent.Executors
  *  3. When the vault is already unlocked, user verification uses the same
  *     cascade in verify-only mode directly over the calling app, then returns
  *     the signed credential response immediately.
- *  4. Saving a passkey (`create`) is refused outright when the device has no
- *     screen lock / auth set, since such a credential would not meet WebAuthn
- *     user-verification guarantees.
+ *  4. On a phone with no screen lock there is no biometric key, so every
+ *     ceremony proves the user with the master password, and it always asks,
+ *     even when the site sends `userVerification: "discouraged"`: an open
+ *     vault on a phone anyone can pick up must not create or sign silently.
  */
 class PasskeyTrampolineActivity : FragmentActivity() {
 
     companion object {
         private const val TAG = "NexxPassPasskey"
+
+        /** The unlock a relay just did, for its own assertion (one prompt). */
+        internal val ceremonySlot = PasskeyCeremonySlot(SystemClock::elapsedRealtime)
     }
+
+    private fun ceremonyOf(req: PendingPasskeyRequest) = PasskeyCeremonySlot.ceremonyOf(
+        callingPackage = req.callingPackage,
+        rpId = req.rpId,
+        origin = req.origin,
+        requestJson = req.requestJson,
+        clientDataHash = req.clientDataHash,
+    )
 
     private val executor = Executors.newSingleThreadExecutor()
     private var activeDialog: AlertDialog? = null
@@ -194,26 +207,11 @@ class PasskeyTrampolineActivity : FragmentActivity() {
     }
 
     private fun startInPlaceCeremony(req: PendingPasskeyRequest) {
-        // A passkey only meets WebAuthn user-verification guarantees if the
-        // device itself can verify a human (PIN / pattern / password /
-        // biometrics). With no screen lock set, silently minting a passkey
-        // would produce a credential anyone holding the unlocked phone can
-        // use, so refuse outright with a clear message.
-        if (req.flow is PasskeyFlow.Create && !deviceCanVerifyUser()) {
-            Log.w(TAG, "Blocking passkey save: device has no screen lock / auth set")
-            runOnUiThread {
-                PasskeyCompletionManager.completeCreateError(
-                    this,
-                    "Set a screen lock (PIN, pattern, or password) on this phone before saving passkeys.",
-                )
-            }
-            return
-        }
-
         executor.execute {
             try {
                 val engine = obtainEngine()
                 if (engine == null) {
+                    ceremonySlot.clear()
                     runOnUiThread {
                         unlockCascade.start(
                             subtitle = ceremonySubtitle(req, req.rpId, null, unlock = true),
@@ -292,7 +290,9 @@ class PasskeyTrampolineActivity : FragmentActivity() {
 
                 if (!alreadyUnlocked) {
                     // Vault is locked: unlock in-place. Unlocking the vault
-                    // satisfies user verification in a single step.
+                    // satisfies user verification in a single step. Any
+                    // earlier unlock recorded for a relay no longer stands.
+                    ceremonySlot.clear()
                     runOnUiThread {
                         unlockCascade.start(
                             subtitle = ceremonySubtitle(req, rpDisplay, userDisplay, unlock = true),
@@ -317,9 +317,25 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                     return@execute
                 }
 
-                val needsVerification = userVerification != "discouraged"
+                // Without a screen lock the phone itself guards nothing, so the
+                // master password is asked for every create and sign-in, even
+                // when the site would skip verification.
+                val needsVerification =
+                    userVerification != "discouraged" || !deviceCanVerifyUser()
                 if (!needsVerification) {
                     completeCeremonyAfterAuth(req, userVerified = false)
+                    return@execute
+                }
+
+                // The vault was unlocked moments ago by this same request's
+                // relay (same app, site, origin and challenge): that unlock
+                // was the user verification, so do not ask twice.
+                val ceremony = ceremonyOf(req)
+                if (req.flow is PasskeyFlow.GetAssertion && ceremony != null &&
+                    ceremonySlot.consume(ceremony)
+                ) {
+                    Log.i(TAG, "Assertion reuses the relay's unlock (one prompt)")
+                    completeCeremonyAfterAuth(req, userVerified = true)
                     return@execute
                 }
 
@@ -345,7 +361,7 @@ class PasskeyTrampolineActivity : FragmentActivity() {
         }
     }
 
-    /** True when the phone can verify a human (screen lock and/or biometrics). */
+    /** True when the phone has a screen lock (PIN, pattern, password). */
     private fun deviceCanVerifyUser(): Boolean =
         getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
 
@@ -481,6 +497,16 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                         @Suppress("UNCHECKED_CAST")
                         item as? Map<String, Any?>
                     }.orEmpty()
+                    // Only a real unlock (not an already-open vault) that
+                    // found passkeys may stand in for the assertion's prompt.
+                    if (userVerified && descriptors.isNotEmpty()) {
+                        ceremonyOf(req)?.let {
+                            ceremonySlot.record(it)
+                            Log.i(TAG, "Relay unlock recorded for its assertion")
+                        }
+                    } else {
+                        ceremonySlot.clear()
+                    }
                     runOnUiThread {
                         PasskeyCompletionManager.completeGetEntriesFromDescriptors(
                             this,
@@ -604,6 +630,7 @@ class PasskeyTrampolineActivity : FragmentActivity() {
     }
 
     private fun cancelCeremony(req: PendingPasskeyRequest? = activeRequest) {
+        ceremonySlot.clear()
         activeDialog?.dismiss()
         activeDialog = null
         when (req?.flow) {

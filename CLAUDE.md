@@ -79,6 +79,7 @@ Before deleting **any** symbol, file, method channel, or dependency, run this ch
 ### Vault & Rust Core
 - Local SQLite v2 stores padded XChaCha20-Poly1305 envelopes keyed only by integer row IDs; **BLAKE3 manifest verification** must fail closed (`VaultIntegrityError`) on any missing/tampered row.
 - Keep record encryption/decryption and DEK (`Zeroizing<[u8; 32]>`) inside Rust; never pass raw DEK across FFI.
+- Device Secret Key (`vault/device_key.rs`, slot type `0x04`, `docs/vault-format.md` §10): every master-password check goes through `verify_master_password_throttled`, which mixes the key in for a `0x04` slot and returns `DeviceKeyMissing` before the throttle and KDF when none was provided. Enabling stores and reads back the key before the vault depends on it; the key never goes into the vault file, exports, backups or sync.
 - Preserve fixed product AAGUID (`f73cfca6-65db-4109-b343-2fd549433015`) and WebAuthn PRF UV-enforcement in `rust/src/vault/fido2.rs`.
 
 ### Sync (`NPSSv1` + `NexxPassSync`)

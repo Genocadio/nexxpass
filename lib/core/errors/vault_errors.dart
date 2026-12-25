@@ -34,6 +34,20 @@ final class InvalidMasterPasswordError extends VaultError {
 /// error and must never be reported as one.
 ///
 /// See `docs/security.md` §9 and the Rust `vault::throttle` module.
+/// The master password needs this device's Secret Key, and it is not
+/// stored here any more (an OS reinstall or a cleared keychain). The master
+/// password alone cannot open this vault: Touch ID / biometric unlock still
+/// can if enrolled; otherwise restore from sync or a recovery export.
+final class DeviceKeyMissingError extends VaultError {
+  const DeviceKeyMissingError();
+
+  @override
+  String get userMessage =>
+      "This device's Secret Key is missing, so the master password alone "
+      'cannot open this vault. Use Touch ID or fingerprint unlock if set up, '
+      'or restore from sync or your recovery export.';
+}
+
 final class UnlockThrottledError extends VaultError {
   /// Seconds remaining before another attempt will be accepted.
   final int retryAfterSecs;

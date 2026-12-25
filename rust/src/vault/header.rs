@@ -29,7 +29,8 @@
 //!
 //! Key slot (74 bytes, identical in both versions):
 //!    0       1    slot_id (u8)
-//!    1       1    slot_type (u8): 1=master-pw, 2=keystore, 3=recovery(reserved)
+//!    1       1    slot_type (u8): 1=master-pw, 2=keystore, 3=recovery(reserved),
+//!                 4=master-pw + device Secret Key
 //!    2      24    nonce
 //!   26      48    wrapped_dek (32-byte ciphertext + 16-byte tag)
 //!
@@ -57,11 +58,13 @@ pub const AEAD_ID_XCHACHA20_POLY1305: u16 = 1;
 /// Crypto profile 1: Argon2id (64 MiB / 3 / 4) + XChaCha20-Poly1305.
 pub const CRYPTO_PROFILE_ARGON2ID_V1: u8 = 1;
 
-/// Slot types. Slot 3 is reserved for a future recovery code.
+/// Slot types. Type 3 is reserved for a future recovery code.
 pub const SLOT_TYPE_MASTER_PASSWORD: u8 = 1;
 pub const SLOT_TYPE_ANDROID_KEYSTORE: u8 = 2;
 #[allow(dead_code)]
 pub const SLOT_TYPE_RECOVERY_CODE: u8 = 3;
+/// Master password with this device's Secret Key mixed in (`device_key`).
+pub const SLOT_TYPE_MASTER_PASSWORD_DEVICE_KEY: u8 = 4;
 
 pub const KEY_SLOT_SIZE: usize = 74; // slot_id + slot_type + nonce(24) + wrapped_dek(48)
 

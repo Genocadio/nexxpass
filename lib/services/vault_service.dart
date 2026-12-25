@@ -13,6 +13,7 @@ import '../core/utils/perf_log.dart';
 import '../features/autofill/autofill_platform_service.dart';
 import '../features/ssh_agent/ssh_agent_service.dart';
 import '../features/vault/providers/vault_provider.dart' show formatRecordTitle;
+import 'device_key_service.dart';
 import 'platform_service.dart';
 import 'secure_storage_service.dart';
 import 'sync/sync_crypto.dart';
@@ -137,6 +138,21 @@ abstract class VaultService {
   Future<void> registerDbPath();
 
   Future<bool> biometricSlotExists();
+
+  // ── Device Secret Key (docs/vault-format.md §10) ──────────────────────────
+
+  /// Whether the master password needs this device's Secret Key.
+  Future<bool> deviceKeyRequired() async => false;
+
+  /// Mixes a fresh device Secret Key into the master password. Needs the
+  /// vault unlocked. Throws [DeviceKeyStoreException] when the platform
+  /// cannot store the key (nothing is changed then).
+  Future<void> enableDeviceKey(Uint8List masterPassword) =>
+      throw UnsupportedError('Device Secret Key is not available');
+
+  /// Takes the device Secret Key out of the master password.
+  Future<void> disableDeviceKey(Uint8List masterPassword) =>
+      throw UnsupportedError('Device Secret Key is not available');
   Future<List<int>> enrollBiometricSlot(Uint8List masterPassword);
   Future<void> unlockWithBiometricSecret(Uint8List secret);
   Future<void> removeBiometricSlot();

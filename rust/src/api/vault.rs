@@ -16,10 +16,11 @@ use crate::errors::NexxError;
 use crate::vault::crypto::{
     derive_kek, generate_dek, generate_nonce_into, unwrap_dek, wrap_dek_with_nonce,
 };
+use crate::vault::device_key;
 use crate::vault::header::{
     VaultHeader, AEAD_ID_XCHACHA20_POLY1305, CRYPTO_PROFILE_ARGON2ID_V1, DEFAULT_KDF_ITERATIONS,
     DEFAULT_KDF_MEMORY_KIB, DEFAULT_KDF_PARALLELISM, FORMAT_VERSION_V2, KDF_ID_ARGON2ID,
-    SLOT_TYPE_ANDROID_KEYSTORE, SLOT_TYPE_MASTER_PASSWORD,
+    SLOT_TYPE_ANDROID_KEYSTORE, SLOT_TYPE_MASTER_PASSWORD, SLOT_TYPE_MASTER_PASSWORD_DEVICE_KEY,
 };
 use crate::vault::manifest::{
     decrypt_manifest, encrypt_manifest_v2, verify_manifest, ManifestEntryV2, ManifestV2,
@@ -77,14 +78,13 @@ pub(crate) fn verify_master_password_throttled(
     password: &[u8],
     header: &VaultHeader,
 ) -> Result<Zeroizing<[u8; 32]>, NexxError> {
+    let slot_idx = master_slot_index(header)?;
+    // A missing device key is not a guess: refuse before the throttle and
+    // the KDF, so it neither costs a failure nor burns an Argon2id round.
+    let device = slot_device_key(header.slots[slot_idx].slot_type)?;
     enforce_unlock_throttle(conn)?;
 
-    let kek: Zeroizing<[u8; 32]> = derive_kek(password, header)?;
-    let slot_idx = header
-        .slots
-        .iter()
-        .position(|s| s.slot_type == SLOT_TYPE_MASTER_PASSWORD)
-        .ok_or(NexxError::InvalidMasterPassword)?;
+    let kek = master_kek(password, header, device.as_deref())?;
     let aad = slot_aad(header, slot_idx);
 
     match unwrap_dek(&kek, &header.slots[slot_idx], &aad) {
@@ -99,6 +99,65 @@ pub(crate) fn verify_master_password_throttled(
             Err(NexxError::InvalidMasterPassword)
         }
     }
+}
+
+/// Index of the master-password slot (with or without a device key).
+pub(crate) fn master_slot_index(header: &VaultHeader) -> Result<usize, NexxError> {
+    header
+        .slots
+        .iter()
+        .position(|s| device_key::is_master_slot(s.slot_type))
+        .ok_or(NexxError::InvalidMasterPassword)
+}
+
+/// The device key a master slot of `slot_type` needs: `None` for a plain
+/// master-password slot, [`NexxError::DeviceKeyMissing`] when one is needed
+/// and none was provided.
+pub(crate) fn slot_device_key(
+    slot_type: u8,
+) -> Result<Option<Zeroizing<[u8; device_key::DEVICE_KEY_LEN]>>, NexxError> {
+    if slot_type != SLOT_TYPE_MASTER_PASSWORD_DEVICE_KEY {
+        return Ok(None);
+    }
+    device_key::current()
+        .map(Some)
+        .ok_or(NexxError::DeviceKeyMissing)
+}
+
+/// The master-password KEK: Argon2id, with the device key mixed in when given.
+pub(crate) fn master_kek(
+    password: &[u8],
+    header: &VaultHeader,
+    device: Option<&[u8; device_key::DEVICE_KEY_LEN]>,
+) -> Result<Zeroizing<[u8; 32]>, NexxError> {
+    let kek = derive_kek(password, header)?;
+    Ok(match device {
+        Some(key) => device_key::combine(&kek, key),
+        None => kek,
+    })
+}
+
+/// Re-wraps the master slot of `header` (in place) under `password`, as a
+/// plain or device-key slot depending on `device`. Fresh nonce.
+pub(crate) fn rewrap_master_slot(
+    header: &mut VaultHeader,
+    dek: &[u8; 32],
+    password: &[u8],
+    device: Option<&[u8; device_key::DEVICE_KEY_LEN]>,
+) -> Result<(), NexxError> {
+    let idx = master_slot_index(header)?;
+    header.slots[idx].slot_type = if device.is_some() {
+        SLOT_TYPE_MASTER_PASSWORD_DEVICE_KEY
+    } else {
+        SLOT_TYPE_MASTER_PASSWORD
+    };
+    let mut nonce = [0u8; 24];
+    generate_nonce_into(&mut nonce);
+    header.slots[idx].nonce = nonce;
+    let aad = slot_aad(header, idx);
+    let kek = master_kek(password, header, device)?;
+    header.slots[idx].wrapped_dek = wrap_dek_with_nonce(&kek, dek, &aad, nonce)?;
+    Ok(())
 }
 
 /// Number of milliseconds the OS has been booted, or 0 when unavailable.
@@ -311,11 +370,7 @@ pub fn migrate_vault_to_v2(db_path: String, master_password: Vec<u8>) -> Result<
 
     // Verify the master password and unwrap the DEK under the v1 AAD.
     // Throttled like every other master-password verification path.
-    let slot0_idx = header
-        .slots
-        .iter()
-        .position(|s| s.slot_type == SLOT_TYPE_MASTER_PASSWORD)
-        .ok_or(NexxError::InvalidMasterPassword)?;
+    let slot0_idx = master_slot_index(&header)?;
     let dek = verify_master_password_throttled(&conn, &master_password, &header)?;
 
     // Decrypt and integrity-verify the v1 manifest and every record.
@@ -466,22 +521,9 @@ pub fn change_master_password(
             .slots
             .retain(|s| s.slot_type != SLOT_TYPE_ANDROID_KEYSTORE);
     }
-    let new_slot_idx = new_header
-        .slots
-        .iter()
-        .position(|s| s.slot_type == SLOT_TYPE_MASTER_PASSWORD)
-        .ok_or(NexxError::InvalidMasterPassword)?;
-
-    let mut new_nonce = [0u8; 24];
-    generate_nonce_into(&mut new_nonce);
-    new_header.slots[new_slot_idx].nonce = new_nonce;
-    let new_aad = slot_aad(&new_header, new_slot_idx);
-
-    // Derive new KEK and re-wrap DEK.
-    let new_kek = derive_kek(&new_password, &new_header)?;
-    let new_wrapped_dek = wrap_dek_with_nonce(&new_kek, &dek, &new_aad, new_nonce)?;
-    // new_kek zeroized on drop.
-    new_header.slots[new_slot_idx].wrapped_dek = new_wrapped_dek;
+    // A device-key slot stays one: the verification above proved the key.
+    let device = slot_device_key(new_header.slots[master_slot_index(&new_header)?].slot_type)?;
+    rewrap_master_slot(&mut new_header, &dek, &new_password, device.as_deref())?;
     let new_header_bytes = new_header.to_bytes();
     // The DEK is unchanged by rotation, so an open session stays valid.
 

@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/constants/settings_store.dart';
 import '../../../core/errors/vault_errors.dart';
 import '../../../core/rust_api.dart' as rust;
+import '../../../services/device_key_service.dart';
 import '../../../services/platform_service.dart';
 import '../../../services/sync/sync_engine.dart';
 import '../../../services/usage_service.dart';
@@ -18,6 +19,7 @@ import '../../../widgets/macos_ui_ref_kit.dart';
 import '../../biometric/biometric_unlock_service.dart';
 import '../../biometric/providers/biometric_providers.dart';
 import '../providers/settings_provider.dart';
+import '../widgets/device_key_setting.dart';
 import '../widgets/settings_frosted_widgets.dart';
 import '../../../core/utils/platform_ui.dart';
 import '../../../app/tokens.dart';
@@ -342,6 +344,12 @@ class _SecuritySettingsScreenState
                   },
                 ),
               ),
+              if (DeviceKeyService.instance.isSupported)
+                MacosSettingsRow(
+                  title: deviceKeyTitle,
+                  subtitle: deviceKeySubtitle,
+                  trailing: DeviceKeySwitch(activeTrackColor: accent),
+                ),
               MacosSettingsRow(
                 title: 'Master password',
                 subtitle: 'Change the password that encrypts your vault',
@@ -579,6 +587,19 @@ class _SecuritySettingsScreenState
             onTap: () => _showChangePasswordDialog(context),
           ),
         ),
+        if (DeviceKeyService.instance.isSupported)
+          const FrostedSettingsCard(
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: SettingsIconBadge(icon: Icons.key_outlined),
+              title: Text(
+                deviceKeyTitle,
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(deviceKeySubtitle),
+              trailing: DeviceKeySwitch(),
+            ),
+          ),
         const SettingsSectionHeader(title: 'LOCKOUT POLICY'),
         FrostedSettingsCard(
           child: Column(

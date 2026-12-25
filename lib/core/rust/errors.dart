@@ -88,4 +88,8 @@ sealed class NexxError with _$NexxError implements FrbException {
   /// remaining backoff window in seconds. See `crate::vault::throttle`.
   const factory NexxError.unlockThrottled({required BigInt retryAfterSecs}) =
       NexxError_UnlockThrottled;
+
+  /// The master-password slot needs this device's Secret Key, and none was
+  /// provided. Raised before any key derivation; not an unlock failure.
+  const factory NexxError.deviceKeyMissing() = NexxError_DeviceKeyMissing;
 }

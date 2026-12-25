@@ -228,6 +228,7 @@ internal object AutofillEngineManager {
         val entrypoint = DartExecutor.DartEntrypoint(loader.findAppBundlePath(), "autofillMain")
         val engine = FlutterEngine(appCtx)
         GeneratedPluginRegistrant.registerWith(engine)
+        com.nexxserve.nexxpass.security.DeviceKeyChannel.register(appCtx, engine.dartExecutor.binaryMessenger)
         engine.dartExecutor.executeDartEntrypoint(entrypoint)
         return engine
     }

@@ -3,6 +3,7 @@
 pub mod blobs;
 pub mod crypto;
 pub mod cxf;
+pub mod device_key;
 pub mod fido2;
 pub mod header;
 pub mod importers;

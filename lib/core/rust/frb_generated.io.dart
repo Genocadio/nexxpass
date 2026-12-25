@@ -6,6 +6,7 @@
 import 'api/attachments.dart';
 import 'api/autofill.dart';
 import 'api/biometric.dart';
+import 'api/device_key.dart';
 import 'api/export.dart';
 import 'api/fido2.dart';
 import 'api/folders.dart';

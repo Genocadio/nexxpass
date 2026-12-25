@@ -24,6 +24,7 @@ changing any of it are in `CLAUDE.md` §5 (macOS).
 |---|---|---|
 | AutoFill & Passwords (system passwords and passkeys in Safari and apps) | `com.apple.developer.authentication-services.autofill-credential-provider` is a restricted entitlement, honoured only with an embedded provisioning profile | The extension is built, signed and registered but macOS never lists it |
 | Touch ID unlock that survives restarts | The key is stored in the data-protection Keychain behind `biometryCurrentSet`, which needs a team-signed app | Release builds refuse to enable Touch ID unlock (fail closed); see below for Debug |
+| Device Secret Key in the data-protection Keychain | Same team-signing requirement | The key is kept in the login keychain instead (encrypted under the Mac login password); macOS asks once for that password after each rebuild |
 | Notarized distribution | Developer ID signing, hardened runtime, timestamp | Gatekeeper warns on other Macs; fine for local use |
 | `com.apple.security.application-groups` on the app | Needs a team prefix | Left commented out in `macos/Runner/*.entitlements`; the app reaches the group container through a temporary-exception path instead (below) |
 

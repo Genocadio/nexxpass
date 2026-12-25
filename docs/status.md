@@ -729,6 +729,9 @@ These features have code in place but need further integration or testing.
 - macOS app: menu bar quick access, Touch ID (opt-in Apple Watch approval for
   a closed lid), concealed clipboard; native
   AutoFill needs a paid Apple Developer account (`docs/macos-no-devlicense.md`)
+- Device Secret Key (opt-in, macOS and Android): a random key kept in the
+  Keychain / Keystore is mixed into the master password's key, so a copied
+  vault file cannot be opened by guessing the password (`docs/vault-format.md` §10)
 - macOS SSH agent (opt-in): `~/.nxp-ssh.sock` serves the vault's Ed25519 /
   ECDSA SSH keys to `ssh`, `git` and other Terminal tools, with Touch ID
   approval per use and Git commit signing (`docs/ssh-agent.md`)

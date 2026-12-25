@@ -33,6 +33,7 @@ VaultError _mapError(Object e) {
         UnsupportedCryptoProfileError(found: found),
       frb.NexxError_UnlockThrottled(:final retryAfterSecs) =>
         UnlockThrottledError(retryAfterSecs: retryAfterSecs.toInt()),
+      frb.NexxError_DeviceKeyMissing() => const DeviceKeyMissingError(),
     };
   }
 
@@ -73,6 +74,9 @@ VaultError _mapError(Object e) {
     // A test double or platform exception cannot carry the real window; the
     // message stays honest about the lockout without inventing a duration.
     return const UnlockThrottledError(retryAfterSecs: 0);
+  }
+  if (combined.contains('devicekeymissing')) {
+    return const DeviceKeyMissingError();
   }
   if (combined.contains('storageerror')) return StorageError(e.toString());
   if (combined.contains('cryptoerror')) return CryptoError(e.toString());

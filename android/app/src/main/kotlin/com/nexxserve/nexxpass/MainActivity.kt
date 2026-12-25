@@ -121,6 +121,10 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        com.nexxserve.nexxpass.security.DeviceKeyChannel.register(
+            this,
+            flutterEngine.dartExecutor.binaryMessenger,
+        )
         com.nexxserve.nexxpass.sync.BackgroundSync.attach(
             this,
             flutterEngine.dartExecutor.binaryMessenger,

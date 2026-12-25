@@ -1633,6 +1633,26 @@ class FakeVaultService extends VaultService {
     }
   }
 
+  // ── Device Secret Key ───────────────────────────────────────────────────
+
+  /// Whether the fake's master password needs the device key.
+  bool deviceKeyOn = false;
+
+  @override
+  Future<bool> deviceKeyRequired() async => deviceKeyOn;
+
+  @override
+  Future<void> enableDeviceKey(Uint8List masterPassword) async {
+    await verifyMasterPassword(masterPassword);
+    deviceKeyOn = true;
+  }
+
+  @override
+  Future<void> disableDeviceKey(Uint8List masterPassword) async {
+    await verifyMasterPassword(masterPassword);
+    deviceKeyOn = false;
+  }
+
   @override
   Future<String> exportVaultJson() async {
     if (!_isUnlocked) throw const VaultLockedError();

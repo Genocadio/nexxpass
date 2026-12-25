@@ -29,6 +29,45 @@ class RustVaultService extends VaultService
   @override
   bool isUnlocked() => _isUnlocked;
 
+  /// Hands this device's Secret Key to Rust before a master-password check,
+  /// when the vault needs one. See [DeviceKeyService].
+  Future<void> _provideDeviceKey() async {
+    await registerDbPath();
+    await DeviceKeyService.instance.provideIfRequired();
+  }
+
+  @override
+  Future<bool> deviceKeyRequired() async {
+    await registerDbPath();
+    return DeviceKeyService.instance.isRequired();
+  }
+
+  @override
+  Future<void> enableDeviceKey(Uint8List masterPassword) async {
+    await registerDbPath();
+    try {
+      await DeviceKeyService.instance.enable(masterPassword);
+    } on DeviceKeyStoreException {
+      rethrow;
+    } catch (e) {
+      throw _mapError(e);
+    } finally {
+      _safeZero(masterPassword);
+    }
+  }
+
+  @override
+  Future<void> disableDeviceKey(Uint8List masterPassword) async {
+    await registerDbPath();
+    try {
+      await DeviceKeyService.instance.disable(masterPassword);
+    } catch (e) {
+      throw _mapError(e);
+    } finally {
+      _safeZero(masterPassword);
+    }
+  }
+
   @override
   Future<bool> isUnlockedAsync() async {
     try {
@@ -91,6 +130,7 @@ class RustVaultService extends VaultService
     final started = Stopwatch()..start();
     final path = await _dbPath;
     try {
+      await _provideDeviceKey();
       try {
         await rust.unlockVault(dbPath: path, masterPassword: password);
       } catch (e) {
@@ -205,6 +245,7 @@ class RustVaultService extends VaultService
   }) async {
     final path = await _dbPath;
     try {
+      await _provideDeviceKey();
       try {
         await rust.changeMasterPassword(
           dbPath: path,
@@ -249,6 +290,7 @@ class RustVaultService extends VaultService
   Future<List<int>> enrollBiometricSlot(Uint8List masterPassword) async {
     await registerDbPath();
     try {
+      await _provideDeviceKey();
       return await rust.enrollBiometricSlot(masterPassword: masterPassword);
     } catch (e) {
       throw _mapError(e);
@@ -384,6 +426,7 @@ class RustVaultService extends VaultService
     List<int>? fallbackPassword,
   }) async {
     try {
+      await _provideDeviceKey();
       await rust.verifyMasterPassword(password: password);
     } catch (e) {
       if (fallbackPassword != null &&

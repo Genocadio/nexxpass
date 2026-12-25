@@ -25,6 +25,7 @@ pub mod attachments;
 pub mod autofill;
 pub mod biometric;
 pub mod convert;
+pub mod device_key;
 pub mod export;
 pub mod fido2;
 pub mod folders;

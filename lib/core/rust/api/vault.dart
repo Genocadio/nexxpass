@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `as_bytes`, `boot_time_ms`, `db_path`, `enforce_unlock_throttle`, `generate`, `record_unlock_failure`, `unlock_policy_for`, `vault_db_path`, `verify_master_password_throttled`
+// These functions are ignored because they are not marked as `pub`: `as_bytes`, `boot_time_ms`, `db_path`, `enforce_unlock_throttle`, `generate`, `master_kek`, `master_slot_index`, `record_unlock_failure`, `rewrap_master_slot`, `slot_device_key`, `unlock_policy_for`, `vault_db_path`, `verify_master_password_throttled`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BiometricSecret`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`, `fmt`, `from`, `from`
 

@@ -13,6 +13,7 @@ import '../features/vault/providers/vault_provider.dart';
 import '../services/browser_extension_bridge.dart';
 import '../services/platform_service.dart';
 import '../services/sync/sync_engine.dart';
+import '../features/ssh_agent/ssh_agent_service.dart';
 import '../services/vault_service.dart';
 import '../widgets/ambient_auth_backdrop.dart';
 import '../widgets/app_logo.dart';
@@ -121,6 +122,8 @@ class _NexxPassBootstrapState extends State<NexxPassBootstrap> {
       debugPrint('[Bootstrap] ready');
       perfLog('bootstrap.ready in ${bootSw.elapsedMilliseconds}ms');
       SyncEngine.instance.initialize();
+      // macOS: serve ~/.nxp-ssh.sock when the user turned the agent on.
+      unawaited(SshAgentService.instance.initialize());
     } catch (error, stack) {
       debugPrint('[Bootstrap] startup failed: $error\n$stack');
       if (!mounted) return;

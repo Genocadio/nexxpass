@@ -34,6 +34,7 @@ enum SettingsCategory {
   importExport,
   autofill,
   browserExtension,
+  sshAgent,
   about,
 }
 

@@ -39,6 +39,7 @@ import '../../autofill/screens/autofill_settings_screen.dart';
 import '../../password_generator/screens/password_generator_screen.dart';
 import '../../settings/providers/settings_provider.dart';
 import '../../settings/screens/settings_screen.dart';
+import '../../ssh_agent/ssh_agent_settings_screen.dart';
 import '../../settings/widgets/settings_frosted_widgets.dart';
 import '../providers/vault_provider.dart';
 import '../widgets/sync_conflict_banner.dart';

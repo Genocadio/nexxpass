@@ -37,6 +37,7 @@ pub mod organization;
 pub mod passwords;
 pub mod record_cache;
 pub mod records;
+pub mod ssh_agent;
 pub mod sync;
 pub mod sync_attachments;
 pub mod sync_merge;

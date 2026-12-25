@@ -53,6 +53,7 @@ void main() {
         'Sync',
         'AutoFill',
         'Browsers',
+        'SSH Agent',
         'Import & Export',
         'About',
       ]) {

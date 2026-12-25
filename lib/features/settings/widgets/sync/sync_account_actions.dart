@@ -42,7 +42,23 @@ extension _SyncAccountActions on _SyncSettingsScreenState {
             ? SettingsStore.syncDeviceId
             : SyncCrypto.instance.deviceId;
         final isSelf = device.deviceId == currentDeviceId;
-        final resp = await _syncClient.revokeDevice(device.deviceId);
+        // Another device leaves the list at once; it comes back if the
+        // server refuses.
+        final before = _devices;
+        if (!isSelf) {
+          _setState(
+            () => _devices = _devices
+                .where((d) => d.deviceId != device.deviceId)
+                .toList(),
+          );
+        }
+        final Map<String, dynamic> resp;
+        try {
+          resp = await _syncClient.revokeDevice(device.deviceId);
+        } catch (_) {
+          if (mounted && !isSelf) _setState(() => _devices = before);
+          rethrow;
+        }
         if (isSelf) {
           final activeCount = _devices.where((d) => !d.isRevoked).length;
           final wasLastDevice =
@@ -81,7 +97,7 @@ extension _SyncAccountActions on _SyncSettingsScreenState {
             ),
           );
         }
-        await _loadDevices();
+        unawaited(_loadDevices(quiet: true));
       } catch (e) {
         if (mounted) {
           AppToast.snack(

@@ -65,6 +65,15 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
   /// this instead.
   void _setState(VoidCallback fn) => setState(fn);
 
+  /// The device list keeps itself current, with no refresh button: after
+  /// every sync, when the app comes back to the front, and once a minute
+  /// while this screen is open. Background reloads never blank the list.
+  static const _devicesPollInterval = Duration(seconds: 60);
+  Timer? _devicesPoll;
+  Timer? _devicesRetry;
+  int _devicesRetries = 0;
+  late final AppLifecycleListener _lifecycle;
+
   @override
   void initState() {
     super.initState();
@@ -76,12 +85,22 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
       _syncClient = SyncClient();
       _ownsClient = true;
     }
+    _lifecycle = AppLifecycleListener(
+      onResume: () => unawaited(_loadDevices(quiet: true)),
+    );
+    _devicesPoll = Timer.periodic(
+      _devicesPollInterval,
+      (_) => unawaited(_loadDevices(quiet: true)),
+    );
     _loadDevices();
   }
 
   @override
   void dispose() {
     SyncEngine.instance.stateNotifier.removeListener(_handleSyncStateChanged);
+    _lifecycle.dispose();
+    _devicesPoll?.cancel();
+    _devicesRetry?.cancel();
     if (_ownsClient) {
       _syncClient.close();
     }
@@ -93,23 +112,38 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
     final previousState = _lastObservedSyncState;
     _lastObservedSyncState = state;
     if (previousState == SyncState.syncing && state != SyncState.syncing) {
-      unawaited(_loadDevices());
+      unawaited(_loadDevices(quiet: true));
     }
   }
 
-  Future<void> _loadDevices() async {
+  /// A failed load tries again on its own, more slowly each time.
+  void _scheduleDevicesRetry() {
+    _devicesRetry?.cancel();
+    if (_devicesRetries >= 4) return;
+    _devicesRetries++;
+    _devicesRetry = Timer(Duration(seconds: 2 << _devicesRetries), () {
+      unawaited(_loadDevices(quiet: true));
+    });
+  }
+
+  Future<void> _loadDevices({bool quiet = false}) async {
     if (!mounted) return;
+    // Background reloads overlap neither each other nor a visible load.
+    if (quiet && _loadingDevices) return;
+    final showSpinner = !quiet || _devices.isEmpty;
     setState(() {
-      _loadingDevices = true;
-      _devicesError = null;
+      _loadingDevices = showSpinner;
+      if (!quiet) _devicesError = null;
     });
 
     try {
       final list = await _syncClient.listDevices();
+      _devicesRetries = 0;
       if (mounted) {
         setState(() {
           _devices = list;
           _loadingDevices = false;
+          _devicesError = null;
         });
       }
     } catch (e) {
@@ -127,9 +161,11 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
       }
       if (mounted) {
         setState(() {
-          _devicesError = e.toString();
+          // A background failure keeps the list that is already shown.
+          if (!quiet || _devices.isEmpty) _devicesError = e.toString();
           _loadingDevices = false;
         });
+        _scheduleDevicesRetry();
       }
     }
   }
@@ -336,20 +372,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
         const SizedBox(height: 8),
 
         // Section 2: Connected Devices & Sessions
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            const SettingsSectionHeader(title: 'CONNECTED DEVICES & SESSIONS'),
-            Padding(
-              padding: const EdgeInsets.only(right: 16),
-              child: IconButton(
-                icon: const Icon(Icons.refresh, size: 18),
-                tooltip: 'Refresh Sessions',
-                onPressed: _loadingDevices ? null : _loadDevices,
-              ),
-            ),
-          ],
-        ),
+        const SettingsSectionHeader(title: 'CONNECTED DEVICES & SESSIONS'),
         FrostedSettingsCard(
           child: _buildDevicesList(theme, isDark, primaryBlack),
         ),
@@ -459,13 +482,6 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                IconButton(
-                  icon: const Icon(CupertinoIcons.refresh, size: 15),
-                  tooltip: 'Refresh devices',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: _loadingDevices ? null : _loadDevices,
-                ),
-                const SizedBox(width: 4),
                 FilledButton.icon(
                   onPressed: _showPairingInviteQrDialog,
                   icon: const Icon(CupertinoIcons.plus, size: 14),

@@ -8,6 +8,7 @@ pub mod header;
 pub mod importers;
 pub mod manifest;
 pub mod records;
+pub mod ssh_agent;
 pub mod state;
 pub mod sync_merge;
 pub mod throttle;

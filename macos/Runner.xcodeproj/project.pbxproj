@@ -31,8 +31,10 @@
 		697DFFE79C4B1C0BF742B677 /* MacOSPlatformChannelHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = C83495EDFD6F187DCC162248 /* MacOSPlatformChannelHandler.swift */; };
 		01924584372727D0820F5740 /* MacOSAutofillHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = F153845192B8D8EEE040F0D3 /* MacOSAutofillHandler.swift */; };
 		14428C341FAF3A66AE21C126 /* MacOSBiometricHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B579019F624CFBE9731BCE8 /* MacOSBiometricHandler.swift */; };
+		5A5E00A1C0DE4A6E00A55301 /* MacOSSshAgent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A5E00A2C0DE4A6E00A55302 /* MacOSSshAgent.swift */; };
 		B193CA49DF69B2D3359C898B /* MacOSMenuBarAgent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E48BF9119FB0A53796B77EE /* MacOSMenuBarAgent.swift */; };
 		DDFEBDF89D17F4B66829DE6D /* MacOSMenuBarViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 621A26F2941C99E15D76BBEE /* MacOSMenuBarViews.swift */; };
+		5A5E00A3C0DE4A6E00A55303 /* MacOSMenuBarStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A5E00A4C0DE4A6E00A55304 /* MacOSMenuBarStyle.swift */; };
 		078BA8E45EB033FCACB80C19 /* MacOSBackgroundAndLoginManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8385E459DB7F83ECB51EB2E /* MacOSBackgroundAndLoginManager.swift */; };
 		BFC21DE9C7E0DD3B52E42524 /* MacOSQuickAccessViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 915984FD31295AE49C84B265 /* MacOSQuickAccessViewController.swift */; };
 		6AC606562CD715FC0D286F90 /* MacOSQuickAccessViewController+Rows.swift in Sources */ = {isa = PBXBuildFile; fileRef = F62B2308449C6D8AC2D5D6CB /* MacOSQuickAccessViewController+Rows.swift */; };
@@ -91,8 +93,10 @@
 		C83495EDFD6F187DCC162248 /* MacOSPlatformChannelHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacOSPlatformChannelHandler.swift; sourceTree = "<group>"; };
 		F153845192B8D8EEE040F0D3 /* MacOSAutofillHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacOSAutofillHandler.swift; sourceTree = "<group>"; };
 		2B579019F624CFBE9731BCE8 /* MacOSBiometricHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacOSBiometricHandler.swift; sourceTree = "<group>"; };
+		5A5E00A2C0DE4A6E00A55302 /* MacOSSshAgent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacOSSshAgent.swift; sourceTree = "<group>"; };
 		7E48BF9119FB0A53796B77EE /* MacOSMenuBarAgent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacOSMenuBarAgent.swift; sourceTree = "<group>"; };
 		621A26F2941C99E15D76BBEE /* MacOSMenuBarViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacOSMenuBarViews.swift; sourceTree = "<group>"; };
+		5A5E00A4C0DE4A6E00A55304 /* MacOSMenuBarStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacOSMenuBarStyle.swift; sourceTree = "<group>"; };
 		A8385E459DB7F83ECB51EB2E /* MacOSBackgroundAndLoginManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacOSBackgroundAndLoginManager.swift; sourceTree = "<group>"; };
 		915984FD31295AE49C84B265 /* MacOSQuickAccessViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacOSQuickAccessViewController.swift; sourceTree = "<group>"; };
 		F62B2308449C6D8AC2D5D6CB /* MacOSQuickAccessViewController+Rows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MacOSQuickAccessViewController+Rows.swift"; sourceTree = "<group>"; };
@@ -212,8 +216,10 @@
 				C83495EDFD6F187DCC162248 /* MacOSPlatformChannelHandler.swift */,
 				F153845192B8D8EEE040F0D3 /* MacOSAutofillHandler.swift */,
 				2B579019F624CFBE9731BCE8 /* MacOSBiometricHandler.swift */,
+				5A5E00A2C0DE4A6E00A55302 /* MacOSSshAgent.swift */,
 				7E48BF9119FB0A53796B77EE /* MacOSMenuBarAgent.swift */,
 				621A26F2941C99E15D76BBEE /* MacOSMenuBarViews.swift */,
+				5A5E00A4C0DE4A6E00A55304 /* MacOSMenuBarStyle.swift */,
 				A8385E459DB7F83ECB51EB2E /* MacOSBackgroundAndLoginManager.swift */,
 				915984FD31295AE49C84B265 /* MacOSQuickAccessViewController.swift */,
 				F62B2308449C6D8AC2D5D6CB /* MacOSQuickAccessViewController+Rows.swift */,
@@ -493,8 +499,10 @@
 				697DFFE79C4B1C0BF742B677 /* MacOSPlatformChannelHandler.swift in Sources */,
 				01924584372727D0820F5740 /* MacOSAutofillHandler.swift in Sources */,
 				14428C341FAF3A66AE21C126 /* MacOSBiometricHandler.swift in Sources */,
+				5A5E00A1C0DE4A6E00A55301 /* MacOSSshAgent.swift in Sources */,
 				B193CA49DF69B2D3359C898B /* MacOSMenuBarAgent.swift in Sources */,
 				DDFEBDF89D17F4B66829DE6D /* MacOSMenuBarViews.swift in Sources */,
+				5A5E00A3C0DE4A6E00A55303 /* MacOSMenuBarStyle.swift in Sources */,
 				078BA8E45EB033FCACB80C19 /* MacOSBackgroundAndLoginManager.swift in Sources */,
 				BFC21DE9C7E0DD3B52E42524 /* MacOSQuickAccessViewController.swift in Sources */,
 				6AC606562CD715FC0D286F90 /* MacOSQuickAccessViewController+Rows.swift in Sources */,

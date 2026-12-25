@@ -126,23 +126,7 @@ class _SecuritySettingsScreenState
     }
 
     if (!mounted) return;
-    // The dialog checks the password itself (the slow Argon2id step) with a
-    // spinner, so a wrong password shows in place and the system prompt
-    // follows the dialog without a blank pause.
-    final slotSecret = await showDialog<List<int>>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => _MasterPasswordReentryDialog(
-        verify: (password) async {
-          final bytes = encodeMasterPassword(password);
-          try {
-            return await VaultService.instance.enrollBiometricSlot(bytes);
-          } finally {
-            bytes.fillRange(0, bytes.length, 0);
-          }
-        },
-      ),
-    );
+    final slotSecret = await _askSlotSecret();
     if (slotSecret == null) return;
     if (!mounted) {
       slotSecret.fillRange(0, slotSecret.length, 0);
@@ -177,9 +161,90 @@ class _SecuritySettingsScreenState
     }
   }
 
+  /// Asks for the master password and returns a fresh slot secret, or null
+  /// when the user cancels. The dialog checks the password itself (the slow
+  /// Argon2id step) with a spinner, so a wrong password shows in place and
+  /// the system prompt follows the dialog without a blank pause.
+  Future<List<int>?> _askSlotSecret() {
+    return showDialog<List<int>>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => _MasterPasswordReentryDialog(
+        verify: (password) async {
+          final bytes = encodeMasterPassword(password);
+          try {
+            return await VaultService.instance.enrollBiometricSlot(bytes);
+          } finally {
+            bytes.fillRange(0, bytes.length, 0);
+          }
+        },
+      ),
+    );
+  }
+
+  /// macOS: let a paired Apple Watch unlock too. The choice is fixed into
+  /// the Keychain key, so with Touch ID unlock on this enrolls again (the
+  /// master password, then one approval). This is also how a key made
+  /// before the option existed picks it up.
+  Future<void> _setWatchUnlock(bool enabled) async {
+    final service = ref.read(biometricUnlockServiceProvider);
+    if (enabled && !await service.isWatchAvailable()) {
+      _showSnack(
+        'No Apple Watch can approve right now. Wear your unlocked Watch, '
+        'paired with this Mac, and try again.',
+      );
+      return;
+    }
+    if (!ref.read(biometricEnrolledProvider)) {
+      // Nothing to re-key: it applies when Touch ID unlock is turned on.
+      _saveWatchUnlock(enabled);
+      return;
+    }
+    if (!mounted) return;
+    final slotSecret = await _askSlotSecret();
+    if (slotSecret == null) return;
+    if (!mounted) {
+      slotSecret.fillRange(0, slotSecret.length, 0);
+      return;
+    }
+    try {
+      await _enrollBiometric(slotSecret, allowWatch: enabled);
+      _saveWatchUnlock(enabled);
+      if (mounted) {
+        _showSnack(
+          enabled
+              ? 'Apple Watch can now unlock NexxPass.'
+              : 'Apple Watch can no longer unlock NexxPass.',
+        );
+      }
+    } catch (e) {
+      // The new slot secret replaced the old one, so the old Keychain key no
+      // longer opens anything: turn quick unlock off cleanly rather than
+      // leave it broken.
+      try {
+        await service.destroy();
+      } catch (_) {}
+      try {
+        await VaultService.instance.removeBiometricSlot();
+        await VaultService.instance.clearBiometricMeta();
+      } catch (_) {}
+      if (mounted) {
+        await refreshBiometricState(ref);
+        _showSnack(
+          'Touch ID unlock was turned off. Turn it on again to use it.',
+        );
+      }
+    }
+  }
+
+  void _saveWatchUnlock(bool enabled) {
+    SettingsStore.watchUnlock = enabled;
+    ref.read(watchUnlockEnabledProvider.notifier).state = enabled;
+  }
+
   /// Seals the slot secret [s] (from a verified password) behind the
   /// platform's biometric prompt and stores the sealed blob.
-  Future<void> _enrollBiometric(List<int> s) async {
+  Future<void> _enrollBiometric(List<int> s, {bool? allowWatch}) async {
     final pinFallback = ref.read(pinFallbackEnabledProvider);
     final service = ref.read(biometricUnlockServiceProvider);
     final secret = Uint8List.fromList(s);
@@ -187,6 +252,8 @@ class _SecuritySettingsScreenState
       final seal = await service.enroll(
         secret: secret,
         allowDeviceCredential: pinFallback,
+        allowWatch:
+            isMacOSUi && (allowWatch ?? ref.read(watchUnlockEnabledProvider)),
       );
       await VaultService.instance.saveBiometricMeta(
         keyAlias: seal.keyAlias,
@@ -236,10 +303,27 @@ class _SecuritySettingsScreenState
               MacosSettingsRow(
                 title: 'Unlock with Touch ID',
                 subtitle: 'Unlock with your fingerprint',
-                trailing: AppSwitch(
-                  value: quickUnlock,
-                  activeTrackColor: accent,
-                  onChanged: _setBiometricEnabled,
+                trailing: Semantics(
+                  label: 'Unlock with Touch ID',
+                  child: AppSwitch(
+                    value: quickUnlock,
+                    activeTrackColor: accent,
+                    onChanged: _setBiometricEnabled,
+                  ),
+                ),
+              ),
+              MacosSettingsRow(
+                title: 'Also allow Apple Watch',
+                subtitle:
+                    'Approve with your Watch when Touch ID is out of reach, '
+                    'such as with the lid closed',
+                trailing: Semantics(
+                  label: 'Also allow Apple Watch',
+                  child: AppSwitch(
+                    value: ref.watch(watchUnlockEnabledProvider),
+                    activeTrackColor: accent,
+                    onChanged: _setWatchUnlock,
+                  ),
                 ),
               ),
               MacosSettingsRow(
@@ -382,6 +466,30 @@ class _SecuritySettingsScreenState
                   activeTrackColor: accent,
                   onChanged: (v) =>
                       ref.read(localOnlyClipboardProvider.notifier).state = v,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          const MacosSectionLabel('Screen capture'),
+          MacosSettingsCard(
+            children: [
+              MacosSettingsRow(
+                title: 'Hide from screenshots and screen sharing',
+                subtitle:
+                    'NexxPass windows and the menu bar show up blank in '
+                    'screenshots, recordings and shared screens',
+                isLast: true,
+                trailing: Semantics(
+                  label: 'Hide from screenshots and screen sharing',
+                  child: AppSwitch(
+                    value: ref.watch(flagSecureEnabledProvider),
+                    activeTrackColor: accent,
+                    onChanged: (v) {
+                      ref.read(flagSecureEnabledProvider.notifier).state = v;
+                      unawaited(PlatformService.setSecureFlag(v));
+                    },
+                  ),
                 ),
               ),
             ],

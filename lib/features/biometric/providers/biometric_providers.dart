@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/constants/settings_store.dart';
 import '../../../services/vault_service.dart';
 import '../biometric_unlock_service.dart';
 
@@ -21,6 +22,12 @@ final reverifyIntervalDaysProvider = StateProvider<int>((ref) => 14);
 /// Whether the device credential (PIN/pattern) may gate the Keystore key in
 /// place of a biometric. Default off; takes effect at next enrolment.
 final pinFallbackEnabledProvider = StateProvider<bool>((ref) => false);
+
+/// macOS: whether a paired Apple Watch may unlock the vault too. Opt-in;
+/// fixed into the Keychain key, so changing it enrolls again.
+final watchUnlockEnabledProvider = StateProvider<bool>(
+  (ref) => SettingsStore.watchUnlock,
+);
 
 /// Re-evaluates device availability + enrolment state and persists the setting
 /// providers. Call after app start and after any enrolment/removal.

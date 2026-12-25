@@ -78,10 +78,35 @@ match. A peer that fails is refused and logged.
 ### Touch ID unlock
 
 - **Release**: the unlock key is stored in the data-protection Keychain with
-  `biometryCurrentSet` (or `.devicePasscode` when the PIN fallback is on, or
-  `.userPresence` if those cannot be created). If the Keychain refuses the
-  write, enrolment fails; the key is never stored without access control.
-  An ad-hoc signed Release build therefore cannot enable Touch ID unlock.
+  `biometryCurrentSet`. Opt-in factors are added with `.or`:
+  - `.devicePasscode` when the PIN fallback is on;
+  - `.watch` when **Settings › Security › Also allow Apple Watch** is on. This
+    is for a Mac with its lid closed, where Touch ID is out of reach.
+
+  If that access control cannot be created, the fallback never widens it:
+  `.userPresence` (which includes the login password) only when the password
+  fallback was chosen, `.watch` alone when only the Watch was, and otherwise
+  enrolment fails. If the Keychain refuses the write, enrolment fails; the
+  key is never stored without access control. An ad-hoc signed Release build
+  therefore cannot enable Touch ID unlock. Enrolling again first deletes the
+  old key from both the data-protection and the legacy keychain.
+- **The prompt matches the key.** The factors are fixed into the access
+  control at enrolment and recorded (not secret) in `UserDefaults`.
+  - Touch ID or Watch → `deviceOwnerAuthenticationWithBiometricsOrWatch`
+    (never the password).
+  - Password fallback on → `deviceOwnerAuthentication`.
+  - Touch ID only → `deviceOwnerAuthenticationWithBiometrics`.
+  - A key from before factors were recorded gets the Touch ID-only prompt
+    until it is enrolled again.
+
+  The login password is never offered unless the fallback was enrolled, even
+  when Touch ID and the Watch are both out of reach. The prompt then fails,
+  and the vault opens with the master password instead.
+
+  Changing the Watch option enrolls again: master password, then one
+  approval. If that approval is cancelled, the vault's slot secret has
+  already been replaced, so Touch ID unlock is turned off rather than left
+  broken.
 - **Debug**: ad-hoc builds change signature on every rebuild, which makes the
   legacy Keychain prompt for the login password, so Debug keeps the key in
   `UserDefaults`, gated by a Touch ID check at unlock. That copy is readable

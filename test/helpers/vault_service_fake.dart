@@ -1287,9 +1287,17 @@ class FakeVaultService extends VaultService {
     _trashedAtByRecord[uuid] = DateTime.now().millisecondsSinceEpoch ~/ 1000;
   }
 
+  /// When set, the next [restoreRecord] throws it (once).
+  VaultError? restoreRecordError;
+
   @override
   Future<void> restoreRecord(String uuid) async {
     if (!_isUnlocked) throw const VaultLockedError();
+    final error = restoreRecordError;
+    if (error != null) {
+      restoreRecordError = null;
+      throw error;
+    }
     _trashedAtByRecord.remove(uuid);
     // A record trashed by a folder deletion has no folder left; restore
     // re-files it into the first live folder, like the Rust side.

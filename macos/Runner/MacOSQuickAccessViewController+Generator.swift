@@ -54,7 +54,7 @@ extension MacOSQuickAccessViewController {
 
     generatorConfigContainer.isHidden = !isGeneratorExpanded
     generatorCard.clickableRegion = NSRect(x: 0, y: headerY, width: 282, height: 52)
-    generatorConfigButton.iconTintColor = isGeneratorExpanded ? .controlAccentColor : .labelColor
+    generatorConfigButton.isAccent = isGeneratorExpanded
     generatorConfigButton.toolTip = isGeneratorExpanded
       ? "Minimize Generator Settings"
       : "Configure Generator"
@@ -172,10 +172,10 @@ extension MacOSQuickAccessViewController {
     regenerateQuickPassword()
     generatorCard?.flashCopied()
     generatorHintLabel?.stringValue = "Copied! • Next ready"
-    generatorHintLabel?.textColor = .controlAccentColor
+    generatorHintLabel?.textColor = MenuBarPalette.successText
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
       self?.generatorHintLabel?.stringValue = "Click to copy"
-      self?.generatorHintLabel?.textColor = .tertiaryLabelColor
+      self?.generatorHintLabel?.textColor = MenuBarPalette.secondaryText
     }
     showFeedback("✓ Copied password (30s) • Generated next")
   }

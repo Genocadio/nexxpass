@@ -20,8 +20,39 @@ class MacOSPlatformChannelHandler {
   private weak var window: NSWindow?
   private var channel: FlutterMethodChannel?
 
+  /// Whether every NexxPass window (main window, menu bar popover, sheets)
+  /// is hidden from screenshots, screen recording and screen sharing. On
+  /// until Dart applies the saved setting, so no frame is ever capturable
+  /// before the preference is known.
+  private(set) static var captureProtected = true
+  private var windowObserver: NSObjectProtocol?
+
+  /// `.none` hides a window's contents from capture; `.readOnly` is the
+  /// default for ordinary windows.
+  static func applyCaptureProtection(to window: NSWindow?) {
+    window?.sharingType = captureProtected ? .none : .readOnly
+  }
+
+  private static func applyCaptureProtectionToAllWindows() {
+    for window in NSApp.windows {
+      applyCaptureProtection(to: window)
+    }
+  }
+
   func register(messenger: FlutterBinaryMessenger, window: NSWindow) {
     self.window = window
+    Self.applyCaptureProtection(to: window)
+    // Windows made later (the menu bar popover, panels, sheets) pick up the
+    // setting the first time they come forward.
+    if windowObserver == nil {
+      windowObserver = NotificationCenter.default.addObserver(
+        forName: NSWindow.didUpdateNotification, object: nil, queue: .main
+      ) { note in
+        guard let w = note.object as? NSWindow else { return }
+        let wanted: NSWindow.SharingType = Self.captureProtected ? .none : .readOnly
+        if w.sharingType != wanted { w.sharingType = wanted }
+      }
+    }
     let channel = FlutterMethodChannel(name: channelName, binaryMessenger: messenger)
     self.channel = channel
     channel.setMethodCallHandler { [weak self] (call, result) in
@@ -58,8 +89,9 @@ class MacOSPlatformChannelHandler {
     switch call.method {
     case "setSecureFlag":
       let args = call.arguments as? [String: Any]
-      let enabled = args?["enabled"] as? Bool ?? false
-      window?.sharingType = enabled ? .none : .readOnly
+      // A malformed call keeps protection on rather than dropping it.
+      Self.captureProtected = args?["enabled"] as? Bool ?? true
+      Self.applyCaptureProtectionToAllWindows()
       result(nil)
 
     case "setSensitiveClip":

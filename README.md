@@ -15,7 +15,7 @@ zero-knowledge sync server ([NexxPassSync](../NexxPassSync)).
 | Platform | What it does |
 |---|---|
 | Android (API 26+) | Full app; AutofillService with an opt-in accessibility fallback; passkeys through the Android 14+ credential provider; StrongBox-first biometric unlock; background sync via WorkManager |
-| macOS | Full app with menu bar quick access, Touch ID, browser native messaging host; native AutoFill needs a paid Apple Developer account ([details](docs/macos-no-devlicense.md)) |
+| macOS | Full app with menu bar quick access, Touch ID, browser native messaging host, an opt-in SSH agent for Terminal and Git ([details](docs/ssh-agent.md)); native AutoFill needs a paid Apple Developer account ([details](docs/macos-no-devlicense.md)) |
 | Browser extension | Chrome, Edge, Brave, Chromium, Vivaldi, Firefox 142+: fill, save, suggest, passkeys; talks to the desktop app ([guide](docs/BROWSER_EXTENSION_INTEGRATION.md)) |
 | Sync server | Zero-knowledge, end-to-end encrypted sync with signed requests, live updates and key rotation ([plan](docs/zero-knowledge-sync-server-plan.md)) |
 
@@ -127,6 +127,7 @@ Not yet: a third-party audit.
 | [`docs/macos-no-devlicense.md`](docs/macos-no-devlicense.md) | macOS signing, entitlements, what needs a paid account |
 | [`docs/autofill-review.md`](docs/autofill-review.md) | Android autofill and passkeys |
 | [`docs/credential-transfer.md`](docs/credential-transfer.md) | Credential exchange (CXP/CXF) |
+| [`docs/ssh-agent.md`](docs/ssh-agent.md) | macOS SSH agent, Git signing |
 
 ## License
 

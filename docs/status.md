@@ -430,15 +430,26 @@ payload (`InvalidRecord` otherwise), so a record cannot be half-typed:
   framework calls in, NexxPass answers with entries, an unlock action, or a
   create entry, and the user's pick fires a `PendingIntent` back through
   `PasskeyTrampolineActivity` (not exported) into Flutter
-- **Nothing is saved without a screen lock** — `onBeginCreateCredentialRequest`
-  refuses when `KeyguardManager.isDeviceSecure` is false: a passkey's
-  user-verification guarantee has nothing to bind to on a device with no
-  PIN / pattern / password / biometrics, so the provider contributes no
-  entries and never appears as a save target. Assertion is deliberately
-  ungated — reading an existing passkey mints no new capability. Verified on
-  a lock-less device: Create logs `device has no screen lock / auth set` and
-  the picker receives `No data for UI from` the provider; assertion still
-  offers the unlock action as usual.
+- **One prompt for a locked-vault sign-in** — the unlock action unlocks the
+  vault and returns the passkey list; picking a passkey would then ask again
+  to prove user verification. `PasskeyCeremonySlot` lets that one assertion
+  reuse the unlock: it is recorded only after a real unlock that found
+  passkeys, and matches only the same calling app, RP id, normalised origin
+  and WebAuthn challenge (and client-data hash when both steps carry one),
+  once, within 60 s on the monotonic clock. A new request from the same site
+  (a "confirm it's you" step), a lock, a cancel or a killed process means the
+  usual prompt. The unlock opens `AutofillSession`'s 2-minute flow window, so
+  even "lock immediately" keeps the vault open between the two steps.
+  Android 15 `BiometricPromptData` stays unused: without a Keystore
+  `CryptoObject` it is an unauthenticated flag on a mutable `PendingIntent`
+- **A phone without a screen lock asks for the master password** — passkeys
+  can be saved and used on a phone with no PIN / pattern / password. There is
+  then no biometric key, so the unlock cascade proves user verification with
+  the master password, and on such a phone it asks for every create and
+  sign-in, even when the site sends `userVerification: "discouraged"`: an
+  open vault on a phone anyone can pick up never creates or signs silently.
+  (Saving used to be refused outright, which left Android showing only its
+  "create on another device" QR sheet with no explanation.)
 - **Origin is computed exactly once, in Kotlin** — from `CallingAppInfo` via
   `PasskeyOrigin`, then carried through the `PendingIntent` to Flutter and into
   the Rust core, which never derives an origin itself. A ceremony whose origin
@@ -715,8 +726,12 @@ These features have code in place but need further integration or testing.
   suggestions (logins, identities, cards), password generation on sign-up,
   passkeys through a page-world WebAuthn hook; talks to the macOS app through
   the native messaging host (`docs/BROWSER_EXTENSION_INTEGRATION.md`)
-- macOS app: menu bar quick access, Touch ID, concealed clipboard; native
+- macOS app: menu bar quick access, Touch ID (opt-in Apple Watch approval for
+  a closed lid), concealed clipboard; native
   AutoFill needs a paid Apple Developer account (`docs/macos-no-devlicense.md`)
+- macOS SSH agent (opt-in): `~/.nxp-ssh.sock` serves the vault's Ed25519 /
+  ECDSA SSH keys to `ssh`, `git` and other Terminal tools, with Touch ID
+  approval per use and Git commit signing (`docs/ssh-agent.md`)
 - Android browsers keep working through the framework: URL-domain matching,
   compat packages for url-bars, Chrome's *Autofill using another service*
   opt-in
@@ -872,6 +887,7 @@ cd rust && cargo clippy --all-targets --all-features -- -D warnings  # 0 lints, 
 | Unlock throttling | ✅ Implemented | Exponential backoff before any KDF; one counter across every verification path |
 | Passkeys (WebAuthn) | ✅ Implemented | Software ES256 authenticator via the Android 14+ credential provider |
 | Accessibility fill fallback | ✅ Implemented (opt-in) | Off by default; user always picks from the vault, never auto-fills |
+| SSH agent (macOS) | ✅ Implemented (opt-in) | Keys never leave Rust; same-user peers only; Touch ID per signature or a short approval window; forwarded agents sign logins only; read-only; RSA user keys not supported |
 | Wi-Fi / SSH / database / API records | ✅ Implemented | Same encrypted envelope as every other record; each has its own detail read view |
 | Record detail read view | ✅ Implemented | Every record kind has its own layout; secrets are masked with a per-field reveal |
 | Autofill type gating | ✅ Implemented | An allow-list: only login / card / identity reach a form; every other kind is skipped before matching |

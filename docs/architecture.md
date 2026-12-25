@@ -46,14 +46,15 @@ Large entrypoints are thin coordinators over focused files (see CLAUDE.md §3):
 - **Rust API** (`rust/src/api/`): one module per domain (`vault`, `records`,
   `record_cache`, `folders`, `attachments`, `trash`, `organization`,
   `biometric`, `passwords`, `autofill`, `match_ranks`, `fido2`, `usage`,
-  `sync*`, `import*`, `export`, shared `types`). FRB generates one Dart file
+  `ssh_agent`, `sync*`, `import*`, `export`, shared `types`). FRB generates one Dart file
   per module under `lib/core/rust/api/`; Dart imports them all through
   `lib/core/rust_api.dart`. Importers live in `rust/src/vault/importers/`,
   the CXF codec in `rust/src/vault/cxf/`, and SQLite access in
   `rust/src/database/` (schema, vault rows, metadata, sync outbox, sync state).
 - **macOS** (`macos/Runner/`): `MainFlutterWindow.swift` owns the window only
   and registers `MacOSPlatformChannelHandler`, `MacOSAutofillHandler`,
-  `MacOSBiometricHandler`, `MacOSMenuBarAgent` (+ `MacOSMenuBarViews`,
+  `MacOSBiometricHandler`, `MacOSSshAgent` (the `~/.nxp-ssh.sock` agent socket,
+  see `docs/ssh-agent.md`), `MacOSMenuBarAgent` (+ `MacOSMenuBarViews`, `MacOSMenuBarStyle`,
   `MacOSQuickAccessViewController` and its extensions) and
   `MacOSBackgroundAndLoginManager`.
 - **Android** (`android/.../nexxpass/`): `MainActivity` wires channels to

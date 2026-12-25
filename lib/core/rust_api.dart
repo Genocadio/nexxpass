@@ -14,6 +14,7 @@ export 'rust/api/import.dart';
 export 'rust/api/organization.dart';
 export 'rust/api/passwords.dart';
 export 'rust/api/records.dart';
+export 'rust/api/ssh_agent.dart';
 export 'rust/api/sync.dart';
 export 'rust/api/sync_attachments.dart';
 export 'rust/api/sync_merge.dart';

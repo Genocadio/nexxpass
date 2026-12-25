@@ -211,6 +211,7 @@ class MacOSMenuBarAgent: NSObject {
     quickAccessVC.reloadState()
     if !popover.isShown {
       popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+      MacOSPlatformChannelHandler.applyCaptureProtection(to: popover.contentViewController?.view.window)
     }
     if MainFlutterWindow.shared?.isVisible == true {
       NSApp.activate(ignoringOtherApps: true)
@@ -228,6 +229,7 @@ class MacOSMenuBarAgent: NSObject {
       quickAccessVC.collapseGeneratorIfNeeded()
       quickAccessVC.reloadState()
       popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+      MacOSPlatformChannelHandler.applyCaptureProtection(to: popover.contentViewController?.view.window)
       if MainFlutterWindow.shared?.isVisible == true {
         NSApp.activate(ignoringOtherApps: true)
       } else {

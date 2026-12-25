@@ -315,7 +315,7 @@ extension _VaultHomeMonitorMacos on _VaultHomeScreenState {
           return ListView(
             padding: EdgeInsets.fromLTRB(hPad, 14, hPad, 28),
             children: [
-              // Header row: Password Monitor + circular refresh + Scan Now pill
+              // Header: the audit follows vault changes on its own, so no refresh button
               Row(
                 children: [
                   Expanded(
@@ -347,35 +347,6 @@ extension _VaultHomeMonitorMacos on _VaultHomeScreenState {
                       ],
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  if (!isTight)
-                    Tooltip(
-                      message: 'Refresh local audit',
-                      child: InkWell(
-                        onTap: _loadingMonitor
-                            ? null
-                            : () => _loadMonitorData(ref.read(recordsProvider)),
-                        customBorder: const RoundedRectangleBorder(
-                          borderRadius: AppRadius.radiusSm,
-                        ),
-                        child: Container(
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            borderRadius: AppRadius.radiusSm,
-                            color: MacosUiTokens.pillFill(isDark),
-                            border: Border.all(
-                              color: MacosUiTokens.paneBorder(isDark),
-                            ),
-                          ),
-                          child: Icon(
-                            CupertinoIcons.refresh,
-                            size: 16,
-                            color: scheme.onSurface,
-                          ),
-                        ),
-                      ),
-                    ),
                 ],
               ),
               const SizedBox(height: 16),

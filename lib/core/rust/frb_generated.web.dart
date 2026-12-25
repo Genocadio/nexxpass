@@ -16,6 +16,7 @@ import 'api/import.dart';
 import 'api/organization.dart';
 import 'api/passwords.dart';
 import 'api/records.dart';
+import 'api/ssh_agent.dart';
 import 'api/sync.dart';
 import 'api/sync_attachments.dart';
 import 'api/sync_merge.dart';
@@ -253,6 +254,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SecurityQuestion> dco_decode_list_security_question(dynamic raw);
 
   @protected
+  List<SshAgentKey> dco_decode_list_ssh_agent_key(dynamic raw);
+
+  @protected
   List<SyncMutationInput> dco_decode_list_sync_mutation_input(dynamic raw);
 
   @protected
@@ -403,7 +407,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SecurityQuestion dco_decode_security_question(dynamic raw);
 
   @protected
+  SshAgentKey dco_decode_ssh_agent_key(dynamic raw);
+
+  @protected
+  SshAgentRequest dco_decode_ssh_agent_request(dynamic raw);
+
+  @protected
+  SshAgentRequestKind dco_decode_ssh_agent_request_kind(dynamic raw);
+
+  @protected
+  SshBindStatus dco_decode_ssh_bind_status(dynamic raw);
+
+  @protected
   SshKeyData dco_decode_ssh_key_data(dynamic raw);
+
+  @protected
+  SshSignPurposeKind dco_decode_ssh_sign_purpose_kind(dynamic raw);
 
   @protected
   SyncMutationInput dco_decode_sync_mutation_input(dynamic raw);
@@ -724,6 +743,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<SshAgentKey> sse_decode_list_ssh_agent_key(SseDeserializer deserializer);
+
+  @protected
   List<SyncMutationInput> sse_decode_list_sync_mutation_input(
     SseDeserializer deserializer,
   );
@@ -918,7 +940,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SecurityQuestion sse_decode_security_question(SseDeserializer deserializer);
 
   @protected
+  SshAgentKey sse_decode_ssh_agent_key(SseDeserializer deserializer);
+
+  @protected
+  SshAgentRequest sse_decode_ssh_agent_request(SseDeserializer deserializer);
+
+  @protected
+  SshAgentRequestKind sse_decode_ssh_agent_request_kind(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SshBindStatus sse_decode_ssh_bind_status(SseDeserializer deserializer);
+
+  @protected
   SshKeyData sse_decode_ssh_key_data(SseDeserializer deserializer);
+
+  @protected
+  SshSignPurposeKind sse_decode_ssh_sign_purpose_kind(
+    SseDeserializer deserializer,
+  );
 
   @protected
   SyncMutationInput sse_decode_sync_mutation_input(
@@ -1336,6 +1377,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_ssh_agent_key(
+    List<SshAgentKey> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_sync_mutation_input(
     List<SyncMutationInput> self,
     SseSerializer serializer,
@@ -1585,7 +1632,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_ssh_agent_key(SshAgentKey self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ssh_agent_request(
+    SshAgentRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ssh_agent_request_kind(
+    SshAgentRequestKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ssh_bind_status(SshBindStatus self, SseSerializer serializer);
+
+  @protected
   void sse_encode_ssh_key_data(SshKeyData self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ssh_sign_purpose_kind(
+    SshSignPurposeKind self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_sync_mutation_input(

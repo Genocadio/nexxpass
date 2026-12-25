@@ -44,7 +44,8 @@ extension MacOSQuickAccessViewController {
       addUsernameField.isHidden = false
       addUsernameField.placeholderString = "Username or Email"
       addPasswordField.isHidden = false
-      addPasswordField.frame = NSRect(x: 0, y: 140, width: 294, height: 28)
+      addPasswordField.frame = NSRect(x: 0, y: 110, width: 294, height: 28)
+      addPasswordField.setMultiline(false)
       addPasswordField.placeholderString = "Password"
       addGenerateButton.isHidden = false
       addUrlField.isHidden = false
@@ -55,7 +56,8 @@ extension MacOSQuickAccessViewController {
       addUsernameField.isHidden = false
       addUsernameField.placeholderString = "Cardholder Name"
       addPasswordField.isHidden = false
-      addPasswordField.frame = NSRect(x: 0, y: 140, width: 328, height: 28)
+      addPasswordField.frame = NSRect(x: 0, y: 110, width: 328, height: 28)
+      addPasswordField.setMultiline(false)
       addPasswordField.placeholderString = "Card Number"
       addGenerateButton.isHidden = true
       addUrlField.isHidden = true
@@ -64,7 +66,8 @@ extension MacOSQuickAccessViewController {
       addTitleField.placeholderString = "Note Title"
       addUsernameField.isHidden = true
       addPasswordField.isHidden = false
-      addPasswordField.frame = NSRect(x: 0, y: 140, width: 328, height: 66)
+      addPasswordField.frame = NSRect(x: 0, y: 110, width: 328, height: 66)
+      addPasswordField.setMultiline(true)
       addPasswordField.placeholderString = "Secure Note Content"
       addGenerateButton.isHidden = true
       addUrlField.isHidden = true
@@ -90,7 +93,7 @@ extension MacOSQuickAccessViewController {
     }
 
     addSaveButton.isEnabled = false
-    addStatusLabel.textColor = .secondaryLabelColor
+    addStatusLabel.textColor = MenuBarPalette.secondaryText
     addStatusLabel.stringValue = "Saving…"
 
     let payload: [String: Any] = [
@@ -112,7 +115,7 @@ extension MacOSQuickAccessViewController {
           self.reloadState()
           self.showFeedback("✓ Saved to vault")
         } else {
-          self.addStatusLabel.textColor = .systemRed
+          self.addStatusLabel.textColor = MenuBarPalette.errorText
           self.addStatusLabel.stringValue = err ?? "Failed to save entry"
         }
       }

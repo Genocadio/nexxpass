@@ -16,9 +16,9 @@ final class MenuBarFlippedView: NSView {
 final class MenuBarCircleButton: NSButton {
   private var isHovered = false
   private var trackingAreaRef: NSTrackingArea?
-  var normalBackgroundColor: NSColor = NSColor.labelColor.withAlphaComponent(0.10)
-  var hoverBackgroundColor: NSColor = NSColor.labelColor.withAlphaComponent(0.20)
-  var iconTintColor: NSColor = .labelColor {
+  /// Accent buttons are filled with ink (the primary action); quiet ones
+  /// use the app's bordered neutral fill.
+  var isAccent = false {
     didSet { updateAppearance() }
   }
 
@@ -39,10 +39,8 @@ final class MenuBarCircleButton: NSButton {
     self.toolTip = toolTip
     self.target = target
     self.action = action
-    self.wantsLayer = true
-    self.layer?.cornerRadius = size / 2.0
-    self.layer?.borderWidth = 0.75
-    self.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.10).cgColor
+    self.applyMenuBarCorner(MenuBarRadius.small)
+    self.layer?.borderWidth = 1
     if #available(macOS 11.0, *),
        let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: toolTip) {
       let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
@@ -61,6 +59,11 @@ final class MenuBarCircleButton: NSButton {
 
   override var isEnabled: Bool {
     didSet { updateAppearance() }
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    updateAppearance()
   }
 
   override func updateTrackingAreas() {
@@ -95,9 +98,18 @@ final class MenuBarCircleButton: NSButton {
   }
 
   private func updateAppearance() {
-    alphaValue = isEnabled ? 1.0 : 0.35
-    contentTintColor = iconTintColor
-    layer?.backgroundColor = (isHovered && isEnabled ? hoverBackgroundColor : normalBackgroundColor).cgColor
+    let dark = isDarkMenuBar
+    let hovering = isHovered && isEnabled
+    alphaValue = isEnabled ? 1.0 : 0.4
+    if isAccent {
+      contentTintColor = MenuBarPalette.onAccent(dark)
+      layer?.backgroundColor = (hovering ? MenuBarPalette.accentHover(dark) : MenuBarPalette.accent(dark)).cgColor
+      layer?.borderColor = NSColor.clear.cgColor
+    } else {
+      contentTintColor = MenuBarPalette.ink(dark)
+      layer?.backgroundColor = (hovering ? MenuBarPalette.hover(dark) : MenuBarPalette.subtle(dark)).cgColor
+      layer?.borderColor = MenuBarPalette.border(dark).cgColor
+    }
   }
 
   func setSymbol(_ symbolName: String, fallback: String, pointSize: CGFloat = 13, toolTip: String) {
@@ -158,7 +170,7 @@ final class MenuBarGlassPillView: NSView {
     if #available(macOS 10.15, *) {
       layer?.cornerCurve = .continuous
     }
-    layer?.borderWidth = 0.9
+    layer?.borderWidth = 1
     updateColors()
   }
 
@@ -173,14 +185,8 @@ final class MenuBarGlassPillView: NSView {
 
   private func updateColors() {
     let dark = isDarkAppearance
-    let bg = dark
-      ? NSColor(srgbRed: 0.21, green: 0.22, blue: 0.26, alpha: 0.86)
-      : NSColor.white.withAlphaComponent(0.82)
-    let border = dark
-      ? NSColor.white.withAlphaComponent(0.14)
-      : NSColor.black.withAlphaComponent(0.10)
-    layer?.backgroundColor = bg.cgColor
-    layer?.borderColor = border.cgColor
+    layer?.backgroundColor = MenuBarPalette.surface(dark).cgColor
+    layer?.borderColor = MenuBarPalette.border(dark).cgColor
   }
 }
 
@@ -196,12 +202,8 @@ final class MenuBarClickableCardView: NSView {
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
-    wantsLayer = true
-    layer?.cornerRadius = 18
-    if #available(macOS 10.15, *) {
-      layer?.cornerCurve = .continuous
-    }
-    layer?.borderWidth = 0.85
+    applyMenuBarCorner(MenuBarRadius.medium)
+    layer?.borderWidth = 1
     updateColors()
   }
 
@@ -279,30 +281,16 @@ final class MenuBarClickableCardView: NSView {
     let dark = isDarkAppearance
     let hovering = isHovered && onClick != nil
     if isCopiedHighlight {
-      let greenBg = dark
-        ? NSColor(srgbRed: 0.14, green: 0.27, blue: 0.21, alpha: 0.90)
-        : NSColor(srgbRed: 0.84, green: 0.93, blue: 0.87, alpha: 0.94)
-      let greenBorder = dark
-        ? NSColor(srgbRed: 0.20, green: 0.83, blue: 0.60, alpha: 0.45)
-        : NSColor(srgbRed: 0.10, green: 0.50, blue: 0.27, alpha: 0.35)
-      layer?.backgroundColor = greenBg.cgColor
-      layer?.borderColor = greenBorder.cgColor
+      let green = MenuBarPalette.green(dark)
+      layer?.backgroundColor = green.withAlphaComponent(dark ? 0.16 : 0.10).cgColor
+      layer?.borderColor = green.withAlphaComponent(0.45).cgColor
       return
     }
-    let bg = if dark {
-      hovering
-        ? NSColor(srgbRed: 0.24, green: 0.25, blue: 0.30, alpha: 0.92)
-        : NSColor(srgbRed: 0.19, green: 0.20, blue: 0.24, alpha: 0.82)
-    } else {
-      hovering
-        ? NSColor.white.withAlphaComponent(0.95)
-        : NSColor.white.withAlphaComponent(0.76)
-    }
-    let border = dark
-      ? NSColor.white.withAlphaComponent(hovering ? 0.16 : 0.10)
-      : NSColor.white.withAlphaComponent(hovering ? 0.95 : 0.78)
-    layer?.backgroundColor = bg.cgColor
-    layer?.borderColor = border.cgColor
+    // The app's pane surface; hovering lifts it like the app's list rows.
+    layer?.backgroundColor = (hovering
+      ? (dark ? MenuBarPalette.raised(dark) : MenuBarPalette.rgb(0xF2F2F4))
+      : MenuBarPalette.surface(dark)).cgColor
+    layer?.borderColor = (hovering ? MenuBarPalette.borderStrong(dark) : MenuBarPalette.border(dark)).cgColor
   }
 }
 
@@ -310,7 +298,7 @@ final class MenuBarTotpRingView: NSView {
   var progress: CGFloat = 1.0 {
     didSet { needsDisplay = true }
   }
-  var ringColor: NSColor = .controlAccentColor {
+  var ringColor: NSColor = MenuBarPalette.text {
     didSet { needsDisplay = true }
   }
 
@@ -333,7 +321,7 @@ final class MenuBarTotpRingView: NSView {
     let track = NSBezierPath()
     track.lineWidth = 2.2
     track.appendArc(withCenter: center, radius: radius, startAngle: 0, endAngle: 360)
-    NSColor.secondaryLabelColor.withAlphaComponent(0.22).setStroke()
+    MenuBarPalette.inkMuted(isDarkMenuBar).withAlphaComponent(0.25).setStroke()
     track.stroke()
 
     // Stroked progress arc clockwise from 12 o'clock
@@ -360,16 +348,13 @@ final class MenuBarTotpPillView: NSView {
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     wantsLayer = true
-    layer?.cornerRadius = 12
-    if #available(macOS 10.15, *) {
-      layer?.cornerCurve = .continuous
-    }
+    applyMenuBarCorner(MenuBarRadius.small)
     layer?.backgroundColor = NSColor.clear.cgColor
 
     addSubview(ringView)
 
     codeLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
-    codeLabel.textColor = .labelColor
+    codeLabel.textColor = MenuBarPalette.text
     codeLabel.frame = NSRect(x: 24, y: 4, width: 62, height: 16)
     addSubview(codeLabel)
     toolTip = "Click to copy 2FA code"
@@ -388,12 +373,13 @@ final class MenuBarTotpPillView: NSView {
     } else {
       codeLabel.stringValue = "••• •••"
     }
-    let color: NSColor = urgent ? .systemRed : NSColor(srgbRed: 0.04, green: 0.39, blue: 0.84, alpha: 1.0)
+    // Ink like the app's TOTP ring; red in the last seconds.
+    let color: NSColor = urgent ? MenuBarPalette.errorText : MenuBarPalette.text
     ringView.ringColor = color
     ringView.progress = progress
-    codeLabel.textColor = urgent ? .systemRed : .labelColor
+    codeLabel.textColor = color
     layer?.backgroundColor = isHovered
-      ? NSColor.labelColor.withAlphaComponent(0.08).cgColor
+      ? MenuBarPalette.hover(isDarkMenuBar).cgColor
       : NSColor.clear.cgColor
   }
 
@@ -415,13 +401,19 @@ final class MenuBarTotpPillView: NSView {
   override func mouseEntered(with event: NSEvent) {
     isHovered = true
     NSCursor.pointingHand.set()
-    needsDisplay = true
+    updateHover()
   }
 
   override func mouseExited(with event: NSEvent) {
     isHovered = false
     NSCursor.arrow.set()
-    needsDisplay = true
+    updateHover()
+  }
+
+  private func updateHover() {
+    layer?.backgroundColor = isHovered
+      ? MenuBarPalette.hover(isDarkMenuBar).cgColor
+      : NSColor.clear.cgColor
   }
 
   override func mouseUp(with event: NSEvent) {

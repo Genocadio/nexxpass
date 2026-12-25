@@ -4,8 +4,10 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nexxpass/core/errors/vault_errors.dart';
 import 'package:nexxpass/core/rust_api.dart' as rust;
 import 'package:nexxpass/features/autofill/autofill_platform_service.dart';
+import 'package:nexxpass/features/vault/providers/vault_provider.dart';
 import 'package:nexxpass/features/vault/screens/trash_screen.dart';
 import 'package:nexxpass/features/vault/screens/vault_home_screen.dart';
 import 'package:nexxpass/services/vault_service.dart';
@@ -278,6 +280,41 @@ void main() {
       contains('Keep me'),
     );
     expect(keep, isNotEmpty);
+  }, variant: _macOS);
+
+  testWidgets('the trash keeps itself current and restores optimistically', (
+    tester,
+  ) async {
+    final first = await addLogin('First gone');
+    final second = await addLogin('Second gone');
+    await fakeVault.trashRecord(first);
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: TrashScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('First gone'), findsOneWidget);
+    // No refresh button: the list follows the vault on its own.
+    expect(find.byTooltip('Refresh'), findsNothing);
+
+    // A delete elsewhere in the app updates the vault list; the trash follows.
+    await fakeVault.trashRecord(second);
+    container.read(recordsProvider.notifier).state = await fakeVault
+        .listRecords();
+    await tester.pumpAndSettle();
+    expect(find.text('Second gone'), findsOneWidget);
+
+    // A restore the vault refuses puts the row back and says why.
+    fakeVault.restoreRecordError = const RecordNotFoundError();
+    await tester.tap(find.text('Restore').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Second gone'), findsOneWidget);
+    expect(find.text('First gone'), findsOneWidget);
   }, variant: _macOS);
 
   testWidgets('the desktop view reports on the folder being browsed', (

@@ -7,10 +7,17 @@ import 'package:nexxpass/features/onboarding/screens/onboarding_screen.dart';
 import 'package:nexxpass/features/password_generator/screens/password_generator_screen.dart';
 import 'package:nexxpass/features/password_health/screens/password_health_screen.dart';
 import 'package:nexxpass/features/settings/screens/settings_screen.dart';
+import 'package:nexxpass/features/ssh_agent/ssh_agent_service.dart';
+import 'package:nexxpass/features/ssh_agent/ssh_agent_settings_screen.dart';
 import 'package:nexxpass/features/vault/screens/record_detail_screen.dart';
 import 'package:nexxpass/features/vault/screens/record_edit_screen.dart';
 import 'package:nexxpass/features/vault/screens/trash_screen.dart';
 import 'package:nexxpass/features/vault/screens/vault_home_screen.dart';
+
+import 'dart:typed_data';
+
+import 'package:nexxpass/core/constants/settings_store.dart';
+import 'package:nexxpass/core/rust_api.dart' as rust;
 import 'package:nexxpass/widgets/app_toast.dart';
 
 import '../helpers/vault_service_fake.dart';
@@ -54,6 +61,15 @@ final contrastScreens = <ContrastScreen>[
     'Browser extension',
     (_) => const BrowserExtensionSettingsScreen(),
   ),
+  ContrastScreen('SSH agent', (_) {
+    // Turned on, so the Terminal and Git setup blocks render too.
+    SettingsStore.sshAgentEnabled = true;
+    return Scaffold(
+      body: SshAgentSettingsScreen(
+        service: SshAgentService(core: _ContrastSshCore()),
+      ),
+    );
+  }),
   ContrastScreen('Unlock', (_) => const UnlockScreen()),
   ContrastScreen('Create vault', (_) => const CreateVaultScreen()),
   ContrastScreen('Onboarding', (_) => const OnboardingScreen()),
@@ -64,3 +80,39 @@ final contrastScreens = <ContrastScreen>[
       drive: (t, _) => _toast(t, tone),
     ),
 ];
+
+/// Two SSH keys, one unusable, without the native library.
+class _ContrastSshCore implements SshAgentCore {
+  static rust.SshAgentKey _key(String title, {String problem = ''}) =>
+      rust.SshAgentKey(
+        recordUuid: title,
+        title: title,
+        algorithm: 'ssh-ed25519',
+        fingerprint: 'SHA256:2bEr0GQAbXNrUBo3qPrRUGRdEj1hsIJ2Ck0R1mJXT1A',
+        publicKey: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA $title',
+        keyBlob: Uint8List.fromList(const [1, 2, 3]),
+        usable: problem.isEmpty,
+        problem: problem,
+      );
+
+  @override
+  Future<List<rust.SshAgentKey>> listKeys() async => [
+    _key('Work laptop'),
+    _key('Old RSA key', problem: 'unsupported SSH key type: ssh-rsa'),
+  ];
+
+  @override
+  Future<rust.SshAgentRequest> parse(Uint8List message) =>
+      throw UnimplementedError();
+
+  @override
+  Future<Uint8List> identitiesAnswer(List<rust.SshAgentKey> keys) =>
+      throw UnimplementedError();
+
+  @override
+  Future<Uint8List> sign(
+    String recordUuid,
+    Uint8List keyBlob,
+    Uint8List data,
+  ) => throw UnimplementedError();
+}

@@ -57,11 +57,12 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
     SyncEngine.instance.localVaultWipedNotifier.addListener(
       _handleLocalVaultWiped,
     );
+    // Apply the saved screen capture setting on launch: FLAG_SECURE on
+    // Android, hidden-from-capture windows on macOS.
+    unawaited(
+      PlatformService.setSecureFlag(ref.read(flagSecureEnabledProvider)),
+    );
     if (kIsWeb || !Platform.isMacOS) {
-      // Apply the persisted FLAG_SECURE setting on launch (Android only).
-      unawaited(
-        PlatformService.setSecureFlag(ref.read(flagSecureEnabledProvider)),
-      );
       // Register NexxPass with the system as a credential-transfer export
       // source (Android 16+), so other password managers can pull credentials
       // out. The actual export stays gated behind unlock + confirmation.

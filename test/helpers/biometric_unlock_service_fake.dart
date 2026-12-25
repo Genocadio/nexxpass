@@ -40,12 +40,23 @@ class FakeBiometricUnlockService implements BiometricUnlockService {
   @override
   Future<bool> isEnrolled() async => enrolled;
 
+  /// What [isWatchAvailable] answers.
+  bool watchAvailable = false;
+
+  /// The `allowWatch` of the last [enroll].
+  bool? lastAllowWatch;
+
+  @override
+  Future<bool> isWatchAvailable() async => watchAvailable;
+
   @override
   Future<BiometricSeal> enroll({
     required Uint8List secret,
     required bool allowDeviceCredential,
+    bool allowWatch = false,
   }) async {
     enrollCalls++;
+    lastAllowWatch = allowWatch;
     if (failEnrollWithCancelled) {
       throw const BiometricCancelledException('Prompt cancelled');
     }

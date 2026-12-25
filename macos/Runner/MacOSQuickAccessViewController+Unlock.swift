@@ -71,16 +71,10 @@ extension MacOSQuickAccessViewController {
   func updateMenuBarUnlockActionButton() {
     let hasText = !passwordField.stringValue.isEmpty
     let useBiometric = !hasText && MacOSBiometricHandler.shared.canUseTouchID
-    let accentBlue = NSColor(srgbRed: 0.04, green: 0.39, blue: 0.84, alpha: 1.0)
+    unlockActionButton.isAccent = true
     if useBiometric {
-      unlockActionButton.normalBackgroundColor = accentBlue
-      unlockActionButton.hoverBackgroundColor = accentBlue.withAlphaComponent(0.88)
-      unlockActionButton.iconTintColor = .white
       unlockActionButton.setSymbol("touchid", fallback: "ID", pointSize: 15, toolTip: "Unlock with Touch ID")
     } else {
-      unlockActionButton.normalBackgroundColor = accentBlue
-      unlockActionButton.hoverBackgroundColor = accentBlue.withAlphaComponent(0.88)
-      unlockActionButton.iconTintColor = .white
       unlockActionButton.setSymbol("arrow.right", fallback: "→", pointSize: 14, toolTip: "Unlock")
     }
   }
@@ -97,10 +91,10 @@ extension MacOSQuickAccessViewController {
     passwordField.isEnabled = !busy
     unlockActionButton.isEnabled = !busy
     if let message = message {
-      lockedStatusLabel.textColor = .secondaryLabelColor
+      lockedStatusLabel.textColor = MenuBarPalette.secondaryText
       lockedStatusLabel.stringValue = message
     } else {
-      lockedStatusLabel.textColor = .systemRed
+      lockedStatusLabel.textColor = MenuBarPalette.errorText
     }
   }
 

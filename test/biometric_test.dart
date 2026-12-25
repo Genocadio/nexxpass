@@ -18,6 +18,8 @@ import 'helpers/vault_service_fake.dart';
 
 import 'package:nexxpass/core/utils/platform_ui.dart';
 import 'package:nexxpass/widgets/app_switch.dart';
+import 'package:nexxpass/widgets/macos_ui_ref_kit.dart';
+import 'package:nexxpass/core/constants/settings_store.dart';
 
 const _pw = 'testpassword123';
 
@@ -264,5 +266,156 @@ void main() {
       );
       expect(toggle.value, isFalse);
     });
+  });
+
+  group('Apple Watch unlock (macOS)', () {
+    final macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
+
+    setUp(() => SettingsStore.watchUnlock = false);
+
+    Future<FakeVaultService> enrolledVault() async {
+      final vault = FakeVaultService(hasVault: true);
+      await vault.unlockVault(Uint8List.fromList(_pw.codeUnits));
+      final s = await vault.enrollBiometricSlot(
+        Uint8List.fromList(_pw.codeUnits),
+      );
+      await vault.saveBiometricMeta(
+        keyAlias: 'fake-key',
+        gcmIv: Uint8List.fromList([1, 1, 1]),
+        wrappedSecret: Uint8List.fromList(s),
+        enrolledAt: 0,
+        backing: 'software',
+      );
+      VaultService.instance = vault;
+      return vault;
+    }
+
+    Future<void> pumpPane(
+      WidgetTester tester,
+      FakeBiometricUnlockService bio, {
+      required bool enrolled,
+    }) async {
+      tester.view.physicalSize = const Size(1000, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            biometricUnlockServiceProvider.overrideWithValue(bio),
+            biometricAvailableProvider.overrideWith((ref) => true),
+            biometricEnrolledProvider.overrideWith((ref) => enrolled),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(body: SecuritySettingsScreen(showAppBar: false)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    AppSwitch watchSwitch(WidgetTester tester) => tester.widget<AppSwitch>(
+      find.descendant(
+        of: find.widgetWithText(MacosSettingsRow, 'Also allow Apple Watch'),
+        matching: find.byType(AppSwitch),
+      ),
+    );
+
+    testWidgets('refuses when no Watch can approve', (tester) async {
+      await enrolledVault();
+      final bio = FakeBiometricUnlockService(available: true, enrolled: true);
+      await pumpPane(tester, bio, enrolled: true);
+
+      watchSwitch(tester).onChanged!(true);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('No Apple Watch can approve'), findsOneWidget);
+      expect(bio.enrollCalls, 0);
+      expect(SettingsStore.watchUnlock, isFalse);
+      expect(watchSwitch(tester).value, isFalse);
+    }, variant: macOS);
+
+    testWidgets(
+      'with Touch ID on, turning it on enrolls again with the Watch',
+      (tester) async {
+        final vault = await enrolledVault();
+        final bio = FakeBiometricUnlockService(available: true, enrolled: true)
+          ..watchAvailable = true;
+        await pumpPane(tester, bio, enrolled: true);
+
+        watchSwitch(tester).onChanged!(true);
+        await tester.pumpAndSettle();
+        expect(find.text('Confirm Master Password'), findsOneWidget);
+        await tester.enterText(find.byType(TextField).last, _pw);
+        await tester.tap(find.text('Confirm'));
+        await tester.pumpAndSettle();
+
+        expect(bio.enrollCalls, 1);
+        expect(bio.lastAllowWatch, isTrue);
+        expect(SettingsStore.watchUnlock, isTrue);
+        expect(watchSwitch(tester).value, isTrue);
+        expect(vault.hasBiometricSlot, isTrue);
+        expect(vault.storedBiometricMeta, isNotNull);
+      },
+      variant: macOS,
+    );
+
+    testWidgets('a cancelled re-enrolment turns quick unlock off cleanly', (
+      tester,
+    ) async {
+      final vault = await enrolledVault();
+      final bio = FakeBiometricUnlockService(available: true, enrolled: true)
+        ..watchAvailable = true
+        ..failEnrollWithCancelled = true;
+      await pumpPane(tester, bio, enrolled: true);
+
+      watchSwitch(tester).onChanged!(true);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, _pw);
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+
+      // The slot secret was replaced, so the old key opens nothing: quick
+      // unlock is removed rather than left half-working.
+      expect(bio.destroyCalls, 1);
+      expect(vault.hasBiometricSlot, isFalse);
+      expect(vault.storedBiometricMeta, isNull);
+      expect(SettingsStore.watchUnlock, isFalse);
+      expect(
+        find.textContaining('Touch ID unlock was turned off'),
+        findsOneWidget,
+      );
+    }, variant: macOS);
+
+    testWidgets('with Touch ID off, it is saved for the next enrolment', (
+      tester,
+    ) async {
+      final vault = FakeVaultService(hasVault: true);
+      await vault.unlockVault(Uint8List.fromList(_pw.codeUnits));
+      VaultService.instance = vault;
+      final bio = FakeBiometricUnlockService(available: true, enrolled: false)
+        ..watchAvailable = true;
+      await pumpPane(tester, bio, enrolled: false);
+
+      watchSwitch(tester).onChanged!(true);
+      await tester.pumpAndSettle();
+      expect(find.text('Confirm Master Password'), findsNothing);
+      expect(bio.enrollCalls, 0);
+      expect(SettingsStore.watchUnlock, isTrue);
+
+      // Turning Touch ID on now seals the key with the Watch allowed.
+      tester
+          .widget<AppSwitch>(
+            find.descendant(
+              of: find.widgetWithText(MacosSettingsRow, 'Unlock with Touch ID'),
+              matching: find.byType(AppSwitch),
+            ),
+          )
+          .onChanged!(true);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, _pw);
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+      expect(bio.enrollCalls, 1);
+      expect(bio.lastAllowWatch, isTrue);
+    }, variant: macOS);
   });
 }

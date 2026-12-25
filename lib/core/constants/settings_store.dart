@@ -85,6 +85,53 @@ class SettingsStore {
   static set browserExtensionEnabled(bool v) =>
       _prefs?.setBool('browser_extension_enabled', v);
 
+  // macOS: let a paired Apple Watch unlock the vault as well as Touch ID
+  // (useful with the lid closed). Opt-in: a Watch double-press is a weaker
+  // check than a fingerprint. Fixed into the Keychain key at enrolment.
+  static bool? _inMemoryWatchUnlock;
+  static bool get watchUnlock =>
+      _prefs?.getBool('watch_unlock') ?? _inMemoryWatchUnlock ?? false;
+  static set watchUnlock(bool v) {
+    _inMemoryWatchUnlock = v;
+    _prefs?.setBool('watch_unlock', v);
+  }
+
+  // macOS SSH agent (~/.nxp-ssh.sock). Off by default: turning it on is
+  // what lets local processes ask NexxPass to sign with the vault's SSH keys.
+  static bool? _inMemorySshAgentEnabled;
+  static bool get sshAgentEnabled =>
+      _prefs?.getBool('ssh_agent_enabled') ?? _inMemorySshAgentEnabled ?? false;
+  static set sshAgentEnabled(bool v) {
+    _inMemorySshAgentEnabled = v;
+    _prefs?.setBool('ssh_agent_enabled', v);
+  }
+
+  /// How long an approved (key, program) pair is remembered, in seconds:
+  /// `0` asks every time, `-1` remembers until the vault locks.
+  static const int sshApprovalUntilLock = -1;
+  static int? _inMemorySshApprovalSeconds;
+  static int get sshApprovalSeconds =>
+      _prefs?.getInt('ssh_approval_seconds') ??
+      _inMemorySshApprovalSeconds ??
+      300;
+  static set sshApprovalSeconds(int v) {
+    _inMemorySshApprovalSeconds = v;
+    _prefs?.setInt('ssh_approval_seconds', v);
+  }
+
+  /// SSH key records the agent does not offer (record UUIDs).
+  static List<String>? _inMemorySshHiddenKeys;
+  static List<String> get sshAgentHiddenKeys => List<String>.unmodifiable(
+    _prefs?.getStringList('ssh_agent_hidden_keys') ??
+        _inMemorySshHiddenKeys ??
+        const <String>[],
+  );
+  static set sshAgentHiddenKeys(List<String> uuids) {
+    final cleaned = uuids.toSet().toList()..sort();
+    _inMemorySshHiddenKeys = cleaned;
+    _prefs?.setStringList('ssh_agent_hidden_keys', cleaned);
+  }
+
   // Browser access mode: 'off' | 'ask' | 'allow_all' | 'custom'.
   static String? _inMemoryBrowserAccessMode;
   static String? get browserAccessMode =>

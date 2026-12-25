@@ -38,7 +38,7 @@ extension MacOSQuickAccessViewController {
     if filteredItems.isEmpty {
       let emptyLabel = NSTextField(labelWithString: "No matching credentials found.")
       emptyLabel.font = NSFont.systemFont(ofSize: 12, weight: .regular)
-      emptyLabel.textColor = .secondaryLabelColor
+      emptyLabel.textColor = MenuBarPalette.secondaryText
       emptyLabel.alignment = .center
       emptyLabel.translatesAutoresizingMaskIntoConstraints = false
       NSLayoutConstraint.activate([
@@ -49,14 +49,6 @@ extension MacOSQuickAccessViewController {
       listDocumentView.frame = NSRect(x: 0, y: 0, width: 328, height: 284)
       return
     }
-
-    let palette: [NSColor] = [
-      NSColor(srgbRed: 0.04, green: 0.39, blue: 0.84, alpha: 1.0), // Blue
-      NSColor(srgbRed: 0.48, green: 0.25, blue: 0.75, alpha: 1.0), // Purple
-      NSColor(srgbRed: 0.10, green: 0.50, blue: 0.27, alpha: 1.0), // Green
-      NSColor(srgbRed: 0.71, green: 0.33, blue: 0.04, alpha: 1.0), // Amber
-      NSColor(srgbRed: 0.37, green: 0.37, blue: 0.39, alpha: 1.0)  // Slate
-    ]
 
     let visibleItems = Array(filteredItems.prefix(30))
     var totalHeight: CGFloat = 0
@@ -70,19 +62,12 @@ extension MacOSQuickAccessViewController {
         self?.copyPasswordForIndex(index)
       }
 
-      // Leading 34x34 solid colored circle icon matching Menu bar app.png / dark.png
-      let avatar = NSView(frame: NSRect(x: 12, y: (rowHeight - 34) * 0.5, width: 34, height: 34))
-      avatar.wantsLayer = true
-      avatar.layer?.cornerRadius = 17
+      // A neutral icon tile, like the app's record icons (one accent only).
+      let avatar = MenuBarIconTileView(frame: NSRect(x: 12, y: (rowHeight - 34) * 0.5, width: 34, height: 34))
       let isCard = item.recordType == "card"
       let isPasskeyOnly = item.recordType == "passkey"
       let isAuth = item.recordType == "authenticator"
       let isNote = item.recordType == "secure_note"
-      let colorIndex = abs(item.title.hashValue) % palette.count
-      let badgeColor: NSColor = isCard
-        ? palette[3]
-        : (isNote ? palette[4] : palette[colorIndex])
-      avatar.layer?.backgroundColor = badgeColor.cgColor
 
       let symbolName = isCard
         ? "creditcard"
@@ -91,7 +76,7 @@ extension MacOSQuickAccessViewController {
          let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) {
         let iv = NSImageView(frame: NSRect(x: 8, y: 8, width: 18, height: 18))
         iv.image = img.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13.5, weight: .semibold)) ?? img
-        iv.contentTintColor = .white
+        iv.contentTintColor = MenuBarPalette.text
         avatar.addSubview(iv)
       }
       row.addSubview(avatar)
@@ -99,6 +84,7 @@ extension MacOSQuickAccessViewController {
       let textWidth: CGFloat = item.hasTotp ? 168 : 262
       let titleField = NSTextField(labelWithString: item.title)
       titleField.font = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
+      titleField.textColor = MenuBarPalette.text
       titleField.lineBreakMode = .byTruncatingTail
       titleField.frame = NSRect(x: 56, y: 31, width: textWidth, height: 18)
       row.addSubview(titleField)
@@ -108,7 +94,7 @@ extension MacOSQuickAccessViewController {
         : item.username
       let subField = NSTextField(labelWithString: subText)
       subField.font = NSFont.systemFont(ofSize: 11.5, weight: .regular)
-      subField.textColor = .secondaryLabelColor
+      subField.textColor = MenuBarPalette.secondaryText
       subField.lineBreakMode = .byTruncatingTail
       subField.frame = NSRect(x: 56, y: 12, width: textWidth, height: 16)
       row.addSubview(subField)
@@ -215,11 +201,11 @@ extension MacOSQuickAccessViewController {
     guard let rowInfo = rowViewsByUuid[uuid] else { return }
     rowInfo.card.flashCopied(duration: 1.8)
     rowInfo.subtitleLabel.stringValue = message
-    rowInfo.subtitleLabel.textColor = .systemGreen
+    rowInfo.subtitleLabel.textColor = MenuBarPalette.successText
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
       guard let current = self?.rowViewsByUuid[uuid] else { return }
       current.subtitleLabel.stringValue = current.originalSubtitle
-      current.subtitleLabel.textColor = .secondaryLabelColor
+      current.subtitleLabel.textColor = MenuBarPalette.secondaryText
     }
   }
 
@@ -282,11 +268,11 @@ extension MacOSQuickAccessViewController {
         if let rowInfo = self.rowViewsByUuid[item.uuid] {
           rowInfo.card.flashCopied(duration: 1.8)
           rowInfo.subtitleLabel.stringValue = "✓ Password copied"
-          rowInfo.subtitleLabel.textColor = .systemGreen
+          rowInfo.subtitleLabel.textColor = MenuBarPalette.successText
           DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
             guard let current = self?.rowViewsByUuid[item.uuid] else { return }
             current.subtitleLabel.stringValue = current.originalSubtitle
-            current.subtitleLabel.textColor = .secondaryLabelColor
+            current.subtitleLabel.textColor = MenuBarPalette.secondaryText
           }
         }
         self.showFeedback("✓ Password copied")

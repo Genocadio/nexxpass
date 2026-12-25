@@ -29,6 +29,7 @@
 		<string>/Library/LaunchAgents/</string>
 		<string>/Applications/</string>
 		<string>/.Trash/</string>
+		<string>/.nxp-ssh.sock</string>
 	</array>
 	<!-- DISABLED: Requires developer license
 	<key>com.apple.security.application-groups</key>

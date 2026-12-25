@@ -235,6 +235,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     // Register macOS native Biometric (Touch ID) channel
     MacOSBiometricHandler.shared.register(messenger: flutterViewController.engine.binaryMessenger)
 
+    // Register the SSH agent channel (~/.nxp-ssh.sock; off until enabled)
+    MacOSSshAgent.shared.register(messenger: flutterViewController.engine.binaryMessenger)
+
     RegisterGeneratedPlugins(registry: flutterViewController)
 
     super.awakeFromNib()

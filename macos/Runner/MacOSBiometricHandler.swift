@@ -25,6 +25,11 @@ class MacOSBiometricHandler {
   #endif
   private let keychainAccount = "biometric_key"
   private let userDefaultsKey = "nexxpass_biometric_key_data"
+  /// Which approvals the stored key accepts besides Touch ID, recorded at
+  /// enrolment (not secret: the Keychain access control is what enforces
+  /// them). The unlock prompt offers exactly these, so an approval it
+  /// accepts can always open the key.
+  private let factorsDefaultsKey = "nexxpass_biometric_unlock_factors"
   private var channel: FlutterMethodChannel?
 
   func register(messenger: FlutterBinaryMessenger) {
@@ -55,6 +60,11 @@ class MacOSBiometricHandler {
     case "isEnrolled":
       result(isEnrolled())
 
+    case "isWatchAvailable":
+      // A paired, unlocked Apple Watch on the wrist that can approve.
+      var error: NSError?
+      result(LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithWatch, error: &error))
+
     case "enroll":
       guard let args = call.arguments as? [String: Any],
             let secretData = extractData(args["secret"]) else {
@@ -62,7 +72,13 @@ class MacOSBiometricHandler {
         return
       }
       let allowDeviceCredential = args["allowDeviceCredential"] as? Bool ?? false
-      enroll(secretData: secretData, allowDeviceCredential: allowDeviceCredential, result: result)
+      let allowWatch = args["allowWatch"] as? Bool ?? false
+      enroll(
+        secretData: secretData,
+        allowDeviceCredential: allowDeviceCredential,
+        allowWatch: allowWatch,
+        result: result
+      )
 
     case "unlock":
       guard let args = call.arguments as? [String: Any],
@@ -133,20 +149,51 @@ class MacOSBiometricHandler {
     #endif
   }
 
-  private func getEvaluationPolicy(allowDeviceCredential: Bool) -> LAPolicy {
-    let context = LAContext()
-    var error: NSError?
-    let hasBiometrics = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
-    if hasBiometrics && !allowDeviceCredential {
-      return .deviceOwnerAuthenticationWithBiometrics
+  /// The prompt for a key with these factors. Never widens: without the
+  /// password fallback the login password is never offered, even when Touch
+  /// ID and the Watch are both out of reach. Then the prompt fails, and the
+  /// user unlocks with the master password instead.
+  private func getEvaluationPolicy(allowDeviceCredential: Bool, allowWatch: Bool = false) -> LAPolicy {
+    if allowDeviceCredential {
+      // Touch ID, Apple Watch or the login password.
+      return .deviceOwnerAuthentication
     }
-    return .deviceOwnerAuthentication
+    return allowWatch
+      ? .deviceOwnerAuthenticationWithBiometricsOrWatch
+      : .deviceOwnerAuthenticationWithBiometrics
   }
 
-  private func enroll(secretData: Data, allowDeviceCredential: Bool, result: @escaping FlutterResult) {
+  /// The approvals the stored key was enrolled with, or nil for a key
+  /// enrolled before they were recorded.
+  private func enrolledFactors() -> (passcode: Bool, watch: Bool)? {
+    guard let stored = UserDefaults.standard.dictionary(forKey: factorsDefaultsKey) else {
+      return nil
+    }
+    return (stored["passcode"] as? Bool ?? false, stored["watch"] as? Bool ?? false)
+  }
+
+  /// The unlock prompt's policy: what the key accepts. A key enrolled
+  /// before the factors were recorded gets the strictest prompt (Touch ID
+  /// only); enrolling again records its factors.
+  private func unlockPolicy() -> LAPolicy {
+    guard let factors = enrolledFactors() else {
+      return getEvaluationPolicy(allowDeviceCredential: false)
+    }
+    return getEvaluationPolicy(
+      allowDeviceCredential: factors.passcode,
+      allowWatch: factors.watch
+    )
+  }
+
+  private func enroll(
+    secretData: Data,
+    allowDeviceCredential: Bool,
+    allowWatch: Bool,
+    result: @escaping FlutterResult
+  ) {
     let context = LAContext()
-    let policy = getEvaluationPolicy(allowDeviceCredential: allowDeviceCredential)
-    let promptReason = "Enable Touch ID to unlock your NexxPass vault"
+    let policy = getEvaluationPolicy(allowDeviceCredential: allowDeviceCredential, allowWatch: allowWatch)
+    let promptReason = "turn on quick unlock for your NexxPass vault"
 
     context.evaluatePolicy(policy, localizedReason: promptReason) { [weak self] (success, error) in
       guard let self = self else { return }
@@ -180,10 +227,19 @@ class MacOSBiometricHandler {
           let wrappedSecret = sealedBox.ciphertext + sealedBox.tag
 
           // Store key securely in Keychain (fail closed in Release if Keychain write fails)
-          guard self.saveKeyData(keyData, allowDeviceCredential: allowDeviceCredential, context: context) else {
+          guard self.saveKeyData(
+            keyData,
+            allowDeviceCredential: allowDeviceCredential,
+            allowWatch: allowWatch,
+            context: context
+          ) else {
             result(FlutterError(code: "keychain_error", message: "Could not securely store biometric key in Keychain.", details: nil))
             return
           }
+          UserDefaults.standard.set(
+            ["passcode": allowDeviceCredential, "watch": allowWatch],
+            forKey: self.factorsDefaultsKey
+          )
 
           let response: [String: Any] = [
             "keyAlias": "macos_touch_id_key",
@@ -205,8 +261,8 @@ class MacOSBiometricHandler {
 
   private func unlock(ivData: Data, wrappedSecretData: Data, result: @escaping FlutterResult) {
     let context = LAContext()
-    let policy = getEvaluationPolicy(allowDeviceCredential: true)
-    let promptReason = "Unlock NexxPass vault with Touch ID"
+    let policy = unlockPolicy()
+    let promptReason = "unlock your NexxPass vault"
     let wasMainWindowVisible = MainFlutterWindow.shared?.isVisible ?? false
     MacOSMenuBarAgent.shared.setBiometricUnlockInProgress(true)
 
@@ -280,15 +336,16 @@ class MacOSBiometricHandler {
   }
 
   @discardableResult
-  private func saveKeyData(_ keyData: Data, allowDeviceCredential: Bool, context: LAContext) -> Bool {
-    // 1. Delete existing Keychain item if any
-    let deleteQuery: [String: Any] = [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: keychainService,
-      kSecAttrAccount as String: keychainAccount
-    ]
-    SecItemDelete(deleteQuery as CFDictionary)
-    UserDefaults.standard.removeObject(forKey: userDefaultsKey)
+  private func saveKeyData(
+    _ keyData: Data,
+    allowDeviceCredential: Bool,
+    allowWatch: Bool,
+    context: LAContext
+  ) -> Bool {
+    // 1. Delete the existing key from both keychains. Release stores it in
+    // the data-protection keychain; a delete without that flag only reaches
+    // the legacy one, and the add below would then fail as a duplicate.
+    deleteStoredKey()
 
     #if DEBUG
     // In ad-hoc signed Debug builds (CODE_SIGN_IDENTITY = "-"), every rebuild changes
@@ -301,23 +358,31 @@ class MacOSBiometricHandler {
     #else
     // 2. Try saving with SecAccessControl
     var accessControlError: Unmanaged<CFError>?
+    // Touch ID (the current fingerprints), or any of the opt-in factors.
     var flags: SecAccessControlCreateFlags = [.biometryCurrentSet]
-    if allowDeviceCredential {
-      flags = [.biometryCurrentSet, .or, .devicePasscode]
-    }
+    if allowDeviceCredential { flags.insert(.devicePasscode) }
+    if allowWatch { flags.insert(.watch) }
+    if allowDeviceCredential || allowWatch { flags.insert(.or) }
     var accessControl = SecAccessControlCreateWithFlags(
       kCFAllocatorDefault,
       kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
       flags,
       &accessControlError
     )
+    // Fallbacks never widen what opens the key: `.userPresence` (which
+    // includes the login password) only when the password was chosen, a
+    // Watch-only gate when only the Watch was. Otherwise enrolment fails.
     if accessControl == nil {
-      accessControl = SecAccessControlCreateWithFlags(
-        kCFAllocatorDefault,
-        kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-        [.userPresence],
-        &accessControlError
-      )
+      let fallback: SecAccessControlCreateFlags? =
+        allowDeviceCredential ? [.userPresence] : (allowWatch ? [.watch] : nil)
+      if let fallback = fallback {
+        accessControl = SecAccessControlCreateWithFlags(
+          kCFAllocatorDefault,
+          kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+          fallback,
+          &accessControlError
+        )
+      }
     }
 
     var addQuery: [String: Any] = [
@@ -372,6 +437,13 @@ class MacOSBiometricHandler {
   }
 
   private func destroy() {
+    deleteStoredKey()
+    UserDefaults.standard.removeObject(forKey: factorsDefaultsKey)
+  }
+
+  /// Removes the key wherever an enrolment may have put it: the legacy
+  /// keychain, the data-protection keychain and the Debug copy.
+  private func deleteStoredKey() {
     let deleteLegacyQuery: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: keychainService,

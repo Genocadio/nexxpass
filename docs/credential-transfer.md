@@ -41,7 +41,7 @@ NexxPass implements **both roles**.
 
 | Role | Direction | Trigger | Key code |
 | --- | --- | --- | --- |
-| **Importer** | Into NexxPass | Import dialog → "From Another App" | `PlatformService.importFromProvider()` → `MainActivity.startCredentialTransferImport()` |
+| **Importer** | Into NexxPass | Import dialog → "From Another App" | `PlatformService.importFromProvider()` → `CredentialTransferBridge.startCredentialTransferImport()` (`transfer/`) |
 | **Exporter** | Out of NexxPass | Another provider's import flow selects NexxPass | `CredentialExportActivity` (declared in the manifest) |
 
 ### Importer

@@ -96,12 +96,12 @@ production. **Item P0-1 is therefore a prerequisite for everything else.**
   awaits `vaultExists()` again (which hits the in-memory `_vaultExistsFuture` cache in
   `VaultService`, so it does not touch disk twice, though `registerDbPath()` at `app.dart:71`
   still runs unawaited during initial route mount).
-- `app.dart:65` → `android/.../MainActivity.kt:204-248,215,225-248`:
+- `app.dart:65` → `android/.../transfer/CredentialTransferBridge.kt` (`registerCredentialExport`):
   `BitmapFactory.decodeResource` and `RegisterExportRequest.create(...)` (which bundles a
   WASM matcher from library assets) run synchronously on the **main thread** during startup
   before `ProviderEventsManager.create(...).registerExportAsync(...)` hands off to
   `cryptoExecutor`.
-- Kotlin crypto work is already offloaded via `cryptoExecutor` (`MainActivity.kt:96-127`);
+- Kotlin crypto work is already offloaded via `cryptoExecutor` (`PlatformSecurityHelper.kt`);
   the credential-export prep is the outlier.
 
 ### 3.2 Unlock
@@ -231,7 +231,7 @@ single-threaded without spawning competing worker threads on 2 GB devices. Good.
 | # | Change | Evidence | Risk / gate |
 |---|---|---|---|
 | P1-1 | Reduce or conditionally replace large blurs on low-end | `vault_home_screen.dart:2111,3266,5341` + ~30 sites | Visual A/B before merge |
-| P1-2 | Move credential-export icon decode & `RegisterExportRequest.create` off main thread | `MainActivity.kt:215,225-248` | Framework APIs may need Looper; test API 26/28/30/34 |
+| P1-2 | Move credential-export icon decode & `RegisterExportRequest.create` off main thread | `transfer/CredentialTransferBridge.kt` | Framework APIs may need Looper; test API 26/28/30/34 |
 | P1-3 | Reuse envelopes loaded in `verify_vault_integrity()` for cache warming; avoid eager AEAD decryption of all attachment blobs at unlock (keep manifest BLAKE3 verification, verify attachment AEAD on open) | `core.rs:1704,1730,2095-2110,6842-6855` | All tamper tests pass; first autofill and `/vault` load stay under budget without double SQLite read |
 | P1-4 | Paginated/limited list API; stop cloning full cached list | `records.rs` (`list_records`), `database/mod.rs:521-531` | UI pagination design needed |
 | P1-5 | Tighten R8 keeps; add `strip="symbols"`, `lto="thin"`, `codegen-units=1` to release profile | `proguard-rules.pro:41-64`, `Cargo.toml` | Full release-device smoke test of autofill, passkeys, biometrics |

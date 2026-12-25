@@ -226,20 +226,6 @@ pub struct AttachmentRef {
     pub created_at: i64,
 }
 
-#[cfg(test)]
-mod attachment_ref_tests {
-    use super::AttachmentRef;
-
-    #[test]
-    fn older_attachment_refs_default_to_no_sync_id() {
-        let reference: AttachmentRef = serde_json::from_str(
-            r#"{"aid":3,"filename":"file.pdf","mime":"application/pdf","size":10,"created_at":1}"#,
-        )
-        .unwrap();
-        assert!(reference.sync_id.is_empty());
-    }
-}
-
 /// How a stored URI is compared against the site requesting a fill.
 ///
 /// Fieldless, so there is nothing secret to zeroise; see [`RecordType`].
@@ -826,4 +812,18 @@ pub fn decrypt_record_v2(
     let record: RecordPlaintext = serde_json::from_slice(&padded[RECORD_LEN_PREFIX..end])
         .map_err(|e| deserialise_error("v2", e))?;
     Ok(record)
+}
+
+#[cfg(test)]
+mod attachment_ref_tests {
+    use super::AttachmentRef;
+
+    #[test]
+    fn older_attachment_refs_default_to_no_sync_id() {
+        let reference: AttachmentRef = serde_json::from_str(
+            r#"{"aid":3,"filename":"file.pdf","mime":"application/pdf","size":10,"created_at":1}"#,
+        )
+        .unwrap();
+        assert!(reference.sync_id.is_empty());
+    }
 }

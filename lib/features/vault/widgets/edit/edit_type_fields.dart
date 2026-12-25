@@ -71,6 +71,11 @@ extension _RecordEditTypeFields on _RecordEditScreenState {
     );
   }
 
+  Widget _buildEnvironmentFields() => EnvironmentFields(
+    draft: _env,
+    onMessage: (m) => AppToast.show(context, m),
+  );
+
   Widget _buildSecureNoteFields() =>
       _recordField('Secure note', _secureNoteBodyCtrl, maxLines: 12);
 

@@ -54,7 +54,8 @@ Large entrypoints are thin coordinators over focused files (see CLAUDE.md §3):
 - **macOS** (`macos/Runner/`): `MainFlutterWindow.swift` owns the window only
   and registers `MacOSPlatformChannelHandler`, `MacOSAutofillHandler`,
   `MacOSBiometricHandler`, `MacOSSshAgent` (the `~/.nxp-ssh.sock` agent socket,
-  see `docs/ssh-agent.md`), `MacOSMenuBarAgent` (+ `MacOSMenuBarViews`, `MacOSMenuBarStyle`,
+  see `docs/ssh-agent.md`), `MacOSCliAgent` (`~/.nxp-cli.sock` for the `nxp`
+  command, see `docs/cli-env.md`; both run on `MacOSSocketAgent`), `MacOSMenuBarAgent` (+ `MacOSMenuBarViews`, `MacOSMenuBarStyle`,
   `MacOSQuickAccessViewController` and its extensions) and
   `MacOSBackgroundAndLoginManager`.
 - **Android** (`android/.../nexxpass/`): `MainActivity` wires channels to

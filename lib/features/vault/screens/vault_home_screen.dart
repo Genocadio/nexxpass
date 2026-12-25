@@ -39,6 +39,7 @@ import '../../autofill/screens/autofill_settings_screen.dart';
 import '../../password_generator/screens/password_generator_screen.dart';
 import '../../settings/providers/settings_provider.dart';
 import '../../settings/screens/settings_screen.dart';
+import '../../cli_agent/cli_agent_settings_screen.dart';
 import '../../ssh_agent/ssh_agent_settings_screen.dart';
 import '../../settings/widgets/settings_frosted_widgets.dart';
 import '../providers/vault_provider.dart';
@@ -105,6 +106,7 @@ const _dashboardScopes = <String>[
   'wifi',
   'database',
   'api_credential',
+  'environment',
 ];
 
 /// The label a scope wears — as a card and as the list page's title.
@@ -137,6 +139,11 @@ const _dashboardScopes = <String>[
     CupertinoIcons.slider_horizontal_3,
     scheme.onSurface,
   ),
+  'environment' => (
+    'Environments',
+    CupertinoIcons.square_stack_3d_up,
+    scheme.onSurface,
+  ),
   _ => ('Records', CupertinoIcons.folder, scheme.onSurface),
 };
 
@@ -148,6 +155,7 @@ String _recordTypeLabel(String type) => switch (type) {
   'wifi' => 'Wi-Fi',
   'database' => 'Database',
   'api_credential' => 'API credential',
+  'environment' => 'Environment',
   'authenticator' => 'Authenticator',
   'passkey' => 'Passkey',
   _ => 'Login',

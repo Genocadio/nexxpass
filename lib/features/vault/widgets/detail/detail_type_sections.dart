@@ -255,6 +255,59 @@ extension _RecordDetailTypeSections on _RecordDetailScreenState {
     return tiles;
   }
 
+  /// Read view for an Environment record: where it belongs, then one tile
+  /// per variable (secret values masked), and the whole stage as `.env`.
+  List<Widget> _environmentTiles(rust.Record rec) {
+    final env = rec.environment;
+    if (env == null) return const [];
+    final tiles = <Widget>[
+      _FieldTile(
+        label: 'Project',
+        value: env.project,
+        onCopy: () => _copyToClipboard('Project', env.project),
+      ),
+      _FieldTile(
+        label: env.protected ? 'Stage (protected)' : 'Stage',
+        value: env.stage,
+        onCopy: () => _copyToClipboard('Stage', env.stage),
+      ),
+    ];
+    for (final v in env.entries) {
+      final label = v.disabled ? '${v.key} (disabled)' : v.key;
+      // Nothing to hide in an empty value: dots would suggest a secret.
+      tiles.add(
+        v.secret && v.value.isNotEmpty
+            ? _SecretTile(
+                label: label,
+                value: v.value,
+                onCopy: () => _copyToClipboard(v.key, v.value),
+              )
+            : _FieldTile(
+                label: label,
+                value: v.value.isEmpty ? '(empty)' : v.value,
+                onCopy: () => _copyToClipboard(v.key, v.value),
+              ),
+      );
+    }
+    if (env.entries.isNotEmpty) {
+      tiles.add(
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            key: const ValueKey('env-copy-dotenv'),
+            onPressed: () => _copyToClipboard(
+              '.env',
+              rust.envFormatDotenv(entries: env.entries),
+            ),
+            icon: const Icon(Icons.copy_rounded, size: 18),
+            label: const Text('Copy as .env'),
+          ),
+        ),
+      );
+    }
+    return tiles;
+  }
+
   /// Read view for an API credential.
   List<Widget> _apiCredentialTiles(rust.Record rec) {
     final api = rec.apiCredential;

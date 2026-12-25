@@ -6,6 +6,7 @@ pub mod biometric_tests;
 pub mod cache_invalidation_tests;
 pub mod crypto_kats;
 pub mod device_key_tests;
+pub mod env_tests;
 pub mod export_tests;
 pub mod fido2_tests;
 pub mod generator_tests;

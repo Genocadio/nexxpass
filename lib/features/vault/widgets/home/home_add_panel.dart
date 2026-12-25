@@ -40,6 +40,11 @@ const _addTypeOptions = <_AddTypeOption>[
     icon: Icons.note_alt_rounded,
   ),
   _AddTypeOption(type: 'database', label: 'Database', icon: Icons.dns_rounded),
+  _AddTypeOption(
+    type: 'environment',
+    label: 'Environment',
+    icon: Icons.data_object_rounded,
+  ),
 ];
 
 class _AddTypeOption {
@@ -311,6 +316,7 @@ class _RecentCard extends StatelessWidget {
       'wifi' => Icons.wifi_outlined,
       'database' => Icons.storage_outlined,
       'api_credential' => Icons.api_outlined,
+      'environment' => Icons.data_object_outlined,
       'passkey' => Icons.vpn_key_outlined,
       _ => Icons.key_outlined,
     };
@@ -424,6 +430,7 @@ class _RecentCard extends StatelessWidget {
     'secure_note' => 'Secure note',
     'ssh_key' => 'SSH key',
     'api_credential' => 'API credential',
+    'environment' => 'Environment',
     'authenticator' => 'Authenticator',
     'passkey' => 'Passkey',
     _ => 'Login',

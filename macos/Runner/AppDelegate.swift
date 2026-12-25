@@ -101,6 +101,7 @@ class AppDelegate: FlutterAppDelegate {
   override func applicationWillTerminate(_ notification: Notification) {
     // Leave no `~/.nxp-ssh.sock` pointing at a closed socket.
     MacOSSshAgent.shared.stop()
+    MacOSCliAgent.shared.stop()
     super.applicationWillTerminate(notification)
   }
 

@@ -198,6 +198,7 @@ class RustVaultService extends VaultService
       UsageService.instance.reset();
       // SSH agent approvals last at most until the vault locks.
       SshAgentService.instance.forgetApprovals();
+      CliAgentService.instance.forgetApprovals();
       SettingsStore.clearSensitiveCaches();
       SyncCrypto.instance.clearMemoryCaches();
       SecureStorageService.instance.clearMemoryCaches();

@@ -119,6 +119,28 @@ class SettingsStore {
     _prefs?.setInt('ssh_approval_seconds', v);
   }
 
+  /// The `nxp` command's socket (`~/.nxp-cli.sock`, macOS only).
+  static bool? _inMemoryCliAgentEnabled;
+  static bool get cliAgentEnabled =>
+      _prefs?.getBool('cli_agent_enabled') ?? _inMemoryCliAgentEnabled ?? false;
+  static set cliAgentEnabled(bool v) {
+    _inMemoryCliAgentEnabled = v;
+    _prefs?.setBool('cli_agent_enabled', v);
+  }
+
+  /// How long an approved (project, stage, folder, program) is remembered,
+  /// in seconds: `0` asks every time, `-1` until the vault locks. Protected
+  /// stages are never remembered.
+  static int? _inMemoryCliApprovalSeconds;
+  static int get cliApprovalSeconds =>
+      _prefs?.getInt('cli_approval_seconds') ??
+      _inMemoryCliApprovalSeconds ??
+      900;
+  static set cliApprovalSeconds(int v) {
+    _inMemoryCliApprovalSeconds = v;
+    _prefs?.setInt('cli_approval_seconds', v);
+  }
+
   /// SSH key records the agent does not offer (record UUIDs).
   static List<String>? _inMemorySshHiddenKeys;
   static List<String> get sshAgentHiddenKeys => List<String>.unmodifiable(

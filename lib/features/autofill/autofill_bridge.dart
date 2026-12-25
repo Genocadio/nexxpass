@@ -1109,6 +1109,7 @@ Future<Map<String, Object?>> _saveCredential(Object? arguments) async {
       wifi: sameType ? existing.wifi : null,
       database: sameType ? existing.database : null,
       apiCredential: sameType ? existing.apiCredential : null,
+      environment: sameType ? existing.environment : null,
       passkey: sameType ? existing.passkey : null,
       customFields: existing.customFields,
       securityQuestions: existing.securityQuestions,

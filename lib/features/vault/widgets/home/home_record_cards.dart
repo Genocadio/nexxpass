@@ -30,6 +30,7 @@ class _VaultRecordCard extends StatelessWidget {
       'wifi' => Icons.wifi_outlined,
       'database' => Icons.storage_outlined,
       'api_credential' => Icons.api_outlined,
+      'environment' => Icons.data_object_outlined,
       'passkey' => Icons.vpn_key_outlined,
       _ => Icons.key_outlined,
     };
@@ -236,6 +237,7 @@ class _VaultRecordCard extends StatelessWidget {
     'secure_note' => 'Secure note',
     'ssh_key' => 'SSH key',
     'api_credential' => 'API credential',
+    'environment' => 'Environment',
     'authenticator' => 'Authenticator',
     'passkey' => 'Passkey',
     _ => 'Login',

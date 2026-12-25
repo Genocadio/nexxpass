@@ -25,6 +25,7 @@ extension _RecordEditEditorView on _RecordEditScreenState {
       _RecordKind.wifi => 'Wi-Fi',
       _RecordKind.database => 'database credential',
       _RecordKind.apiCredential => 'API credential',
+      _RecordKind.environment => 'environment',
       _RecordKind.passkey => 'passkey',
     };
     final screenTitle = isNew ? 'Add $kindLabel' : 'Edit $kindLabel';
@@ -216,6 +217,8 @@ extension _RecordEditEditorView on _RecordEditScreenState {
                                 _buildDatabaseFields()
                               else if (_kind == _RecordKind.apiCredential)
                                 _buildApiCredentialFields()
+                              else if (_kind == _RecordKind.environment)
+                                _buildEnvironmentFields()
                               else if (_isPasskey)
                                 _buildPasskeyFields()
                               else

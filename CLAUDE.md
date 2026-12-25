@@ -93,7 +93,8 @@ Before deleting **any** symbol, file, method channel, or dependency, run this ch
 - Keep browser native messaging parent-browser verification (Apple Team ID pinning + TOFU) and ephemeral X25519+AES-GCM IPC intact.
 - Keep `NSPasteboard` concealed/transient/auto-generated + `.currentHostOnly` + `changeCount`-verified auto-clear intact.
 - Touch ID unlock (`MacOSBiometricHandler.swift`): the unlock prompt's `LAPolicy` must match the factors fixed into the Keychain access control at enrolment (Touch ID, opt-in `.watch`, opt-in `.devicePasscode`); never offer the login password unless the fallback was enrolled, and changing a factor means enrolling again.
-- SSH agent (`MacOSSshAgent.swift`, `lib/features/ssh_agent/`, `rust/src/{api,vault}/ssh_agent.rs`): private keys never leave Rust; keep the `getpeereid` same-user check, approval before every signature (cache only per key + program + purpose, never for forwarded connections, cleared on lock), session-bind taint (verifiable host keys only; unsupported types such as RSA are declined, not tainted), login-only signing over forwarded connections, the 64-connection cap, read-only refusal of add/remove/lock, and fail-closed `SSH_AGENT_FAILURE` on any error. Never replace a non-symlink at `~/.nxp-ssh.sock`, and never remove the socket or link while a listener still answers on it (a second instance shares the container path).
+- SSH agent (`MacOSSshAgent.swift`, `lib/features/ssh_agent/`, `rust/src/{api,vault}/ssh_agent.rs`): private keys never leave Rust; keep the `getpeereid` same-user check, approval before every signature (cache only per key + program + purpose, never for forwarded connections, cleared on lock), session-bind taint (verifiable host keys only; unsupported types such as RSA are declined, not tainted), login-only signing over forwarded connections, the 64-connection cap, read-only refusal of add/remove/lock, and fail-closed `SSH_AGENT_FAILURE` on any error. Never replace a non-symlink at `~/.nxp-ssh.sock`, and never remove the socket or link while a listener still answers on it (a second instance shares the container path). Both this and the CLI socket run on `MacOSSocketAgent.swift`: a change there changes both.
+- `nxp` CLI (`MacOSCliAgent.swift`, `lib/features/cli_agent/`, `cli/`, `docs/cli-env.md`): off by default; a locked vault answers only `status`; values (`get`) need the system prompt, remembered only per project + stage + kernel-reported folder + program path + purpose, never for a protected stage, cleared on lock; every `import` asks; client-sent text is sanitised before it is shown. `nxp` holds no vault crypto and no entitlements. Environment records stay out of autofill and CXF, and `sync_merge.rs` merges them per variable.
 
 ### Android
 - Never trust `AssistStructure.ViewNode.webDomain` without `OriginTrust` (pinned browser cert or SSRF-hardened `AssetLinks`).
@@ -133,6 +134,7 @@ were audited and removed; their surviving facts now live in `README.md`,
 - Android autofill & passkeys → `docs/autofill-review.md`
 - Credential transfer (CXP/CXF) → `docs/credential-transfer.md`
 - macOS SSH agent & Git signing → `docs/ssh-agent.md`
+- Environments & the `nxp` command → `docs/cli-env.md`
 - Sync protocol → `docs/zero-knowledge-sync-server-plan.md` (identical copy in `../NexxPassSync/`)
 - Current project status / roadmap → `docs/status.md`
 
@@ -144,6 +146,11 @@ Every refactoring, dead-code removal, or feature change **must** pass all releva
 
 ```bash
 # 1. Rust core (from nexxpass/rust)
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+
+# 1b. nxp CLI (from nexxpass/cli)
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test

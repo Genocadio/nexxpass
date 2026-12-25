@@ -41,6 +41,17 @@ pub(crate) fn project_record_list_item(pt: &stored::RecordPlaintext) -> RecordLi
             .unwrap_or_default()
     } else if is_authenticator {
         authenticator_subtitle(pt.login.as_ref().and_then(|l| l.totp.as_deref()))
+    } else if let Some(env) = pt.environment.as_ref() {
+        // Names and counts only: a list row never shows a value.
+        // The default title is already "project · stage": don't say it twice.
+        let n = env.entries.iter().filter(|e| !e.disabled).count();
+        let count = format!("{n} variable{}", if n == 1 { "" } else { "s" });
+        let place = format!("{} · {}", env.project, env.stage);
+        if pt.title.trim() == place {
+            count
+        } else {
+            format!("{place} · {count}")
+        }
     } else if is_passkey {
         pt.passkey
             .as_ref()
@@ -131,8 +142,11 @@ pub(crate) fn warm_session_caches(session: &state::VaultSession, stored: &[Store
         .collect();
     trash_items.sort_by_key(|a| std::cmp::Reverse(a.trashed_at));
 
+    // Environment records are for the `nxp` CLI only: never offered to a
+    // form, a browser or the system credential picker.
     let autofill_proj: Vec<state::AutofillProjection> = active_records
         .iter()
+        .filter(|s| s.plaintext.record_type != stored::RecordType::Environment)
         .map(|s| project_autofill_item(&s.plaintext))
         .collect();
 

@@ -141,6 +141,7 @@ class FakeVaultService extends VaultService {
     wifi: r.wifi,
     database: r.database,
     apiCredential: r.apiCredential,
+    environment: r.environment,
     passkey: r.passkey,
     customFields: r.customFields,
     securityQuestions: r.securityQuestions,
@@ -188,6 +189,7 @@ class FakeVaultService extends VaultService {
       if (r.wifi != null) 'wifi',
       if (r.database != null) 'database',
       if (r.apiCredential != null) 'api_credential',
+      if (r.environment != null) 'environment',
     ];
     final payloadCount = present.length;
 
@@ -216,6 +218,7 @@ class FakeVaultService extends VaultService {
       rust.RecordType.database => r.database != null && payloadCount == 1,
       rust.RecordType.apiCredential =>
         r.apiCredential != null && payloadCount == 1,
+      rust.RecordType.environment => r.environment != null && payloadCount == 1,
     };
     if (expected) return;
     throw InvalidRecordError(
@@ -239,6 +242,7 @@ class FakeVaultService extends VaultService {
     if (type == rust.RecordType.identity) return 'identity';
     if (type == rust.RecordType.authenticator) return 'authenticator';
     if (type == rust.RecordType.passkey) return 'passkey';
+    if (type == rust.RecordType.environment) return 'environment';
     return 'login';
   }
 
@@ -390,6 +394,7 @@ class FakeVaultService extends VaultService {
       wifi: record.wifi,
       database: record.database,
       apiCredential: record.apiCredential,
+      environment: record.environment,
       passkey: record.passkey,
       customFields: record.customFields,
       securityQuestions: record.securityQuestions,
@@ -1515,6 +1520,7 @@ class FakeVaultService extends VaultService {
           wifi: target.wifi,
           database: target.database,
           apiCredential: target.apiCredential,
+          environment: target.environment,
           passkey: pk,
           customFields: target.customFields,
           securityQuestions: target.securityQuestions,

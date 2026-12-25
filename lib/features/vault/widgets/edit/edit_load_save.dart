@@ -24,6 +24,7 @@ extension _RecordEditLoadSave on _RecordEditScreenState {
           rust.RecordType.database => _RecordKind.database,
           rust.RecordType.apiCredential => _RecordKind.apiCredential,
           rust.RecordType.passkey => _RecordKind.passkey,
+          rust.RecordType.environment => _RecordKind.environment,
           _ => _RecordKind.login,
         };
         _totpCtrl.text = rec.totpSecret ?? '';
@@ -55,6 +56,8 @@ extension _RecordEditLoadSave on _RecordEditScreenState {
           _databasePasswordCtrl.text = database.password ?? '';
           _databaseConnectionCtrl.text = database.connectionString ?? '';
         }
+        final env = rec.environment;
+        if (env != null) _env.load(env);
         final api = rec.apiCredential;
         if (api != null) {
           _apiAuthTypeCtrl.text = api.authType;
@@ -231,6 +234,13 @@ extension _RecordEditLoadSave on _RecordEditScreenState {
     // An authenticator's title is optional: when the user leaves it blank it is
     // derived from the key's own issuer/account below. Every other kind still
     // needs a name to be findable in the list.
+    if (_kind == _RecordKind.environment && _titleCtrl.text.trim().isEmpty) {
+      final project = _env.projectCtrl.text.trim();
+      final stage = _env.stageCtrl.text.trim();
+      if (project.isNotEmpty && stage.isNotEmpty) {
+        _titleCtrl.text = '$project · $stage';
+      }
+    }
     if (_titleCtrl.text.trim().isEmpty && !_isAuthenticator) {
       _setState(() => _errorMessage = 'Title is required.');
       return;
@@ -309,6 +319,16 @@ extension _RecordEditLoadSave on _RecordEditScreenState {
       });
       return;
     }
+    if (_kind == _RecordKind.environment) {
+      final problem = _env.validate();
+      if (problem != null) {
+        _setState(() {
+          _saving = false;
+          _errorMessage = problem;
+        });
+        return;
+      }
+    }
     if (_kind == _RecordKind.wifi && _wifiSsidCtrl.text.trim().isEmpty) {
       _setState(() {
         _saving = false;
@@ -360,8 +380,12 @@ extension _RecordEditLoadSave on _RecordEditScreenState {
       _RecordKind.wifi => rust.RecordType.wifi,
       _RecordKind.database => rust.RecordType.database,
       _RecordKind.apiCredential => rust.RecordType.apiCredential,
+      _RecordKind.environment => rust.RecordType.environment,
       _RecordKind.passkey => rust.RecordType.passkey,
     };
+    final environment = _kind == _RecordKind.environment
+        ? _env.toData()
+        : null;
     final secureNote = _kind == _RecordKind.secureNote
         ? rust.SecureNoteData(
             body: _secureNoteBodyCtrl.text,
@@ -469,6 +493,7 @@ extension _RecordEditLoadSave on _RecordEditScreenState {
             wifi: wifi,
             database: database,
             apiCredential: apiCredential,
+            environment: environment,
             uris: uris,
             folderUuid: _folderUuid,
           ),
@@ -502,6 +527,7 @@ extension _RecordEditLoadSave on _RecordEditScreenState {
             wifi: wifi,
             database: database,
             apiCredential: apiCredential,
+            environment: environment,
             card: card,
             uris: uris,
             // The credential payload and every value the editor does not

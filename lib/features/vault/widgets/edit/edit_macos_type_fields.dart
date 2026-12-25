@@ -535,6 +535,11 @@ extension _RecordEditMacosTypeFields on _RecordEditScreenState {
             ],
           ),
         ),
+      ] else if (_kind == _RecordKind.environment) ...[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: _buildEnvironmentFields(),
+        ),
       ] else if (_kind == _RecordKind.secureNote) ...[
         flatRow(
           label: 'Note',

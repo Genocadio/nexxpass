@@ -8,6 +8,7 @@ export 'rust/api/attachments.dart';
 export 'rust/api/autofill.dart';
 export 'rust/api/biometric.dart';
 export 'rust/api/device_key.dart';
+export 'rust/api/env.dart';
 export 'rust/api/export.dart';
 export 'rust/api/fido2.dart';
 export 'rust/api/folders.dart';

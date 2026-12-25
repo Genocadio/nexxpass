@@ -20,6 +20,7 @@ extension _RecordEditMacosView on _RecordEditScreenState {
       _RecordKind.wifi => 'Wi-Fi',
       _RecordKind.database => 'Database',
       _RecordKind.apiCredential => 'API Key',
+      _RecordKind.environment => 'Environment',
       _RecordKind.passkey => 'Passkey',
     };
     final heading = isNew ? 'New $kindTitle' : 'Edit $kindTitle';
@@ -178,6 +179,11 @@ extension _RecordEditMacosView on _RecordEditScreenState {
                         _RecordKind.apiCredential,
                         CupertinoIcons.slider_horizontal_3,
                         'API Key',
+                      ),
+                      typeChip(
+                        _RecordKind.environment,
+                        CupertinoIcons.square_stack_3d_up,
+                        'Environment',
                       ),
                       typeChip(
                         _RecordKind.secureNote,

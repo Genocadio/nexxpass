@@ -60,6 +60,7 @@ void main() {
     wifi: null,
     database: null,
     apiCredential: null,
+    environment: null,
     passkey: rust.PasskeyData(
       credentialId: 'Y3JlZGVudGlhbC1pZA',
       rpId: 'github.com',

@@ -11,6 +11,7 @@ import '../core/rust_api.dart' as rust;
 import '../core/rust/errors.dart' as frb;
 import '../core/utils/perf_log.dart';
 import '../features/autofill/autofill_platform_service.dart';
+import '../features/cli_agent/cli_agent_service.dart';
 import '../features/ssh_agent/ssh_agent_service.dart';
 import '../features/vault/providers/vault_provider.dart' show formatRecordTitle;
 import 'device_key_service.dart';

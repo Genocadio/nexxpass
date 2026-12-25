@@ -356,6 +356,7 @@ extension _VaultHomeDesktopPanes on _VaultHomeScreenState {
       'wifi' => CupertinoIcons.wifi,
       'database' => CupertinoIcons.cube_box,
       'api_credential' => CupertinoIcons.slider_horizontal_3,
+      'environment' => CupertinoIcons.square_stack_3d_up,
       'passkey' => CupertinoIcons.person_badge_plus,
       _ => CupertinoIcons.person_crop_circle,
     };

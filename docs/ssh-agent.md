@@ -66,8 +66,10 @@ ssh / git ──► ~/.nxp-ssh.sock ─symlink─► <container home>/.nxp-ssh.s
   and when to ask the user.
 - `lib/features/ssh_agent/ssh_agent_settings_screen.dart`: the settings
   pane.
-- `macos/Runner/MacOSSshAgent.swift`: the socket, the symlink, the peer
-  lookup and the Touch ID / password prompt.
+- `macos/Runner/MacOSSshAgent.swift`: the agent's settings for
+  `macos/Runner/MacOSSocketAgent.swift`, which owns the socket, the symlink,
+  the peer lookup and the Touch ID / password prompt (shared with the `nxp`
+  command's socket, `docs/cli-env.md`).
 
 ## Security properties
 

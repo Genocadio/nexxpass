@@ -24,6 +24,7 @@ rust.Record _copyRecordWithFolder(rust.Record record, String folderUuid) {
     wifi: record.wifi,
     database: record.database,
     apiCredential: record.apiCredential,
+    environment: record.environment,
     passkey: record.passkey,
     customFields: record.customFields,
     securityQuestions: record.securityQuestions,

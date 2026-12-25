@@ -183,6 +183,7 @@ extension _RecordEditTotpLink on _RecordEditScreenState {
           wifi: existing.wifi,
           database: existing.database,
           apiCredential: existing.apiCredential,
+          environment: existing.environment,
           passkey: existing.passkey,
           customFields: existing.customFields,
           securityQuestions: existing.securityQuestions,

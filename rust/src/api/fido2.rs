@@ -389,6 +389,7 @@ pub fn register_passkey(
                     wifi: None,
                     database: None,
                     api_credential: None,
+                    environment: None,
                     passkey: Some(passkey),
                     custom_fields: Vec::new(),
                     security_questions: Vec::new(),

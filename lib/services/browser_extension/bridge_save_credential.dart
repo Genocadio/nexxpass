@@ -220,6 +220,7 @@ Future<Map<String, dynamic>> _handleSaveCredential(
       wifi: existing.wifi,
       database: existing.database,
       apiCredential: existing.apiCredential,
+      environment: existing.environment,
       passkey: existing.passkey,
       customFields: mergedCustomFields,
       securityQuestions: existing.securityQuestions,

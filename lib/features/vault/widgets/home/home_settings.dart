@@ -97,6 +97,13 @@ extension _VaultHomeSettings on _VaultHomeScreenState {
         scheme: scheme,
       ),
       _buildSettingsSidebarItem(
+        category: SettingsCategory.cliAgent,
+        icon: CupertinoIcons.command,
+        badgeColor: scheme.onSurface,
+        title: 'Command Line',
+        scheme: scheme,
+      ),
+      _buildSettingsSidebarItem(
         category: SettingsCategory.importExport,
         icon: CupertinoIcons.arrow_up_arrow_down,
         badgeColor: scheme.onSurface,
@@ -295,6 +302,7 @@ extension _VaultHomeSettings on _VaultHomeScreenState {
         showAppBar: false,
       ),
       SettingsCategory.sshAgent => const SshAgentSettingsScreen(),
+      SettingsCategory.cliAgent => const CliAgentSettingsScreen(),
       SettingsCategory.about => const AboutSettingsScreen(showAppBar: false),
     };
 

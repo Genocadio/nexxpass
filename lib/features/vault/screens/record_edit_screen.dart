@@ -27,6 +27,8 @@ import '../../../core/utils/platform_ui.dart';
 import '../../../widgets/app_toast.dart';
 import '../../../widgets/rounded_spinner.dart';
 import '../../../widgets/app_switch.dart';
+import '../../env/env_draft.dart';
+import '../../env/widgets/environment_fields.dart';
 
 part '../widgets/edit/edit_load_save.dart';
 part '../widgets/edit/edit_identity_fields.dart';
@@ -62,6 +64,9 @@ enum _RecordKind {
   wifi,
   database,
   apiCredential,
+
+  /// Environment variables for one project and stage (`docs/cli-env.md`).
+  environment,
 
   /// A standalone WebAuthn credential. Its private key lives in the record's
   /// `passkey` payload, which the editor never rewrites — the form offers
@@ -159,6 +164,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
   final _apiUsernameCtrl = TextEditingController();
   final _apiPasswordCtrl = TextEditingController();
   bool _wifiHidden = false;
+
+  /// Project, stage and variables of an Environment record.
+  final _env = EnvDraft();
 
   // Authenticator key: an otpauth:// link or a bare base32 secret. Shared by
   // a login (optional 2FA) and an authenticator-only record (required).
@@ -371,6 +379,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     _defaultPhoneIndex,
     _hasInlineIdentityCard ? '1' : '0',
     for (final c in _allControllers) c.text,
+    if (_kind == _RecordKind.environment) _env.signature,
     for (final row in _uris)
       '${row.uri}\u0001${row.matchMode}\u0001${row.pattern}',
   ].join('\u0000');
@@ -415,6 +424,7 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     if (_phoneControllers.isEmpty) {
       _phoneControllers.add(TextEditingController()..addListener(_touch));
     }
+    _env.addListener(_touch);
     for (final controller in _allControllers) {
       controller.addListener(_touch);
     }
@@ -443,6 +453,8 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
           _kind = _RecordKind.database;
         case 'apiCredential':
           _kind = _RecordKind.apiCredential;
+        case 'environment':
+          _kind = _RecordKind.environment;
         case 'login':
         case null:
         default:
@@ -483,6 +495,9 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
     for (final controller in _allControllers) {
       controller.removeListener(_touch);
     }
+    _env
+      ..removeListener(_touch)
+      ..dispose();
     _titleCtrl.dispose();
     _usernameCtrl.dispose();
     _passwordCtrl.dispose();
@@ -557,7 +572,8 @@ class _RecordEditScreenState extends ConsumerState<RecordEditScreen> {
       _kind == _RecordKind.sshKey ||
       _kind == _RecordKind.wifi ||
       _kind == _RecordKind.database ||
-      _kind == _RecordKind.apiCredential;
+      _kind == _RecordKind.apiCredential ||
+      _kind == _RecordKind.environment;
 
   void _addUri() {
     setState(() {

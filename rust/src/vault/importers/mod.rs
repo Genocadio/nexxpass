@@ -8,10 +8,10 @@ use std::collections::HashMap;
 use std::io::{Cursor, Read};
 
 use crate::vault::records::{
-    ApiCredentialData, CardData, CustomField, CustomFieldValue, DatabaseData, IdentityData,
-    LinkedRecordRef, LoginData, PasskeyData, PasswordHistoryEntry, RecordPlaintext, RecordType,
-    RecordUri, SecureNoteData, SecureNoteFormat, SecurityQuestion, SshKeyData, UriMatchMode,
-    WifiData,
+    ApiCredentialData, CardData, CustomField, CustomFieldValue, DatabaseData, EnvironmentData,
+    IdentityData, LinkedRecordRef, LoginData, PasskeyData, PasswordHistoryEntry, RecordPlaintext,
+    RecordType, RecordUri, SecureNoteData, SecureNoteFormat, SecurityQuestion, SshKeyData,
+    UriMatchMode, WifiData,
 };
 
 macro_rules! debug_eprintln {
@@ -77,6 +77,7 @@ pub struct ImportedRecord {
     pub wifi: Option<WifiData>,
     pub database: Option<DatabaseData>,
     pub api_credential: Option<ApiCredentialData>,
+    pub environment: Option<EnvironmentData>,
     /// Passkey rides alongside the login it belongs to (Bitwarden files its
     /// credentials under `login.fido2Credentials`).
     pub passkey: Option<PasskeyData>,

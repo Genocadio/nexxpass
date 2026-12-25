@@ -66,6 +66,7 @@ mod tests {
             wifi: None,
             database: None,
             api_credential: None,
+            environment: None,
             passkey: None,
             custom_fields: vec![],
             security_questions: vec![],

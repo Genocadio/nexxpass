@@ -1,0 +1,26 @@
+[package]
+name = "nxp"
+version = "0.1.0"
+edition = "2021"
+description = "NexxPass environment variables for your shell: runs a command with a project's stage from the NexxPass app"
+license = "MIT"
+publish = false
+
+# Deliberately tiny: no vault crypto, no network. It only talks to the
+# running NexxPass app over ~/.nxp-cli.sock (docs/cli-env.md).
+[dependencies]
+serde_json = "1"
+libc = "0.2"
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
+panic = "abort"
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"

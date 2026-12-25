@@ -735,6 +735,9 @@ These features have code in place but need further integration or testing.
 - macOS SSH agent (opt-in): `~/.nxp-ssh.sock` serves the vault's Ed25519 /
   ECDSA SSH keys to `ssh`, `git` and other Terminal tools, with Touch ID
   approval per use and Git commit signing (`docs/ssh-agent.md`)
+- Environments: per-project, per-stage environment variables with `.env`
+  paste/copy and per-variable sync merge; on macOS the opt-in `nxp` command
+  runs programs with a stage's variables after Touch ID (`docs/cli-env.md`)
 - Android browsers keep working through the framework: URL-domain matching,
   compat packages for url-bars, Chrome's *Autofill using another service*
   opt-in
@@ -891,6 +894,7 @@ cd rust && cargo clippy --all-targets --all-features -- -D warnings  # 0 lints, 
 | Passkeys (WebAuthn) | ✅ Implemented | Software ES256 authenticator via the Android 14+ credential provider |
 | Accessibility fill fallback | ✅ Implemented (opt-in) | Off by default; user always picks from the vault, never auto-fills |
 | SSH agent (macOS) | ✅ Implemented (opt-in) | Keys never leave Rust; same-user peers only; Touch ID per signature or a short approval window; forwarded agents sign logins only; read-only; RSA user keys not supported |
+| Environments + `nxp` (macOS) | ✅ Implemented (opt-in CLI) | One record per project and stage; `.env` import/export; `${VAR}` expansion within a stage; per-variable sync merge; never autofilled; values need Touch ID, protected stages every time |
 | Wi-Fi / SSH / database / API records | ✅ Implemented | Same encrypted envelope as every other record; each has its own detail read view |
 | Record detail read view | ✅ Implemented | Every record kind has its own layout; secrets are masked with a per-field reveal |
 | Autofill type gating | ✅ Implemented | An allow-list: only login / card / identity reach a form; every other kind is skipped before matching |

@@ -92,6 +92,7 @@ pub fn three_way_merge(
             "tags" => merge_string_set(bv.as_ref(), &lv, &rv),
             "password_history" => merge_history(&lv, &rv),
             "login" => merge_login(bv.as_ref(), lv, rv, &mut conflicted),
+            "environment" => merge_environment(bv.as_ref(), lv, rv, &mut conflicted),
             _ => resolve(bv.as_ref(), lv, rv, &mut conflicted),
         };
         out.insert(key, merged);
@@ -235,6 +236,83 @@ fn merge_history(local: &Value, remote: &Value) -> Value {
         }
     }
     out.sort_by_key(|e| std::cmp::Reverse(e.get("changed_at").and_then(Value::as_i64)));
+    Value::Array(out)
+}
+
+/// Environment records merge per variable: one device adding `STRIPE_KEY`
+/// while another edits `REDIS_URL` keeps both; a variable deleted on one side
+/// and untouched on the other is removed; two different edits to the same
+/// variable keep the local one and mark the record conflicted. Order follows
+/// the local side, with variables new on the remote side appended.
+fn merge_environment(
+    base: Option<&Value>,
+    local: Value,
+    remote: Value,
+    conflicted: &mut bool,
+) -> Value {
+    let (Value::Object(l), Value::Object(r)) = (&local, &remote) else {
+        return resolve(base, local, remote, conflicted);
+    };
+    let b = match base {
+        Some(Value::Object(b)) => Some(b),
+        _ => None,
+    };
+    let mut out = Map::new();
+    for key in union_keys(&[Some(l), Some(r), b]) {
+        let lv = l.get(&key).cloned().unwrap_or(Value::Null);
+        let rv = r.get(&key).cloned().unwrap_or(Value::Null);
+        let bv = b.map(|b| b.get(&key).cloned().unwrap_or(Value::Null));
+        let merged = if key == "entries" {
+            merge_env_entries(bv.as_ref(), &lv, &rv, conflicted)
+        } else {
+            resolve(bv.as_ref(), lv, rv, conflicted)
+        };
+        out.insert(key, merged);
+    }
+    Value::Object(out)
+}
+
+fn merge_env_entries(
+    base: Option<&Value>,
+    local: &Value,
+    remote: &Value,
+    conflicted: &mut bool,
+) -> Value {
+    fn by_key(v: Option<&Value>) -> Vec<(String, Value)> {
+        v.and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|e| {
+                        let k = e.get("key")?.as_str()?.to_string();
+                        Some((k, e.clone()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+    let (l, r) = (by_key(Some(local)), by_key(Some(remote)));
+    // With no common ancestor every difference is a conflict, as elsewhere.
+    let b = base.map(|b| by_key(Some(b)));
+    let find = |list: &[(String, Value)], k: &str| {
+        list.iter()
+            .find(|(key, _)| key == k)
+            .map(|(_, v)| v.clone())
+            .unwrap_or(Value::Null)
+    };
+    let mut order: Vec<String> = l.iter().map(|(k, _)| k.clone()).collect();
+    for (k, _) in &r {
+        if !order.contains(k) {
+            order.push(k.clone());
+        }
+    }
+    let mut out = Vec::new();
+    for k in order {
+        let bv = b.as_ref().map(|b| find(b, &k));
+        let merged = resolve(bv.as_ref(), find(&l, &k), find(&r, &k), conflicted);
+        if !merged.is_null() {
+            out.push(merged);
+        }
+    }
     Value::Array(out)
 }
 

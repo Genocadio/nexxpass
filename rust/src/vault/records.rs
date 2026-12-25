@@ -56,6 +56,11 @@ pub enum RecordType {
     /// inside the record envelope like every other secret. Appended last so
     /// existing variant indices stay stable.
     Passkey,
+    /// Environment variables for one project and stage (`docs/cli-env.md`).
+    /// Never offered by autofill. Appended last so indices stay stable;
+    /// app versions before it quarantine such records instead of showing
+    /// them.
+    Environment,
 }
 
 impl Zeroize for RecordType {
@@ -391,6 +396,51 @@ pub struct DatabaseData {
     pub options: Vec<CustomField>,
 }
 
+/// Environment variables for one `(project, stage)`, e.g. `billing-api` /
+/// `production` (`docs/cli-env.md`). One record per stage, so stages sync,
+/// merge and (later) share independently.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct EnvironmentData {
+    /// Project slug, e.g. `billing-api`; groups stages in the app and CLI.
+    pub project: String,
+    /// Stage name, e.g. `development`, `staging`, `production`.
+    pub stage: String,
+    /// Always ask before handing these to the CLI; approvals are never
+    /// remembered. On by default for production-like stage names.
+    #[serde(default)]
+    pub protected: bool,
+    /// Variables in `.env` order.
+    #[serde(default)]
+    pub entries: Vec<EnvVar>,
+}
+
+/// One environment variable.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct EnvVar {
+    /// A POSIX name: `[A-Za-z_][A-Za-z0-9_]*`.
+    pub key: String,
+    /// The value; `${OTHER}` expands from the same stage.
+    pub value: String,
+    /// Masked in the app and in `nxp run --mask` output. Defaults to true:
+    /// unknown means secret.
+    #[serde(default = "default_true")]
+    pub secret: bool,
+    /// A comment, kept on `.env` import and export.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    /// Kept but not exported (`# KEY=value` in a `.env`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub disabled: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 /// API key, bearer/basic token and OAuth client credential shapes.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct ApiCredentialData {
@@ -604,6 +654,10 @@ pub struct RecordPlaintext {
     pub database: Option<DatabaseData>,
     #[serde(default)]
     pub api_credential: Option<ApiCredentialData>,
+    /// Skipped when empty so records of every other type serialise exactly
+    /// as before (older app versions ignore the absent field).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<EnvironmentData>,
     /// A passkey (WebAuthn/FIDO2) credential. May ride alongside a `login`
     /// payload (a login that also holds a passkey) or stand alone on a
     /// `Passkey`-type record.

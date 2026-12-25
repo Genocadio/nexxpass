@@ -220,6 +220,7 @@ extension _RecordEditKindSelector on _RecordEditScreenState {
       _RecordKind.wifi => 'Wi-Fi',
       _RecordKind.database => 'Database',
       _RecordKind.apiCredential => 'API Credential',
+      _RecordKind.environment => 'Environment',
       _RecordKind.passkey => 'Passkey',
     };
     final currentKindIcon = switch (_kind) {
@@ -232,6 +233,7 @@ extension _RecordEditKindSelector on _RecordEditScreenState {
       _RecordKind.wifi => Icons.wifi_rounded,
       _RecordKind.database => Icons.storage_rounded,
       _RecordKind.apiCredential => Icons.api_rounded,
+      _RecordKind.environment => Icons.data_object_rounded,
       _RecordKind.passkey => Icons.fingerprint_rounded,
     };
 
@@ -481,4 +483,5 @@ const _kCreatableKinds = <(_RecordKind, IconData, String)>[
   (_RecordKind.wifi, Icons.wifi_rounded, 'Wi-Fi'),
   (_RecordKind.database, Icons.storage_rounded, 'Database'),
   (_RecordKind.apiCredential, Icons.api_rounded, 'API Credential'),
+  (_RecordKind.environment, Icons.data_object_rounded, 'Environment'),
 ];

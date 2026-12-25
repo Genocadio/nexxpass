@@ -90,6 +90,10 @@ Every vault item — regardless of `RecordType` — shares a common encrypted en
   - `username`, `password`, `token`, `clientId`, `clientSecret`, `refreshToken`, `scopes`, `audience`, `tokenUrl`, `expiresAt`
 - **Works with:** macOS/Android/iOS apps, E2EE Sync.
 
+### 2.11 Environment (`RecordType.environment`)
+- **Fields (`EnvironmentData`):** `project`, `stage`, `protected`, `entries` (`List<EnvVar>`: `key`, `value`, `secret`, `note`, `disabled`).
+- **Works with:** macOS/Android apps, `.env` paste/copy, the macOS `nxp` command, per-variable E2EE Sync merge. Never autofilled. See `docs/cli-env.md`.
+
 ---
 
 ## 3. Platform & Feature Support Matrix
@@ -106,6 +110,7 @@ Every vault item — regardless of `RecordType` — shares a common encrypted en
 | **Wi-Fi** | Full | — | — | — | — | Yes |
 | **Database** | Full | — | — | — | — | Yes |
 | **API Credential** | Full | — | — | — | — | Yes |
+| **Environment** | Full | — | — | — | — | Yes (per variable) |
 
 ---
 

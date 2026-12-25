@@ -73,7 +73,9 @@ class SyncEngine {
     stateNotifier.value = SyncState.error;
   }
 
-  /// Notifier incremented whenever remote mutations are pulled and merged into local vault.
+  /// Incremented whenever the vault changes outside the UI: remote mutations
+  /// pulled and merged, or a write from the `nxp` command (`nxp import`).
+  /// Open screens reload their lists on it.
   final ValueNotifier<int> syncRevisionNotifier = ValueNotifier<int>(0);
   final ValueNotifier<String> progressNotifier = ValueNotifier<String>('idle');
 

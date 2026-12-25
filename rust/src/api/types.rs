@@ -45,6 +45,8 @@ pub enum RecordType {
     /// A passkey (WebAuthn/FIDO2) credential. Appended last so existing
     /// variant indices stay stable.
     Passkey,
+    /// Environment variables for one project and stage.
+    Environment,
 }
 
 /// One website/app a record is associated with, plus how to match it.
@@ -204,6 +206,26 @@ pub struct ApiCredentialData {
     pub expires_at: Option<i64>,
 }
 
+/// Environment variables for one project and stage (`docs/cli-env.md`).
+#[derive(Debug, Clone, Default)]
+pub struct EnvironmentData {
+    pub project: String,
+    pub stage: String,
+    /// Always ask before the CLI gets these; never remembered.
+    pub protected: bool,
+    pub entries: Vec<EnvVar>,
+}
+
+/// One environment variable.
+#[derive(Debug, Clone, Default)]
+pub struct EnvVar {
+    pub key: String,
+    pub value: String,
+    pub secret: bool,
+    pub note: String,
+    pub disabled: bool,
+}
+
 /// A passkey (WebAuthn/FIDO2) credential.
 ///
 /// The private key is a raw 32-byte P-256 scalar, base64url-encoded, sealed
@@ -352,6 +374,7 @@ pub struct Record {
     pub wifi: Option<WifiData>,
     pub database: Option<DatabaseData>,
     pub api_credential: Option<ApiCredentialData>,
+    pub environment: Option<EnvironmentData>,
     /// A passkey (WebAuthn/FIDO2) credential. May ride alongside a `login`
     /// payload or stand alone on a `Passkey`-type record.
     pub passkey: Option<PasskeyData>,
@@ -410,6 +433,7 @@ pub struct NewRecord {
     pub wifi: Option<WifiData>,
     pub database: Option<DatabaseData>,
     pub api_credential: Option<ApiCredentialData>,
+    pub environment: Option<EnvironmentData>,
     /// A passkey (WebAuthn/FIDO2) credential. May ride alongside a `login`
     /// payload or stand alone on a `Passkey`-type record.
     pub passkey: Option<PasskeyData>,
@@ -450,6 +474,7 @@ impl Default for NewRecord {
             wifi: None,
             database: None,
             api_credential: None,
+            environment: None,
             passkey: None,
             custom_fields: Vec::new(),
             security_questions: Vec::new(),

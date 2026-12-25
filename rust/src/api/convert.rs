@@ -2,9 +2,10 @@
 
 use super::match_ranks::parse_app_uri;
 use super::types::{
-    ApiCredentialData, AttachmentInfo, CardData, CustomField, DatabaseData, Folder, IdentityData,
-    LinkedRecordRef, LoginData, PasskeyData, PasswordHistoryEntry, Record, RecordType, RecordUri,
-    SecureNoteData, SecurityQuestion, SshKeyData, WifiData,
+    ApiCredentialData, AttachmentInfo, CardData, CustomField, DatabaseData, EnvVar,
+    EnvironmentData, Folder, IdentityData, LinkedRecordRef, LoginData, PasskeyData,
+    PasswordHistoryEntry, Record, RecordType, RecordUri, SecureNoteData, SecurityQuestion,
+    SshKeyData, WifiData,
 };
 use crate::errors::NexxError;
 use crate::vault::records as stored;
@@ -263,6 +264,46 @@ pub(crate) fn to_stored_api_credential(
     })
 }
 
+pub(crate) fn to_stored_environment(
+    data: &Option<EnvironmentData>,
+) -> Option<stored::EnvironmentData> {
+    data.as_ref().map(|d| stored::EnvironmentData {
+        project: d.project.trim().to_string(),
+        stage: d.stage.trim().to_string(),
+        protected: d.protected,
+        entries: d
+            .entries
+            .iter()
+            .map(|e| stored::EnvVar {
+                key: e.key.trim().to_string(),
+                value: e.value.clone(),
+                secret: e.secret,
+                note: e.note.clone(),
+                disabled: e.disabled,
+            })
+            .collect(),
+    })
+}
+
+fn from_stored_environment(data: &Option<stored::EnvironmentData>) -> Option<EnvironmentData> {
+    data.as_ref().map(|d| EnvironmentData {
+        project: d.project.clone(),
+        stage: d.stage.clone(),
+        protected: d.protected,
+        entries: d
+            .entries
+            .iter()
+            .map(|e| EnvVar {
+                key: e.key.clone(),
+                value: e.value.clone(),
+                secret: e.secret,
+                note: e.note.clone(),
+                disabled: e.disabled,
+            })
+            .collect(),
+    })
+}
+
 fn from_stored_api_credential(
     data: &Option<stored::ApiCredentialData>,
 ) -> Option<ApiCredentialData> {
@@ -360,6 +401,7 @@ pub(crate) fn stored_record_type(record_type: RecordType) -> stored::RecordType 
         RecordType::Database => stored::RecordType::Database,
         RecordType::ApiCredential => stored::RecordType::ApiCredential,
         RecordType::Passkey => stored::RecordType::Passkey,
+        RecordType::Environment => stored::RecordType::Environment,
     }
 }
 
@@ -398,6 +440,9 @@ pub(crate) fn validate_record_payload(record: &RecordPlaintext) -> Result<(), Ne
         }
         if record.api_credential.is_some() {
             v.push("api_credential");
+        }
+        if record.environment.is_some() {
+            v.push("environment");
         }
         v
     };
@@ -441,6 +486,12 @@ pub(crate) fn validate_record_payload(record: &RecordPlaintext) -> Result<(), Ne
         stored::RecordType::Wifi => record.wifi.is_some() && payload_count == 1,
         stored::RecordType::Database => record.database.is_some() && payload_count == 1,
         stored::RecordType::ApiCredential => record.api_credential.is_some() && payload_count == 1,
+        stored::RecordType::Environment => {
+            record.environment.is_some() && payload_count == 1 && {
+                crate::vault::env::validate(record.environment.as_ref())?;
+                true
+            }
+        }
     };
     if expected {
         Ok(())
@@ -736,6 +787,7 @@ pub(crate) fn record_from_plaintext(pt: &RecordPlaintext) -> Record {
             stored::RecordType::Database => RecordType::Database,
             stored::RecordType::ApiCredential => RecordType::ApiCredential,
             stored::RecordType::Passkey => RecordType::Passkey,
+            stored::RecordType::Environment => RecordType::Environment,
         },
         login: from_stored_login(&pt.login),
         secure_note: from_stored_secure_note(&pt.secure_note),
@@ -745,6 +797,7 @@ pub(crate) fn record_from_plaintext(pt: &RecordPlaintext) -> Record {
         wifi: from_stored_wifi(&pt.wifi),
         database: from_stored_database(&pt.database),
         api_credential: from_stored_api_credential(&pt.api_credential),
+        environment: from_stored_environment(&pt.environment),
         passkey: from_stored_passkey(&pt.passkey),
         custom_fields: from_stored_custom_fields(&pt.custom_fields),
         security_questions: from_stored_security_questions(&pt.security_questions),

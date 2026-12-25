@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `effective_login_from_record`, `effective_login`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class ApiCredentialData {
   final String authType;
@@ -335,6 +335,79 @@ class DatabaseData {
           sslMode == other.sslMode &&
           connectionString == other.connectionString &&
           options == other.options;
+}
+
+/// One environment variable.
+class EnvVar {
+  final String key;
+  final String value;
+  final bool secret;
+  final String note;
+  final bool disabled;
+
+  const EnvVar({
+    required this.key,
+    required this.value,
+    required this.secret,
+    required this.note,
+    required this.disabled,
+  });
+
+  static Future<EnvVar> default_() =>
+      RustLib.instance.api.crateApiTypesEnvVarDefault();
+
+  @override
+  int get hashCode =>
+      key.hashCode ^
+      value.hashCode ^
+      secret.hashCode ^
+      note.hashCode ^
+      disabled.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EnvVar &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          value == other.value &&
+          secret == other.secret &&
+          note == other.note &&
+          disabled == other.disabled;
+}
+
+/// Environment variables for one project and stage (`docs/cli-env.md`).
+class EnvironmentData {
+  final String project;
+  final String stage;
+
+  /// Always ask before the CLI gets these; never remembered.
+  final bool protected;
+  final List<EnvVar> entries;
+
+  const EnvironmentData({
+    required this.project,
+    required this.stage,
+    required this.protected,
+    required this.entries,
+  });
+
+  static Future<EnvironmentData> default_() =>
+      RustLib.instance.api.crateApiTypesEnvironmentDataDefault();
+
+  @override
+  int get hashCode =>
+      project.hashCode ^ stage.hashCode ^ protected.hashCode ^ entries.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EnvironmentData &&
+          runtimeType == other.runtimeType &&
+          project == other.project &&
+          stage == other.stage &&
+          protected == other.protected &&
+          entries == other.entries;
 }
 
 /// Something approaching its expiry date (a card, passport or licence).
@@ -760,6 +833,7 @@ class NewRecord {
   final WifiData? wifi;
   final DatabaseData? database;
   final ApiCredentialData? apiCredential;
+  final EnvironmentData? environment;
 
   /// A passkey (WebAuthn/FIDO2) credential. May ride alongside a `login`
   /// payload or stand alone on a `Passkey`-type record.
@@ -798,6 +872,7 @@ class NewRecord {
     this.wifi,
     this.database,
     this.apiCredential,
+    this.environment,
     this.passkey,
     this.customFields = const [],
     this.securityQuestions = const [],
@@ -830,6 +905,7 @@ class NewRecord {
       wifi.hashCode ^
       database.hashCode ^
       apiCredential.hashCode ^
+      environment.hashCode ^
       passkey.hashCode ^
       customFields.hashCode ^
       securityQuestions.hashCode ^
@@ -861,6 +937,7 @@ class NewRecord {
           wifi == other.wifi &&
           database == other.database &&
           apiCredential == other.apiCredential &&
+          environment == other.environment &&
           passkey == other.passkey &&
           customFields == other.customFields &&
           securityQuestions == other.securityQuestions &&
@@ -1107,6 +1184,7 @@ class Record {
   final WifiData? wifi;
   final DatabaseData? database;
   final ApiCredentialData? apiCredential;
+  final EnvironmentData? environment;
 
   /// A passkey (WebAuthn/FIDO2) credential. May ride alongside a `login`
   /// payload or stand alone on a `Passkey`-type record.
@@ -1155,6 +1233,7 @@ class Record {
     this.wifi,
     this.database,
     this.apiCredential,
+    this.environment,
     this.passkey,
     this.customFields = const [],
     this.securityQuestions = const [],
@@ -1189,6 +1268,7 @@ class Record {
       wifi.hashCode ^
       database.hashCode ^
       apiCredential.hashCode ^
+      environment.hashCode ^
       passkey.hashCode ^
       customFields.hashCode ^
       securityQuestions.hashCode ^
@@ -1225,6 +1305,7 @@ class Record {
           wifi == other.wifi &&
           database == other.database &&
           apiCredential == other.apiCredential &&
+          environment == other.environment &&
           passkey == other.passkey &&
           customFields == other.customFields &&
           securityQuestions == other.securityQuestions &&
@@ -1357,7 +1438,10 @@ enum RecordType {
 
   /// A passkey (WebAuthn/FIDO2) credential. Appended last so existing
   /// variant indices stay stable.
-  passkey;
+  passkey,
+
+  /// Environment variables for one project and stage.
+  environment;
 
   static Future<RecordType> default_() =>
       RustLib.instance.api.crateApiTypesRecordTypeDefault();

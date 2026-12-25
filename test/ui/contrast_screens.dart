@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:nexxpass/features/authentication/screens/create_vault_screen.dart';
 import 'package:nexxpass/features/authentication/screens/unlock_screen.dart';
 import 'package:nexxpass/features/autofill/screens/autofill_settings_screen.dart';
+import 'package:nexxpass/features/cli_agent/cli_agent_settings_screen.dart';
 import 'package:nexxpass/features/onboarding/screens/onboarding_screen.dart';
 import 'package:nexxpass/features/password_generator/screens/password_generator_screen.dart';
 import 'package:nexxpass/features/password_health/screens/password_health_screen.dart';
@@ -68,6 +69,13 @@ final contrastScreens = <ContrastScreen>[
       body: SshAgentSettingsScreen(
         service: SshAgentService(core: _ContrastSshCore()),
       ),
+    );
+  }),
+  ContrastScreen('Command line', (_) {
+    // Turned on, so the install and usage blocks render too.
+    SettingsStore.cliAgentEnabled = true;
+    return const Scaffold(
+      body: CliAgentSettingsScreen(nxpPath: '/Applications/NexxPass.app/nxp'),
     );
   }),
   ContrastScreen('Unlock', (_) => const UnlockScreen()),

@@ -29,6 +29,7 @@ extension _VaultHomeDesktopSidebar on _VaultHomeScreenState {
       ('wifi', 'Wi-Fi', CupertinoIcons.wifi),
       ('database', 'Databases', CupertinoIcons.cube_box),
       ('api_credential', 'API Keys', CupertinoIcons.slider_horizontal_3),
+      ('environment', 'Environments', CupertinoIcons.square_stack_3d_up),
     ];
 
     final monitorIssueCount =
@@ -461,6 +462,7 @@ extension _VaultHomeDesktopSidebar on _VaultHomeScreenState {
       ('api_credential', 'API Key', CupertinoIcons.slider_horizontal_3),
       ('secure_note', 'Secure Note', CupertinoIcons.doc_text),
       ('database', 'Database', CupertinoIcons.cube_box),
+      ('environment', 'Environment', CupertinoIcons.square_stack_3d_up),
     ];
 
     showDialog<void>(

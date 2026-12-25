@@ -242,6 +242,7 @@ class SyncConflictStore {
         wifi: copy.wifi,
         database: copy.database,
         apiCredential: copy.apiCredential,
+        environment: copy.environment,
         passkey: copy.passkey,
         customFields: copy.customFields,
         securityQuestions: copy.securityQuestions,

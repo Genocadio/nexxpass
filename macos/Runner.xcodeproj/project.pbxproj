@@ -33,6 +33,8 @@
 		14428C341FAF3A66AE21C126 /* MacOSBiometricHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B579019F624CFBE9731BCE8 /* MacOSBiometricHandler.swift */; };
 		5A5E00A5C0DE4A6E00A55305 /* MacOSDeviceKeyHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A5E00A6C0DE4A6E00A55306 /* MacOSDeviceKeyHandler.swift */; };
 		5A5E00A1C0DE4A6E00A55301 /* MacOSSshAgent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A5E00A2C0DE4A6E00A55302 /* MacOSSshAgent.swift */; };
+		5A5E00A9C0DE4A6E00A55309 /* MacOSCliAgent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A5E00AAC0DE4A6E00A5530A /* MacOSCliAgent.swift */; };
+		5A5E00A7C0DE4A6E00A55307 /* MacOSSocketAgent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A5E00A8C0DE4A6E00A55308 /* MacOSSocketAgent.swift */; };
 		B193CA49DF69B2D3359C898B /* MacOSMenuBarAgent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E48BF9119FB0A53796B77EE /* MacOSMenuBarAgent.swift */; };
 		DDFEBDF89D17F4B66829DE6D /* MacOSMenuBarViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 621A26F2941C99E15D76BBEE /* MacOSMenuBarViews.swift */; };
 		5A5E00A3C0DE4A6E00A55303 /* MacOSMenuBarStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A5E00A4C0DE4A6E00A55304 /* MacOSMenuBarStyle.swift */; };
@@ -96,6 +98,8 @@
 		2B579019F624CFBE9731BCE8 /* MacOSBiometricHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacOSBiometricHandler.swift; sourceTree = "<group>"; };
 		5A5E00A6C0DE4A6E00A55306 /* MacOSDeviceKeyHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacOSDeviceKeyHandler.swift; sourceTree = "<group>"; };
 		5A5E00A2C0DE4A6E00A55302 /* MacOSSshAgent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacOSSshAgent.swift; sourceTree = "<group>"; };
+		5A5E00AAC0DE4A6E00A5530A /* MacOSCliAgent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacOSCliAgent.swift; sourceTree = "<group>"; };
+		5A5E00A8C0DE4A6E00A55308 /* MacOSSocketAgent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacOSSocketAgent.swift; sourceTree = "<group>"; };
 		7E48BF9119FB0A53796B77EE /* MacOSMenuBarAgent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacOSMenuBarAgent.swift; sourceTree = "<group>"; };
 		621A26F2941C99E15D76BBEE /* MacOSMenuBarViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacOSMenuBarViews.swift; sourceTree = "<group>"; };
 		5A5E00A4C0DE4A6E00A55304 /* MacOSMenuBarStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacOSMenuBarStyle.swift; sourceTree = "<group>"; };
@@ -220,6 +224,8 @@
 				2B579019F624CFBE9731BCE8 /* MacOSBiometricHandler.swift */,
 				5A5E00A6C0DE4A6E00A55306 /* MacOSDeviceKeyHandler.swift */,
 				5A5E00A2C0DE4A6E00A55302 /* MacOSSshAgent.swift */,
+				5A5E00AAC0DE4A6E00A5530A /* MacOSCliAgent.swift */,
+				5A5E00A8C0DE4A6E00A55308 /* MacOSSocketAgent.swift */,
 				7E48BF9119FB0A53796B77EE /* MacOSMenuBarAgent.swift */,
 				621A26F2941C99E15D76BBEE /* MacOSMenuBarViews.swift */,
 				5A5E00A4C0DE4A6E00A55304 /* MacOSMenuBarStyle.swift */,
@@ -400,7 +406,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "echo \"$PRODUCT_NAME.app\" > \"$PROJECT_DIR\"/Flutter/ephemeral/.app_filename && \"$FLUTTER_ROOT\"/packages/flutter_tools/bin/macos_assemble.sh embed\n\"$PROJECT_DIR\"/build_credential_provider.sh\n\"$PROJECT_DIR\"/build_native_host.sh\n";
+			shellScript = "echo \"$PRODUCT_NAME.app\" > \"$PROJECT_DIR\"/Flutter/ephemeral/.app_filename && \"$FLUTTER_ROOT\"/packages/flutter_tools/bin/macos_assemble.sh embed\n\"$PROJECT_DIR\"/build_credential_provider.sh\n\"$PROJECT_DIR\"/build_native_host.sh\n\"$PROJECT_DIR\"/build_nxp_cli.sh\n";
 		};
 		33CC111E2044C6BF0003C045 /* ShellScript */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -504,6 +510,8 @@
 				14428C341FAF3A66AE21C126 /* MacOSBiometricHandler.swift in Sources */,
 				5A5E00A5C0DE4A6E00A55305 /* MacOSDeviceKeyHandler.swift in Sources */,
 				5A5E00A1C0DE4A6E00A55301 /* MacOSSshAgent.swift in Sources */,
+				5A5E00A9C0DE4A6E00A55309 /* MacOSCliAgent.swift in Sources */,
+				5A5E00A7C0DE4A6E00A55307 /* MacOSSocketAgent.swift in Sources */,
 				B193CA49DF69B2D3359C898B /* MacOSMenuBarAgent.swift in Sources */,
 				DDFEBDF89D17F4B66829DE6D /* MacOSMenuBarViews.swift in Sources */,
 				5A5E00A3C0DE4A6E00A55303 /* MacOSMenuBarStyle.swift in Sources */,

@@ -10,6 +10,7 @@ import 'api/attachments.dart';
 import 'api/autofill.dart';
 import 'api/biometric.dart';
 import 'api/device_key.dart';
+import 'api/env.dart';
 import 'api/export.dart';
 import 'api/fido2.dart';
 import 'api/folders.dart';
@@ -80,6 +81,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DatabaseData dco_decode_box_autoadd_database_data(dynamic raw);
 
   @protected
+  EnvironmentData dco_decode_box_autoadd_environment_data(dynamic raw);
+
+  @protected
   ExistingImportMatch dco_decode_box_autoadd_existing_import_match(dynamic raw);
 
   @protected
@@ -137,6 +141,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DatabaseData dco_decode_database_data(dynamic raw);
 
   @protected
+  DotenvImport dco_decode_dotenv_import(dynamic raw);
+
+  @protected
+  EnvDiffResult dco_decode_env_diff_result(dynamic raw);
+
+  @protected
+  EnvPair dco_decode_env_pair(dynamic raw);
+
+  @protected
+  EnvStage dco_decode_env_stage(dynamic raw);
+
+  @protected
+  EnvVar dco_decode_env_var(dynamic raw);
+
+  @protected
+  EnvironmentData dco_decode_environment_data(dynamic raw);
+
+  @protected
   ExistingImportMatch dco_decode_existing_import_match(dynamic raw);
 
   @protected
@@ -192,6 +214,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CustomField> dco_decode_list_custom_field(dynamic raw);
+
+  @protected
+  List<EnvPair> dco_decode_list_env_pair(dynamic raw);
+
+  @protected
+  List<EnvStage> dco_decode_list_env_stage(dynamic raw);
+
+  @protected
+  List<EnvVar> dco_decode_list_env_var(dynamic raw);
 
   @protected
   List<ExpiringItem> dco_decode_list_expiring_item(dynamic raw);
@@ -312,6 +343,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DatabaseData? dco_decode_opt_box_autoadd_database_data(dynamic raw);
 
   @protected
+  EnvironmentData? dco_decode_opt_box_autoadd_environment_data(dynamic raw);
+
+  @protected
   ExistingImportMatch? dco_decode_opt_box_autoadd_existing_import_match(
     dynamic raw,
   );
@@ -400,6 +434,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RecordUsage dco_decode_record_usage(dynamic raw);
+
+  @protected
+  ResolvedEnv dco_decode_resolved_env(dynamic raw);
 
   @protected
   SecureNoteData dco_decode_secure_note_data(dynamic raw);
@@ -529,6 +566,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  EnvironmentData sse_decode_box_autoadd_environment_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ExistingImportMatch sse_decode_box_autoadd_existing_import_match(
     SseDeserializer deserializer,
   );
@@ -598,6 +640,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DatabaseData sse_decode_database_data(SseDeserializer deserializer);
 
   @protected
+  DotenvImport sse_decode_dotenv_import(SseDeserializer deserializer);
+
+  @protected
+  EnvDiffResult sse_decode_env_diff_result(SseDeserializer deserializer);
+
+  @protected
+  EnvPair sse_decode_env_pair(SseDeserializer deserializer);
+
+  @protected
+  EnvStage sse_decode_env_stage(SseDeserializer deserializer);
+
+  @protected
+  EnvVar sse_decode_env_var(SseDeserializer deserializer);
+
+  @protected
+  EnvironmentData sse_decode_environment_data(SseDeserializer deserializer);
+
+  @protected
   ExistingImportMatch sse_decode_existing_import_match(
     SseDeserializer deserializer,
   );
@@ -661,6 +721,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CustomField> sse_decode_list_custom_field(SseDeserializer deserializer);
+
+  @protected
+  List<EnvPair> sse_decode_list_env_pair(SseDeserializer deserializer);
+
+  @protected
+  List<EnvStage> sse_decode_list_env_stage(SseDeserializer deserializer);
+
+  @protected
+  List<EnvVar> sse_decode_list_env_var(SseDeserializer deserializer);
 
   @protected
   List<ExpiringItem> sse_decode_list_expiring_item(
@@ -817,6 +886,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  EnvironmentData? sse_decode_opt_box_autoadd_environment_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ExistingImportMatch? sse_decode_opt_box_autoadd_existing_import_match(
     SseDeserializer deserializer,
   );
@@ -933,6 +1007,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RecordUsage sse_decode_record_usage(SseDeserializer deserializer);
+
+  @protected
+  ResolvedEnv sse_decode_resolved_env(SseDeserializer deserializer);
 
   @protected
   SecureNoteData sse_decode_secure_note_data(SseDeserializer deserializer);
@@ -1096,6 +1173,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_environment_data(
+    EnvironmentData self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_existing_import_match(
     ExistingImportMatch self,
     SseSerializer serializer,
@@ -1189,6 +1272,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_database_data(DatabaseData self, SseSerializer serializer);
 
   @protected
+  void sse_encode_dotenv_import(DotenvImport self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_env_diff_result(EnvDiffResult self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_env_pair(EnvPair self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_env_stage(EnvStage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_env_var(EnvVar self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_environment_data(
+    EnvironmentData self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_existing_import_match(
     ExistingImportMatch self,
     SseSerializer serializer,
@@ -1268,6 +1372,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<CustomField> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_env_pair(List<EnvPair> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_env_stage(List<EnvStage> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_env_var(List<EnvVar> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_expiring_item(
@@ -1468,6 +1581,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_environment_data(
+    EnvironmentData? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_existing_import_match(
     ExistingImportMatch? self,
     SseSerializer serializer,
@@ -1619,6 +1738,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_record_usage(RecordUsage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_resolved_env(ResolvedEnv self, SseSerializer serializer);
 
   @protected
   void sse_encode_secure_note_data(

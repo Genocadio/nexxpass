@@ -2,10 +2,10 @@
 
 use super::convert::{
     record_from_plaintext, stored_record_type, to_stored_api_credential, to_stored_card,
-    to_stored_custom_fields, to_stored_database, to_stored_identity, to_stored_linked_records,
-    to_stored_login, to_stored_passkey, to_stored_password_history, to_stored_secure_note,
-    to_stored_security_questions, to_stored_ssh_key, to_stored_uris, to_stored_wifi,
-    validate_record_payload,
+    to_stored_custom_fields, to_stored_database, to_stored_environment, to_stored_identity,
+    to_stored_linked_records, to_stored_login, to_stored_passkey, to_stored_password_history,
+    to_stored_secure_note, to_stored_security_questions, to_stored_ssh_key, to_stored_uris,
+    to_stored_wifi, validate_record_payload,
 };
 use super::internal::{
     header_is_v2, load_all_decrypted, now_unix, update_manifest_after_write,
@@ -41,6 +41,7 @@ pub(crate) fn record_type_name(rt: stored::RecordType) -> &'static str {
         stored::RecordType::Database => "database",
         stored::RecordType::ApiCredential => "api_credential",
         stored::RecordType::Passkey => "passkey",
+        stored::RecordType::Environment => "environment",
     }
 }
 
@@ -225,6 +226,7 @@ pub fn add_record(record: NewRecord) -> Result<String, NexxError> {
             wifi: to_stored_wifi(&record.wifi),
             database: to_stored_database(&record.database),
             api_credential: to_stored_api_credential(&record.api_credential),
+            environment: to_stored_environment(&record.environment),
             passkey: to_stored_passkey(&record.passkey),
             custom_fields: to_stored_custom_fields(&record.custom_fields),
             security_questions: to_stored_security_questions(&record.security_questions),
@@ -314,6 +316,7 @@ pub fn update_record(record: Record) -> Result<(), NexxError> {
             wifi: to_stored_wifi(&record.wifi),
             database: to_stored_database(&record.database),
             api_credential: to_stored_api_credential(&record.api_credential),
+            environment: to_stored_environment(&record.environment),
             passkey: to_stored_passkey(&record.passkey).map(|mut pk| {
                 pk.keep_prf_secrets_from(existing.plaintext.passkey.as_ref());
                 pk

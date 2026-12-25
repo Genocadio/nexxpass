@@ -566,6 +566,8 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
                 ..._sshKeyTiles(rec),
               ] else if (rec.recordType == rust.RecordType.database) ...[
                 ..._databaseTiles(rec),
+              ] else if (rec.recordType == rust.RecordType.environment) ...[
+                ..._environmentTiles(rec),
               ] else if (rec.recordType == rust.RecordType.apiCredential) ...[
                 ..._apiCredentialTiles(rec),
               ] else ...[

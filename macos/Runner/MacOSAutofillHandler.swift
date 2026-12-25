@@ -341,8 +341,12 @@ class MacOSAutofillHandler {
   private func handle(call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
     case "isActive":
-      // On macOS, NexxPass AutoFill is enabled by default
-      result(true)
+      // Whether NexxPass is turned on in System Settings › AutoFill &
+      // Passwords. Without the credential provider extension (no Apple
+      // developer certificate) this is false, which is accurate.
+      ASCredentialIdentityStore.shared.getState { state in
+        DispatchQueue.main.async { result(state.isEnabled) }
+      }
 
     case "isFillEnabled":
       let enabled = UserDefaults.standard.object(forKey: "nexxpass_autofill_enabled") as? Bool ?? true

@@ -15,6 +15,14 @@ class MacOSBiometricHandler {
 
   private let channelName = "com.nexxserve.nexxpass/biometric"
   private let keychainService = "com.nexxserve.nexxpass.biometric"
+
+  /// Where the enrolment key lives, reported as `backing` in the seal
+  /// metadata (Android reports `strongbox`, `hardware` or `software`).
+  #if DEBUG
+  private static let keyBacking = "software"
+  #else
+  private static let keyBacking = "keychain"
+  #endif
   private let keychainAccount = "biometric_key"
   private let userDefaultsKey = "nexxpass_biometric_key_data"
   private var channel: FlutterMethodChannel?
@@ -181,7 +189,10 @@ class MacOSBiometricHandler {
             "keyAlias": "macos_touch_id_key",
             "iv": FlutterStandardTypedData(bytes: iv),
             "wrappedSecret": FlutterStandardTypedData(bytes: wrappedSecret),
-            "backing": "secure_enclave",
+            // A software AES key, not a Secure Enclave key: Release keeps it
+            // in the Data Protection Keychain behind a Touch ID access
+            // control, Debug in UserDefaults (see saveKeyData).
+            "backing": Self.keyBacking,
             "enrolledAt": Int(Date().timeIntervalSince1970 * 1000)
           ]
           result(response)

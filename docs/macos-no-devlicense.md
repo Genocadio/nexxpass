@@ -89,10 +89,6 @@ match. A peer that fails is refused and logged.
 
 ## Known gaps
 
-- `isActive` on the autofill channel always answers `true`; it should ask
-  `ASCredentialIdentityStore.shared.getState`.
-- The Touch ID enrolment result is labelled `secure_enclave`, but the key is
-  a Keychain item, not a Secure Enclave key.
 - Flutter warns that `nexxpass_core` (the Rust bridge plugin,
   `rust_builder/macos/nexxpass_core.podspec`) does not support Swift Package
   Manager yet. It builds through CocoaPods; the podspec will need an SPM

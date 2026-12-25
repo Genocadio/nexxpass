@@ -147,7 +147,7 @@ CREATE TABLE biometric_meta (
     gcm_iv         BLOB NOT NULL,        -- 12-byte AES-GCM IV used to seal S
     wrapped_secret BLOB NOT NULL,        -- AES-GCM(AES-256-Keystore-key).seal(S): ct + 16-byte tag
     enrolled_at    INTEGER NOT NULL,     -- unix seconds
-    backing        TEXT NOT NULL         -- "software" | "hardware" | "strongbox" | "unknown"
+    backing        TEXT NOT NULL         -- "software" | "hardware" | "strongbox" | "device_credential" | "keychain" (macOS) | "unknown"
 );
 ```
 

@@ -55,7 +55,8 @@ class BiometricSeal {
   final Uint8List iv;
   final Uint8List wrappedSecret;
 
-  /// Where the Keystore key lives: `strongbox`, `hardware`, or `software`.
+  /// Where the key lives: on Android `strongbox`, `hardware`, `software` or
+  /// `device_credential`; on macOS `keychain` (Release) or `software` (Debug).
   final String backing;
   final int enrolledAt;
 }

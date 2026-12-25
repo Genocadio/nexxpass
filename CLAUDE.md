@@ -60,7 +60,6 @@ Before deleting **any** symbol, file, method channel, or dependency, run this ch
 1. **Cross-Layer Reference Audit**: Search across **all** layers—Dart (`lib/`), Rust (`rust/`), Swift (`macos/`), Kotlin (`android/`), JS (`browser_extension/`), manifests (`AndroidManifest.xml`, `Info.plist`, `*.entitlements`, `manifest.json`), build scripts (`macos/build_*.sh`, `project.pbxproj`, `build.gradle.kts`), and `test/`.
    - Method channels and FRB bindings are string-dispatched; always grep for channel names and method strings on *both* sides before removing handlers.
 2. **Known Cleanup Candidates (Verify Before Removing)**:
-   - Legacy `passkeyChannel` plumbing in `android/.../MainActivity.kt` if fully superseded by `PasskeyTrampolineActivity.kt`.
    - `LegacyEncryptedPrefs.kt` and `androidx.security:security-crypto:1.1.0-alpha06` in `android/app/build.gradle.kts` **only after** the migration window to `KeystorePrefs` is declared closed.
    - Unused imports, dead helper methods, orphaned widgets, and stale `// TODO` or debug print blocks.
 3. **Refactoring Safety Rule**:

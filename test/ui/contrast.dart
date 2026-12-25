@@ -82,19 +82,17 @@ List<String> auditContrast(WidgetTester tester) {
   final ctx = tester.element(find.byType(MaterialApp).first);
   final canvas = Theme.of(ctx).scaffoldBackgroundColor;
   final out = <String>{};
-  final view = tester.binding.renderViews.first;
   final viewRect = Offset.zero & tester.view.physicalSize;
 
-  void visit(RenderObject node) {
-    if (node is RenderParagraph && node.hasSize && !_hidden(node)) {
-      final topLeft = node.localToGlobal(Offset.zero);
-      final onScreen = viewRect.overlaps(topLeft & node.size);
-      if (onScreen && node.size.width > 1) _check(node, canvas, out);
-    }
-    node.visitChildren(visit);
+  // Walk elements, not the render tree: OverlayPortal content (tooltips,
+  // menus, popovers) is not reachable through RenderObject.visitChildren.
+  for (final node in tester.allRenderObjects) {
+    if (node is! RenderParagraph || !node.hasSize || !node.attached) continue;
+    if (_hidden(node)) continue;
+    final topLeft = node.localToGlobal(Offset.zero);
+    final onScreen = viewRect.overlaps(topLeft & node.size);
+    if (onScreen && node.size.width > 1) _check(node, canvas, out);
   }
-
-  visit(view);
   return out.toList();
 }
 

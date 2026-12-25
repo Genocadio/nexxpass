@@ -406,10 +406,20 @@ class AppTheme {
       chipTheme: const ChipThemeData(
         shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusSm),
       ),
-      tooltipTheme: const TooltipThemeData(
+      // Material's tooltip text defaults to onInverseSurface, which is dark in
+      // dark mode: on this dark badge it was black on black. Set both sides.
+      tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(
-          color: Color(0xE6111114),
+          color: isDark ? const Color(0xF23A3A40) : const Color(0xE6111114),
           borderRadius: AppRadius.radiusXs,
+          border: isDark
+              ? Border.all(color: Colors.white.withValues(alpha: 0.14))
+              : null,
+        ),
+        textStyle: const TextStyle(
+          color: AppPalette.inkDark,
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
         ),
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(

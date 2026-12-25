@@ -52,6 +52,7 @@ When refactoring any oversized file below, split along these boundaries **withou
 | `android/.../MainActivity.kt` | **Done**: activity (~650 LOC: engine, channel wiring, passkey hand-off, `secure_storage` / `autofill_host` / `device_lock` handlers) over `BiometricChannelHandler.kt`, `ClipboardChannelHandler.kt`, `PlatformSecurityHelper.kt` (`FLAG_SECURE` + the shared crypto worker) and `transfer/CredentialTransferBridge.kt` (CXP/CXF). |
 | `lib/features/settings/screens/sync_settings_screen.dart` | **Done**: screen and state (~590 LOC: lifecycle, device loading, `build`) with `part` files in `lib/features/settings/widgets/sync/`: `sync_pairing_actions`, `sync_account_actions` (revoke, turn off, rotate key), `sync_devices_list`, and the dialogs `sync_pairing_dialog`, `sync_pairing_auth_dialog`, `sync_invite_qr_dialog`. |
 | `lib/features/settings/widgets/import_data_dialog.dart` | **Done**: dialog and state (~340 LOC: fields, derived getters, `build`) with `part` files in `lib/features/settings/widgets/import/`: `import_file_source`, `import_scan_apply`, `import_dialog_body`, `import_folder_choice`, `import_conflict_review`, `import_summary_views`. |
+| `lib/features/onboarding/screens/link_account_screen.dart` | **Done**: screen and state (~680 LOC: lifecycle, `build`) with `part` files in `lib/features/onboarding/widgets/link/`: `link_pairing_session`, `link_scan_join`, `link_recovery_import`, `link_password_dialogs`. |
 
 ---
 

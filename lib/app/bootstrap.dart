@@ -9,7 +9,6 @@ import '../core/constants/settings_store.dart';
 import '../core/rust/frb_generated.dart';
 import '../core/utils/perf_log.dart';
 import '../features/autofill/autofill_bridge.dart';
-import '../features/passkey/passkey_ceremony.dart';
 import '../features/vault/providers/vault_provider.dart';
 import '../services/browser_extension_bridge.dart';
 import '../services/platform_service.dart';
@@ -95,12 +94,6 @@ class _NexxPassBootstrapState extends State<NexxPassBootstrap> {
       // Serve autofill queries from the main engine's isolate so the
       // AutofillService can reach the Rust bridge without a background engine.
       registerAutofillBridgeHandler();
-      // Serve passkey ceremonies from the main engine's isolate. The Kotlin
-      // credential provider delivers requests through the passkey channel;
-      // registering here (right after the Rust bridge is up) means the
-      // handler answers on the first invoke, before any UI has mounted —
-      // the ceremony controller runs headless until the overlay watches it.
-      registerPasskeyChannelHandler();
       // Seed the router's vault-existence answer so its redirect can stay
       // synchronous — it used to await a disk probe on every navigation.
       // Bounded, because startup must never hang on a slow plugin call.

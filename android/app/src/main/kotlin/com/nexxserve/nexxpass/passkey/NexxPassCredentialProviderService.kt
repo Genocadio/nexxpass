@@ -68,9 +68,6 @@ class NexxPassCredentialProviderService : CredentialProviderService() {
 
         /** How long a begin-get waits for the Dart bridge to answer. */
         private const val BRIDGE_QUERY_TIMEOUT_MS = 3000L
-
-        /** Action MainActivity watches for to start a passkey ceremony. */
-        const val ACTION_PASSKEY_FLOW = "com.nexxserve.nexxpass.passkey.ACTION_PASSKEY_FLOW"
     }
 
     // ── Begin create ─────────────────────────────────────────────────────────

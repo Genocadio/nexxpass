@@ -105,7 +105,6 @@ class PasskeyTrampolineActivity : FragmentActivity() {
 
         val enrichedRequest = enrichFromFrameworkIntent(intent, baseRequest)
         activeRequest = enrichedRequest
-        PasskeyRequestStore.clear()
         startInPlaceCeremony(enrichedRequest)
     }
 

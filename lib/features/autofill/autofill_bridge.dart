@@ -10,7 +10,7 @@ import '../../core/rust/frb_generated.dart';
 import '../../services/totp_service.dart';
 import '../../services/usage_service.dart';
 import '../../services/vault_service.dart';
-import '../passkey/passkey_ceremony.dart' show PasskeyCeremonyController;
+import 'external_unlock.dart';
 import '../vault/providers/vault_provider.dart'
     show defaultFolderUuid, favoriteTag, withUris;
 import 'autofill_platform_service.dart';
@@ -123,7 +123,7 @@ Future<Object?> _handleAutofillCall(MethodCall call) async {
       }
       try {
         await VaultService.instance.unlockWithBiometricSecret(secretBytes);
-        PasskeyCeremonyController.instance.onUnlocked?.call();
+        ExternalUnlock.onUnlocked?.call();
         return true;
       } catch (_) {
         return false;
@@ -135,7 +135,7 @@ Future<Object?> _handleAutofillCall(MethodCall call) async {
       final bytes = encodeMasterPassword(password);
       try {
         await VaultService.instance.unlockVault(bytes);
-        PasskeyCeremonyController.instance.onUnlocked?.call();
+        ExternalUnlock.onUnlocked?.call();
         return true;
       } catch (_) {
         return false;

@@ -4,7 +4,6 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.credentials.provider.BeginGetCredentialRequest
 import androidx.credentials.provider.BeginGetPublicKeyCredentialOption
-import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The kind of passkey flow a pending request represents. The trampoline
@@ -41,9 +40,7 @@ sealed class PasskeyFlow {
  * an **explicit, package-scoped** Intent (see [PasskeyPendingIntentManager]).
  * That is deliberate: the framework re-delivers a PendingIntent across process
  * and configuration boundaries, and an in-memory slot alone would lose the
- * request the moment the system killed a backgrounded process. The
- * [PasskeyRequestStore] below is only the trampoline → MainActivity hand-off
- * within one process lifetime.
+ * request the moment the system killed a backgrounded process.
  *
  * [beginGetRequestBundle] is carried for the unlock-relay flow only: once the
  * vault is unlocked, Kotlin must rebuild `PublicKeyCredentialEntry`s, and each
@@ -134,36 +131,5 @@ data class PendingPasskeyRequest(
                 clientDataHash = clientDataHash,
             )
         }
-    }
-}
-
-/**
- * Single-slot hand-off between the trampoline activity and [MainActivity].
- *
- * Uses an AtomicReference with getAndSet(null) so a request is processed
- * exactly once: a configuration change or a second `onNewIntent` cannot replay
- * a passkey ceremony. The slot is deliberately in-memory only — it must not
- * survive process death, because the system would then be waiting on a result
- * for a PendingIntent that was never re-sent. The durable copy of the request
- * lives in the PendingIntent extras themselves; this slot is only the
- * same-process relay.
- */
-object PasskeyRequestStore {
-    private val slot = AtomicReference<PendingPasskeyRequest?>(null)
-
-    /** Stash a request for the next consumer. Replaces any unread request. */
-    fun set(request: PendingPasskeyRequest) {
-        slot.set(request)
-    }
-
-    /** Read-and-clear: returns the request exactly once, or null. */
-    fun take(): PendingPasskeyRequest? = slot.getAndSet(null)
-
-    /** Peek without consuming (used to decide whether to launch a flow). */
-    fun peek(): PendingPasskeyRequest? = slot.get()
-
-    /** Drop any unread request (called when a flow finishes or is cancelled). */
-    fun clear() {
-        slot.set(null)
     }
 }

@@ -769,7 +769,7 @@ bottom of `api/sync_attachments.rs` and `vault/state.rs`, and in `api/tests.rs` 
 | Vault list — search, favourites (starred-first), dashboard scopes + recent strip, organization | 37 | ✅ All pass |
 | Record editor — card, identity, authenticator + QR/link flow, URI rows, move to folder | 31 | ✅ All pass |
 | Authenticator display — detail code tile, list clock-ring copy, code widget countdown | 17 | ✅ All pass |
-| Passkeys — ceremony engine, overlay, flow, vault scope, detail, editor | 46 | ✅ All pass |
+| Passkeys — vault scope, detail, editor | 9 | ✅ All pass |
 | Autofill — save, identity save, card conflict, conflict dialog, generate-password, settings | 41 | ✅ All pass |
 | Settings — export dialog and import (dialog + pasted text + credential transfer) | 24 | ✅ All pass |
 | Password health screen — weak/reuse/2FA + empty states | 4 | ✅ All pass |
@@ -811,10 +811,9 @@ Run: `cd android && ./gradlew :app:testDebugUnitTest`
 | Rust bridge end-to-end round-trip + branding (`app_test.dart`) | 1 | ✅ Pass |
 | Autofill seed: creates the vault and seeds 4 logins for manual fill testing (`autofill_seed_test.dart`) | 1 | ✅ Pass |
 | Folder flow — create folders and file records through the folder pill (`folder_flow_test.dart`) | 1 | ⚠️ Not re-run |
-| Passkey ceremony end-to-end through the ceremony engine (`passkey_flow_test.dart`) | 1 | ⚠️ Not re-run |
 
-The last two require a connected device and have not been re-verified; they are
-listed because they exist in `integration_test/`, not because this pass saw them
+The last one requires a connected device and has not been re-verified; it is
+listed because it exists in `integration_test/`, not because this pass saw it
 pass.
 
 Run on a connected device/emulator:

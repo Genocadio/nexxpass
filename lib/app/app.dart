@@ -7,9 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/constants/app_constants.dart';
 import '../features/authentication/providers/auth_provider.dart';
+import '../features/autofill/external_unlock.dart';
 import '../features/biometric/providers/biometric_providers.dart';
-import '../features/passkey/passkey_ceremony.dart';
-import '../features/passkey/passkey_ceremony_overlay.dart';
 import '../features/settings/providers/settings_provider.dart';
 import '../features/vault/providers/vault_provider.dart';
 import '../services/browser_extension_bridge.dart';
@@ -49,10 +48,10 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
       },
       onLocked: _handleGlobalLockVault,
     );
-    // The passkey ceremony unlocks the vault from outside the unlock screen;
-    // flip the same provider the router and unlock screen use so the rest of
-    // the app agrees the vault is open.
-    PasskeyCeremonyController.instance.onUnlocked = () {
+    // The native AutoFill / passkey prompts unlock the vault from outside the
+    // unlock screen; flip the same provider the router and unlock screen use
+    // so the rest of the app agrees the vault is open.
+    ExternalUnlock.onUnlocked = () {
       ref.read(isUnlockedProvider.notifier).state = true;
     };
     SyncEngine.instance.localVaultWipedNotifier.addListener(
@@ -182,27 +181,6 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
           ),
           themeMode: themeMode,
           routerConfig: router,
-          // The passkey ceremony overlay sits above the router so it is
-          // visible on every route — including /unlock, which is where a
-          // cold-started ceremony lands when the vault is locked. It is
-          // mounted here (inside MaterialApp) rather than outside it so the
-          // card inherits the app Theme and MaterialLocalizations (the
-          // unlock TextField asserts without them). It gets its own Overlay
-          // because this builder sits above the Navigator's.
-          builder: (context, child) => Stack(
-            children: [
-              child ?? const SizedBox.shrink(),
-              Positioned.fill(
-                child: Overlay(
-                  initialEntries: [
-                    OverlayEntry(
-                      builder: (_) => const PasskeyCeremonyOverlay(),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
         ),
       ),
     );

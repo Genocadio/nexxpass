@@ -17,11 +17,6 @@ import androidx.annotation.NonNull
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import com.nexxserve.nexxpass.autofill.AutofillSession
-import com.nexxserve.nexxpass.passkey.NexxPassCredentialProviderService
-import com.nexxserve.nexxpass.passkey.PasskeyCompletionManager
-import com.nexxserve.nexxpass.passkey.PasskeyFlow
-import com.nexxserve.nexxpass.passkey.PasskeyRequestStore
-import com.nexxserve.nexxpass.passkey.PendingPasskeyRequest
 import com.nexxserve.nexxpass.security.SecureStorageHelper
 import com.nexxserve.nexxpass.transfer.CredentialTransferBridge
 import io.flutter.embedding.android.FlutterFragmentActivity
@@ -38,8 +33,9 @@ import io.flutter.plugin.common.MethodChannel
  *    credential transfer ([CredentialTransferBridge]).
  *  - `com.nexxserve.nexxpass/biometric`: Keystore-backed biometric secret
  *    seal/unseal ([BiometricChannelHandler]).
- *  - `secure_storage`, `autofill_host`, `device_lock` and `passkey` channels,
- *    handled inline here.
+ *  - `secure_storage`, `autofill_host` and `device_lock` channels, handled
+ *    inline here. Passkeys never come through here: the credential provider's
+ *    [com.nexxserve.nexxpass.passkey.PasskeyTrampolineActivity] runs them.
  *
  * Extends [FlutterFragmentActivity] because [BiometricPrompt] requires a
  * FragmentActivity (androidx.biometric).
@@ -48,16 +44,6 @@ class MainActivity : FlutterFragmentActivity() {
 
     private var secureEnabled = true
 
-    /**
-     * Passkey (credential provider) plumbing.
-     *
-     * `passkeyChannel` is the Flutter-facing channel; `activePasskeyRequest`
-     * is the ceremony in flight, stashed here so the Dart-side completion
-     * callbacks (completeGetAssertion / completeCreate / …) know which
-     * PendingIntent result they are filling in.
-     */
-    private var passkeyChannel: MethodChannel? = null
-    private var activePasskeyRequest: PendingPasskeyRequest? = null
     private var deviceLockChannel: MethodChannel? = null
     private var screenOffReceiver: BroadcastReceiver? = null
 
@@ -126,104 +112,11 @@ class MainActivity : FlutterFragmentActivity() {
         // leaks by default. Flutter can toggle this via the platform channel.
         security.applySecureFlag(true)
         window.decorView.filterTouchesWhenObscured = true
-        handlePasskeyIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handlePasskeyIntent(intent)
-    }
-
-    /**
-     * Kick off a passkey ceremony when the credential-provider trampoline
-     * launched us ([NexxPassCredentialProviderService.ACTION_PASSKEY_FLOW]).
-     *
-     * The request itself was decoded and stashed by
-     * [com.nexxserve.nexxpass.passkey.PasskeyTrampolineActivity]; we hand it
-     * to Flutter, which runs the ceremony (unlock / picker / biometric / Rust
-     * core) and calls back into [passkeyChannel] to deliver the result to the
-     * credential framework.
-     */
-    private fun handlePasskeyIntent(intent: Intent?) {
-        if (intent?.action != NexxPassCredentialProviderService.ACTION_PASSKEY_FLOW) return
-        // A null here means a replayed or stale intent (the store is drained
-        // on read) — nothing to do, and nothing to leak.
-        val request = PasskeyRequestStore.take() ?: return
-        activePasskeyRequest = request
-        invokePasskeyRequestOnDart(request, attempt = 0)
-    }
-
-    /**
-     * Invoke `onPasskeyRequest` on the Dart side, retrying until the handler
-     * answers.
-     *
-     * On a cold start the trampoline can hand us the request before the engine
-     * has finished booting; the Dart handler registers only once Dart is up,
-     * and an unanswered invoke would silently drop the ceremony and leave the
-     * relying party waiting. Retrying is safe: the invoke is idempotent from
-     * Dart's point of view (it re-reads the same request), and the attempt cap
-     * turns a genuinely dead engine into a clean cancellation.
-     */
-    private fun invokePasskeyRequestOnDart(request: PendingPasskeyRequest, attempt: Int) {
-        val channel = passkeyChannel
-        if (channel == null) {
-            // configureFlutterEngine has not run yet — retry shortly.
-            if (attempt < MAX_PASSKEY_INVOKE_RETRIES) {
-                security.mainHandler.postDelayed(
-                    { invokePasskeyRequestOnDart(request, attempt + 1) },
-                    PASSKEY_INVOKE_RETRY_DELAY_MS,
-                )
-            }
-            return
-        }
-        val args = buildMap<String, Any?> {
-            put("flow", request.flow.kind)
-            put("requestJson", request.requestJson)
-            put("origin", request.origin)
-            put("rpId", request.rpId)
-            put("callingPackage", request.callingPackage)
-            if (request.clientDataHash != null) {
-                put("clientDataHash", request.clientDataHash)
-            }
-            if (request.flow is PasskeyFlow.GetAssertion) {
-                put("credentialId", (request.flow as PasskeyFlow.GetAssertion).credentialId)
-            }
-        }
-        channel.invokeMethod("onPasskeyRequest", args, object : MethodChannel.Result {
-            override fun success(result: Any?) {
-                // Dart has taken ownership of the ceremony; the rest of the
-                // flow arrives through the complete* callbacks below.
-            }
-
-            override fun error(code: String, message: String?, details: Any?) {
-                retryPasskeyInvoke(request, attempt)
-            }
-
-            override fun notImplemented() {
-                retryPasskeyInvoke(request, attempt)
-            }
-        })
-    }
-
-    private fun retryPasskeyInvoke(request: PendingPasskeyRequest, attempt: Int) {
-        if (attempt >= MAX_PASSKEY_INVOKE_RETRIES) {
-            // Give up: report a cancellation so the waiting relying party gets
-            // a clean "user cancelled" instead of hanging until its timeout.
-            val flow = activePasskeyRequest?.flow
-            activePasskeyRequest = null
-            when (flow) {
-                is PasskeyFlow.Create ->
-                    PasskeyCompletionManager.completeCreateError(this, "Passkey handler unavailable")
-                else ->
-                    PasskeyCompletionManager.completeGetError(this, "Passkey handler unavailable")
-            }
-            return
-        }
-        security.mainHandler.postDelayed(
-            { invokePasskeyRequestOnDart(request, attempt + 1) },
-            PASSKEY_INVOKE_RETRY_DELAY_MS,
-        )
     }
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
@@ -524,71 +417,6 @@ class MainActivity : FlutterFragmentActivity() {
 
         biometric.register(flutterEngine.dartExecutor.binaryMessenger)
 
-        // Passkey (credential provider) channel.
-        //
-        // Flutter runs the ceremony end to end — unlock UI, credential picker,
-        // biometric verification, Rust core — and calls back into these
-        // handlers to deliver the result to the credential framework. Each
-        // complete* handler stashes the response on the activity result the
-        // trampoline promised, then finishes: from here the framework takes
-        // over.
-        passkeyChannel = MethodChannel(
-            flutterEngine.dartExecutor.binaryMessenger,
-            "com.nexxserve.nexxpass/passkey"
-        ).also { channel ->
-            channel.setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "completeGetEntries" -> {
-                        val request = activePasskeyRequest
-                        if (request == null) {
-                            result.error("passkey", "No active passkey request", null)
-                            return@setMethodCallHandler
-                        }
-                        val entries = call.argument<List<Map<String, Any?>>>("entries")
-                        activePasskeyRequest = null
-                        PasskeyCompletionManager.completeGetEntriesFromDescriptors(
-                            this, request, entries ?: emptyList(),
-                        )
-                        result.success(null)
-                    }
-                    "completeGetAssertion" -> {
-                        val responseJson = call.argument<String>("responseJson")
-                        if (responseJson.isNullOrEmpty()) {
-                            result.error("passkey", "Missing responseJson", null)
-                            return@setMethodCallHandler
-                        }
-                        activePasskeyRequest = null
-                        PasskeyCompletionManager.completeAssertion(this, responseJson)
-                        result.success(null)
-                    }
-                    "completeCreate" -> {
-                        val responseJson = call.argument<String>("responseJson")
-                        if (responseJson.isNullOrEmpty()) {
-                            result.error("passkey", "Missing responseJson", null)
-                            return@setMethodCallHandler
-                        }
-                        activePasskeyRequest = null
-                        PasskeyCompletionManager.completeCreate(this, responseJson)
-                        result.success(null)
-                    }
-                    "cancelPasskey" -> {
-                        val request = activePasskeyRequest
-                        activePasskeyRequest = null
-                        when (request?.flow) {
-                            is PasskeyFlow.Create ->
-                                PasskeyCompletionManager.completeCreateCancelled(this)
-                            is PasskeyFlow.GetAssertion ->
-                                PasskeyCompletionManager.completeAssertionCancelled(this)
-                            else ->
-                                PasskeyCompletionManager.completeGetCancelled(this)
-                        }
-                        result.success(null)
-                    }
-                    else -> result.notImplemented()
-                }
-            }
-        }
-
         // Share this engine with the AutofillService: it runs in the same
         // process and can reach the Rust bridge through this Dart isolate.
         FlutterEngineCache.getInstance().put(
@@ -638,13 +466,5 @@ class MainActivity : FlutterFragmentActivity() {
     private companion object {
         const val TAG = "NexxPass.MainActivity"
 
-        /** How long to wait between `onPasskeyRequest` invoke retries. */
-        const val PASSKEY_INVOKE_RETRY_DELAY_MS = 200L
-
-        /**
-         * Give up (and report a cancellation) after this many invoke attempts.
-         * 25 × 200 ms = 5 s, comfortably longer than a cold engine boot.
-         */
-        const val MAX_PASSKEY_INVOKE_RETRIES = 25
     }
 }

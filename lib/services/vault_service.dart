@@ -188,6 +188,18 @@ abstract class VaultService {
     String formKind,
   );
 
+  /// One request from the platform autofill service, passed through as sent:
+  /// [formKind] is the service's raw string (`login`, `card`, `identity`,
+  /// `any`; anything else reads as `login`) and [scheme] the page's scheme
+  /// (`http` refuses records saved for `https`). The rules live in Rust
+  /// (`vault/autofill_match.rs`, cases in `docs/vectors/autofill-match.json`).
+  Future<List<rust.AutofillRecord>> fillRecordsForRequest(
+    String domain,
+    String package,
+    String formKind,
+    String scheme,
+  );
+
   /// Decrypt one card record's details, after the user has picked it.
   ///
   /// Throws for anything that is not a card record, so a caller bug cannot

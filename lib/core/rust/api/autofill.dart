@@ -53,6 +53,23 @@ Future<List<AutofillRecord>> fillRecordsForDomain({
   formKind: formKind,
 );
 
+/// One autofill request, as the platform service sends it: matches for
+/// `domain` / `package` on a form of `form_kind`, minus records an `http`
+/// page may not see (`scheme_allows`). This is the entry point for the
+/// service; [`fill_records_for_domain`] is the same match without the page's
+/// scheme, for callers that have none (passkey preflight).
+Future<List<AutofillRecord>> fillRecordsForRequest({
+  required String domain,
+  required String package,
+  required String formKind,
+  required String scheme,
+}) => RustLib.instance.api.crateApiAutofillFillRecordsForRequest(
+  domain: domain,
+  package: package,
+  formKind: formKind,
+  scheme: scheme,
+);
+
 /// Decrypt the card details of one record.
 ///
 /// Requires an unlocked session and a record whose type is `Card`; anything

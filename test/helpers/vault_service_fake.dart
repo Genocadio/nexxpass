@@ -745,6 +745,38 @@ class FakeVaultService extends VaultService {
 
   // ── Autofill (Task 4) ─────────────────────────────────────────────────────
 
+  /// The last request [fillRecordsForRequest] received, for bridge tests.
+  ({String domain, String package, String formKind, String scheme})?
+  lastFillRequest;
+
+  @override
+  Future<List<rust.AutofillRecord>> fillRecordsForRequest(
+    String domain,
+    String package,
+    String formKind,
+    String scheme,
+  ) async {
+    lastFillRequest = (
+      domain: domain,
+      package: package,
+      formKind: formKind,
+      scheme: scheme,
+    );
+    // Mirror of vault/autofill_match.rs: unknown kinds read as login, and an
+    // https record is never offered to an http page.
+    final kind = switch (formKind.trim().toLowerCase()) {
+      'card' || 'identity' || 'any' => formKind.trim().toLowerCase(),
+      _ => 'login',
+    };
+    final matches = await fillRecordsForDomain(domain, package, kind);
+    if (scheme.trim().toLowerCase() != 'http') return matches;
+    return matches
+        .where(
+          (r) => !(r.url ?? '').trim().toLowerCase().startsWith('https://'),
+        )
+        .toList();
+  }
+
   @override
   Future<List<rust.AutofillRecord>> fillRecordsForDomain(
     String domain,
@@ -754,16 +786,19 @@ class FakeVaultService extends VaultService {
     if (!_isUnlocked) throw const VaultLockedError();
     final normalised = domain.isNotEmpty ? _normaliseDomain(domain) : '';
     final pkgLower = package.trim().toLowerCase();
-    // The real matcher never offers a login on a card form or a card on a
-    // login form; the fake keeps that contract so a test cannot pass here and
-    // fail against Rust.
-    final wantLogins = formKind != 'card';
-    final wantCards = formKind == 'card' || formKind == 'any';
+    // The real matcher (FormKind::accepts) offers logins, cards and
+    // identities only, each on its own kind of form; the fake keeps that
+    // contract so a test cannot pass here and fail against Rust.
+    final any = formKind == 'any';
+    bool accepts(rust.RecordType t) => switch (t) {
+      rust.RecordType.login => any || formKind == 'login',
+      rust.RecordType.card => any || formKind == 'card',
+      rust.RecordType.identity => any || formKind == 'identity',
+      _ => false,
+    };
     return _records
         .where((r) {
-          if (r.recordType == rust.RecordType.card ? !wantCards : !wantLogins) {
-            return false;
-          }
+          if (!accepts(r.recordType)) return false;
           // Domain match (browser).
           if (normalised.isNotEmpty && r.url != null) {
             final urlNorm = _normaliseDomain(r.url!);

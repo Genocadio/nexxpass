@@ -156,22 +156,47 @@ internal object AutofillEngineManager {
         context: Context,
         readyTimeoutMs: Long = BRIDGE_READY_TIMEOUT_MS
     ): FlutterEngine? {
+        val startedAt = SystemClock.elapsedRealtime()
         // The app's own engine is fully initialised before it is cached.
         FlutterEngineCache.getInstance()[ENGINE_ID]?.let {
             Log.d(TAG, "obtainEngine: cached main engine; waiting for bridge")
-            if (awaitBridgeReady(it, readyTimeoutMs)) return it
+            if (awaitBridgeReady(it, readyTimeoutMs)) {
+                logEnginePath("main", startedAt)
+                return it
+            }
             Log.w(TAG, "obtainEngine: cached bridge not ready; warming fallback")
         }
 
-        val engine = sharedBackgroundEngine
+        val warm = sharedBackgroundEngine
+        val engine = warm
             ?: createAndCacheBackgroundEngine(context)
             ?: return null
 
         scheduleIdleTimeout()
 
-        if (awaitBridgeReady(engine, readyTimeoutMs)) return engine
+        val path = if (warm != null) "background-warm" else "background-cold"
+        if (awaitBridgeReady(engine, readyTimeoutMs)) {
+            logEnginePath(path, startedAt)
+            return engine
+        }
         Log.w(TAG, "obtainEngine: bridge not ready within ${readyTimeoutMs}ms")
+        logEnginePath("$path-not-ready", startedAt)
         return null
+    }
+
+    /**
+     * One line per engine lookup for the cold-start measurements in
+     * docs/autofill-review.md §10.1: which engine answered, how long it took,
+     * and the process's memory (PSS, read only when an engine was started).
+     */
+    private fun logEnginePath(path: String, startedAt: Long) {
+        val ms = SystemClock.elapsedRealtime() - startedAt
+        val pss = if (path.startsWith("background-cold")) {
+            " pssKb=${android.os.Debug.getPss()}"
+        } else {
+            ""
+        }
+        Log.i(TAG, "engine: path=$path ms=$ms$pss")
     }
 
     /**

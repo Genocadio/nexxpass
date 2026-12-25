@@ -158,45 +158,34 @@ Future<Object?> _handleAutofillCall(MethodCall call) async {
 
 /// Builds the dataset list (never passwords) for a fill request.
 ///
-/// `fillForPackage` is invoked only when the vault is unlocked. `formKind` is
-/// `"login"`, `"card"` or `"any"`, and decides which *kind* of record may be
-/// offered — a card form never sees logins and a login form never sees cards.
+/// `fillForPackage` is invoked only when the vault is unlocked. `formKind`
+/// (`"login"`, `"card"`, `"identity"` or `"any"`) decides which *kind* of
+/// record may be offered, and `scheme` is the page's scheme.
 /// Returns:
 /// `{'unlocked': bool, 'records': [{'uuid', 'title', 'username',
 /// 'recordType', 'cardBrand'}, ...]}`.
 Future<Map<String, Object?>> _recordsForPackage(Object? arguments) async {
-  final domain = _argString(arguments, 'domain');
-  final package = _argString(arguments, 'package');
-  final formKind = _argString(arguments, 'formKind');
-  final kind = switch (formKind) {
-    'card' => 'card',
-    'any' => 'any',
-    _ => 'login',
-  };
-
   final unlocked = await VaultService.instance.isUnlockedAsync();
   if (!unlocked) {
     return const {'unlocked': false, 'records': <Map<String, Object?>>[]};
   }
 
-  // Pass both domain and package to Rust in a single call.
-  // Rust handles domain matching (browser) and package matching (native app)
-  // independently, then deduplicates results.
+  // The request goes to Rust as the service sent it: which record types the
+  // form may see and the https-on-http refusal are decided there
+  // (`vault/autofill_match.rs`), the one matcher every path shares.
+  final domain = _argString(arguments, 'domain');
+  final package = _argString(arguments, 'package');
   List<rust.AutofillRecord> matches = [];
   if (domain.isNotEmpty || package.isNotEmpty) {
     try {
-      matches = await VaultService.instance.fillRecordsForDomain(
+      matches = await VaultService.instance.fillRecordsForRequest(
         domain,
         package,
-        kind,
+        _argString(arguments, 'formKind'),
+        _argString(arguments, 'scheme'),
       );
     } catch (_) {}
   }
-
-  // An https login is never offered on the plain-http version of its site:
-  // the page could be anyone on the network path.
-  final scheme = _argString(arguments, 'scheme').toLowerCase();
-  matches = matches.where((r) => autofillSchemeAllows(scheme, r.url)).toList();
 
   return {
     'unlocked': true,
@@ -215,16 +204,6 @@ Future<Map<String, Object?>> _recordsForPackage(Object? arguments) async {
         },
     ],
   };
-}
-
-/// Whether a record saved under [recordUrl] may be offered on a page served
-/// over [requestScheme]. Only one combination is refused: an `https` record
-/// on an `http` page. An unknown scheme (API < 28, native apps) allows all.
-@visibleForTesting
-bool autofillSchemeAllows(String requestScheme, String? recordUrl) {
-  if (requestScheme.trim().toLowerCase() != 'http') return true;
-  final url = (recordUrl ?? '').trim().toLowerCase();
-  return !url.startsWith('https://');
 }
 
 /// A suggestion was picked (Android `AutofillPickActivity`, or the search

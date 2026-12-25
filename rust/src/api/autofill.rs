@@ -11,6 +11,7 @@ use super::record_cache::warm_session_caches;
 use super::records::{load_plaintext_by_uuid, record_type_name};
 use crate::database::{self};
 use crate::errors::NexxError;
+use crate::vault::autofill_match::{scheme_allows, FormKind};
 use crate::vault::header::VaultHeader;
 use crate::vault::records as stored;
 use crate::vault::state::{self};
@@ -92,13 +93,10 @@ pub fn fill_records_for_domain(
     let pkg_lower = caller.package.clone();
     let pkg_label = extract_package_label(&pkg_lower);
 
-    // Which record types this form may be offered. The service decides from
-    // the parsed form: a card form never shows logins, an identity form never
-    // shows either, and neither of those ever shows on a login form. "any"
-    // keeps the pre-cards behaviour (logins only).
-    let want_logins = form_kind != "card" && form_kind != "identity";
-    let want_cards = form_kind == "card" || form_kind == "any";
-    let want_identities = form_kind == "identity" || form_kind == "any";
+    // Which record types this form may be offered: a card form never shows
+    // logins, an identity form never shows either, and neither of those ever
+    // shows on a login form (`FormKind::accepts`).
+    let form_kind = FormKind::parse(&form_kind);
 
     state::with_session(|session| {
         let cached = session
@@ -126,20 +124,11 @@ pub fn fill_records_for_domain(
 
         let mut matches: Vec<AutofillRecord> = Vec::new();
         for pt in &projections {
+            if !form_kind.accepts(pt.record_type) {
+                continue;
+            }
             let is_card = pt.record_type == stored::RecordType::Card;
             let is_identity = pt.record_type == stored::RecordType::Identity;
-            let is_login = pt.record_type == stored::RecordType::Login;
-
-            if !is_login && !is_card && !is_identity {
-                continue;
-            }
-
-            if (is_card && !want_cards)
-                || (is_identity && !want_identities)
-                || (!is_card && !is_identity && !want_logins)
-            {
-                continue;
-            }
 
             let mut score = 0i32;
 
@@ -254,6 +243,22 @@ pub fn fill_records_for_domain(
         });
         Ok(matches)
     })
+}
+
+/// One autofill request, as the platform service sends it: matches for
+/// `domain` / `package` on a form of `form_kind`, minus records an `http`
+/// page may not see (`scheme_allows`). This is the entry point for the
+/// service; [`fill_records_for_domain`] is the same match without the page's
+/// scheme, for callers that have none (passkey preflight).
+pub fn fill_records_for_request(
+    domain: String,
+    package: String,
+    form_kind: String,
+    scheme: String,
+) -> Result<Vec<AutofillRecord>, NexxError> {
+    let mut matches = fill_records_for_domain(domain, package, form_kind)?;
+    matches.retain(|r| scheme_allows(&scheme, r.url.as_deref()));
+    Ok(matches)
 }
 
 /// The secret parts of a card, decrypted together in one call so the service

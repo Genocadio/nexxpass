@@ -1,5 +1,6 @@
 //! Vault orchestration — ties together header, crypto, storage, and manifest.
 
+pub mod autofill_match;
 pub mod blobs;
 pub mod crypto;
 pub mod cxf;

@@ -2,6 +2,7 @@
 
 pub mod app_pin_tests;
 pub mod autofill_tests;
+pub mod autofill_vectors;
 pub mod biometric_tests;
 pub mod cache_invalidation_tests;
 pub mod crypto_kats;

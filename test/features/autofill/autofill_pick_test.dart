@@ -61,28 +61,6 @@ void main() {
     UsageService.instance = UsageService.forTest();
   });
 
-  group('autofillSchemeAllows', () {
-    test('an https login is never offered on an http page', () {
-      expect(autofillSchemeAllows('http', 'https://bank.example'), isFalse);
-      expect(
-        autofillSchemeAllows('HTTP', ' HTTPS://bank.example/login'),
-        isFalse,
-      );
-    });
-
-    test('everything else is allowed', () {
-      expect(autofillSchemeAllows('https', 'https://bank.example'), isTrue);
-      expect(autofillSchemeAllows('http', 'http://router.example'), isTrue);
-      expect(autofillSchemeAllows('http', 'bank.example'), isTrue);
-      expect(autofillSchemeAllows('http', null), isTrue);
-      expect(
-        autofillSchemeAllows('', 'https://bank.example'),
-        isTrue,
-        reason: 'scheme unknown (API < 28): no change',
-      );
-    });
-  });
-
   group('autofillPinAppUris', () {
     test('a bare package entry becomes the pin, in place', () {
       final out = autofillPinAppUris([

@@ -623,3 +623,165 @@ records with no unlock row, and once the window expired the retry loop landed
 the lock — the next focus showed "Unlock to fill" again. `isAutofillUnlock`
 keeps its older save-drain meaning for `unlock_screen.dart`; `FLAG_DELAY_FILL`
 stays out (see 9.2).
+
+## 10. Autofill without the background Flutter engine (plan)
+
+**Goal.** A cold-start fill on Android runs Kotlin → Rust directly, without
+starting the background Flutter engine (`AutofillEngineManager.createBackgroundEngine`
+running `autofillMain` over `autofill_bridge.dart`), and loses nothing: sync,
+auto-lock, the device Secret Key, passkeys and biometrics behave as today.
+Every phase ships on its own, passes the CLAUDE.md §7 gate, and keeps the
+engine as the fallback until phase 6.
+
+### Phase 0: measure first
+Timing and memory around `AutofillEngineManager`: time to the first fill
+response and the process's memory, with the engine evicted (cold) and alive
+(warm), on the reference phone (Galaxy S24 Ultra). Results go in §10.1. If a
+cold fill is already under ~150 ms, phases 4–6 are not worth their risk;
+phases 1–3 stand on their own. (Measured: they are; see §10.1.)
+
+### Phase 1: one matcher, shared vectors
+`docs/vectors/autofill-match.json` holds the cases: registrable-domain and
+subdomain matches, Android packages and `androidapp://` URIs, the HTTPS →
+HTTP downgrade rule (`autofillSchemeAllows`), which record types each form
+kind accepts (login, card, identity), and Environment, SSH key and
+authenticator records never offered. `cargo test` and `flutter test` both run
+the file. The Dart-only rules move into `rust/src/vault/autofill_match.rs`;
+once both agree on every case, Dart calls Rust and its copy is deleted.
+
+**Done (25 Dec 2026).** `vault/autofill_match.rs` holds `FormKind` (parse,
+`accepts`) and `scheme_allows`; `api::autofill::fill_records_for_request`
+(domain, package, form kind, scheme) is the service's entry point, and the
+bridge's `fillForPackage` passes the request through unchanged. The vectors
+run in `tests/autofill_vectors.rs`; the Dart copy of the scheme rule is gone
+(the Dart side now has no matching rules to keep in step, so its test pins
+the pass-through instead). This fixed a live bug: the bridge mapped every
+kind other than `card` / `any` to `login`, so an identity form reached Rust
+as a login form and, after Kotlin's own identity filter, offered nothing.
+
+### Phase 2: sync recording in Rust
+Today `SyncEngine.enqueueLocalMutation` (Dart) reads the item version,
+encrypts the blob with the sync key it holds in memory (passed to
+`sync_encrypt_record`) and writes the outbox, so any writer without Dart (the
+`nxp` CLI today, native autofill later) never uploads.
+
+- **Keyring in `VAULT_STATE`.** On unlock Rust unseals the sync secrets
+  (`sync_secrets_set` already stores them under the DEK): account id, the
+  active key and version, and the optional pending key and version of a
+  rotation in progress. `sync_secrets_set` / `sync_secrets_clear` refresh it
+  at once, so linking an account or a rotation mid-session takes effect
+  without a lock. Wiped on lock.
+- **Rotation.** New writes encrypt under `pending ?? active`, as
+  `sync_rotation.dart` requires today.
+- **`sync_enabled` in `app_meta`.** Rust reads it from SQLite, so a cold start
+  with no Dart knows whether to record anything. Dart's setting writes
+  through.
+- **`record_local_mutation(conn, uuid)` for puts.** In the same transaction
+  as the record write: read the version, compute the next one, encrypt,
+  write the outbox row, capture the merge base. The skip rules (sync off,
+  pull in progress, the suppress counter, conflict copies) move into Rust
+  state that Dart sets. `add_record`, `update_record`, the folder and passkey
+  writes call it; Dart's enqueue becomes a wrapper, then goes. The sync key no
+  longer crosses FFI.
+- **Deletes come second (2b).** A delete needs an Ed25519 `delete_proof` from
+  the identity key, which Dart holds today. Autofill, passkeys and `nxp`
+  never hard-delete, so 2a covers puts; 2b unseals the identity private key
+  into `VAULT_STATE` too (off Dart's heap) and moves signed deletes.
+- **Exit.** Rust tests: a write with no Dart running reaches the outbox with
+  the right version and key version, including mid-rotation. Existing sync
+  tests pass. Two devices: an `nxp import` arrives on the phone.
+
+### Phase 3: one lock owner in Rust
+`VAULT_STATE` holds the auto-lock deadline (monotonic), the lock mode
+(timeout, on device lock, never) and `lock_epoch`, a counter raised on every
+lock. `lifecycle_observer.dart` sets the policy and reports backgrounding;
+Rust decides expiry. Kotlin checks the deadline before any fill, and its
+screen-off / device-lock receivers call the native lock. A notifier locks
+open Flutter screens when Rust or Kotlin locks. Argon2id stays outside the
+state lock so an autofill unlock never stalls the UI.
+**Exit.** Tests per lock mode, a Kotlin lock while Flutter is open, stale
+results rejected by epoch; the phone's auto-lock unchanged.
+
+### Phase 4: plain JNI for the hot paths
+Plain JNI in `rust/src/jni_api/`, built into the same `libnexxpass_core.so`
+(no UniFFI or JNA: ~16 calls, and the point is start-up time). Every function
+is a thin wrapper over the same `rust/src/api/*` the app uses, so caches,
+sync recording, throttling and manifest checks cannot diverge. Secrets cross
+as `ByteArray` and are zeroed on both sides; never a Java `String`.
+
+| Call | Used by |
+|---|---|
+| `register_db_path(path)` | lazily, once; path from SharedPreferences, fallback `app_flutter/nexxpass.db` |
+| `is_unlocked`, `lock`, `lock_epoch` | every entry point |
+| `unlock_password(pw, device_key?)`, `unlock_biometric(secret)` | `VaultUnlockCascade` (Kotlin reads `DeviceKeyChannel` itself) |
+| `get_biometric_auth_info()` | `VaultUnlockCascade` (Keystore alias, IV, wrapped secret) |
+| `verify_master_password(pw, device_key?)` | re-prompts |
+| `fill_for_package` / `fill_for_domain` | the fill response |
+| `fill_password`, `fill_card`, `fill_identity` | `AutofillPickActivity` |
+| `list_records()` | `AutofillSearchActivity` ("Search NexxPass") |
+| `picked_record(uuid, app_uri_to_pin)` | usage bump and `android://<cert>@<pkg>` pinning |
+| `save_credential(...)` | autosave, with the de-duplication rules moved to Rust |
+| `generate_password(opts)` | the save dialog |
+
+`useNativeAutofillBridge` (default on) chooses the path; anything not native
+still goes to the engine.
+**Exit.** JVM tests for the routing; on the phone, password / card /
+identity fill, search, pick, save, Secret Key and biometric unlock from a
+cold start with no Flutter engine (`dumpsys meminfo`), beating phase 0's
+numbers.
+
+### Phase 5: passkeys native
+Preflight (create / assertion), attach-to-existing-login, complete create /
+assertion and discovery move into Rust behind the same JNI layer. Fixed
+AAGUID and PRF UV enforcement unchanged. `PasskeyCeremonySlot.Ceremony`
+stores the `lock_epoch` it started under, and `consume()` requires the
+current epoch to match, so a ceremony from before a lock cannot complete
+even if a lock callback is missed. CXF export stays on the main engine.
+**Exit.** Register and sign in with a passkey in Brave from a cold start
+with no Flutter engine.
+
+### Phase 6: remove the engine
+After one release with no regressions: delete `createBackgroundEngine`,
+`autofillMain`, what is left of `autofill_bridge.dart` and the flag. Update
+`docs/architecture.md`, `docs/threat-model.md` (the JNI boundary) and
+CLAUDE.md (§2 map, §5 Android invariants).
+
+### Risks
+| Risk | Guard |
+|---|---|
+| Autofill saves stop syncing | Phase 2 first; every later phase tested with a second device |
+| Matchers diverge | Phase 1 vectors run in both suites |
+| Lock state splits | One owner in Rust; `lock_epoch` on results and ceremonies |
+| Rotation writes under the old key | Keyring holds pending + active; refresh on secrets set / clear |
+| Secrets linger on the JVM heap | `ByteArray` only, zeroed; checklist item per JNI call |
+| Device-specific regression | `useNativeAutofillBridge` falls back for one release |
+
+### 10.1 Measurements (phase 0, 25 Dec 2026)
+
+Galaxy S24 Ultra, Android 16, **profile** build (AOT Dart, as release), Brave
+on `github.com/login`, tapping the username field. `engine:` and `fill:` are
+the `NexxPassAutofill` log lines (`AutofillEngineManager.logEnginePath`,
+`FillReply.send`); memory is `dumpsys meminfo` / `Debug.getPss()`.
+
+| Case | Engine ready | Whole fill | PSS |
+|---|---|---|---|
+| App's own engine alive (app open) | 1 ms | 31 ms | ~181 MB (app with UI) |
+| Background engine warm | 1 ms | 19–24 ms | — |
+| Background engine evicted, vault unlocked: new engine | 29 ms | 64 ms | ~156 MB |
+| Process stopped: new process, vault locked → unlock row | 112 ms | 154 ms | ~115 MB, ~99 MB settled |
+
+`am send-trim-memory` is refused while the autofill service is bound (the
+process counts as foreground), so the "evicted" row is the engine being
+started in a live process, which is what eviction leads to.
+
+**Reading.** The 250–600 ms figure does not hold for a release-mode engine:
+an evicted engine costs ~30 ms and a brand-new process ~110 ms, and the
+latter always ends in the unlock row, because a new process cannot hold an
+unlocked vault. Debug builds (JIT) are far slower, which is where the
+"1.3 s+" in the service's comments comes from. Every case is at or under
+the ~150 ms bar, so **phases 4–6 are not justified by speed.** What is left
+is memory: a process holding the engine sits around 100–160 MB, and
+dropping the engine would save tens of MB on a fill-only process, so
+phases 4–6 are a memory trade, to decide on their own. Phases 1–3 stand on
+their own merits (one matcher; sync recording that works without Dart, which
+fixes `nxp import` and the menu bar; one lock owner) and go ahead.

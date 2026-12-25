@@ -171,6 +171,25 @@ mixin _RustVaultRecords on VaultService, _RustVaultMacAutofill {
   }
 
   @override
+  Future<List<rust.AutofillRecord>> fillRecordsForRequest(
+    String domain,
+    String package,
+    String formKind,
+    String scheme,
+  ) async {
+    try {
+      return await rust.fillRecordsForRequest(
+        domain: domain,
+        package: package,
+        formKind: formKind,
+        scheme: scheme,
+      );
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
   Future<rust.CardSecrets> fillRecordCard(String uuid) async {
     try {
       return await rust.fillRecordCard(uuid: uuid);

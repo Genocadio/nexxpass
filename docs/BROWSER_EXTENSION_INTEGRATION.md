@@ -11,7 +11,7 @@ the extension; `browser_extension/README.md` only points here.
 | Extension (MV3) | `browser_extension/` | Content scripts detect fields and show suggestions, the save banner and the inline menu; the background worker owns the native connection; popup and options pages |
 | Content modules | `browser_extension/src/content/` | One module per concern (detection, fill, menu, save banner, passkeys, …); map in `src/content/README.md` |
 | Native host | `macos/NativeMessagingHost/nexxpass_native_host.swift`, built by `macos/build_native_host.sh` | Started by the browser; checks the caller, relays to the app |
-| App side | `macos/Runner/BrowserExtensionManager.swift` → `lib/services/browser_extension_bridge.dart` | Socket server in the app; the Dart bridge authenticates and answers requests |
+| App side | `macos/Runner/BrowserExtensionManager.swift` → `lib/services/browser_extension_bridge.dart` (handlers in `lib/services/browser_extension/`) | Socket server in the app; the Dart bridge authenticates and answers requests |
 | Settings | `lib/features/settings/screens/browser_extension_settings_screen.dart` | Support mode, connected browsers, setup guide |
 
 Supported browsers: Chrome, Edge, Brave, Chromium, Vivaldi (Chromium

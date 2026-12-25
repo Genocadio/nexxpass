@@ -259,7 +259,7 @@ recover a passkey that the export format does not carry; CSV likewise.
 - 14 Rust tests in `vault::cxf::tests` (parse shapes for every type, TOTP
   URI round-trip, composition, version rejection, trash/unsupported skip,
   `validate_record_payload` sweep, full build→parse round-trip) plus a
-  `detect_format` collision guard in `importers.rs`.
+  `detect_format` collision guard in `importers/mod.rs`.
 - Flutter: the import dialog test drives a mocked platform channel through
   the full "From Another App" → scan → apply flow.
 - **On-device (real device — Samsung, API 37, GMS 26.41.30)** — after adding

@@ -747,7 +747,7 @@ These features have code in place but need further integration or testing.
 | Export / `.nxp` round-trip (`export_tests.rs`) | 3 | ✅ All pass |
 | Import fixtures — 1PUX, Bitwarden JSON, CSV, 1Password JSON (`import_fixture_tests.rs`) | 4 | ✅ All pass |
 | Import updates — renamed titles / URL variants pair as duplicates, merges fold in new fields, chained merges accumulate (`import_update_tests.rs`) | 3 | ✅ All pass |
-| Importer units (`vault/importers.rs`) | 27 | ✅ All pass |
+| Importer units (`vault/importers/tests/`) | 28 | ✅ All pass |
 | Credential transfer — CXF parse/build, composition, round-trip (`vault/cxf.rs`) | 14 | ✅ All pass |
 | Cache invalidation (`cache_invalidation_tests.rs`) | 6 | ✅ All pass |
 | Password health — weak/reuse/2FA, no secret crosses the bridge (`health_tests.rs`) | 3 | ✅ All pass |
@@ -756,7 +756,7 @@ These features have code in place but need further integration or testing.
 | State mutex recovery (`vault/state.rs`) | 1 | ✅ All pass |
 
 Counts are per test file (`grep -c '#\[test\]'`), plus the in-module tests at the
-bottom of `api/core.rs`, `vault/importers.rs`, and `vault/state.rs`; they total exactly what
+bottom of `api/core.rs` and `vault/state.rs`, and in `vault/importers/tests/`; they total exactly what
 `cargo test` reports.
 
 ### Flutter (307 tests)

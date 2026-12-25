@@ -3,6 +3,11 @@
 Reviewed: `rust/src/vault/importers.rs` (1850 lines, +632 uncommitted vs HEAD),
 `rust/src/api/core.rs` import path, `lib/features/settings/widgets/import_data_dialog.dart`.
 
+> The importers now live in `rust/src/vault/importers/` (`mod.rs` for format
+> detection, `common.rs`, `bitwarden.rs`, `universal_csv.rs`, `nexxpass.rs`,
+> `onepassword/`). Line numbers below refer to the single file as it was
+> reviewed.
+
 All 1Password claims verified against the official spec at
 `support.1password.com/1pux-format/` (fetched 2026-10-08).
 All Bitwarden claims verified against `bitwarden.com/help/export-your-data/`

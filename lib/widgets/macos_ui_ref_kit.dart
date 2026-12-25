@@ -181,7 +181,13 @@ class MacosSelectionCard extends StatelessWidget {
                             ? Colors.white.withValues(alpha: 0.14)
                             : const Color(0xFF5F6368)),
                 ),
-                child: Icon(icon, color: Colors.white, size: 20),
+                child: Icon(
+                  icon,
+                  color: selected
+                      ? MacosUiTokens.onAccent(isDark)
+                      : Colors.white,
+                  size: 20,
+                ),
               ),
               const SizedBox(width: 14),
               Expanded(

@@ -307,10 +307,13 @@ class _AutofillSettingsScreenState
                         ),
                         borderRadius: AppRadius.radiusSm,
                       ),
-                      child: const Icon(
+                      child: Icon(
                         Icons.check_circle_rounded,
                         size: 20,
-                        color: AppColors.success,
+                        color: AppColors.stateText(
+                          AppColors.success,
+                          isDark: isDark,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -339,12 +342,15 @@ class _AutofillSettingsScreenState
                                   ),
                                   borderRadius: BorderRadius.circular(4),
                                 ),
-                                child: const Text(
+                                child: Text(
                                   'DEFAULT ON MAC',
                                   style: TextStyle(
                                     fontSize: 9.5,
                                     fontWeight: FontWeight.w700,
-                                    color: AppColors.success,
+                                    color: AppColors.stateText(
+                                      AppColors.success,
+                                      isDark: isDark,
+                                    ),
                                     letterSpacing: 0.5,
                                   ),
                                 ),

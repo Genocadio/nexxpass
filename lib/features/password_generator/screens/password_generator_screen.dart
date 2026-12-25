@@ -285,7 +285,7 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
-                      color: strength.$2,
+                      color: AppColors.stateText(strength.$2, isDark: isDark),
                       letterSpacing: 0.3,
                     ),
                   ),
@@ -298,7 +298,7 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
                   fontWeight: FontWeight.w600,
                   color: isDark
                       ? Colors.white.withValues(alpha: 0.65)
-                      : Colors.black.withValues(alpha: 0.55),
+                      : Colors.black.withValues(alpha: 0.64),
                 ),
               ),
             ],
@@ -315,8 +315,8 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
                 fontSize: 11.5,
                 height: 1.3,
                 color: isDark
-                    ? Colors.white.withValues(alpha: 0.50)
-                    : Colors.black.withValues(alpha: 0.50),
+                    ? Colors.white.withValues(alpha: 0.60)
+                    : Colors.black.withValues(alpha: 0.64),
               ),
             ),
           ),
@@ -938,8 +938,8 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
                         style: TextStyle(
                           fontSize: 11,
                           color: isDark
-                              ? Colors.white.withValues(alpha: 0.50)
-                              : Colors.black.withValues(alpha: 0.50),
+                              ? Colors.white.withValues(alpha: 0.60)
+                              : Colors.black.withValues(alpha: 0.64),
                         ),
                       ),
                     ],
@@ -952,8 +952,8 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
                   color: selected
                       ? (isDark ? Colors.white : AppColors.mainBlack)
                       : (isDark
-                            ? Colors.white.withValues(alpha: 0.3)
-                            : Colors.black.withValues(alpha: 0.2)),
+                            ? Colors.white.withValues(alpha: 0.45)
+                            : Colors.black.withValues(alpha: 0.45)),
                 ),
               ],
             ),

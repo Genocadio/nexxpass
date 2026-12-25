@@ -75,7 +75,7 @@ class _MonitorGrid extends StatelessWidget {
         'Single-factor logins',
         noTwoFactorCount,
         Icons.shield_outlined,
-        noTwoFactorCount > 0 ? scheme.outline : AppColors.success,
+        noTwoFactorCount > 0 ? scheme.onSurfaceVariant : AppColors.success,
       ),
       (
         null,
@@ -308,7 +308,11 @@ class _MonitorRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              Icon(Icons.chevron_right, size: 20, color: scheme.outline),
+              Icon(
+                Icons.chevron_right,
+                size: 20,
+                color: scheme.onSurfaceVariant,
+              ),
             ],
           ),
         ),

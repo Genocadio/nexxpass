@@ -183,7 +183,7 @@ abstract final class AppPalette {
   static Color ink(bool isDark) => isDark ? inkDark : inkLight;
   static Color inkMuted(bool isDark) => isDark
       ? inkDark.withValues(alpha: 0.6)
-      : inkLight.withValues(alpha: 0.58);
+      : inkLight.withValues(alpha: 0.64);
   static Color border(bool isDark) => isDark
       ? Colors.white.withValues(alpha: 0.1)
       : inkLight.withValues(alpha: 0.1);
@@ -232,6 +232,28 @@ abstract final class AppColors {
 
   /// Track behind a progress indicator.
   static const Color track = Color(0xFFE5E5EA);
+
+  /// [state] adjusted until it reads as text (4.5:1) on this mode's
+  /// surfaces and on a light tint of itself: darkened in light mode,
+  /// lightened in dark mode. Bars and fills keep the plain state colour;
+  /// words and icons drawn in it use this.
+  static Color stateText(Color state, {required bool isDark}) {
+    final surface = isDark ? AppPalette.raisedDark : AppPalette.surfaceLight;
+    final toward = isDark ? Colors.white : Colors.black;
+    var c = state.withValues(alpha: 1);
+    for (var t = 0.0; t <= 1.0; t += 0.05) {
+      c = Color.lerp(state.withValues(alpha: 1), toward, t)!;
+      // 5.5 against the surface keeps 4.5 on a light tint of the state.
+      if (_contrast(c, surface) >= 5.5) break;
+    }
+    return c;
+  }
+
+  static double _contrast(Color a, Color b) {
+    final la = a.computeLuminance(), lb = b.computeLuminance();
+    final hi = la > lb ? la : lb, lo = la > lb ? lb : la;
+    return (hi + 0.05) / (lo + 0.05);
+  }
 
   /// Password-strength ramp, weakest → strongest (state colours only).
   static const List<Color> strength = [

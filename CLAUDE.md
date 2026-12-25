@@ -96,6 +96,12 @@ Before deleting **any** symbol, file, method channel, or dependency, run this ch
 - Never trust `AssistStructure.ViewNode.webDomain` without `OriginTrust` (pinned browser cert or SSRF-hardened `AssetLinks`).
 - Keep lazy decryption on pick (`AutofillPickActivity` + `AutofillPickGuard`), `AutofillLaunchGuard` tokens on exported activities, Chromium compat-mode inline-chip handling, `FLAG_SECURE`, `filterTouchesWhenObscured`, StrongBox-first Keystore biometrics, `KeystorePrefs`/`SealedValues`, `AlarmManager` clipboard clearing, and zero-knowledge `BackgroundSync` (`WorkManager` never touches storage when locked).
 
+### UI legibility (light and dark, Android and macOS)
+- Secondary text and icons use `colorScheme.onSurfaceVariant`, never `outline` (a 24% border tone).
+- Anything drawn on the accent or error fill uses `onPrimary` / `MacosUiTokens.onAccent` / `onError`, never a literal `Colors.white`: the accent is white in dark mode.
+- Words and icons in a state colour (green / amber / red) go through `AppColors.stateText`.
+- `test/ui/contrast_audit_test.dart` renders the main screens and toasts in both modes on both platforms and fails on text under 4.5:1 (3:1 for large text and icons); add new screens to `test/ui/contrast_screens.dart`.
+
 ---
 
 ## 6. Documentation Hygiene & Consolidation Policy

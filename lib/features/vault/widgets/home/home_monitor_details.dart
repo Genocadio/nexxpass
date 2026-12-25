@@ -261,7 +261,7 @@ extension _VaultHomeMonitorDetails on _VaultHomeScreenState {
                                   trailing: Icon(
                                     Icons.chevron_right,
                                     size: 18,
-                                    color: scheme.outline,
+                                    color: scheme.onSurfaceVariant,
                                   ),
                                   onTap: () => openRecord(item.uuid),
                                 ),
@@ -389,7 +389,7 @@ extension _VaultHomeMonitorDetails on _VaultHomeScreenState {
                       title: 'Without 2FA (${health!.noTwoFactor})',
                       subtitle: 'Logins lacking time-based one-time password security',
                       icon: Icons.shield_outlined,
-                      tone: scheme.outline,
+                      tone: scheme.onSurfaceVariant,
                     ),
                     Card(
                       margin: EdgeInsets.zero,
@@ -399,7 +399,7 @@ extension _VaultHomeMonitorDetails on _VaultHomeScreenState {
                           children: [
                             _ToneAvatar(
                               icon: Icons.shield_outlined,
-                              tone: scheme.outline,
+                              tone: scheme.onSurfaceVariant,
                             ),
                             const SizedBox(width: 14),
                             Expanded(
@@ -617,7 +617,7 @@ extension _VaultHomeMonitorDetails on _VaultHomeScreenState {
                         trailing: Icon(
                           Icons.chevron_right,
                           size: 18,
-                          color: scheme.outline,
+                          color: scheme.onSurfaceVariant,
                         ),
                         onTap: () => openRecord(item.uuid),
                       ),

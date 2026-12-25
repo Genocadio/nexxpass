@@ -118,7 +118,7 @@ class _PasswordHealthScreenState extends State<PasswordHealthScreen> {
                         'your vault — and link an authenticator key to '
                         'close this gap.',
                         style: theme.textTheme.bodyMedium?.copyWith(
-                          color: theme.colorScheme.outline,
+                          color: theme.colorScheme.onSurfaceVariant,
                         ),
                       ),
                     ),
@@ -196,7 +196,7 @@ class _SummaryGrid extends StatelessWidget {
                         Text(
                           label,
                           style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.outline,
+                            color: theme.colorScheme.onSurfaceVariant,
                           ),
                         ),
                       ],
@@ -236,7 +236,7 @@ class _SectionHeader extends StatelessWidget {
             subtitle,
             textAlign: TextAlign.center,
             style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.outline,
+              color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
         ],
@@ -286,7 +286,10 @@ class _HealthRow extends StatelessWidget {
             ),
           ],
         ),
-        trailing: Icon(Icons.chevron_right, color: theme.colorScheme.outline),
+        trailing: Icon(
+          Icons.chevron_right,
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
         onTap: onTap,
       ),
     );
@@ -313,7 +316,7 @@ class _ReuseGroup extends StatelessWidget {
             Text(
               'Same password, ${group.items.length} entries',
               style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.outline,
+                color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
             for (final item in group.items)
@@ -335,7 +338,7 @@ class _ReuseGroup extends StatelessWidget {
                       ),
                 trailing: Icon(
                   Icons.chevron_right,
-                  color: theme.colorScheme.outline,
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
                 onTap: () => onOpen(item.uuid),
               ),
@@ -361,7 +364,7 @@ class _EmptyState extends StatelessWidget {
             Icon(
               Icons.verified_user_outlined,
               size: 56,
-              color: theme.colorScheme.outline,
+              color: theme.colorScheme.onSurfaceVariant,
             ),
             const SizedBox(height: 16),
             Text('Nothing to audit yet', style: theme.textTheme.titleMedium),
@@ -371,7 +374,7 @@ class _EmptyState extends StatelessWidget {
               '2FA-less passwords here.',
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.outline,
+                color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
           ],

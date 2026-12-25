@@ -107,8 +107,9 @@ extension _RecordEditIdentityFields on _RecordEditScreenState {
             ),
             Text(
               '★ = Default profile email',
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: Theme.of(context).colorScheme.outline),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
           ],
         ),
@@ -171,8 +172,9 @@ extension _RecordEditIdentityFields on _RecordEditScreenState {
             ),
             Text(
               '★ = Default profile phone',
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: Theme.of(context).colorScheme.outline),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
           ],
         ),
@@ -277,8 +279,9 @@ extension _RecordEditIdentityFields on _RecordEditScreenState {
                 const SizedBox(height: 4),
                 Text(
                   'Default payment card used when autofilling this profile.',
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: Theme.of(context).colorScheme.outline),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                 ),
                 const SizedBox(height: 12),
                 if (_identityLinkedCard != null) ...[

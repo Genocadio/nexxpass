@@ -81,7 +81,7 @@ class _AttachmentsCard extends StatelessWidget {
                 Icon(
                   Icons.attach_file,
                   size: 18,
-                  color: theme.colorScheme.outline,
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
                 const SizedBox(width: 8),
                 Text(

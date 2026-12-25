@@ -369,7 +369,7 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
                         Icon(
                           Icons.delete_outline,
                           size: 56,
-                          color: theme.colorScheme.outline,
+                          color: theme.colorScheme.onSurfaceVariant,
                         ),
                         const SizedBox(height: 12),
                         Center(
@@ -386,7 +386,7 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
                             'removed for good.',
                             textAlign: TextAlign.center,
                             style: theme.textTheme.bodyMedium?.copyWith(
-                              color: theme.colorScheme.outline,
+                              color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
                         ),
@@ -401,7 +401,7 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
                             'Items are permanently deleted 30 days after they '
                             'were moved to the trash.',
                             style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.outline,
+                              color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
                         ),

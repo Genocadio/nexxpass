@@ -66,7 +66,8 @@ class AppTheme {
       tertiaryContainer: AppPalette.subtle(isDark),
       onTertiaryContainer: AppPalette.ink(isDark),
       error: AppPalette.red(isDark),
-      onError: Colors.white,
+      // White on the dark-mode red (#F87171) is under 3:1; ink reads.
+      onError: isDark ? AppPalette.inkLight : Colors.white,
       inverseSurface: AppPalette.ink(isDark),
       onInverseSurface: AppPalette.onAccent(isDark),
     );

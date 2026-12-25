@@ -287,7 +287,7 @@ extension _VaultHomeFolders on _VaultHomeScreenState {
               FilledButton.icon(
                 style: FilledButton.styleFrom(
                   backgroundColor: Theme.of(ctx).colorScheme.error,
-                  foregroundColor: Colors.white,
+                  foregroundColor: Theme.of(ctx).colorScheme.onError,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(AppRadius.md),
                   ),

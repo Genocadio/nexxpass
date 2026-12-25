@@ -130,7 +130,7 @@ class _VaultRecordCard extends StatelessWidget {
                                           ? Icons.android_rounded
                                           : Icons.phone_iphone_rounded,
                                       size: 13,
-                                      color: scheme.outline,
+                                      color: scheme.onSurfaceVariant,
                                     ),
                                     const SizedBox(width: 4),
                                   ] else if (uriInfo.isInsecureHttp) ...[
@@ -152,7 +152,9 @@ class _VaultRecordCard extends StatelessWidget {
                                       style: Theme.of(context)
                                           .textTheme
                                           .bodySmall
-                                          ?.copyWith(color: scheme.outline),
+                                          ?.copyWith(
+                                            color: scheme.onSurfaceVariant,
+                                          ),
                                     ),
                                   ),
                                 ],

@@ -552,7 +552,9 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                               child: Icon(
                                 _getDeviceIcon(device.deviceLabel),
                                 size: 16,
-                                color: Colors.white,
+                                color: isThisDevice
+                                    ? MacosUiTokens.onAccent(isDark)
+                                    : Colors.white,
                               ),
                             ),
                             trailing: isThisDevice

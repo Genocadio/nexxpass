@@ -335,7 +335,7 @@ extension _RecordEditFolderAttachments on _RecordEditScreenState {
           'Photos, PDFs or recovery keys — encrypted with the vault key, up to '
           '10 MB each.',
           style: Theme.of(context).textTheme.bodySmall
-              ?.copyWith(color: Theme.of(context).colorScheme.outline),
+              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
         const SizedBox(height: 4),
         if (_attachments.isEmpty)

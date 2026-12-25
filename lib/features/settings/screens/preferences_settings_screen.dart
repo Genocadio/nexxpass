@@ -326,9 +326,7 @@ class PreferencesSettingsScreen extends ConsumerWidget {
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
                       letterSpacing: 0.5,
-                      color: theme.colorScheme.onSurface.withValues(
-                        alpha: 0.55,
-                      ),
+                      color: theme.colorScheme.onSurfaceVariant,
                     ),
                   ),
                 ),

@@ -582,8 +582,9 @@ class _BrowserExtensionSettingsScreenState
                       const SizedBox(height: 4),
                       Text(
                         'Allow the NexxPass browser extension to access your vault for autofill.',
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: Colors.grey),
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
                       ),
                     ],
                   ),
@@ -638,8 +639,9 @@ class _BrowserExtensionSettingsScreenState
                         _allowAllBrowsers
                             ? 'All detected browsers can connect. Turn off to allow only registered browsers below.'
                             : 'Only registered browsers toggled on below can access your vault.',
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: Colors.grey),
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
                       ),
                     ],
                   ),
@@ -695,8 +697,9 @@ class _BrowserExtensionSettingsScreenState
                 child: Center(
                   child: Text(
                     'No connected browsers detected',
-                    style: Theme.of(context).textTheme.bodyMedium
-                        ?.copyWith(color: Colors.grey),
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
               )
@@ -749,14 +752,17 @@ class _BrowserExtensionSettingsScreenState
                 const SizedBox(height: 4),
                 Text(
                   'Extension ID: $idPreview',
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: Colors.grey, fontFamily: 'Courier'),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    fontFamily: 'Courier',
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   '$sessionPreview • ${browser.requestCount} req${browser.lastConnectedRaw.isNotEmpty ? ' • ${_formatTime(browser.lastConnected)}' : ''}',
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: Colors.grey),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ],
             ),
@@ -803,7 +809,9 @@ class _BrowserExtensionSettingsScreenState
                                   : AppColors.warningStrong)
                             : (browser.isAllowed && browser.isRegistered
                                   ? AppColors.recordNeutral
-                                  : Colors.grey),
+                                  : Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant),
                         fontWeight: FontWeight.w500,
                       ),
                     ),
@@ -904,8 +912,8 @@ class _BrowserExtensionSettingsScreenState
             child: Center(
               child: Text(
                 step.toString(),
-                style: const TextStyle(
-                  color: Colors.white,
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.onPrimary,
                   fontWeight: FontWeight.bold,
                   fontSize: 14,
                 ),
@@ -925,8 +933,9 @@ class _BrowserExtensionSettingsScreenState
                 const SizedBox(height: 4),
                 Text(
                   description,
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: Colors.grey),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ],
             ),

@@ -314,7 +314,7 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
                                       size: 14,
                                       color: Theme.of(context)
                                           .colorScheme
-                                          .outline,
+                                          .onSurfaceVariant,
                                     ),
                                     if (showLabelText) const SizedBox(width: 4),
                                   ] else if (info.isInsecureHttp) ...[
@@ -340,7 +340,7 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
                                             ?.copyWith(
                                               color: Theme.of(context)
                                                   .colorScheme
-                                                  .outline,
+                                                  .onSurfaceVariant,
                                             ),
                                         textAlign: TextAlign.center,
                                       ),
@@ -370,7 +370,7 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
                         Icon(
                           Icons.folder_outlined,
                           size: 16,
-                          color: Theme.of(context).colorScheme.outline,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                         const SizedBox(width: 6),
                         Flexible(
@@ -378,7 +378,9 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
                             _folderLabel() ?? 'No folder',
                             style: Theme.of(context).textTheme.bodySmall
                                 ?.copyWith(
-                                  color: Theme.of(context).colorScheme.outline,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
                                 ),
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -386,7 +388,7 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
                         Icon(
                           Icons.chevron_right,
                           size: 16,
-                          color: Theme.of(context).colorScheme.outline,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                       ],
                     ),

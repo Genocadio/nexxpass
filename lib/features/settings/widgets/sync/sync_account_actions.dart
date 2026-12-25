@@ -27,7 +27,7 @@ extension _SyncAccountActions on _SyncSettingsScreenState {
             icon: const Icon(Icons.link_off_rounded, size: 18),
             style: FilledButton.styleFrom(
               backgroundColor: Theme.of(ctx).colorScheme.error,
-              foregroundColor: Colors.white,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
             label: const Text('Revoke', maxLines: 1, softWrap: false),
@@ -135,7 +135,7 @@ extension _SyncAccountActions on _SyncSettingsScreenState {
             icon: const Icon(Icons.cloud_off_rounded, size: 18),
             style: FilledButton.styleFrom(
               backgroundColor: Theme.of(ctx).colorScheme.error,
-              foregroundColor: Colors.white,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
             label: Text(

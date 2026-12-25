@@ -424,33 +424,42 @@ pub fn sync_secrets_set(secrets: Vec<u8>) -> Result<(), NexxError> {
                 .to_str()
                 .ok_or_else(|| NexxError::StorageError("Invalid vault path".into()))?,
         )?;
-        database::sync_secrets_set(&conn, &nonce, &ciphertext)
+        database::sync_secrets_set(&conn, &nonce, &ciphertext)?;
+        super::sync_local::forget_sync_keyring(session);
+        Ok(())
     })
 }
 
 /// Retrieve sync credentials after the vault has been unlocked.
 pub fn sync_secrets_get() -> Result<Option<Vec<u8>>, NexxError> {
     state::with_session(|session| {
-        let conn = database::open_db(
-            session
-                .db_path
-                .to_str()
-                .ok_or_else(|| NexxError::StorageError("Invalid vault path".into()))?,
-        )?;
-        let Some((nonce, ciphertext)) = database::sync_secrets_get(&conn)? else {
-            return Ok(None);
-        };
-        let nonce: [u8; 24] = nonce
-            .try_into()
-            .map_err(|_| NexxError::CryptoError("Invalid sync secrets nonce".into()))?;
-        let plaintext = decrypt_with_dek(&session.dek, &nonce, &ciphertext, SYNC_SECRETS_AAD)?;
-        if plaintext.len() > MAX_SYNC_SECRETS_BYTES {
-            return Err(NexxError::StorageError(
-                "Invalid sync secrets payload size".into(),
-            ));
-        }
-        Ok(Some(plaintext.to_vec()))
+        Ok(read_sync_secrets(session)?.map(|plaintext| plaintext.to_vec()))
     })
+}
+
+/// The decrypted sync secrets of an unlocked session, if any are stored.
+pub(crate) fn read_sync_secrets(
+    session: &state::VaultSession,
+) -> Result<Option<Zeroizing<Vec<u8>>>, NexxError> {
+    let conn = database::open_db(
+        session
+            .db_path
+            .to_str()
+            .ok_or_else(|| NexxError::StorageError("Invalid vault path".into()))?,
+    )?;
+    let Some((nonce, ciphertext)) = database::sync_secrets_get(&conn)? else {
+        return Ok(None);
+    };
+    let nonce: [u8; 24] = nonce
+        .try_into()
+        .map_err(|_| NexxError::CryptoError("Invalid sync secrets nonce".into()))?;
+    let plaintext = decrypt_with_dek(&session.dek, &nonce, &ciphertext, SYNC_SECRETS_AAD)?;
+    if plaintext.len() > MAX_SYNC_SECRETS_BYTES {
+        return Err(NexxError::StorageError(
+            "Invalid sync secrets payload size".into(),
+        ));
+    }
+    Ok(Some(plaintext))
 }
 
 /// Remove the encrypted sync credential envelope.
@@ -462,6 +471,8 @@ pub fn sync_secrets_clear() -> Result<(), NexxError> {
                 .to_str()
                 .ok_or_else(|| NexxError::StorageError("Invalid vault path".into()))?,
         )?;
-        database::sync_secrets_clear(&conn)
+        database::sync_secrets_clear(&conn)?;
+        super::sync_local::forget_sync_keyring(session);
+        Ok(())
     })
 }

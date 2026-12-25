@@ -282,3 +282,30 @@ pub fn sync_meta_set_last_synced(conn: &Connection, last_synced_at: i64) -> Resu
     )?;
     Ok(())
 }
+
+/// Whether local writes are recorded for upload, and the sync account id
+/// (base64url, empty when no account is linked).
+pub fn sync_local_config_get(conn: &Connection) -> Result<(bool, String), NexxError> {
+    let mut stmt =
+        conn.prepare("SELECT local_recording, account_id FROM sync_meta WHERE id = 1")?;
+    let mut rows = stmt.query([])?;
+    match rows.next()? {
+        Some(row) => Ok((row.get::<_, i64>(0)? != 0, row.get(1)?)),
+        None => Ok((false, String::new())),
+    }
+}
+
+pub fn sync_local_config_set(
+    conn: &Connection,
+    recording: bool,
+    account_id: &str,
+) -> Result<(), NexxError> {
+    conn.execute(
+        "INSERT INTO sync_meta (id, local_recording, account_id) VALUES (1, ?1, ?2)
+         ON CONFLICT(id) DO UPDATE SET
+            local_recording = excluded.local_recording,
+            account_id = excluded.account_id",
+        params![recording as i64, account_id],
+    )?;
+    Ok(())
+}

@@ -17,6 +17,7 @@ pub mod import_update_tests;
 pub mod migration_tests;
 pub mod organization_tests;
 pub mod ssh_agent_tests;
+pub mod sync_local_tests;
 pub mod sync_merge_tests;
 pub mod sync_pull_tests;
 pub mod tamper_tests;

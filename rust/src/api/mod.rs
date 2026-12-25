@@ -42,6 +42,7 @@ pub mod records;
 pub mod ssh_agent;
 pub mod sync;
 pub mod sync_attachments;
+pub mod sync_local;
 pub mod sync_merge;
 pub mod sync_pull;
 pub mod totp;

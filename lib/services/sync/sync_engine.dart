@@ -509,24 +509,34 @@ class SyncEngine {
         await SyncVersionStore.instance.setVersion(uuid, baseVersion + 1);
       } else {
         if (!VaultService.instance.isUnlocked()) return;
-        final baseVersion = SyncVersionStore.instance.getVersion(uuid);
-        final nextVersion = baseVersion + 1;
-        final blob = await SyncCrypto.instance.encryptRecordBlob(
-          itemId: uuid,
-          newItemVersion: nextVersion,
-          keyVersion: SyncCrypto.writeKeyVersion,
-        );
-        await recordMutation(
-          op: 'put',
-          itemId: uuid,
-          baseVersion: baseVersion,
-          keyVersion: SyncCrypto.writeKeyVersion,
-          blob: blob,
-        );
+        await _recordLocalPut(uuid);
       }
     } catch (e) {
       debugPrint('[SyncEngine] Error enqueuing local mutation for $uuid: $e');
     }
+  }
+
+  /// Test seam for [_recordLocalPut]: the real one needs the Rust vault.
+  @visibleForTesting
+  Future<bool> Function(String itemId)? localPutRecorderOverride;
+
+  /// A local create or edit of a record or folder, recorded by Rust: it reads
+  /// the version, encrypts under the session's sync key and writes the
+  /// outbox row (`api/sync_local.rs`). Rust answers `false` when its copy of
+  /// the sync setting is off; since Dart's says on, that copy is stale (the
+  /// first unlock after an update), so it is written again and tried once more.
+  Future<void> _recordLocalPut(String uuid) async {
+    final record =
+        localPutRecorderOverride ??
+        (String id) => rust.syncRecordLocalPut(itemId: id);
+    var recorded = await record(uuid);
+    if (!recorded && localPutRecorderOverride == null) {
+      await SettingsStore.publishLocalSyncConfig();
+      recorded = await record(uuid);
+    }
+    if (!recorded) return;
+    await _outbox.reload();
+    notifyLocalChange();
   }
 
   /// Safely enqueues a user-initiated local folder creation, update, or deletion.
@@ -551,37 +561,7 @@ class SyncEngine {
         await SyncVersionStore.instance.setVersion(uuid, baseVersion + 1);
       } else {
         if (!VaultService.instance.isUnlocked()) return;
-        final folders = await VaultService.instance.listFolders();
-        final folder = folders.cast<rust.Folder?>().firstWhere(
-          (f) => f?.uuid == uuid,
-          orElse: () => null,
-        );
-        if (folder == null) return;
-        final folderPayload = {
-          'item_type': 'folder',
-          'uuid': folder.uuid,
-          'name': folder.name,
-          'parent_uuid': folder.parentUuid,
-          'favorite': folder.favorite,
-          'created_at': folder.createdAt,
-          'updated_at': folder.updatedAt,
-        };
-        final baseVersion = SyncVersionStore.instance.getVersion(uuid);
-        final nextVersion = baseVersion + 1;
-        final jsonBytes = utf8.encode(jsonEncode(folderPayload));
-        final blob = await SyncCrypto.instance.encryptItemBlob(
-          jsonBytes: jsonBytes,
-          itemId: uuid,
-          newItemVersion: nextVersion,
-          keyVersion: SyncCrypto.writeKeyVersion,
-        );
-        await recordMutation(
-          op: 'put',
-          itemId: uuid,
-          baseVersion: baseVersion,
-          keyVersion: SyncCrypto.writeKeyVersion,
-          blob: blob,
-        );
+        await _recordLocalPut(uuid);
       }
     } catch (e) {
       debugPrint('[SyncEngine] Error enqueuing folder mutation for $uuid: $e');

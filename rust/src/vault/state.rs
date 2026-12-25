@@ -85,6 +85,9 @@ pub struct VaultSession {
     /// Non-secret passkey lookup fields used to avoid decrypting every record
     /// during credential discovery and assertion.
     pub passkey_cache: Mutex<Option<Vec<PasskeyProjection>>>,
+    /// Sync keys read from the sealed sync secrets on first use; cleared
+    /// when the secrets change and dropped (zeroized) with the session.
+    pub sync_keyring: Mutex<Option<crate::vault::sync_keyring::SyncKeyring>>,
 }
 
 impl VaultSession {
@@ -100,6 +103,7 @@ impl VaultSession {
             health_cache: Mutex::new(None),
             expiry_cache: Mutex::new(None),
             passkey_cache: Mutex::new(None),
+            sync_keyring: Mutex::new(None),
         }
     }
 

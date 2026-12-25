@@ -18,6 +18,7 @@ import 'api/records.dart';
 import 'api/ssh_agent.dart';
 import 'api/sync.dart';
 import 'api/sync_attachments.dart';
+import 'api/sync_local.dart';
 import 'api/sync_merge.dart';
 import 'api/sync_pull.dart';
 import 'api/totp.dart';

@@ -673,9 +673,10 @@ encrypts the blob with the sync key it holds in memory (passed to
   without a lock. Wiped on lock.
 - **Rotation.** New writes encrypt under `pending ?? active`, as
   `sync_rotation.dart` requires today.
-- **`sync_enabled` in `app_meta`.** Rust reads it from SQLite, so a cold start
+- **`sync_enabled` in SQLite.** Rust reads it from SQLite, so a cold start
   with no Dart knows whether to record anything. Dart's setting writes
-  through.
+  through. (Built in `sync_meta`, next to the other sync state, rather than
+  `app_meta`.)
 - **`record_local_mutation(conn, uuid)` for puts.** In the same transaction
   as the record write: read the version, compute the next one, encrypt,
   write the outbox row, capture the merge base. The skip rules (sync off,
@@ -690,6 +691,23 @@ encrypts the blob with the sync key it holds in memory (passed to
 - **Exit.** Rust tests: a write with no Dart running reaches the outbox with
   the right version and key version, including mid-rotation. Existing sync
   tests pass. Two devices: an `nxp import` arrives on the phone.
+
+**2a, step 1 done (25 Dec 2026).** `vault/sync_keyring.rs` reads the record
+keys from the sealed secrets into the session (`VaultSession::sync_keyring`)
+on first use; `sync_secrets_set` / `sync_secrets_clear` drop it, and the lock
+drops it with the session. `sync_meta` holds `local_recording` and
+`account_id`, which Dart writes through (`SettingsStore.publishLocalSyncConfig`,
+on every change and after unlock). `api::sync_local::sync_record_local_put`
+records a put for a record or a folder in one transaction, and Dart's
+`enqueueLocalMutation` / `enqueueFolderMutation` puts call it, so no sync key
+crosses FFI for an edit. If Rust's copy of the setting is off while Dart's is
+on (the first unlock after an update), Dart writes it again and retries once.
+Tests: `tests/sync_local_tests.rs`, including a second vault importing what
+Rust recorded; live, an `nxp import` on the Mac reached the phone. Still in Dart: the skip rules (pull in progress, suppressed
+local writes, conflict copies), and the call itself; **step 2** records inside
+`add_record` / `update_record` and the folder and passkey writes, with those
+rules held in Rust. The seed, repair and push-rebase paths keep encrypting in
+Dart: they only ever run inside a Dart sync.
 
 ### Phase 3: one lock owner in Rust
 `VAULT_STATE` holds the auto-lock deadline (monotonic), the lock mode

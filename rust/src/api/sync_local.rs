@@ -1,0 +1,157 @@
+//! Recording local writes for upload, in Rust (`docs/autofill-review.md` §10,
+//! phase 2a).
+//!
+//! A put reads the item's synced version, encrypts the item under the
+//! session's sync write key and saves the outbox row, all here: the sync key
+//! never crosses FFI and a writer with no Dart running records the same way.
+//! Whether to record at all (`local_recording`) and the account the blobs are
+//! bound to live in `sync_meta`, written through by Dart.
+//!
+//! Deletes still go through Dart: a tombstone carries a `delete_proof`
+//! signed with the identity key, which Dart holds until phase 2b.
+
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use zeroize::Zeroizing;
+
+use super::convert::folder_from_plaintext;
+use super::export::export_record_json_for_session;
+use super::internal::now_unix;
+use super::organization::load_folders_decrypted;
+use super::sync::{encrypt_sync_blob_payload, read_sync_secrets};
+use super::sync_attachments::ensure_attachment_sync_ids_for_session;
+use super::vault::{db_path, vault_db_path};
+use crate::database::{self};
+use crate::errors::NexxError;
+use crate::vault::state::{self, VaultSession};
+use crate::vault::sync_keyring::SyncKeyring;
+
+/// Turn local recording on or off and set the account blobs are bound to
+/// (base64url of 32 bytes, or empty when no account is linked). Dart calls
+/// this whenever either changes and after every unlock.
+pub fn sync_local_config_set(recording: bool, account_id: String) -> Result<(), NexxError> {
+    if !account_id.is_empty() {
+        decode_account_id(&account_id)?;
+    }
+    let path = db_path()?;
+    let conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    database::sync_local_config_set(&conn, recording, &account_id)
+}
+
+/// Record a local create or edit of one record or folder for upload.
+///
+/// Returns `false`, writing nothing, while recording is off. Fails (and
+/// writes nothing) when the vault is locked, the item does not exist, no
+/// account is linked, or the sync key is missing: a blob under a wrong or
+/// made-up key is never queued.
+pub fn sync_record_local_put(item_id: String) -> Result<bool, NexxError> {
+    let item_uuid = uuid::Uuid::parse_str(&item_id)
+        .ok()
+        .filter(|u| u.to_string() == item_id)
+        .ok_or_else(|| NexxError::CryptoError("Invalid sync item UUID".into()))?;
+    state::with_session(|session| {
+        let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
+        let (recording, account_b64) = database::sync_local_config_get(&conn)?;
+        if !recording {
+            return Ok(false);
+        }
+        let account_id = decode_account_id(&account_b64)?;
+        let json = item_json(session, &conn, &item_id)?;
+
+        with_keyring(session, |ring| {
+            let key = ring.write_key();
+            let tx = database::write_tx(&mut conn)?;
+            let base_version = database::sync_version_get(&tx, &item_id)?;
+            let next_version = u32::try_from(base_version + 1)
+                .map_err(|_| NexxError::CryptoError("Invalid sync item version".into()))?;
+            let blob = encrypt_sync_blob_payload(
+                &account_id,
+                &item_uuid,
+                next_version,
+                key.version,
+                &key.key,
+                &json,
+            )?;
+            database::sync_outbox_save(
+                &tx,
+                &database::SyncMutationRow {
+                    operation_id: uuid::Uuid::new_v4().to_string(),
+                    op: "put".into(),
+                    item_id: item_id.clone(),
+                    base_version,
+                    key_version: i64::from(key.version),
+                    blob: Some(blob),
+                    created_at: now_unix(),
+                },
+            )?;
+            tx.commit()?;
+            Ok(())
+        })?;
+        Ok(true)
+    })
+}
+
+/// Drop the session's cached sync keys, so the next use reads the stored
+/// secrets again. Called whenever they are written or cleared.
+pub(crate) fn forget_sync_keyring(session: &VaultSession) {
+    if let Ok(mut ring) = session.sync_keyring.lock() {
+        *ring = None;
+    }
+}
+
+fn with_keyring<T>(
+    session: &VaultSession,
+    f: impl FnOnce(&SyncKeyring) -> Result<T, NexxError>,
+) -> Result<T, NexxError> {
+    let mut slot = session
+        .sync_keyring
+        .lock()
+        .map_err(|_| NexxError::StorageError("Sync keyring unavailable".into()))?;
+    if slot.is_none() {
+        let secrets = read_sync_secrets(session)?
+            .ok_or_else(|| NexxError::StorageError("Sync key is missing".into()))?;
+        *slot = Some(SyncKeyring::from_secrets_json(&secrets)?);
+    }
+    match slot.as_ref() {
+        Some(ring) => f(ring),
+        None => Err(NexxError::StorageError("Sync key is missing".into())),
+    }
+}
+
+/// The JSON a peer decrypts: the folder payload (`item_type: folder`) when
+/// the id is a folder, otherwise the record's sync export.
+fn item_json(
+    session: &VaultSession,
+    conn: &rusqlite::Connection,
+    item_id: &str,
+) -> Result<Zeroizing<Vec<u8>>, NexxError> {
+    let header_bytes = database::load_header(conn)?;
+    let folders = load_folders_decrypted(conn, &header_bytes, &session.dek)?;
+    if let Some((_, stored)) = folders.iter().find(|(_, f)| f.uuid == item_id) {
+        let folder = folder_from_plaintext(stored);
+        let payload = serde_json::json!({
+            "item_type": "folder",
+            "uuid": folder.uuid,
+            "name": folder.name,
+            "parent_uuid": folder.parent_uuid,
+            "favorite": folder.favorite,
+            "created_at": folder.created_at,
+            "updated_at": folder.updated_at,
+        });
+        return Ok(Zeroizing::new(serde_json::to_vec(&payload)?));
+    }
+    ensure_attachment_sync_ids_for_session(session, item_id)?;
+    Ok(Zeroizing::new(
+        export_record_json_for_session(session, item_id)?.into_bytes(),
+    ))
+}
+
+fn decode_account_id(b64: &str) -> Result<[u8; 32], NexxError> {
+    let bytes = URL_SAFE_NO_PAD
+        .decode(b64.trim_end_matches('='))
+        .map_err(|_| NexxError::CryptoError("Invalid sync account id".into()))?;
+    bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| NexxError::CryptoError("No sync account is linked".into()))
+}

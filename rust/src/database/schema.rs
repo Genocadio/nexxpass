@@ -84,7 +84,9 @@ pub(super) fn create_shared_schema(conn: &Connection) -> Result<(), NexxError> {
             pull_progress              INTEGER NOT NULL DEFAULT 0,
             checkpoint_digest          TEXT NOT NULL DEFAULT '',
             checkpoint_mac             TEXT NOT NULL DEFAULT '',
-            sync_seed_state            TEXT NOT NULL DEFAULT 'needed'
+            sync_seed_state            TEXT NOT NULL DEFAULT 'needed',
+            local_recording            INTEGER NOT NULL DEFAULT 0,
+            account_id                 TEXT NOT NULL DEFAULT ''
         );
 
         CREATE TABLE IF NOT EXISTS sync_secrets (
@@ -204,6 +206,11 @@ pub(super) fn create_shared_schema(conn: &Connection) -> Result<(), NexxError> {
                 "sync_seed_state",
                 "TEXT NOT NULL DEFAULT 'needed'".to_string(),
             ),
+            // Whether local writes are recorded for upload, and the account
+            // they are encrypted for: Rust reads both, so a write with no
+            // Dart running still knows. Off until Dart writes them through.
+            ("local_recording", "INTEGER NOT NULL DEFAULT 0".to_string()),
+            ("account_id", "TEXT NOT NULL DEFAULT ''".to_string()),
         ],
     )?;
     Ok(())

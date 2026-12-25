@@ -13,6 +13,7 @@ pub mod manifest;
 pub mod records;
 pub mod ssh_agent;
 pub mod state;
+pub mod sync_keyring;
 pub mod sync_merge;
 pub mod throttle;
 pub mod totp;

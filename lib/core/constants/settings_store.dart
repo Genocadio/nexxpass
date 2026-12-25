@@ -480,6 +480,28 @@ class SettingsStore {
   static set syncEnabled(bool v) {
     _inMemorySyncEnabled = v;
     _prefs?.setBool('sync_enabled', v);
+    unawaited(publishLocalSyncConfig());
+  }
+
+  /// Writes whether local edits are recorded for upload, and the account
+  /// they are encrypted for, through to the vault, where Rust records puts
+  /// (`api/sync_local.rs`) with or without Dart running. Called on every
+  /// change and after unlock. An account id Rust rejects turns recording off
+  /// rather than leaving the last good one in place.
+  static Future<void> publishLocalSyncConfig() async {
+    if (!RustLib.instance.initialized) return;
+    final accountId = syncAccountId;
+    try {
+      await rust.syncLocalConfigSet(
+        recording: syncEnabled && accountId.isNotEmpty,
+        accountId: accountId,
+      );
+    } catch (e) {
+      debugPrint('[SettingsStore] Sync recording setting not saved: $e');
+      try {
+        await rust.syncLocalConfigSet(recording: false, accountId: '');
+      } catch (_) {}
+    }
   }
 
   static set syncServerUrl(String v) {
@@ -496,6 +518,7 @@ class SettingsStore {
   static set syncAccountId(String v) {
     _inMemorySyncAccountId = v;
     _prefs?.setString('sync_account_id', v);
+    unawaited(publishLocalSyncConfig());
   }
 
   static set syncDeviceId(String v) {

@@ -21,7 +21,7 @@
 │   │  core_version)               │  │  │  │  StrongBox/TEE    │  │
 │   └───┬──────────┬───────────┬───┘  │  │  └───────────────────┘  │
 │   ┌───▼────┐ ┌───▼────┐ ┌───▼────┐ │  │  /autofill_host channel │
-│   │ vault  │ │  db    │ │generator│ │  │  AutofillService.kt     │
+│   │ vault  │ │  db    │ │generator│ │  │  NexxPassAutofillService│
 │   │ header │ │SQLite  │ │password │ │  │  ┌───────────────────┐  │
 │   │ crypto │ │ records│ │  gen    │ │  │  │ AssistStructure   │  │
 │   │ records│ │manifest│ │zxcvbn  │ │  │  │ Field detection   │  │
@@ -38,6 +38,31 @@ FFI. Android-only platform behavior uses small `MethodChannel`s:
 `com.nexxserve.nexxpass/autofill_host` (AutofillService status/toggle/settings)
 plus the cross-isolate `com.nexxserve.nexxpass/autofill` bridge channel served
 by the Dart autofill main entrypoint.
+
+## Module Layout
+
+Large entrypoints are thin coordinators over focused files (see CLAUDE.md §3):
+
+- **Rust API** (`rust/src/api/`): one module per domain (`vault`, `records`,
+  `record_cache`, `folders`, `attachments`, `trash`, `organization`,
+  `biometric`, `passwords`, `autofill`, `match_ranks`, `fido2`, `usage`,
+  `sync*`, `import*`, `export`, shared `types`). FRB generates one Dart file
+  per module under `lib/core/rust/api/`; Dart imports them all through
+  `lib/core/rust_api.dart`. Importers live in `rust/src/vault/importers/`.
+- **macOS** (`macos/Runner/`): `MainFlutterWindow.swift` owns the window only
+  and registers `MacOSPlatformChannelHandler`, `MacOSAutofillHandler`,
+  `MacOSBiometricHandler`, `MacOSMenuBarAgent` (+ `MacOSMenuBarViews`,
+  `MacOSQuickAccessViewController` and its extensions) and
+  `MacOSBackgroundAndLoginManager`.
+- **Android** (`android/.../nexxpass/`): `MainActivity` wires channels to
+  `BiometricChannelHandler`, `ClipboardChannelHandler`,
+  `PlatformSecurityHelper` and `transfer/CredentialTransferBridge`;
+  `autofill/NexxPassAutofillService` is a shell over the parser, value
+  extractor, engine manager, dataset builders and save coordinator.
+- **Flutter**: `SyncEngine` keeps its pipeline in `part` files under
+  `lib/services/sync/`; the vault home, record edit and record detail screens
+  keep their sections in `part` files under
+  `lib/features/vault/widgets/{home,edit,detail}/`.
 
 ## Layer Separation
 

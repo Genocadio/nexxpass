@@ -12,7 +12,7 @@ import 'sync_protocol_error.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/constants/settings_store.dart';
-import '../../core/rust/api/core.dart' as rust;
+import '../../core/rust_api.dart' as rust;
 
 /// Cryptographic helper for the NexxPass Zero-Knowledge Sync Protocol (NPSSv1).
 ///

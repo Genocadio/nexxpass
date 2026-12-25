@@ -8,7 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/settings_store.dart';
 import '../../../core/errors/vault_errors.dart';
-import '../../../core/rust/api/core.dart' as rust;
+import '../../../core/rust_api.dart' as rust;
 import '../../../services/platform_service.dart';
 import '../../../services/sync/sync_engine.dart';
 import '../../../services/usage_service.dart';

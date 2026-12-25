@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::api::core::*;
+    use crate::api::{export::*, folders::*, import::*, records::*, types::*, vault::*};
     use tempfile::NamedTempFile;
 
     fn temp_db_path() -> (NamedTempFile, String) {
@@ -13,7 +13,7 @@ mod tests {
     }
 
     fn lock_and_set_path(path: String) -> std::sync::MutexGuard<'static, ()> {
-        let guard = crate::api::core::TEST_LOCK
+        let guard = crate::api::internal::TEST_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         set_db_path(path);

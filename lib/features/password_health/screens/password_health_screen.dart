@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/errors/vault_errors.dart';
-import '../../../core/rust/api/core.dart' as rust;
+import '../../../core/rust_api.dart' as rust;
 import '../../../services/vault_service.dart';
 import '../../../widgets/floating_pill_header.dart';
 import '../../../widgets/rounded_spinner.dart';

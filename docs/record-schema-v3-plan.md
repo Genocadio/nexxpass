@@ -41,7 +41,7 @@ Nested: `CardData` (16 fields), `IdentityData` (37 fields), `RecordUri { uri, ma
 
 ### 1.3 Bridge & UI
 
-- `rust/src/api/core.rs` mirrors every field into FRB types `Record` / `NewRecord` / `RecordListItem` (username/password/url/totpSecret/uris at root); Dart classes generated in `lib/core/rust/api/core.dart`.
+- `rust/src/api/types.rs` mirrors every field into FRB types `Record` / `NewRecord` / `RecordListItem` (username/password/url/totpSecret/uris at root); Dart classes generated in `lib/core/rust/api/types.dart`.
 - Six **whole-`Record` round-trip sites** rebuild every field: `record_edit_screen.dart:1181,1268`, `record_detail_screen.dart:314`, `vault_home_screen.dart:108`, `autofill_bridge.dart:617`, `test/helpers/vault_service_fake.dart:111,194,589`.
 - Favourites: `FAVORITE_TAG = "fav"` (`core.rs:2361`) + Dart `favoriteTag` (`vault_provider.dart:22`).
 
@@ -214,7 +214,7 @@ No serde aliases, no fold-in readers, no migration transaction for the pre-relea
 - Clearer deserialization error for legacy payloads (§3.5).
 - **Exit:** `cargo build` — compiler enumerates every downstream touch-point; `cargo test` failures are the Phase 2/3 checklist.
 
-### Phase 2 — Rust API core (`rust/src/api/core.rs`)
+### Phase 2 — Rust API core (`rust/src/api/`)
 - Bridge mirror structs for every typed payload and custom-field union; preserve `PasskeyData` on `Record`/`NewRecord`; update `Record`, `NewRecord` (−root username/password/url/totpSecret/uris, +typed payloads/favorite/archived/customFields/securityQuestions/passwordHistory/linkedRecords); `RecordListItem`: `url?` → `primaryUri?`, +`favorite`/`archived`.
 - Conversions: `to/from_stored_login`, identity +`address_line3`, card untouched; rework `record_from_plaintext`.
 - CRUD `add_record`/`update_record` carry all new fields and reject mismatched type/payload combinations; list projections and search never expose secret subfields.
@@ -231,7 +231,7 @@ No serde aliases, no fold-in readers, no migration transaction for the pre-relea
 - **Exit:** `cargo test` fully green.
 
 ### Phase 4 — Bridge regeneration
-- `flutter_rust_bridge_codegen generate`; commit generated `frb_generated.*` + `lib/core/rust/api/core.dart`.
+- `flutter_rust_bridge_codegen generate`; commit generated `frb_generated.*` + `lib/core/rust/api/*.dart`.
 - **Exit:** `flutter analyze` clean on generated code.
 
 ### Phase 5 — Flutter UI & services

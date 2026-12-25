@@ -3,7 +3,7 @@ import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/tokens.dart';
-import '../../../core/rust/api/core.dart' as rust;
+import '../../../core/rust_api.dart' as rust;
 import '../../../services/sync/sync_conflict_service.dart';
 import '../../../services/vault_service.dart';
 import '../../../widgets/rounded_spinner.dart';

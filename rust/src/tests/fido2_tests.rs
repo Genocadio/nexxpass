@@ -9,7 +9,7 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::api::core::*;
+    use crate::api::{fido2::*, folders::*, import::*, records::*, types::*, vault::*};
     use crate::errors::NexxError;
     use crate::vault::fido2::*;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -27,7 +27,7 @@ mod tests {
     }
 
     fn lock_and_set_path(path: String) -> std::sync::MutexGuard<'static, ()> {
-        let guard = crate::api::core::TEST_LOCK
+        let guard = crate::api::internal::TEST_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         set_db_path(path);
@@ -608,7 +608,7 @@ mod tests {
 
         let result = import_vault_records(
             payload.into_bytes(),
-            crate::api::core::ImportFormat::BitwardenJson,
+            crate::api::types::ImportFormat::BitwardenJson,
         )
         .expect("import");
         assert_eq!(result.imported_count, 1, "errors: {:?}", result.errors);

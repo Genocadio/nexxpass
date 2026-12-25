@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexxpass/core/constants/settings_store.dart';
-import 'package:nexxpass/core/rust/api/core.dart' as rust;
+import 'package:nexxpass/core/rust_api.dart' as rust;
 import 'package:nexxpass/services/usage_service.dart';
 import 'package:nexxpass/services/vault_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';

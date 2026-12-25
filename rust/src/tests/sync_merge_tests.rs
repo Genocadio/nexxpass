@@ -1,10 +1,22 @@
 //! Pull-side merge of pending local edits, and quarantine of unreadable items.
 
-use crate::api::core::{
-    add_record, create_vault, get_record, list_records, set_db_path, sync_decrypt_and_import_batch,
-    sync_encrypt_record, sync_outbox_clear, sync_outbox_enqueue, sync_outbox_get_pending,
-    sync_quarantine_count, sync_version_set, unlock_vault, update_record, NewRecord, SyncPullItem,
+use crate::api::records::{add_record, get_record, list_records, update_record};
+
+use crate::api::vault::{create_vault, unlock_vault};
+
+use crate::api::vault::set_db_path;
+
+use crate::api::sync_pull::sync_decrypt_and_import_batch;
+
+use crate::api::sync_merge::sync_quarantine_count;
+
+use crate::api::usage::sync_encrypt_record;
+
+use crate::api::sync::{
+    sync_outbox_clear, sync_outbox_enqueue, sync_outbox_get_pending, sync_version_set, SyncPullItem,
 };
+
+use crate::api::types::NewRecord;
 
 const PASS: &[u8] = b"sync-merge-test";
 const ACCOUNT: [u8; 32] = [5; 32];
@@ -14,7 +26,7 @@ fn with_vault(f: impl FnOnce()) {
     let tmp = tempfile::NamedTempFile::new().expect("tmp db");
     let db = tmp.path().to_str().unwrap().to_string();
     std::fs::remove_file(&db).ok();
-    let _guard = crate::api::core::TEST_LOCK
+    let _guard = crate::api::internal::TEST_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     set_db_path(db.clone());

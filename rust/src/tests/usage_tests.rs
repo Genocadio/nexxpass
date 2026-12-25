@@ -1,9 +1,14 @@
 //! Usage tracking on a real vault: sealed, per device, never touching records.
 
-use crate::api::core::{
-    add_record, create_vault, delete_record, get_record, list_records, lock_vault, set_db_path,
-    unlock_vault, usage_clear, usage_forget, usage_list, usage_prune, usage_record, NewRecord,
-};
+use crate::api::records::{add_record, delete_record, get_record, list_records};
+
+use crate::api::vault::{create_vault, lock_vault, unlock_vault};
+
+use crate::api::vault::set_db_path;
+
+use crate::api::usage::{usage_clear, usage_forget, usage_list, usage_prune, usage_record};
+
+use crate::api::types::NewRecord;
 
 const PASS: &[u8] = b"usage-test";
 
@@ -11,7 +16,7 @@ fn with_vault(f: impl FnOnce(&str)) {
     let tmp = tempfile::NamedTempFile::new().expect("tmp db");
     let db = tmp.path().to_str().unwrap().to_string();
     std::fs::remove_file(&db).ok();
-    let _guard = crate::api::core::TEST_LOCK
+    let _guard = crate::api::internal::TEST_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     set_db_path(db.clone());

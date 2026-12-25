@@ -9,7 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../core/constants/settings_store.dart';
-import '../core/rust/api/core.dart' as rust;
+import '../core/rust_api.dart' as rust;
 import '../features/biometric/biometric_unlock_service.dart';
 import '../features/vault/providers/vault_provider.dart' show formatRecordTitle;
 import 'platform_service.dart';

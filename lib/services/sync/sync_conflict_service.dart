@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../core/rust/api/core.dart' as rust;
+import '../../core/rust_api.dart' as rust;
 import '../vault_service.dart';
 import 'sync_duplicate_cleanup.dart';
 import 'sync_engine.dart';

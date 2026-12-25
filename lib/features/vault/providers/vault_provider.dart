@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/rust/api/core.dart' as rust;
+import '../../../core/rust_api.dart' as rust;
 import '../../../services/vault_service.dart';
 
 /// All decrypted record summaries in memory. Cleared on lock.

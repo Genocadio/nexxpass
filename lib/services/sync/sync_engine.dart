@@ -9,7 +9,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/constants/settings_store.dart';
 import '../../core/errors/vault_errors.dart';
-import '../../core/rust/api/core.dart' as rust;
+import '../../core/rust_api.dart' as rust;
 import '../../core/rust/errors.dart' as rust_errors;
 import '../../core/rust/frb_generated.dart';
 import '../../core/utils/perf_log.dart';

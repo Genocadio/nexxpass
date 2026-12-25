@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
-import '../../core/rust/api/core.dart' as rust;
+import '../../core/rust_api.dart' as rust;
 import '../../core/rust/frb_generated.dart';
 import 'sync_client.dart';
 import 'sync_crypto.dart';

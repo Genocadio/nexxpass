@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-import '../../core/rust/api/core.dart' as rust;
+import '../../core/rust_api.dart' as rust;
 import '../../services/vault_service.dart';
 import '../biometric/biometric_unlock_service.dart';
 import '../vault/providers/vault_provider.dart' show defaultFolderUuid;

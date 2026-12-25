@@ -751,12 +751,12 @@ These features have code in place but need further integration or testing.
 | Credential transfer — CXF parse/build, composition, round-trip (`vault/cxf.rs`) | 14 | ✅ All pass |
 | Cache invalidation (`cache_invalidation_tests.rs`) | 6 | ✅ All pass |
 | Password health — weak/reuse/2FA, no secret crosses the bridge (`health_tests.rs`) | 3 | ✅ All pass |
-| Public API units (`api/core.rs`) | 8 | ✅ All pass |
+| Public API units (`api/tests.rs`, `api/sync_attachments.rs`) | 13 | ✅ All pass |
 | Star writes — narrow `update_record_tags` keeps every other field (`update_record_tags_tests.rs`) | 7 | ✅ All pass |
 | State mutex recovery (`vault/state.rs`) | 1 | ✅ All pass |
 
 Counts are per test file (`grep -c '#\[test\]'`), plus the in-module tests at the
-bottom of `api/core.rs` and `vault/state.rs`, and in `vault/importers/tests/`; they total exactly what
+bottom of `api/sync_attachments.rs` and `vault/state.rs`, and in `api/tests.rs` and `vault/importers/tests/`; they total exactly what
 `cargo test` reports.
 
 ### Flutter (307 tests)

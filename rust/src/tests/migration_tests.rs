@@ -6,7 +6,7 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::api::core::*;
+    use crate::api::{records::*, types::*, vault::*};
     use crate::database;
     use crate::errors::{IntegrityFailureKind, NexxError};
     use crate::vault::crypto::{derive_kek, generate_dek, wrap_dek_with_nonce};
@@ -30,7 +30,7 @@ mod tests {
 
     /// Serialize against the other suites that use the global vault session.
     fn lock_session(path: &str) -> std::sync::MutexGuard<'static, ()> {
-        let guard = crate::api::core::TEST_LOCK
+        let guard = crate::api::internal::TEST_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         set_db_path(path.to_string());

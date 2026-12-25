@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nexxpass/core/rust/api/core.dart' as rust;
+import 'package:nexxpass/core/rust_api.dart' as rust;
 import 'package:nexxpass/features/vault/providers/vault_provider.dart';
 
 /// Field-completeness coverage for the full-record rebuild helpers.

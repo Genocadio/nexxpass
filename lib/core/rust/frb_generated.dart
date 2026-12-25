@@ -3,8 +3,25 @@
 
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
-import 'api/core.dart';
+import 'api/attachments.dart';
+import 'api/autofill.dart';
+import 'api/biometric.dart';
+import 'api/export.dart';
+import 'api/fido2.dart';
+import 'api/folders.dart';
+import 'api/import.dart';
+import 'api/organization.dart';
+import 'api/passwords.dart';
+import 'api/records.dart';
+import 'api/sync.dart';
+import 'api/sync_attachments.dart';
+import 'api/sync_merge.dart';
+import 'api/sync_pull.dart';
 import 'api/totp.dart';
+import 'api/trash.dart';
+import 'api/types.dart';
+import 'api/usage.dart';
+import 'api/vault.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -69,7 +86,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1475517230;
+  int get rustContentHash => 2096565375;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -81,23 +98,23 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 }
 
 abstract class RustLibApi extends BaseApi {
-  Future<AttachmentInfo> crateApiCoreAddAttachment({
+  Future<AttachmentInfo> crateApiAttachmentsAddAttachment({
     required String uuid,
     required String filename,
     required String mime,
     required List<int> data,
   });
 
-  Future<String> crateApiCoreAddFolder({
+  Future<String> crateApiFoldersAddFolder({
     required String name,
     String? parentUuid,
   });
 
-  Future<String> crateApiCoreAddRecord({required NewRecord record});
+  Future<String> crateApiRecordsAddRecord({required NewRecord record});
 
-  Future<ApiCredentialData> crateApiCoreApiCredentialDataDefault();
+  Future<ApiCredentialData> crateApiTypesApiCredentialDataDefault();
 
-  Future<ImportResult> crateApiCoreApplyImport({
+  Future<ImportResult> crateApiImportApplyImport({
     required List<int> payload,
     required ImportFormat format,
     required List<ImportPlanEntry> plan,
@@ -105,41 +122,41 @@ abstract class RustLibApi extends BaseApi {
     required bool groupByExportFolder,
   });
 
-  Future<AttachmentInfo> crateApiCoreAttachmentInfoDefault();
+  Future<AttachmentInfo> crateApiTypesAttachmentInfoDefault();
 
-  Future<PasskeyAssertionResult> crateApiCoreAuthenticatePasskey({
+  Future<PasskeyAssertionResult> crateApiFido2AuthenticatePasskey({
     required String origin,
     required String assertionOptionsJson,
     required String credentialId,
     Uint8List? clientDataHash,
   });
 
-  Future<bool> crateApiCoreBiometricSlotExists();
+  Future<bool> crateApiBiometricBiometricSlotExists();
 
-  Future<String> crateApiCoreBuildCxfExport();
+  Future<String> crateApiExportBuildCxfExport();
 
-  Future<CardData> crateApiCoreCardDataDefault();
+  Future<CardData> crateApiTypesCardDataDefault();
 
-  Future<void> crateApiCoreChangeMasterPassword({
+  Future<void> crateApiVaultChangeMasterPassword({
     required String dbPath,
     required List<int> oldPassword,
     required List<int> newPassword,
   });
 
-  Future<void> crateApiCoreClearBiometricMeta();
+  Future<void> crateApiBiometricClearBiometricMeta();
 
-  Future<String> crateApiCoreCoreVersion();
+  Future<String> crateApiVaultCoreVersion();
 
-  Future<void> crateApiCoreCreateVault({
+  Future<void> crateApiVaultCreateVault({
     required String dbPath,
     required List<int> masterPassword,
   });
 
-  Future<CustomField> crateApiCoreCustomFieldDefault();
+  Future<CustomField> crateApiTypesCustomFieldDefault();
 
-  Future<DatabaseData> crateApiCoreDatabaseDataDefault();
+  Future<DatabaseData> crateApiTypesDatabaseDataDefault();
 
-  Future<Uint8List> crateApiCoreDecryptAccountRecoveryV3({
+  Future<Uint8List> crateApiExportDecryptAccountRecoveryV3({
     required List<int> payload,
     required String masterPassword,
     required int memoryKib,
@@ -147,25 +164,25 @@ abstract class RustLibApi extends BaseApi {
     required int parallelism,
   });
 
-  Future<String> crateApiCoreDecryptNxpExport({
+  Future<String> crateApiExportDecryptNxpExport({
     required List<int> payload,
     required String exportPassword,
   });
 
-  Future<void> crateApiCoreDeleteAttachment({
+  Future<void> crateApiAttachmentsDeleteAttachment({
     required String uuid,
     required PlatformInt64 aid,
   });
 
-  Future<void> crateApiCoreDeleteFolder({required String uuid});
+  Future<void> crateApiFoldersDeleteFolder({required String uuid});
 
-  Future<void> crateApiCoreDeleteRecord({required String uuid});
+  Future<void> crateApiRecordsDeleteRecord({required String uuid});
 
-  Future<List<PasskeyDescriptor>> crateApiCoreDiscoverPasskeys({
+  Future<List<PasskeyDescriptor>> crateApiFido2DiscoverPasskeys({
     required String rpId,
   });
 
-  Future<Uint8List> crateApiCoreEncryptAccountRecoveryV3({
+  Future<Uint8List> crateApiExportEncryptAccountRecoveryV3({
     required List<int> payload,
     required String masterPassword,
     required int memoryKib,
@@ -173,45 +190,45 @@ abstract class RustLibApi extends BaseApi {
     required int parallelism,
   });
 
-  Future<Uint8List> crateApiCoreEnrollBiometricSlot({
+  Future<Uint8List> crateApiBiometricEnrollBiometricSlot({
     required List<int> masterPassword,
   });
 
-  Future<PasswordStrengthReport> crateApiCoreEstimateStrength({
+  Future<PasswordStrengthReport> crateApiPasswordsEstimateStrength({
     required String password,
   });
 
-  Future<List<ExpiringItem>> crateApiCoreExpiringRecords({
+  Future<List<ExpiringItem>> crateApiOrganizationExpiringRecords({
     required int daysAhead,
   });
 
-  Future<String> crateApiCoreExportRecordJson({required String uuid});
+  Future<String> crateApiExportExportRecordJson({required String uuid});
 
-  Future<Uint8List> crateApiCoreExportVaultEncrypted({
+  Future<Uint8List> crateApiExportExportVaultEncrypted({
     required String exportPassword,
   });
 
-  Future<String> crateApiCoreExportVaultJson();
+  Future<String> crateApiExportExportVaultJson();
 
-  Future<CardSecrets> crateApiCoreFillRecordCard({required String uuid});
+  Future<CardSecrets> crateApiAutofillFillRecordCard({required String uuid});
 
-  Future<Map<String, Uint8List>> crateApiCoreFillRecordIdentity({
+  Future<Map<String, Uint8List>> crateApiAutofillFillRecordIdentity({
     required String uuid,
   });
 
-  Future<Uint8List> crateApiCoreFillRecordPassword({required String uuid});
+  Future<Uint8List> crateApiAutofillFillRecordPassword({required String uuid});
 
-  Future<List<AutofillRecord>> crateApiCoreFillRecordsForDomain({
+  Future<List<AutofillRecord>> crateApiAutofillFillRecordsForDomain({
     required String domain,
     required String package,
     required String formKind,
   });
 
-  Future<String> crateApiCoreGeneratePassphrase({
+  Future<String> crateApiPasswordsGeneratePassphrase({
     required PassphraseGeneratorOptions opts,
   });
 
-  Future<String> crateApiCoreGeneratePassword({
+  Future<String> crateApiPasswordsGeneratePassword({
     required PasswordGeneratorOptions opts,
   });
 
@@ -220,104 +237,104 @@ abstract class RustLibApi extends BaseApi {
     required PlatformInt64 timestamp,
   });
 
-  Future<Record> crateApiCoreGetRecord({required String uuid});
+  Future<Record> crateApiRecordsGetRecord({required String uuid});
 
-  Future<IdentityData> crateApiCoreIdentityDataDefault();
+  Future<IdentityData> crateApiTypesIdentityDataDefault();
 
-  Future<ImportResult> crateApiCoreImportResultDefault();
+  Future<ImportResult> crateApiTypesImportResultDefault();
 
-  Future<ImportResult> crateApiCoreImportVaultRecords({
+  Future<ImportResult> crateApiImportImportVaultRecords({
     required List<int> payload,
     required ImportFormat format,
   });
 
-  Future<void> crateApiCoreInitApp();
+  Future<void> crateApiVaultInitApp();
 
-  Future<bool> crateApiCoreIsFavorite({required List<String> tags});
+  Future<bool> crateApiRecordsIsFavorite({required List<String> tags});
 
-  Future<bool> crateApiCoreIsUnlocked();
+  Future<bool> crateApiVaultIsUnlocked();
 
-  Future<PlatformInt64> crateApiCoreLastMasterUnlockTimestamp();
+  Future<PlatformInt64> crateApiBiometricLastMasterUnlockTimestamp();
 
-  Future<LinkedRecordRef> crateApiCoreLinkedRecordRefDefault();
+  Future<LinkedRecordRef> crateApiTypesLinkedRecordRefDefault();
 
-  Future<List<AttachmentInfo>> crateApiCoreListAttachments({
+  Future<List<AttachmentInfo>> crateApiAttachmentsListAttachments({
     required String uuid,
   });
 
-  Future<List<Folder>> crateApiCoreListFolders();
+  Future<List<Folder>> crateApiFoldersListFolders();
 
-  Future<List<RecordListItem>> crateApiCoreListRecords();
+  Future<List<RecordListItem>> crateApiRecordsListRecords();
 
-  Future<List<RecordListItem>> crateApiCoreListTrashedRecords();
+  Future<List<RecordListItem>> crateApiTrashListTrashedRecords();
 
-  Future<BiometricMeta?> crateApiCoreLoadBiometricMeta();
+  Future<BiometricMeta?> crateApiBiometricLoadBiometricMeta();
 
-  Future<void> crateApiCoreLockVault();
+  Future<void> crateApiVaultLockVault();
 
-  Future<LoginData> crateApiCoreLoginDataDefault();
+  Future<LoginData> crateApiTypesLoginDataDefault();
 
-  Future<void> crateApiCoreMigrateVaultToV2({
+  Future<void> crateApiVaultMigrateVaultToV2({
     required String dbPath,
     required List<int> masterPassword,
   });
 
-  Future<NewRecord> crateApiCoreNewRecordDefault();
+  Future<NewRecord> crateApiTypesNewRecordDefault();
 
-  Future<PasskeyAssertionOptions> crateApiCoreParsePasskeyAssertionOptions({
+  Future<PasskeyAssertionOptions> crateApiFido2ParsePasskeyAssertionOptions({
     required String requestJson,
   });
 
-  Future<PasskeyCreationOptions> crateApiCoreParsePasskeyCreationOptions({
+  Future<PasskeyCreationOptions> crateApiFido2ParsePasskeyCreationOptions({
     required String requestJson,
   });
 
   Future<TotpSetup> crateApiTotpParseTotpSetup({required String input});
 
-  Future<PasskeyAssertionOptions> crateApiCorePasskeyAssertionOptionsDefault();
+  Future<PasskeyAssertionOptions> crateApiFido2PasskeyAssertionOptionsDefault();
 
-  Future<PasskeyCreationOptions> crateApiCorePasskeyCreationOptionsDefault();
+  Future<PasskeyCreationOptions> crateApiFido2PasskeyCreationOptionsDefault();
 
-  Future<PasskeyData> crateApiCorePasskeyDataDefault();
+  Future<PasskeyData> crateApiTypesPasskeyDataDefault();
 
-  Future<double> crateApiCorePassphraseEntropyBits({
+  Future<double> crateApiPasswordsPassphraseEntropyBits({
     required int wordCount,
     required bool includeNumber,
   });
 
-  Future<PasswordHealth> crateApiCorePasswordHealth();
+  Future<PasswordHealth> crateApiPasswordsPasswordHealth();
 
-  Future<PasswordHistoryEntry> crateApiCorePasswordHistoryEntryDefault();
+  Future<PasswordHistoryEntry> crateApiTypesPasswordHistoryEntryDefault();
 
-  Future<bool> crateApiCorePinFallbackEnabled();
+  Future<bool> crateApiBiometricPinFallbackEnabled();
 
-  Future<int> crateApiCorePurgeExpiredTrash();
+  Future<int> crateApiTrashPurgeExpiredTrash();
 
-  Future<void> crateApiCorePurgeRecord({required String uuid});
+  Future<void> crateApiTrashPurgeRecord({required String uuid});
 
-  Future<Uint8List> crateApiCoreReadAttachment({
+  Future<Uint8List> crateApiAttachmentsReadAttachment({
     required String uuid,
     required PlatformInt64 aid,
   });
 
-  Future<RecordType> crateApiCoreRecordTypeDefault();
+  Future<RecordType> crateApiTypesRecordTypeDefault();
 
-  Future<PasskeyRegistrationResult> crateApiCoreRegisterPasskey({
+  Future<PasskeyRegistrationResult> crateApiFido2RegisterPasskey({
     required String origin,
     required String creationOptionsJson,
     String? recordUuid,
     String? folderUuid,
   });
 
-  Future<void> crateApiCoreRemoveBiometricSlot();
+  Future<void> crateApiBiometricRemoveBiometricSlot();
 
-  Future<bool> crateApiCoreRequiresMasterPassword();
+  Future<bool> crateApiBiometricRequiresMasterPassword();
 
-  Future<void> crateApiCoreRestoreRecord({required String uuid});
+  Future<void> crateApiTrashRestoreRecord({required String uuid});
 
-  Future<int> crateApiCoreReverificationIntervalDays();
+  Future<int> crateApiBiometricReverificationIntervalDays();
 
-  Future<void> crateApiCoreSaveBiometricMeta({
+  Future<void> crateApiBiometricSaveBiometricMeta({
     required String keyAlias,
     required List<int> gcmIv,
     required List<int> wrappedSecret,
@@ -325,61 +342,63 @@ abstract class RustLibApi extends BaseApi {
     required String backing,
   });
 
-  Future<ImportScan> crateApiCoreScanImport({
+  Future<ImportScan> crateApiImportScanImport({
     required List<int> payload,
     required ImportFormat format,
   });
 
-  Future<SecureNoteData> crateApiCoreSecureNoteDataDefault();
+  Future<SecureNoteData> crateApiTypesSecureNoteDataDefault();
 
-  Future<SecurityQuestion> crateApiCoreSecurityQuestionDefault();
+  Future<SecurityQuestion> crateApiTypesSecurityQuestionDefault();
 
-  Future<void> crateApiCoreSetDbPath({required String path});
+  Future<void> crateApiVaultSetDbPath({required String path});
 
-  Future<void> crateApiCoreSetFolderFavorite({
+  Future<void> crateApiFoldersSetFolderFavorite({
     required String uuid,
     required bool favorite,
   });
 
-  Future<void> crateApiCoreSetPinFallbackEnabled({required bool enabled});
+  Future<void> crateApiBiometricSetPinFallbackEnabled({required bool enabled});
 
-  Future<void> crateApiCoreSetReverificationIntervalDays({required int days});
+  Future<void> crateApiBiometricSetReverificationIntervalDays({
+    required int days,
+  });
 
-  Future<void> crateApiCoreSetUnlockPolicy({
+  Future<void> crateApiVaultSetUnlockPolicy({
     required UnlockPolicyConfig policy,
   });
 
-  Future<SshKeyData> crateApiCoreSshKeyDataDefault();
+  Future<SshKeyData> crateApiTypesSshKeyDataDefault();
 
-  Future<String> crateApiCoreSyncAttachmentManifestJson({
+  Future<String> crateApiSyncAttachmentsSyncAttachmentManifestJson({
     required String recordId,
   });
 
-  Future<void> crateApiCoreSyncCloneAttachments({
+  Future<void> crateApiSyncAttachmentsSyncCloneAttachments({
     required String sourceRecordId,
     required String targetRecordId,
   });
 
-  Future<List<SyncPullRecord>> crateApiCoreSyncCommitPullPage({
+  Future<List<SyncPullRecord>> crateApiSyncPullSyncCommitPullPage({
     required List<SyncPullItem> items,
     required List<int> accountId,
     required List<Uint8List> syncKeys,
     required SyncPullPageCommit commit,
   });
 
-  Future<List<SyncPullRecord>> crateApiCoreSyncDecryptAndImportBatch({
+  Future<List<SyncPullRecord>> crateApiSyncPullSyncDecryptAndImportBatch({
     required List<SyncPullItem> items,
     required List<int> accountId,
     required List<Uint8List> syncKeys,
   });
 
-  Future<String> crateApiCoreSyncDigestApplyUpdates({
+  Future<String> crateApiSyncSyncDigestApplyUpdates({
     required List<SyncPullVersionUpdate> updates,
   });
 
-  Future<void> crateApiCoreSyncDigestReset();
+  Future<void> crateApiSyncSyncDigestReset();
 
-  Future<Uint8List> crateApiCoreSyncEncryptAttachment({
+  Future<Uint8List> crateApiSyncAttachmentsSyncEncryptAttachment({
     required String recordId,
     required PlatformInt64 aid,
     required String attachmentId,
@@ -388,7 +407,7 @@ abstract class RustLibApi extends BaseApi {
     required List<int> syncKey,
   });
 
-  Future<String> crateApiCoreSyncEncryptRecord({
+  Future<String> crateApiUsageSyncEncryptRecord({
     required String itemId,
     required List<int> accountId,
     required PlatformInt64 version,
@@ -396,7 +415,7 @@ abstract class RustLibApi extends BaseApi {
     required List<int> syncKey,
   });
 
-  Future<void> crateApiCoreSyncImportAttachment({
+  Future<void> crateApiSyncAttachmentsSyncImportAttachment({
     required String recordId,
     required String attachmentId,
     required List<int> accountId,
@@ -409,7 +428,7 @@ abstract class RustLibApi extends BaseApi {
     required List<int> envelope,
   });
 
-  Future<String?> crateApiCoreSyncMaterializeConflictCopy({
+  Future<String?> crateApiSyncMergeSyncMaterializeConflictCopy({
     required String itemId,
     required PlatformInt64 version,
     required PlatformInt64 keyVersion,
@@ -419,25 +438,25 @@ abstract class RustLibApi extends BaseApi {
     required String titleSuffix,
   });
 
-  Future<PlatformInt64> crateApiCoreSyncMetaGetWatermark();
+  Future<PlatformInt64> crateApiSyncSyncMetaGetWatermark();
 
-  Future<void> crateApiCoreSyncMetaSetLastSynced({
+  Future<void> crateApiSyncSyncMetaSetLastSynced({
     required PlatformInt64 timestamp,
   });
 
-  Future<void> crateApiCoreSyncMetaSetSeedState({required String seedState});
+  Future<void> crateApiSyncSyncMetaSetSeedState({required String seedState});
 
-  Future<void> crateApiCoreSyncMetaSetWatermark({
+  Future<void> crateApiSyncSyncMetaSetWatermark({
     required PlatformInt64 watermarkSeq,
   });
 
-  Future<void> crateApiCoreSyncOutboxAcknowledge({
+  Future<void> crateApiSyncSyncOutboxAcknowledge({
     required List<String> operationIds,
   });
 
-  Future<void> crateApiCoreSyncOutboxClear();
+  Future<void> crateApiSyncSyncOutboxClear();
 
-  Future<SyncMutationItem> crateApiCoreSyncOutboxEnqueue({
+  Future<SyncMutationItem> crateApiSyncSyncOutboxEnqueue({
     required String op,
     required String itemId,
     required PlatformInt64 baseVersion,
@@ -445,25 +464,25 @@ abstract class RustLibApi extends BaseApi {
     String? blob,
   });
 
-  Future<List<SyncMutationItem>> crateApiCoreSyncOutboxEnqueueBatch({
+  Future<List<SyncMutationItem>> crateApiSyncSyncOutboxEnqueueBatch({
     required List<SyncMutationInput> items,
   });
 
-  Future<List<SyncMutationItem>> crateApiCoreSyncOutboxGetPending();
+  Future<List<SyncMutationItem>> crateApiSyncSyncOutboxGetPending();
 
-  Future<bool> crateApiCoreSyncPullFinalize({
+  Future<bool> crateApiSyncSyncPullFinalize({
     required PlatformInt64 targetSeq,
     required String expectedDigest,
   });
 
-  Future<PlatformInt64> crateApiCoreSyncQuarantineCount();
+  Future<PlatformInt64> crateApiSyncMergeSyncQuarantineCount();
 
-  Future<void> crateApiCoreSyncReconcileAttachments({
+  Future<void> crateApiSyncAttachmentsSyncReconcileAttachments({
     required String recordId,
     required List<String> keepAttachmentIds,
   });
 
-  Future<bool> crateApiCoreSyncRecordConflicts({
+  Future<bool> crateApiSyncMergeSyncRecordConflicts({
     required String itemId,
     required PlatformInt64 version,
     required PlatformInt64 keyVersion,
@@ -473,17 +492,19 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<List<SyncRecordFingerprint>>
-  crateApiCoreSyncRecordDuplicateFingerprints({required String titleSuffix});
+  crateApiSyncMergeSyncRecordDuplicateFingerprints({
+    required String titleSuffix,
+  });
 
-  Future<void> crateApiCoreSyncSecretsClear();
+  Future<void> crateApiSyncSyncSecretsClear();
 
-  Future<Uint8List?> crateApiCoreSyncSecretsGet();
+  Future<Uint8List?> crateApiSyncSyncSecretsGet();
 
-  Future<void> crateApiCoreSyncSecretsSet({required List<int> secrets});
+  Future<void> crateApiSyncSyncSecretsSet({required List<int> secrets});
 
-  Future<SyncStateSnapshot> crateApiCoreSyncStateGet();
+  Future<SyncStateSnapshot> crateApiSyncSyncStateGet();
 
-  Future<void> crateApiCoreSyncStateMigrateFromPrefs({
+  Future<void> crateApiSyncSyncStateMigrateFromPrefs({
     required PlatformInt64 watermarkSeq,
     required PlatformInt64 pullCheckpointSeq,
     required String pullContinuationToken,
@@ -491,18 +512,18 @@ abstract class RustLibApi extends BaseApi {
     required String syncSeedState,
   });
 
-  Future<PlatformInt64> crateApiCoreSyncVersionGet({required String itemId});
+  Future<PlatformInt64> crateApiSyncSyncVersionGet({required String itemId});
 
-  Future<List<SyncVersionItem>> crateApiCoreSyncVersionGetAll();
+  Future<List<SyncVersionItem>> crateApiSyncSyncVersionGetAll();
 
-  Future<void> crateApiCoreSyncVersionRemove({required String itemId});
+  Future<void> crateApiSyncSyncVersionRemove({required String itemId});
 
-  Future<void> crateApiCoreSyncVersionSet({
+  Future<void> crateApiSyncSyncVersionSet({
     required String itemId,
     required PlatformInt64 version,
   });
 
-  Future<void> crateApiCoreSyncVersionSetBatch({
+  Future<void> crateApiSyncSyncVersionSetBatch({
     required List<String> items,
     required Int64List versions,
   });
@@ -511,56 +532,58 @@ abstract class RustLibApi extends BaseApi {
 
   Future<TotpSetup> crateApiTotpTotpSetupDefault();
 
-  Future<void> crateApiCoreTrashRecord({required String uuid});
+  Future<void> crateApiTrashTrashRecord({required String uuid});
 
-  Future<UnlockPolicyConfig> crateApiCoreUnlockPolicy();
+  Future<UnlockPolicyConfig> crateApiVaultUnlockPolicy();
 
-  Future<UnlockThrottleState> crateApiCoreUnlockThrottleState();
+  Future<UnlockThrottleState> crateApiVaultUnlockThrottleState();
 
-  Future<void> crateApiCoreUnlockVault({
+  Future<void> crateApiVaultUnlockVault({
     required String dbPath,
     required List<int> masterPassword,
   });
 
-  Future<void> crateApiCoreUnlockWithBiometricSecret({
+  Future<void> crateApiBiometricUnlockWithBiometricSecret({
     required List<int> secret,
   });
 
-  Future<void> crateApiCoreUpdateFolder({
+  Future<void> crateApiFoldersUpdateFolder({
     required String uuid,
     required String name,
     String? parentUuid,
   });
 
-  Future<void> crateApiCoreUpdateRecord({required Record record});
+  Future<void> crateApiRecordsUpdateRecord({required Record record});
 
-  Future<void> crateApiCoreUpdateRecordTags({
+  Future<void> crateApiRecordsUpdateRecordTags({
     required String uuid,
     required List<String> tags,
   });
 
-  Future<void> crateApiCoreUpsertFolder({
+  Future<void> crateApiFoldersUpsertFolder({
     required String uuid,
     required String name,
     String? parentUuid,
     required bool favorite,
   });
 
-  Future<void> crateApiCoreUsageClear();
+  Future<void> crateApiUsageUsageClear();
 
-  Future<void> crateApiCoreUsageForget({required String uuid});
+  Future<void> crateApiUsageUsageForget({required String uuid});
 
-  Future<List<RecordUsage>> crateApiCoreUsageList();
+  Future<List<RecordUsage>> crateApiUsageUsageList();
 
-  Future<int> crateApiCoreUsagePrune({required List<String> liveUuids});
+  Future<int> crateApiUsageUsagePrune({required List<String> liveUuids});
 
-  Future<void> crateApiCoreUsageRecord({required String uuid, String? host});
+  Future<void> crateApiUsageUsageRecord({required String uuid, String? host});
 
-  Future<bool> crateApiCoreVaultExists({required String dbPath});
+  Future<bool> crateApiVaultVaultExists({required String dbPath});
 
-  Future<void> crateApiCoreVerifyMasterPassword({required List<int> password});
+  Future<void> crateApiExportVerifyMasterPassword({
+    required List<int> password,
+  });
 
-  Future<WifiData> crateApiCoreWifiDataDefault();
+  Future<WifiData> crateApiTypesWifiDataDefault();
 }
 
 class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
@@ -572,7 +595,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   });
 
   @override
-  Future<AttachmentInfo> crateApiCoreAddAttachment({
+  Future<AttachmentInfo> crateApiAttachmentsAddAttachment({
     required String uuid,
     required String filename,
     required String mime,
@@ -597,20 +620,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_attachment_info,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreAddAttachmentConstMeta,
+        constMeta: kCrateApiAttachmentsAddAttachmentConstMeta,
         argValues: [uuid, filename, mime, data],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreAddAttachmentConstMeta => const TaskConstMeta(
-    debugName: "add_attachment",
-    argNames: ["uuid", "filename", "mime", "data"],
-  );
+  TaskConstMeta get kCrateApiAttachmentsAddAttachmentConstMeta =>
+      const TaskConstMeta(
+        debugName: "add_attachment",
+        argNames: ["uuid", "filename", "mime", "data"],
+      );
 
   @override
-  Future<String> crateApiCoreAddFolder({
+  Future<String> crateApiFoldersAddFolder({
     required String name,
     String? parentUuid,
   }) {
@@ -631,20 +655,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_String,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreAddFolderConstMeta,
+        constMeta: kCrateApiFoldersAddFolderConstMeta,
         argValues: [name, parentUuid],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreAddFolderConstMeta => const TaskConstMeta(
+  TaskConstMeta get kCrateApiFoldersAddFolderConstMeta => const TaskConstMeta(
     debugName: "add_folder",
     argNames: ["name", "parentUuid"],
   );
 
   @override
-  Future<String> crateApiCoreAddRecord({required NewRecord record}) {
+  Future<String> crateApiRecordsAddRecord({required NewRecord record}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -661,18 +685,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_String,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreAddRecordConstMeta,
+        constMeta: kCrateApiRecordsAddRecordConstMeta,
         argValues: [record],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreAddRecordConstMeta =>
+  TaskConstMeta get kCrateApiRecordsAddRecordConstMeta =>
       const TaskConstMeta(debugName: "add_record", argNames: ["record"]);
 
   @override
-  Future<ApiCredentialData> crateApiCoreApiCredentialDataDefault() {
+  Future<ApiCredentialData> crateApiTypesApiCredentialDataDefault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -688,21 +712,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_api_credential_data,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCoreApiCredentialDataDefaultConstMeta,
+        constMeta: kCrateApiTypesApiCredentialDataDefaultConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreApiCredentialDataDefaultConstMeta =>
+  TaskConstMeta get kCrateApiTypesApiCredentialDataDefaultConstMeta =>
       const TaskConstMeta(
         debugName: "api_credential_data_default",
         argNames: [],
       );
 
   @override
-  Future<ImportResult> crateApiCoreApplyImport({
+  Future<ImportResult> crateApiImportApplyImport({
     required List<int> payload,
     required ImportFormat format,
     required List<ImportPlanEntry> plan,
@@ -729,14 +753,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_import_result,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreApplyImportConstMeta,
+        constMeta: kCrateApiImportApplyImportConstMeta,
         argValues: [payload, format, plan, folderUuid, groupByExportFolder],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreApplyImportConstMeta => const TaskConstMeta(
+  TaskConstMeta get kCrateApiImportApplyImportConstMeta => const TaskConstMeta(
     debugName: "apply_import",
     argNames: [
       "payload",
@@ -748,7 +772,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
-  Future<AttachmentInfo> crateApiCoreAttachmentInfoDefault() {
+  Future<AttachmentInfo> crateApiTypesAttachmentInfoDefault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -764,18 +788,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_attachment_info,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCoreAttachmentInfoDefaultConstMeta,
+        constMeta: kCrateApiTypesAttachmentInfoDefaultConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreAttachmentInfoDefaultConstMeta =>
+  TaskConstMeta get kCrateApiTypesAttachmentInfoDefaultConstMeta =>
       const TaskConstMeta(debugName: "attachment_info_default", argNames: []);
 
   @override
-  Future<PasskeyAssertionResult> crateApiCoreAuthenticatePasskey({
+  Future<PasskeyAssertionResult> crateApiFido2AuthenticatePasskey({
     required String origin,
     required String assertionOptionsJson,
     required String credentialId,
@@ -800,14 +824,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_passkey_assertion_result,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreAuthenticatePasskeyConstMeta,
+        constMeta: kCrateApiFido2AuthenticatePasskeyConstMeta,
         argValues: [origin, assertionOptionsJson, credentialId, clientDataHash],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreAuthenticatePasskeyConstMeta =>
+  TaskConstMeta get kCrateApiFido2AuthenticatePasskeyConstMeta =>
       const TaskConstMeta(
         debugName: "authenticate_passkey",
         argNames: [
@@ -819,7 +843,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<bool> crateApiCoreBiometricSlotExists() {
+  Future<bool> crateApiBiometricBiometricSlotExists() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -835,18 +859,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_bool,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreBiometricSlotExistsConstMeta,
+        constMeta: kCrateApiBiometricBiometricSlotExistsConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreBiometricSlotExistsConstMeta =>
+  TaskConstMeta get kCrateApiBiometricBiometricSlotExistsConstMeta =>
       const TaskConstMeta(debugName: "biometric_slot_exists", argNames: []);
 
   @override
-  Future<String> crateApiCoreBuildCxfExport() {
+  Future<String> crateApiExportBuildCxfExport() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -862,18 +886,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_String,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreBuildCxfExportConstMeta,
+        constMeta: kCrateApiExportBuildCxfExportConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreBuildCxfExportConstMeta =>
+  TaskConstMeta get kCrateApiExportBuildCxfExportConstMeta =>
       const TaskConstMeta(debugName: "build_cxf_export", argNames: []);
 
   @override
-  Future<CardData> crateApiCoreCardDataDefault() {
+  Future<CardData> crateApiTypesCardDataDefault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -889,18 +913,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_card_data,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCoreCardDataDefaultConstMeta,
+        constMeta: kCrateApiTypesCardDataDefaultConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreCardDataDefaultConstMeta =>
+  TaskConstMeta get kCrateApiTypesCardDataDefaultConstMeta =>
       const TaskConstMeta(debugName: "card_data_default", argNames: []);
 
   @override
-  Future<void> crateApiCoreChangeMasterPassword({
+  Future<void> crateApiVaultChangeMasterPassword({
     required String dbPath,
     required List<int> oldPassword,
     required List<int> newPassword,
@@ -923,21 +947,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreChangeMasterPasswordConstMeta,
+        constMeta: kCrateApiVaultChangeMasterPasswordConstMeta,
         argValues: [dbPath, oldPassword, newPassword],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreChangeMasterPasswordConstMeta =>
+  TaskConstMeta get kCrateApiVaultChangeMasterPasswordConstMeta =>
       const TaskConstMeta(
         debugName: "change_master_password",
         argNames: ["dbPath", "oldPassword", "newPassword"],
       );
 
   @override
-  Future<void> crateApiCoreClearBiometricMeta() {
+  Future<void> crateApiBiometricClearBiometricMeta() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -953,18 +977,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreClearBiometricMetaConstMeta,
+        constMeta: kCrateApiBiometricClearBiometricMetaConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreClearBiometricMetaConstMeta =>
+  TaskConstMeta get kCrateApiBiometricClearBiometricMetaConstMeta =>
       const TaskConstMeta(debugName: "clear_biometric_meta", argNames: []);
 
   @override
-  Future<String> crateApiCoreCoreVersion() {
+  Future<String> crateApiVaultCoreVersion() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -980,18 +1004,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_String,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCoreCoreVersionConstMeta,
+        constMeta: kCrateApiVaultCoreVersionConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreCoreVersionConstMeta =>
+  TaskConstMeta get kCrateApiVaultCoreVersionConstMeta =>
       const TaskConstMeta(debugName: "core_version", argNames: []);
 
   @override
-  Future<void> crateApiCoreCreateVault({
+  Future<void> crateApiVaultCreateVault({
     required String dbPath,
     required List<int> masterPassword,
   }) {
@@ -1012,20 +1036,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreCreateVaultConstMeta,
+        constMeta: kCrateApiVaultCreateVaultConstMeta,
         argValues: [dbPath, masterPassword],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreCreateVaultConstMeta => const TaskConstMeta(
+  TaskConstMeta get kCrateApiVaultCreateVaultConstMeta => const TaskConstMeta(
     debugName: "create_vault",
     argNames: ["dbPath", "masterPassword"],
   );
 
   @override
-  Future<CustomField> crateApiCoreCustomFieldDefault() {
+  Future<CustomField> crateApiTypesCustomFieldDefault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -1041,18 +1065,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_custom_field,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCoreCustomFieldDefaultConstMeta,
+        constMeta: kCrateApiTypesCustomFieldDefaultConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreCustomFieldDefaultConstMeta =>
+  TaskConstMeta get kCrateApiTypesCustomFieldDefaultConstMeta =>
       const TaskConstMeta(debugName: "custom_field_default", argNames: []);
 
   @override
-  Future<DatabaseData> crateApiCoreDatabaseDataDefault() {
+  Future<DatabaseData> crateApiTypesDatabaseDataDefault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -1068,18 +1092,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_database_data,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCoreDatabaseDataDefaultConstMeta,
+        constMeta: kCrateApiTypesDatabaseDataDefaultConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreDatabaseDataDefaultConstMeta =>
+  TaskConstMeta get kCrateApiTypesDatabaseDataDefaultConstMeta =>
       const TaskConstMeta(debugName: "database_data_default", argNames: []);
 
   @override
-  Future<Uint8List> crateApiCoreDecryptAccountRecoveryV3({
+  Future<Uint8List> crateApiExportDecryptAccountRecoveryV3({
     required List<int> payload,
     required String masterPassword,
     required int memoryKib,
@@ -1106,7 +1130,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_prim_u_8_strict,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreDecryptAccountRecoveryV3ConstMeta,
+        constMeta: kCrateApiExportDecryptAccountRecoveryV3ConstMeta,
         argValues: [
           payload,
           masterPassword,
@@ -1119,7 +1143,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
   }
 
-  TaskConstMeta get kCrateApiCoreDecryptAccountRecoveryV3ConstMeta =>
+  TaskConstMeta get kCrateApiExportDecryptAccountRecoveryV3ConstMeta =>
       const TaskConstMeta(
         debugName: "decrypt_account_recovery_v3",
         argNames: [
@@ -1132,7 +1156,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String> crateApiCoreDecryptNxpExport({
+  Future<String> crateApiExportDecryptNxpExport({
     required List<int> payload,
     required String exportPassword,
   }) {
@@ -1153,21 +1177,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_String,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreDecryptNxpExportConstMeta,
+        constMeta: kCrateApiExportDecryptNxpExportConstMeta,
         argValues: [payload, exportPassword],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreDecryptNxpExportConstMeta =>
+  TaskConstMeta get kCrateApiExportDecryptNxpExportConstMeta =>
       const TaskConstMeta(
         debugName: "decrypt_nxp_export",
         argNames: ["payload", "exportPassword"],
       );
 
   @override
-  Future<void> crateApiCoreDeleteAttachment({
+  Future<void> crateApiAttachmentsDeleteAttachment({
     required String uuid,
     required PlatformInt64 aid,
   }) {
@@ -1188,21 +1212,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreDeleteAttachmentConstMeta,
+        constMeta: kCrateApiAttachmentsDeleteAttachmentConstMeta,
         argValues: [uuid, aid],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreDeleteAttachmentConstMeta =>
+  TaskConstMeta get kCrateApiAttachmentsDeleteAttachmentConstMeta =>
       const TaskConstMeta(
         debugName: "delete_attachment",
         argNames: ["uuid", "aid"],
       );
 
   @override
-  Future<void> crateApiCoreDeleteFolder({required String uuid}) {
+  Future<void> crateApiFoldersDeleteFolder({required String uuid}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -1219,18 +1243,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreDeleteFolderConstMeta,
+        constMeta: kCrateApiFoldersDeleteFolderConstMeta,
         argValues: [uuid],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreDeleteFolderConstMeta =>
+  TaskConstMeta get kCrateApiFoldersDeleteFolderConstMeta =>
       const TaskConstMeta(debugName: "delete_folder", argNames: ["uuid"]);
 
   @override
-  Future<void> crateApiCoreDeleteRecord({required String uuid}) {
+  Future<void> crateApiRecordsDeleteRecord({required String uuid}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -1247,18 +1271,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreDeleteRecordConstMeta,
+        constMeta: kCrateApiRecordsDeleteRecordConstMeta,
         argValues: [uuid],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreDeleteRecordConstMeta =>
+  TaskConstMeta get kCrateApiRecordsDeleteRecordConstMeta =>
       const TaskConstMeta(debugName: "delete_record", argNames: ["uuid"]);
 
   @override
-  Future<List<PasskeyDescriptor>> crateApiCoreDiscoverPasskeys({
+  Future<List<PasskeyDescriptor>> crateApiFido2DiscoverPasskeys({
     required String rpId,
   }) {
     return handler.executeNormal(
@@ -1277,18 +1301,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_passkey_descriptor,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreDiscoverPasskeysConstMeta,
+        constMeta: kCrateApiFido2DiscoverPasskeysConstMeta,
         argValues: [rpId],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreDiscoverPasskeysConstMeta =>
+  TaskConstMeta get kCrateApiFido2DiscoverPasskeysConstMeta =>
       const TaskConstMeta(debugName: "discover_passkeys", argNames: ["rpId"]);
 
   @override
-  Future<Uint8List> crateApiCoreEncryptAccountRecoveryV3({
+  Future<Uint8List> crateApiExportEncryptAccountRecoveryV3({
     required List<int> payload,
     required String masterPassword,
     required int memoryKib,
@@ -1315,7 +1339,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_prim_u_8_strict,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreEncryptAccountRecoveryV3ConstMeta,
+        constMeta: kCrateApiExportEncryptAccountRecoveryV3ConstMeta,
         argValues: [
           payload,
           masterPassword,
@@ -1328,7 +1352,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
   }
 
-  TaskConstMeta get kCrateApiCoreEncryptAccountRecoveryV3ConstMeta =>
+  TaskConstMeta get kCrateApiExportEncryptAccountRecoveryV3ConstMeta =>
       const TaskConstMeta(
         debugName: "encrypt_account_recovery_v3",
         argNames: [
@@ -1341,7 +1365,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<Uint8List> crateApiCoreEnrollBiometricSlot({
+  Future<Uint8List> crateApiBiometricEnrollBiometricSlot({
     required List<int> masterPassword,
   }) {
     return handler.executeNormal(
@@ -1360,21 +1384,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_prim_u_8_strict,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreEnrollBiometricSlotConstMeta,
+        constMeta: kCrateApiBiometricEnrollBiometricSlotConstMeta,
         argValues: [masterPassword],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreEnrollBiometricSlotConstMeta =>
+  TaskConstMeta get kCrateApiBiometricEnrollBiometricSlotConstMeta =>
       const TaskConstMeta(
         debugName: "enroll_biometric_slot",
         argNames: ["masterPassword"],
       );
 
   @override
-  Future<PasswordStrengthReport> crateApiCoreEstimateStrength({
+  Future<PasswordStrengthReport> crateApiPasswordsEstimateStrength({
     required String password,
   }) {
     return handler.executeNormal(
@@ -1393,21 +1417,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_password_strength_report,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreEstimateStrengthConstMeta,
+        constMeta: kCrateApiPasswordsEstimateStrengthConstMeta,
         argValues: [password],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreEstimateStrengthConstMeta =>
+  TaskConstMeta get kCrateApiPasswordsEstimateStrengthConstMeta =>
       const TaskConstMeta(
         debugName: "estimate_strength",
         argNames: ["password"],
       );
 
   @override
-  Future<List<ExpiringItem>> crateApiCoreExpiringRecords({
+  Future<List<ExpiringItem>> crateApiOrganizationExpiringRecords({
     required int daysAhead,
   }) {
     return handler.executeNormal(
@@ -1426,21 +1450,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_expiring_item,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreExpiringRecordsConstMeta,
+        constMeta: kCrateApiOrganizationExpiringRecordsConstMeta,
         argValues: [daysAhead],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreExpiringRecordsConstMeta =>
+  TaskConstMeta get kCrateApiOrganizationExpiringRecordsConstMeta =>
       const TaskConstMeta(
         debugName: "expiring_records",
         argNames: ["daysAhead"],
       );
 
   @override
-  Future<String> crateApiCoreExportRecordJson({required String uuid}) {
+  Future<String> crateApiExportExportRecordJson({required String uuid}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -1457,18 +1481,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_String,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreExportRecordJsonConstMeta,
+        constMeta: kCrateApiExportExportRecordJsonConstMeta,
         argValues: [uuid],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreExportRecordJsonConstMeta =>
+  TaskConstMeta get kCrateApiExportExportRecordJsonConstMeta =>
       const TaskConstMeta(debugName: "export_record_json", argNames: ["uuid"]);
 
   @override
-  Future<Uint8List> crateApiCoreExportVaultEncrypted({
+  Future<Uint8List> crateApiExportExportVaultEncrypted({
     required String exportPassword,
   }) {
     return handler.executeNormal(
@@ -1487,21 +1511,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_prim_u_8_strict,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreExportVaultEncryptedConstMeta,
+        constMeta: kCrateApiExportExportVaultEncryptedConstMeta,
         argValues: [exportPassword],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreExportVaultEncryptedConstMeta =>
+  TaskConstMeta get kCrateApiExportExportVaultEncryptedConstMeta =>
       const TaskConstMeta(
         debugName: "export_vault_encrypted",
         argNames: ["exportPassword"],
       );
 
   @override
-  Future<String> crateApiCoreExportVaultJson() {
+  Future<String> crateApiExportExportVaultJson() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -1517,18 +1541,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_String,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreExportVaultJsonConstMeta,
+        constMeta: kCrateApiExportExportVaultJsonConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreExportVaultJsonConstMeta =>
+  TaskConstMeta get kCrateApiExportExportVaultJsonConstMeta =>
       const TaskConstMeta(debugName: "export_vault_json", argNames: []);
 
   @override
-  Future<CardSecrets> crateApiCoreFillRecordCard({required String uuid}) {
+  Future<CardSecrets> crateApiAutofillFillRecordCard({required String uuid}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -1545,18 +1569,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_card_secrets,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreFillRecordCardConstMeta,
+        constMeta: kCrateApiAutofillFillRecordCardConstMeta,
         argValues: [uuid],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreFillRecordCardConstMeta =>
+  TaskConstMeta get kCrateApiAutofillFillRecordCardConstMeta =>
       const TaskConstMeta(debugName: "fill_record_card", argNames: ["uuid"]);
 
   @override
-  Future<Map<String, Uint8List>> crateApiCoreFillRecordIdentity({
+  Future<Map<String, Uint8List>> crateApiAutofillFillRecordIdentity({
     required String uuid,
   }) {
     return handler.executeNormal(
@@ -1575,21 +1599,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_Map_String_list_prim_u_8_strict_None,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreFillRecordIdentityConstMeta,
+        constMeta: kCrateApiAutofillFillRecordIdentityConstMeta,
         argValues: [uuid],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreFillRecordIdentityConstMeta =>
+  TaskConstMeta get kCrateApiAutofillFillRecordIdentityConstMeta =>
       const TaskConstMeta(
         debugName: "fill_record_identity",
         argNames: ["uuid"],
       );
 
   @override
-  Future<Uint8List> crateApiCoreFillRecordPassword({required String uuid}) {
+  Future<Uint8List> crateApiAutofillFillRecordPassword({required String uuid}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -1606,21 +1630,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_prim_u_8_strict,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreFillRecordPasswordConstMeta,
+        constMeta: kCrateApiAutofillFillRecordPasswordConstMeta,
         argValues: [uuid],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreFillRecordPasswordConstMeta =>
+  TaskConstMeta get kCrateApiAutofillFillRecordPasswordConstMeta =>
       const TaskConstMeta(
         debugName: "fill_record_password",
         argNames: ["uuid"],
       );
 
   @override
-  Future<List<AutofillRecord>> crateApiCoreFillRecordsForDomain({
+  Future<List<AutofillRecord>> crateApiAutofillFillRecordsForDomain({
     required String domain,
     required String package,
     required String formKind,
@@ -1643,21 +1667,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_autofill_record,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreFillRecordsForDomainConstMeta,
+        constMeta: kCrateApiAutofillFillRecordsForDomainConstMeta,
         argValues: [domain, package, formKind],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreFillRecordsForDomainConstMeta =>
+  TaskConstMeta get kCrateApiAutofillFillRecordsForDomainConstMeta =>
       const TaskConstMeta(
         debugName: "fill_records_for_domain",
         argNames: ["domain", "package", "formKind"],
       );
 
   @override
-  Future<String> crateApiCoreGeneratePassphrase({
+  Future<String> crateApiPasswordsGeneratePassphrase({
     required PassphraseGeneratorOptions opts,
   }) {
     return handler.executeNormal(
@@ -1676,18 +1700,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_String,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreGeneratePassphraseConstMeta,
+        constMeta: kCrateApiPasswordsGeneratePassphraseConstMeta,
         argValues: [opts],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreGeneratePassphraseConstMeta =>
+  TaskConstMeta get kCrateApiPasswordsGeneratePassphraseConstMeta =>
       const TaskConstMeta(debugName: "generate_passphrase", argNames: ["opts"]);
 
   @override
-  Future<String> crateApiCoreGeneratePassword({
+  Future<String> crateApiPasswordsGeneratePassword({
     required PasswordGeneratorOptions opts,
   }) {
     return handler.executeNormal(
@@ -1706,14 +1730,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_String,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreGeneratePasswordConstMeta,
+        constMeta: kCrateApiPasswordsGeneratePasswordConstMeta,
         argValues: [opts],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreGeneratePasswordConstMeta =>
+  TaskConstMeta get kCrateApiPasswordsGeneratePasswordConstMeta =>
       const TaskConstMeta(debugName: "generate_password", argNames: ["opts"]);
 
   @override
@@ -1751,7 +1775,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
-  Future<Record> crateApiCoreGetRecord({required String uuid}) {
+  Future<Record> crateApiRecordsGetRecord({required String uuid}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -1768,18 +1792,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_record,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreGetRecordConstMeta,
+        constMeta: kCrateApiRecordsGetRecordConstMeta,
         argValues: [uuid],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreGetRecordConstMeta =>
+  TaskConstMeta get kCrateApiRecordsGetRecordConstMeta =>
       const TaskConstMeta(debugName: "get_record", argNames: ["uuid"]);
 
   @override
-  Future<IdentityData> crateApiCoreIdentityDataDefault() {
+  Future<IdentityData> crateApiTypesIdentityDataDefault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -1795,18 +1819,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_identity_data,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCoreIdentityDataDefaultConstMeta,
+        constMeta: kCrateApiTypesIdentityDataDefaultConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreIdentityDataDefaultConstMeta =>
+  TaskConstMeta get kCrateApiTypesIdentityDataDefaultConstMeta =>
       const TaskConstMeta(debugName: "identity_data_default", argNames: []);
 
   @override
-  Future<ImportResult> crateApiCoreImportResultDefault() {
+  Future<ImportResult> crateApiTypesImportResultDefault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -1822,18 +1846,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_import_result,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCoreImportResultDefaultConstMeta,
+        constMeta: kCrateApiTypesImportResultDefaultConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreImportResultDefaultConstMeta =>
+  TaskConstMeta get kCrateApiTypesImportResultDefaultConstMeta =>
       const TaskConstMeta(debugName: "import_result_default", argNames: []);
 
   @override
-  Future<ImportResult> crateApiCoreImportVaultRecords({
+  Future<ImportResult> crateApiImportImportVaultRecords({
     required List<int> payload,
     required ImportFormat format,
   }) {
@@ -1854,21 +1878,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_import_result,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreImportVaultRecordsConstMeta,
+        constMeta: kCrateApiImportImportVaultRecordsConstMeta,
         argValues: [payload, format],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreImportVaultRecordsConstMeta =>
+  TaskConstMeta get kCrateApiImportImportVaultRecordsConstMeta =>
       const TaskConstMeta(
         debugName: "import_vault_records",
         argNames: ["payload", "format"],
       );
 
   @override
-  Future<void> crateApiCoreInitApp() {
+  Future<void> crateApiVaultInitApp() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -1884,18 +1908,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCoreInitAppConstMeta,
+        constMeta: kCrateApiVaultInitAppConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreInitAppConstMeta =>
+  TaskConstMeta get kCrateApiVaultInitAppConstMeta =>
       const TaskConstMeta(debugName: "init_app", argNames: []);
 
   @override
-  Future<bool> crateApiCoreIsFavorite({required List<String> tags}) {
+  Future<bool> crateApiRecordsIsFavorite({required List<String> tags}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -1912,18 +1936,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_bool,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCoreIsFavoriteConstMeta,
+        constMeta: kCrateApiRecordsIsFavoriteConstMeta,
         argValues: [tags],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreIsFavoriteConstMeta =>
+  TaskConstMeta get kCrateApiRecordsIsFavoriteConstMeta =>
       const TaskConstMeta(debugName: "is_favorite", argNames: ["tags"]);
 
   @override
-  Future<bool> crateApiCoreIsUnlocked() {
+  Future<bool> crateApiVaultIsUnlocked() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -1939,18 +1963,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_bool,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCoreIsUnlockedConstMeta,
+        constMeta: kCrateApiVaultIsUnlockedConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreIsUnlockedConstMeta =>
+  TaskConstMeta get kCrateApiVaultIsUnlockedConstMeta =>
       const TaskConstMeta(debugName: "is_unlocked", argNames: []);
 
   @override
-  Future<PlatformInt64> crateApiCoreLastMasterUnlockTimestamp() {
+  Future<PlatformInt64> crateApiBiometricLastMasterUnlockTimestamp() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -1966,21 +1990,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_i_64,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreLastMasterUnlockTimestampConstMeta,
+        constMeta: kCrateApiBiometricLastMasterUnlockTimestampConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreLastMasterUnlockTimestampConstMeta =>
+  TaskConstMeta get kCrateApiBiometricLastMasterUnlockTimestampConstMeta =>
       const TaskConstMeta(
         debugName: "last_master_unlock_timestamp",
         argNames: [],
       );
 
   @override
-  Future<LinkedRecordRef> crateApiCoreLinkedRecordRefDefault() {
+  Future<LinkedRecordRef> crateApiTypesLinkedRecordRefDefault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -1996,18 +2020,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_linked_record_ref,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCoreLinkedRecordRefDefaultConstMeta,
+        constMeta: kCrateApiTypesLinkedRecordRefDefaultConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreLinkedRecordRefDefaultConstMeta =>
+  TaskConstMeta get kCrateApiTypesLinkedRecordRefDefaultConstMeta =>
       const TaskConstMeta(debugName: "linked_record_ref_default", argNames: []);
 
   @override
-  Future<List<AttachmentInfo>> crateApiCoreListAttachments({
+  Future<List<AttachmentInfo>> crateApiAttachmentsListAttachments({
     required String uuid,
   }) {
     return handler.executeNormal(
@@ -2026,18 +2050,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_attachment_info,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreListAttachmentsConstMeta,
+        constMeta: kCrateApiAttachmentsListAttachmentsConstMeta,
         argValues: [uuid],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreListAttachmentsConstMeta =>
+  TaskConstMeta get kCrateApiAttachmentsListAttachmentsConstMeta =>
       const TaskConstMeta(debugName: "list_attachments", argNames: ["uuid"]);
 
   @override
-  Future<List<Folder>> crateApiCoreListFolders() {
+  Future<List<Folder>> crateApiFoldersListFolders() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -2053,18 +2077,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_folder,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreListFoldersConstMeta,
+        constMeta: kCrateApiFoldersListFoldersConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreListFoldersConstMeta =>
+  TaskConstMeta get kCrateApiFoldersListFoldersConstMeta =>
       const TaskConstMeta(debugName: "list_folders", argNames: []);
 
   @override
-  Future<List<RecordListItem>> crateApiCoreListRecords() {
+  Future<List<RecordListItem>> crateApiRecordsListRecords() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -2080,18 +2104,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_record_list_item,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreListRecordsConstMeta,
+        constMeta: kCrateApiRecordsListRecordsConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreListRecordsConstMeta =>
+  TaskConstMeta get kCrateApiRecordsListRecordsConstMeta =>
       const TaskConstMeta(debugName: "list_records", argNames: []);
 
   @override
-  Future<List<RecordListItem>> crateApiCoreListTrashedRecords() {
+  Future<List<RecordListItem>> crateApiTrashListTrashedRecords() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -2107,18 +2131,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_record_list_item,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreListTrashedRecordsConstMeta,
+        constMeta: kCrateApiTrashListTrashedRecordsConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreListTrashedRecordsConstMeta =>
+  TaskConstMeta get kCrateApiTrashListTrashedRecordsConstMeta =>
       const TaskConstMeta(debugName: "list_trashed_records", argNames: []);
 
   @override
-  Future<BiometricMeta?> crateApiCoreLoadBiometricMeta() {
+  Future<BiometricMeta?> crateApiBiometricLoadBiometricMeta() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -2134,18 +2158,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_opt_box_autoadd_biometric_meta,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreLoadBiometricMetaConstMeta,
+        constMeta: kCrateApiBiometricLoadBiometricMetaConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreLoadBiometricMetaConstMeta =>
+  TaskConstMeta get kCrateApiBiometricLoadBiometricMetaConstMeta =>
       const TaskConstMeta(debugName: "load_biometric_meta", argNames: []);
 
   @override
-  Future<void> crateApiCoreLockVault() {
+  Future<void> crateApiVaultLockVault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -2161,18 +2185,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreLockVaultConstMeta,
+        constMeta: kCrateApiVaultLockVaultConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreLockVaultConstMeta =>
+  TaskConstMeta get kCrateApiVaultLockVaultConstMeta =>
       const TaskConstMeta(debugName: "lock_vault", argNames: []);
 
   @override
-  Future<LoginData> crateApiCoreLoginDataDefault() {
+  Future<LoginData> crateApiTypesLoginDataDefault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -2188,18 +2212,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_login_data,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCoreLoginDataDefaultConstMeta,
+        constMeta: kCrateApiTypesLoginDataDefaultConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreLoginDataDefaultConstMeta =>
+  TaskConstMeta get kCrateApiTypesLoginDataDefaultConstMeta =>
       const TaskConstMeta(debugName: "login_data_default", argNames: []);
 
   @override
-  Future<void> crateApiCoreMigrateVaultToV2({
+  Future<void> crateApiVaultMigrateVaultToV2({
     required String dbPath,
     required List<int> masterPassword,
   }) {
@@ -2220,21 +2244,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreMigrateVaultToV2ConstMeta,
+        constMeta: kCrateApiVaultMigrateVaultToV2ConstMeta,
         argValues: [dbPath, masterPassword],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreMigrateVaultToV2ConstMeta =>
+  TaskConstMeta get kCrateApiVaultMigrateVaultToV2ConstMeta =>
       const TaskConstMeta(
         debugName: "migrate_vault_to_v2",
         argNames: ["dbPath", "masterPassword"],
       );
 
   @override
-  Future<NewRecord> crateApiCoreNewRecordDefault() {
+  Future<NewRecord> crateApiTypesNewRecordDefault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -2250,18 +2274,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_new_record,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCoreNewRecordDefaultConstMeta,
+        constMeta: kCrateApiTypesNewRecordDefaultConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreNewRecordDefaultConstMeta =>
+  TaskConstMeta get kCrateApiTypesNewRecordDefaultConstMeta =>
       const TaskConstMeta(debugName: "new_record_default", argNames: []);
 
   @override
-  Future<PasskeyAssertionOptions> crateApiCoreParsePasskeyAssertionOptions({
+  Future<PasskeyAssertionOptions> crateApiFido2ParsePasskeyAssertionOptions({
     required String requestJson,
   }) {
     return handler.executeNormal(
@@ -2280,21 +2304,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_passkey_assertion_options,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreParsePasskeyAssertionOptionsConstMeta,
+        constMeta: kCrateApiFido2ParsePasskeyAssertionOptionsConstMeta,
         argValues: [requestJson],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreParsePasskeyAssertionOptionsConstMeta =>
+  TaskConstMeta get kCrateApiFido2ParsePasskeyAssertionOptionsConstMeta =>
       const TaskConstMeta(
         debugName: "parse_passkey_assertion_options",
         argNames: ["requestJson"],
       );
 
   @override
-  Future<PasskeyCreationOptions> crateApiCoreParsePasskeyCreationOptions({
+  Future<PasskeyCreationOptions> crateApiFido2ParsePasskeyCreationOptions({
     required String requestJson,
   }) {
     return handler.executeNormal(
@@ -2313,14 +2337,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_passkey_creation_options,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreParsePasskeyCreationOptionsConstMeta,
+        constMeta: kCrateApiFido2ParsePasskeyCreationOptionsConstMeta,
         argValues: [requestJson],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreParsePasskeyCreationOptionsConstMeta =>
+  TaskConstMeta get kCrateApiFido2ParsePasskeyCreationOptionsConstMeta =>
       const TaskConstMeta(
         debugName: "parse_passkey_creation_options",
         argNames: ["requestJson"],
@@ -2355,7 +2379,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "parse_totp_setup", argNames: ["input"]);
 
   @override
-  Future<PasskeyAssertionOptions> crateApiCorePasskeyAssertionOptionsDefault() {
+  Future<PasskeyAssertionOptions>
+  crateApiFido2PasskeyAssertionOptionsDefault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -2371,21 +2396,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_passkey_assertion_options,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCorePasskeyAssertionOptionsDefaultConstMeta,
+        constMeta: kCrateApiFido2PasskeyAssertionOptionsDefaultConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCorePasskeyAssertionOptionsDefaultConstMeta =>
+  TaskConstMeta get kCrateApiFido2PasskeyAssertionOptionsDefaultConstMeta =>
       const TaskConstMeta(
         debugName: "passkey_assertion_options_default",
         argNames: [],
       );
 
   @override
-  Future<PasskeyCreationOptions> crateApiCorePasskeyCreationOptionsDefault() {
+  Future<PasskeyCreationOptions> crateApiFido2PasskeyCreationOptionsDefault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -2401,21 +2426,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_passkey_creation_options,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCorePasskeyCreationOptionsDefaultConstMeta,
+        constMeta: kCrateApiFido2PasskeyCreationOptionsDefaultConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCorePasskeyCreationOptionsDefaultConstMeta =>
+  TaskConstMeta get kCrateApiFido2PasskeyCreationOptionsDefaultConstMeta =>
       const TaskConstMeta(
         debugName: "passkey_creation_options_default",
         argNames: [],
       );
 
   @override
-  Future<PasskeyData> crateApiCorePasskeyDataDefault() {
+  Future<PasskeyData> crateApiTypesPasskeyDataDefault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -2431,18 +2456,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_passkey_data,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCorePasskeyDataDefaultConstMeta,
+        constMeta: kCrateApiTypesPasskeyDataDefaultConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCorePasskeyDataDefaultConstMeta =>
+  TaskConstMeta get kCrateApiTypesPasskeyDataDefaultConstMeta =>
       const TaskConstMeta(debugName: "passkey_data_default", argNames: []);
 
   @override
-  Future<double> crateApiCorePassphraseEntropyBits({
+  Future<double> crateApiPasswordsPassphraseEntropyBits({
     required int wordCount,
     required bool includeNumber,
   }) {
@@ -2463,21 +2488,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_f_64,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCorePassphraseEntropyBitsConstMeta,
+        constMeta: kCrateApiPasswordsPassphraseEntropyBitsConstMeta,
         argValues: [wordCount, includeNumber],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCorePassphraseEntropyBitsConstMeta =>
+  TaskConstMeta get kCrateApiPasswordsPassphraseEntropyBitsConstMeta =>
       const TaskConstMeta(
         debugName: "passphrase_entropy_bits",
         argNames: ["wordCount", "includeNumber"],
       );
 
   @override
-  Future<PasswordHealth> crateApiCorePasswordHealth() {
+  Future<PasswordHealth> crateApiPasswordsPasswordHealth() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -2493,18 +2518,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_password_health,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCorePasswordHealthConstMeta,
+        constMeta: kCrateApiPasswordsPasswordHealthConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCorePasswordHealthConstMeta =>
+  TaskConstMeta get kCrateApiPasswordsPasswordHealthConstMeta =>
       const TaskConstMeta(debugName: "password_health", argNames: []);
 
   @override
-  Future<PasswordHistoryEntry> crateApiCorePasswordHistoryEntryDefault() {
+  Future<PasswordHistoryEntry> crateApiTypesPasswordHistoryEntryDefault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -2520,21 +2545,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_password_history_entry,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCorePasswordHistoryEntryDefaultConstMeta,
+        constMeta: kCrateApiTypesPasswordHistoryEntryDefaultConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCorePasswordHistoryEntryDefaultConstMeta =>
+  TaskConstMeta get kCrateApiTypesPasswordHistoryEntryDefaultConstMeta =>
       const TaskConstMeta(
         debugName: "password_history_entry_default",
         argNames: [],
       );
 
   @override
-  Future<bool> crateApiCorePinFallbackEnabled() {
+  Future<bool> crateApiBiometricPinFallbackEnabled() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -2550,18 +2575,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_bool,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCorePinFallbackEnabledConstMeta,
+        constMeta: kCrateApiBiometricPinFallbackEnabledConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCorePinFallbackEnabledConstMeta =>
+  TaskConstMeta get kCrateApiBiometricPinFallbackEnabledConstMeta =>
       const TaskConstMeta(debugName: "pin_fallback_enabled", argNames: []);
 
   @override
-  Future<int> crateApiCorePurgeExpiredTrash() {
+  Future<int> crateApiTrashPurgeExpiredTrash() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -2577,18 +2602,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_u_32,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCorePurgeExpiredTrashConstMeta,
+        constMeta: kCrateApiTrashPurgeExpiredTrashConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCorePurgeExpiredTrashConstMeta =>
+  TaskConstMeta get kCrateApiTrashPurgeExpiredTrashConstMeta =>
       const TaskConstMeta(debugName: "purge_expired_trash", argNames: []);
 
   @override
-  Future<void> crateApiCorePurgeRecord({required String uuid}) {
+  Future<void> crateApiTrashPurgeRecord({required String uuid}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -2605,18 +2630,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCorePurgeRecordConstMeta,
+        constMeta: kCrateApiTrashPurgeRecordConstMeta,
         argValues: [uuid],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCorePurgeRecordConstMeta =>
+  TaskConstMeta get kCrateApiTrashPurgeRecordConstMeta =>
       const TaskConstMeta(debugName: "purge_record", argNames: ["uuid"]);
 
   @override
-  Future<Uint8List> crateApiCoreReadAttachment({
+  Future<Uint8List> crateApiAttachmentsReadAttachment({
     required String uuid,
     required PlatformInt64 aid,
   }) {
@@ -2637,20 +2662,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_prim_u_8_strict,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreReadAttachmentConstMeta,
+        constMeta: kCrateApiAttachmentsReadAttachmentConstMeta,
         argValues: [uuid, aid],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreReadAttachmentConstMeta => const TaskConstMeta(
-    debugName: "read_attachment",
-    argNames: ["uuid", "aid"],
-  );
+  TaskConstMeta get kCrateApiAttachmentsReadAttachmentConstMeta =>
+      const TaskConstMeta(
+        debugName: "read_attachment",
+        argNames: ["uuid", "aid"],
+      );
 
   @override
-  Future<RecordType> crateApiCoreRecordTypeDefault() {
+  Future<RecordType> crateApiTypesRecordTypeDefault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -2666,18 +2692,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_record_type,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCoreRecordTypeDefaultConstMeta,
+        constMeta: kCrateApiTypesRecordTypeDefaultConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreRecordTypeDefaultConstMeta =>
+  TaskConstMeta get kCrateApiTypesRecordTypeDefaultConstMeta =>
       const TaskConstMeta(debugName: "record_type_default", argNames: []);
 
   @override
-  Future<PasskeyRegistrationResult> crateApiCoreRegisterPasskey({
+  Future<PasskeyRegistrationResult> crateApiFido2RegisterPasskey({
     required String origin,
     required String creationOptionsJson,
     String? recordUuid,
@@ -2702,21 +2728,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_passkey_registration_result,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreRegisterPasskeyConstMeta,
+        constMeta: kCrateApiFido2RegisterPasskeyConstMeta,
         argValues: [origin, creationOptionsJson, recordUuid, folderUuid],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreRegisterPasskeyConstMeta =>
+  TaskConstMeta get kCrateApiFido2RegisterPasskeyConstMeta =>
       const TaskConstMeta(
         debugName: "register_passkey",
         argNames: ["origin", "creationOptionsJson", "recordUuid", "folderUuid"],
       );
 
   @override
-  Future<void> crateApiCoreRemoveBiometricSlot() {
+  Future<void> crateApiBiometricRemoveBiometricSlot() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -2732,18 +2758,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreRemoveBiometricSlotConstMeta,
+        constMeta: kCrateApiBiometricRemoveBiometricSlotConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreRemoveBiometricSlotConstMeta =>
+  TaskConstMeta get kCrateApiBiometricRemoveBiometricSlotConstMeta =>
       const TaskConstMeta(debugName: "remove_biometric_slot", argNames: []);
 
   @override
-  Future<bool> crateApiCoreRequiresMasterPassword() {
+  Future<bool> crateApiBiometricRequiresMasterPassword() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -2759,18 +2785,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_bool,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreRequiresMasterPasswordConstMeta,
+        constMeta: kCrateApiBiometricRequiresMasterPasswordConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreRequiresMasterPasswordConstMeta =>
+  TaskConstMeta get kCrateApiBiometricRequiresMasterPasswordConstMeta =>
       const TaskConstMeta(debugName: "requires_master_password", argNames: []);
 
   @override
-  Future<void> crateApiCoreRestoreRecord({required String uuid}) {
+  Future<void> crateApiTrashRestoreRecord({required String uuid}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -2787,18 +2813,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreRestoreRecordConstMeta,
+        constMeta: kCrateApiTrashRestoreRecordConstMeta,
         argValues: [uuid],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreRestoreRecordConstMeta =>
+  TaskConstMeta get kCrateApiTrashRestoreRecordConstMeta =>
       const TaskConstMeta(debugName: "restore_record", argNames: ["uuid"]);
 
   @override
-  Future<int> crateApiCoreReverificationIntervalDays() {
+  Future<int> crateApiBiometricReverificationIntervalDays() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -2814,21 +2840,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_i_32,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreReverificationIntervalDaysConstMeta,
+        constMeta: kCrateApiBiometricReverificationIntervalDaysConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreReverificationIntervalDaysConstMeta =>
+  TaskConstMeta get kCrateApiBiometricReverificationIntervalDaysConstMeta =>
       const TaskConstMeta(
         debugName: "reverification_interval_days",
         argNames: [],
       );
 
   @override
-  Future<void> crateApiCoreSaveBiometricMeta({
+  Future<void> crateApiBiometricSaveBiometricMeta({
     required String keyAlias,
     required List<int> gcmIv,
     required List<int> wrappedSecret,
@@ -2855,14 +2881,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSaveBiometricMetaConstMeta,
+        constMeta: kCrateApiBiometricSaveBiometricMetaConstMeta,
         argValues: [keyAlias, gcmIv, wrappedSecret, enrolledAt, backing],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSaveBiometricMetaConstMeta =>
+  TaskConstMeta get kCrateApiBiometricSaveBiometricMetaConstMeta =>
       const TaskConstMeta(
         debugName: "save_biometric_meta",
         argNames: [
@@ -2875,7 +2901,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ImportScan> crateApiCoreScanImport({
+  Future<ImportScan> crateApiImportScanImport({
     required List<int> payload,
     required ImportFormat format,
   }) {
@@ -2896,20 +2922,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_import_scan,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreScanImportConstMeta,
+        constMeta: kCrateApiImportScanImportConstMeta,
         argValues: [payload, format],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreScanImportConstMeta => const TaskConstMeta(
+  TaskConstMeta get kCrateApiImportScanImportConstMeta => const TaskConstMeta(
     debugName: "scan_import",
     argNames: ["payload", "format"],
   );
 
   @override
-  Future<SecureNoteData> crateApiCoreSecureNoteDataDefault() {
+  Future<SecureNoteData> crateApiTypesSecureNoteDataDefault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -2925,18 +2951,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_secure_note_data,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCoreSecureNoteDataDefaultConstMeta,
+        constMeta: kCrateApiTypesSecureNoteDataDefaultConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSecureNoteDataDefaultConstMeta =>
+  TaskConstMeta get kCrateApiTypesSecureNoteDataDefaultConstMeta =>
       const TaskConstMeta(debugName: "secure_note_data_default", argNames: []);
 
   @override
-  Future<SecurityQuestion> crateApiCoreSecurityQuestionDefault() {
+  Future<SecurityQuestion> crateApiTypesSecurityQuestionDefault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -2952,18 +2978,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_security_question,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCoreSecurityQuestionDefaultConstMeta,
+        constMeta: kCrateApiTypesSecurityQuestionDefaultConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSecurityQuestionDefaultConstMeta =>
+  TaskConstMeta get kCrateApiTypesSecurityQuestionDefaultConstMeta =>
       const TaskConstMeta(debugName: "security_question_default", argNames: []);
 
   @override
-  Future<void> crateApiCoreSetDbPath({required String path}) {
+  Future<void> crateApiVaultSetDbPath({required String path}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -2980,18 +3006,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCoreSetDbPathConstMeta,
+        constMeta: kCrateApiVaultSetDbPathConstMeta,
         argValues: [path],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSetDbPathConstMeta =>
+  TaskConstMeta get kCrateApiVaultSetDbPathConstMeta =>
       const TaskConstMeta(debugName: "set_db_path", argNames: ["path"]);
 
   @override
-  Future<void> crateApiCoreSetFolderFavorite({
+  Future<void> crateApiFoldersSetFolderFavorite({
     required String uuid,
     required bool favorite,
   }) {
@@ -3012,21 +3038,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSetFolderFavoriteConstMeta,
+        constMeta: kCrateApiFoldersSetFolderFavoriteConstMeta,
         argValues: [uuid, favorite],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSetFolderFavoriteConstMeta =>
+  TaskConstMeta get kCrateApiFoldersSetFolderFavoriteConstMeta =>
       const TaskConstMeta(
         debugName: "set_folder_favorite",
         argNames: ["uuid", "favorite"],
       );
 
   @override
-  Future<void> crateApiCoreSetPinFallbackEnabled({required bool enabled}) {
+  Future<void> crateApiBiometricSetPinFallbackEnabled({required bool enabled}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -3043,21 +3069,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSetPinFallbackEnabledConstMeta,
+        constMeta: kCrateApiBiometricSetPinFallbackEnabledConstMeta,
         argValues: [enabled],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSetPinFallbackEnabledConstMeta =>
+  TaskConstMeta get kCrateApiBiometricSetPinFallbackEnabledConstMeta =>
       const TaskConstMeta(
         debugName: "set_pin_fallback_enabled",
         argNames: ["enabled"],
       );
 
   @override
-  Future<void> crateApiCoreSetReverificationIntervalDays({required int days}) {
+  Future<void> crateApiBiometricSetReverificationIntervalDays({
+    required int days,
+  }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -3074,21 +3102,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSetReverificationIntervalDaysConstMeta,
+        constMeta: kCrateApiBiometricSetReverificationIntervalDaysConstMeta,
         argValues: [days],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSetReverificationIntervalDaysConstMeta =>
+  TaskConstMeta get kCrateApiBiometricSetReverificationIntervalDaysConstMeta =>
       const TaskConstMeta(
         debugName: "set_reverification_interval_days",
         argNames: ["days"],
       );
 
   @override
-  Future<void> crateApiCoreSetUnlockPolicy({
+  Future<void> crateApiVaultSetUnlockPolicy({
     required UnlockPolicyConfig policy,
   }) {
     return handler.executeNormal(
@@ -3107,18 +3135,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSetUnlockPolicyConstMeta,
+        constMeta: kCrateApiVaultSetUnlockPolicyConstMeta,
         argValues: [policy],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSetUnlockPolicyConstMeta =>
+  TaskConstMeta get kCrateApiVaultSetUnlockPolicyConstMeta =>
       const TaskConstMeta(debugName: "set_unlock_policy", argNames: ["policy"]);
 
   @override
-  Future<SshKeyData> crateApiCoreSshKeyDataDefault() {
+  Future<SshKeyData> crateApiTypesSshKeyDataDefault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -3134,18 +3162,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_ssh_key_data,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCoreSshKeyDataDefaultConstMeta,
+        constMeta: kCrateApiTypesSshKeyDataDefaultConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSshKeyDataDefaultConstMeta =>
+  TaskConstMeta get kCrateApiTypesSshKeyDataDefaultConstMeta =>
       const TaskConstMeta(debugName: "ssh_key_data_default", argNames: []);
 
   @override
-  Future<String> crateApiCoreSyncAttachmentManifestJson({
+  Future<String> crateApiSyncAttachmentsSyncAttachmentManifestJson({
     required String recordId,
   }) {
     return handler.executeNormal(
@@ -3164,21 +3192,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_String,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncAttachmentManifestJsonConstMeta,
+        constMeta: kCrateApiSyncAttachmentsSyncAttachmentManifestJsonConstMeta,
         argValues: [recordId],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncAttachmentManifestJsonConstMeta =>
+  TaskConstMeta
+  get kCrateApiSyncAttachmentsSyncAttachmentManifestJsonConstMeta =>
       const TaskConstMeta(
         debugName: "sync_attachment_manifest_json",
         argNames: ["recordId"],
       );
 
   @override
-  Future<void> crateApiCoreSyncCloneAttachments({
+  Future<void> crateApiSyncAttachmentsSyncCloneAttachments({
     required String sourceRecordId,
     required String targetRecordId,
   }) {
@@ -3199,21 +3228,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncCloneAttachmentsConstMeta,
+        constMeta: kCrateApiSyncAttachmentsSyncCloneAttachmentsConstMeta,
         argValues: [sourceRecordId, targetRecordId],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncCloneAttachmentsConstMeta =>
+  TaskConstMeta get kCrateApiSyncAttachmentsSyncCloneAttachmentsConstMeta =>
       const TaskConstMeta(
         debugName: "sync_clone_attachments",
         argNames: ["sourceRecordId", "targetRecordId"],
       );
 
   @override
-  Future<List<SyncPullRecord>> crateApiCoreSyncCommitPullPage({
+  Future<List<SyncPullRecord>> crateApiSyncPullSyncCommitPullPage({
     required List<SyncPullItem> items,
     required List<int> accountId,
     required List<Uint8List> syncKeys,
@@ -3238,21 +3267,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_sync_pull_record,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncCommitPullPageConstMeta,
+        constMeta: kCrateApiSyncPullSyncCommitPullPageConstMeta,
         argValues: [items, accountId, syncKeys, commit],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncCommitPullPageConstMeta =>
+  TaskConstMeta get kCrateApiSyncPullSyncCommitPullPageConstMeta =>
       const TaskConstMeta(
         debugName: "sync_commit_pull_page",
         argNames: ["items", "accountId", "syncKeys", "commit"],
       );
 
   @override
-  Future<List<SyncPullRecord>> crateApiCoreSyncDecryptAndImportBatch({
+  Future<List<SyncPullRecord>> crateApiSyncPullSyncDecryptAndImportBatch({
     required List<SyncPullItem> items,
     required List<int> accountId,
     required List<Uint8List> syncKeys,
@@ -3275,21 +3304,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_sync_pull_record,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncDecryptAndImportBatchConstMeta,
+        constMeta: kCrateApiSyncPullSyncDecryptAndImportBatchConstMeta,
         argValues: [items, accountId, syncKeys],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncDecryptAndImportBatchConstMeta =>
+  TaskConstMeta get kCrateApiSyncPullSyncDecryptAndImportBatchConstMeta =>
       const TaskConstMeta(
         debugName: "sync_decrypt_and_import_batch",
         argNames: ["items", "accountId", "syncKeys"],
       );
 
   @override
-  Future<String> crateApiCoreSyncDigestApplyUpdates({
+  Future<String> crateApiSyncSyncDigestApplyUpdates({
     required List<SyncPullVersionUpdate> updates,
   }) {
     return handler.executeNormal(
@@ -3308,21 +3337,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_String,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncDigestApplyUpdatesConstMeta,
+        constMeta: kCrateApiSyncSyncDigestApplyUpdatesConstMeta,
         argValues: [updates],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncDigestApplyUpdatesConstMeta =>
+  TaskConstMeta get kCrateApiSyncSyncDigestApplyUpdatesConstMeta =>
       const TaskConstMeta(
         debugName: "sync_digest_apply_updates",
         argNames: ["updates"],
       );
 
   @override
-  Future<void> crateApiCoreSyncDigestReset() {
+  Future<void> crateApiSyncSyncDigestReset() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -3338,18 +3367,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncDigestResetConstMeta,
+        constMeta: kCrateApiSyncSyncDigestResetConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncDigestResetConstMeta =>
+  TaskConstMeta get kCrateApiSyncSyncDigestResetConstMeta =>
       const TaskConstMeta(debugName: "sync_digest_reset", argNames: []);
 
   @override
-  Future<Uint8List> crateApiCoreSyncEncryptAttachment({
+  Future<Uint8List> crateApiSyncAttachmentsSyncEncryptAttachment({
     required String recordId,
     required PlatformInt64 aid,
     required String attachmentId,
@@ -3378,7 +3407,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_prim_u_8_strict,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncEncryptAttachmentConstMeta,
+        constMeta: kCrateApiSyncAttachmentsSyncEncryptAttachmentConstMeta,
         argValues: [
           recordId,
           aid,
@@ -3392,7 +3421,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncEncryptAttachmentConstMeta =>
+  TaskConstMeta get kCrateApiSyncAttachmentsSyncEncryptAttachmentConstMeta =>
       const TaskConstMeta(
         debugName: "sync_encrypt_attachment",
         argNames: [
@@ -3406,7 +3435,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String> crateApiCoreSyncEncryptRecord({
+  Future<String> crateApiUsageSyncEncryptRecord({
     required String itemId,
     required List<int> accountId,
     required PlatformInt64 version,
@@ -3433,21 +3462,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_String,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncEncryptRecordConstMeta,
+        constMeta: kCrateApiUsageSyncEncryptRecordConstMeta,
         argValues: [itemId, accountId, version, keyVersion, syncKey],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncEncryptRecordConstMeta =>
+  TaskConstMeta get kCrateApiUsageSyncEncryptRecordConstMeta =>
       const TaskConstMeta(
         debugName: "sync_encrypt_record",
         argNames: ["itemId", "accountId", "version", "keyVersion", "syncKey"],
       );
 
   @override
-  Future<void> crateApiCoreSyncImportAttachment({
+  Future<void> crateApiSyncAttachmentsSyncImportAttachment({
     required String recordId,
     required String attachmentId,
     required List<int> accountId,
@@ -3484,7 +3513,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncImportAttachmentConstMeta,
+        constMeta: kCrateApiSyncAttachmentsSyncImportAttachmentConstMeta,
         argValues: [
           recordId,
           attachmentId,
@@ -3502,7 +3531,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncImportAttachmentConstMeta =>
+  TaskConstMeta get kCrateApiSyncAttachmentsSyncImportAttachmentConstMeta =>
       const TaskConstMeta(
         debugName: "sync_import_attachment",
         argNames: [
@@ -3520,7 +3549,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String?> crateApiCoreSyncMaterializeConflictCopy({
+  Future<String?> crateApiSyncMergeSyncMaterializeConflictCopy({
     required String itemId,
     required PlatformInt64 version,
     required PlatformInt64 keyVersion,
@@ -3551,7 +3580,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_opt_String,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncMaterializeConflictCopyConstMeta,
+        constMeta: kCrateApiSyncMergeSyncMaterializeConflictCopyConstMeta,
         argValues: [
           itemId,
           version,
@@ -3566,7 +3595,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncMaterializeConflictCopyConstMeta =>
+  TaskConstMeta get kCrateApiSyncMergeSyncMaterializeConflictCopyConstMeta =>
       const TaskConstMeta(
         debugName: "sync_materialize_conflict_copy",
         argNames: [
@@ -3581,7 +3610,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<PlatformInt64> crateApiCoreSyncMetaGetWatermark() {
+  Future<PlatformInt64> crateApiSyncSyncMetaGetWatermark() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -3597,18 +3626,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_i_64,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncMetaGetWatermarkConstMeta,
+        constMeta: kCrateApiSyncSyncMetaGetWatermarkConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncMetaGetWatermarkConstMeta =>
+  TaskConstMeta get kCrateApiSyncSyncMetaGetWatermarkConstMeta =>
       const TaskConstMeta(debugName: "sync_meta_get_watermark", argNames: []);
 
   @override
-  Future<void> crateApiCoreSyncMetaSetLastSynced({
+  Future<void> crateApiSyncSyncMetaSetLastSynced({
     required PlatformInt64 timestamp,
   }) {
     return handler.executeNormal(
@@ -3627,21 +3656,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncMetaSetLastSyncedConstMeta,
+        constMeta: kCrateApiSyncSyncMetaSetLastSyncedConstMeta,
         argValues: [timestamp],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncMetaSetLastSyncedConstMeta =>
+  TaskConstMeta get kCrateApiSyncSyncMetaSetLastSyncedConstMeta =>
       const TaskConstMeta(
         debugName: "sync_meta_set_last_synced",
         argNames: ["timestamp"],
       );
 
   @override
-  Future<void> crateApiCoreSyncMetaSetSeedState({required String seedState}) {
+  Future<void> crateApiSyncSyncMetaSetSeedState({required String seedState}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -3658,21 +3687,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncMetaSetSeedStateConstMeta,
+        constMeta: kCrateApiSyncSyncMetaSetSeedStateConstMeta,
         argValues: [seedState],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncMetaSetSeedStateConstMeta =>
+  TaskConstMeta get kCrateApiSyncSyncMetaSetSeedStateConstMeta =>
       const TaskConstMeta(
         debugName: "sync_meta_set_seed_state",
         argNames: ["seedState"],
       );
 
   @override
-  Future<void> crateApiCoreSyncMetaSetWatermark({
+  Future<void> crateApiSyncSyncMetaSetWatermark({
     required PlatformInt64 watermarkSeq,
   }) {
     return handler.executeNormal(
@@ -3691,21 +3720,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncMetaSetWatermarkConstMeta,
+        constMeta: kCrateApiSyncSyncMetaSetWatermarkConstMeta,
         argValues: [watermarkSeq],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncMetaSetWatermarkConstMeta =>
+  TaskConstMeta get kCrateApiSyncSyncMetaSetWatermarkConstMeta =>
       const TaskConstMeta(
         debugName: "sync_meta_set_watermark",
         argNames: ["watermarkSeq"],
       );
 
   @override
-  Future<void> crateApiCoreSyncOutboxAcknowledge({
+  Future<void> crateApiSyncSyncOutboxAcknowledge({
     required List<String> operationIds,
   }) {
     return handler.executeNormal(
@@ -3724,21 +3753,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncOutboxAcknowledgeConstMeta,
+        constMeta: kCrateApiSyncSyncOutboxAcknowledgeConstMeta,
         argValues: [operationIds],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncOutboxAcknowledgeConstMeta =>
+  TaskConstMeta get kCrateApiSyncSyncOutboxAcknowledgeConstMeta =>
       const TaskConstMeta(
         debugName: "sync_outbox_acknowledge",
         argNames: ["operationIds"],
       );
 
   @override
-  Future<void> crateApiCoreSyncOutboxClear() {
+  Future<void> crateApiSyncSyncOutboxClear() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -3754,18 +3783,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncOutboxClearConstMeta,
+        constMeta: kCrateApiSyncSyncOutboxClearConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncOutboxClearConstMeta =>
+  TaskConstMeta get kCrateApiSyncSyncOutboxClearConstMeta =>
       const TaskConstMeta(debugName: "sync_outbox_clear", argNames: []);
 
   @override
-  Future<SyncMutationItem> crateApiCoreSyncOutboxEnqueue({
+  Future<SyncMutationItem> crateApiSyncSyncOutboxEnqueue({
     required String op,
     required String itemId,
     required PlatformInt64 baseVersion,
@@ -3792,21 +3821,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_sync_mutation_item,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncOutboxEnqueueConstMeta,
+        constMeta: kCrateApiSyncSyncOutboxEnqueueConstMeta,
         argValues: [op, itemId, baseVersion, keyVersion, blob],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncOutboxEnqueueConstMeta =>
+  TaskConstMeta get kCrateApiSyncSyncOutboxEnqueueConstMeta =>
       const TaskConstMeta(
         debugName: "sync_outbox_enqueue",
         argNames: ["op", "itemId", "baseVersion", "keyVersion", "blob"],
       );
 
   @override
-  Future<List<SyncMutationItem>> crateApiCoreSyncOutboxEnqueueBatch({
+  Future<List<SyncMutationItem>> crateApiSyncSyncOutboxEnqueueBatch({
     required List<SyncMutationInput> items,
   }) {
     return handler.executeNormal(
@@ -3825,21 +3854,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_sync_mutation_item,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncOutboxEnqueueBatchConstMeta,
+        constMeta: kCrateApiSyncSyncOutboxEnqueueBatchConstMeta,
         argValues: [items],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncOutboxEnqueueBatchConstMeta =>
+  TaskConstMeta get kCrateApiSyncSyncOutboxEnqueueBatchConstMeta =>
       const TaskConstMeta(
         debugName: "sync_outbox_enqueue_batch",
         argNames: ["items"],
       );
 
   @override
-  Future<List<SyncMutationItem>> crateApiCoreSyncOutboxGetPending() {
+  Future<List<SyncMutationItem>> crateApiSyncSyncOutboxGetPending() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -3855,18 +3884,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_sync_mutation_item,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncOutboxGetPendingConstMeta,
+        constMeta: kCrateApiSyncSyncOutboxGetPendingConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncOutboxGetPendingConstMeta =>
+  TaskConstMeta get kCrateApiSyncSyncOutboxGetPendingConstMeta =>
       const TaskConstMeta(debugName: "sync_outbox_get_pending", argNames: []);
 
   @override
-  Future<bool> crateApiCoreSyncPullFinalize({
+  Future<bool> crateApiSyncSyncPullFinalize({
     required PlatformInt64 targetSeq,
     required String expectedDigest,
   }) {
@@ -3887,21 +3916,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_bool,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncPullFinalizeConstMeta,
+        constMeta: kCrateApiSyncSyncPullFinalizeConstMeta,
         argValues: [targetSeq, expectedDigest],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncPullFinalizeConstMeta =>
+  TaskConstMeta get kCrateApiSyncSyncPullFinalizeConstMeta =>
       const TaskConstMeta(
         debugName: "sync_pull_finalize",
         argNames: ["targetSeq", "expectedDigest"],
       );
 
   @override
-  Future<PlatformInt64> crateApiCoreSyncQuarantineCount() {
+  Future<PlatformInt64> crateApiSyncMergeSyncQuarantineCount() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -3917,18 +3946,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_i_64,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncQuarantineCountConstMeta,
+        constMeta: kCrateApiSyncMergeSyncQuarantineCountConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncQuarantineCountConstMeta =>
+  TaskConstMeta get kCrateApiSyncMergeSyncQuarantineCountConstMeta =>
       const TaskConstMeta(debugName: "sync_quarantine_count", argNames: []);
 
   @override
-  Future<void> crateApiCoreSyncReconcileAttachments({
+  Future<void> crateApiSyncAttachmentsSyncReconcileAttachments({
     required String recordId,
     required List<String> keepAttachmentIds,
   }) {
@@ -3949,21 +3978,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncReconcileAttachmentsConstMeta,
+        constMeta: kCrateApiSyncAttachmentsSyncReconcileAttachmentsConstMeta,
         argValues: [recordId, keepAttachmentIds],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncReconcileAttachmentsConstMeta =>
+  TaskConstMeta get kCrateApiSyncAttachmentsSyncReconcileAttachmentsConstMeta =>
       const TaskConstMeta(
         debugName: "sync_reconcile_attachments",
         argNames: ["recordId", "keepAttachmentIds"],
       );
 
   @override
-  Future<bool> crateApiCoreSyncRecordConflicts({
+  Future<bool> crateApiSyncMergeSyncRecordConflicts({
     required String itemId,
     required PlatformInt64 version,
     required PlatformInt64 keyVersion,
@@ -3992,14 +4021,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_bool,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncRecordConflictsConstMeta,
+        constMeta: kCrateApiSyncMergeSyncRecordConflictsConstMeta,
         argValues: [itemId, version, keyVersion, blob, accountId, syncKey],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncRecordConflictsConstMeta =>
+  TaskConstMeta get kCrateApiSyncMergeSyncRecordConflictsConstMeta =>
       const TaskConstMeta(
         debugName: "sync_record_conflicts",
         argNames: [
@@ -4014,7 +4043,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<List<SyncRecordFingerprint>>
-  crateApiCoreSyncRecordDuplicateFingerprints({required String titleSuffix}) {
+  crateApiSyncMergeSyncRecordDuplicateFingerprints({
+    required String titleSuffix,
+  }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -4031,21 +4062,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_sync_record_fingerprint,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncRecordDuplicateFingerprintsConstMeta,
+        constMeta: kCrateApiSyncMergeSyncRecordDuplicateFingerprintsConstMeta,
         argValues: [titleSuffix],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncRecordDuplicateFingerprintsConstMeta =>
+  TaskConstMeta
+  get kCrateApiSyncMergeSyncRecordDuplicateFingerprintsConstMeta =>
       const TaskConstMeta(
         debugName: "sync_record_duplicate_fingerprints",
         argNames: ["titleSuffix"],
       );
 
   @override
-  Future<void> crateApiCoreSyncSecretsClear() {
+  Future<void> crateApiSyncSyncSecretsClear() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -4061,18 +4093,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncSecretsClearConstMeta,
+        constMeta: kCrateApiSyncSyncSecretsClearConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncSecretsClearConstMeta =>
+  TaskConstMeta get kCrateApiSyncSyncSecretsClearConstMeta =>
       const TaskConstMeta(debugName: "sync_secrets_clear", argNames: []);
 
   @override
-  Future<Uint8List?> crateApiCoreSyncSecretsGet() {
+  Future<Uint8List?> crateApiSyncSyncSecretsGet() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -4088,18 +4120,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_opt_list_prim_u_8_strict,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncSecretsGetConstMeta,
+        constMeta: kCrateApiSyncSyncSecretsGetConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncSecretsGetConstMeta =>
+  TaskConstMeta get kCrateApiSyncSyncSecretsGetConstMeta =>
       const TaskConstMeta(debugName: "sync_secrets_get", argNames: []);
 
   @override
-  Future<void> crateApiCoreSyncSecretsSet({required List<int> secrets}) {
+  Future<void> crateApiSyncSyncSecretsSet({required List<int> secrets}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -4116,18 +4148,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncSecretsSetConstMeta,
+        constMeta: kCrateApiSyncSyncSecretsSetConstMeta,
         argValues: [secrets],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncSecretsSetConstMeta =>
+  TaskConstMeta get kCrateApiSyncSyncSecretsSetConstMeta =>
       const TaskConstMeta(debugName: "sync_secrets_set", argNames: ["secrets"]);
 
   @override
-  Future<SyncStateSnapshot> crateApiCoreSyncStateGet() {
+  Future<SyncStateSnapshot> crateApiSyncSyncStateGet() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -4143,18 +4175,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_sync_state_snapshot,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncStateGetConstMeta,
+        constMeta: kCrateApiSyncSyncStateGetConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncStateGetConstMeta =>
+  TaskConstMeta get kCrateApiSyncSyncStateGetConstMeta =>
       const TaskConstMeta(debugName: "sync_state_get", argNames: []);
 
   @override
-  Future<void> crateApiCoreSyncStateMigrateFromPrefs({
+  Future<void> crateApiSyncSyncStateMigrateFromPrefs({
     required PlatformInt64 watermarkSeq,
     required PlatformInt64 pullCheckpointSeq,
     required String pullContinuationToken,
@@ -4181,7 +4213,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncStateMigrateFromPrefsConstMeta,
+        constMeta: kCrateApiSyncSyncStateMigrateFromPrefsConstMeta,
         argValues: [
           watermarkSeq,
           pullCheckpointSeq,
@@ -4194,7 +4226,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncStateMigrateFromPrefsConstMeta =>
+  TaskConstMeta get kCrateApiSyncSyncStateMigrateFromPrefsConstMeta =>
       const TaskConstMeta(
         debugName: "sync_state_migrate_from_prefs",
         argNames: [
@@ -4207,7 +4239,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<PlatformInt64> crateApiCoreSyncVersionGet({required String itemId}) {
+  Future<PlatformInt64> crateApiSyncSyncVersionGet({required String itemId}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -4224,18 +4256,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_i_64,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncVersionGetConstMeta,
+        constMeta: kCrateApiSyncSyncVersionGetConstMeta,
         argValues: [itemId],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncVersionGetConstMeta =>
+  TaskConstMeta get kCrateApiSyncSyncVersionGetConstMeta =>
       const TaskConstMeta(debugName: "sync_version_get", argNames: ["itemId"]);
 
   @override
-  Future<List<SyncVersionItem>> crateApiCoreSyncVersionGetAll() {
+  Future<List<SyncVersionItem>> crateApiSyncSyncVersionGetAll() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -4251,18 +4283,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_sync_version_item,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncVersionGetAllConstMeta,
+        constMeta: kCrateApiSyncSyncVersionGetAllConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncVersionGetAllConstMeta =>
+  TaskConstMeta get kCrateApiSyncSyncVersionGetAllConstMeta =>
       const TaskConstMeta(debugName: "sync_version_get_all", argNames: []);
 
   @override
-  Future<void> crateApiCoreSyncVersionRemove({required String itemId}) {
+  Future<void> crateApiSyncSyncVersionRemove({required String itemId}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -4279,21 +4311,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncVersionRemoveConstMeta,
+        constMeta: kCrateApiSyncSyncVersionRemoveConstMeta,
         argValues: [itemId],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncVersionRemoveConstMeta =>
+  TaskConstMeta get kCrateApiSyncSyncVersionRemoveConstMeta =>
       const TaskConstMeta(
         debugName: "sync_version_remove",
         argNames: ["itemId"],
       );
 
   @override
-  Future<void> crateApiCoreSyncVersionSet({
+  Future<void> crateApiSyncSyncVersionSet({
     required String itemId,
     required PlatformInt64 version,
   }) {
@@ -4314,20 +4346,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncVersionSetConstMeta,
+        constMeta: kCrateApiSyncSyncVersionSetConstMeta,
         argValues: [itemId, version],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncVersionSetConstMeta => const TaskConstMeta(
+  TaskConstMeta get kCrateApiSyncSyncVersionSetConstMeta => const TaskConstMeta(
     debugName: "sync_version_set",
     argNames: ["itemId", "version"],
   );
 
   @override
-  Future<void> crateApiCoreSyncVersionSetBatch({
+  Future<void> crateApiSyncSyncVersionSetBatch({
     required List<String> items,
     required Int64List versions,
   }) {
@@ -4348,14 +4380,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreSyncVersionSetBatchConstMeta,
+        constMeta: kCrateApiSyncSyncVersionSetBatchConstMeta,
         argValues: [items, versions],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreSyncVersionSetBatchConstMeta =>
+  TaskConstMeta get kCrateApiSyncSyncVersionSetBatchConstMeta =>
       const TaskConstMeta(
         debugName: "sync_version_set_batch",
         argNames: ["items", "versions"],
@@ -4416,7 +4448,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "totp_setup_default", argNames: []);
 
   @override
-  Future<void> crateApiCoreTrashRecord({required String uuid}) {
+  Future<void> crateApiTrashTrashRecord({required String uuid}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -4433,18 +4465,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreTrashRecordConstMeta,
+        constMeta: kCrateApiTrashTrashRecordConstMeta,
         argValues: [uuid],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreTrashRecordConstMeta =>
+  TaskConstMeta get kCrateApiTrashTrashRecordConstMeta =>
       const TaskConstMeta(debugName: "trash_record", argNames: ["uuid"]);
 
   @override
-  Future<UnlockPolicyConfig> crateApiCoreUnlockPolicy() {
+  Future<UnlockPolicyConfig> crateApiVaultUnlockPolicy() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -4460,18 +4492,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unlock_policy_config,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreUnlockPolicyConstMeta,
+        constMeta: kCrateApiVaultUnlockPolicyConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreUnlockPolicyConstMeta =>
+  TaskConstMeta get kCrateApiVaultUnlockPolicyConstMeta =>
       const TaskConstMeta(debugName: "unlock_policy", argNames: []);
 
   @override
-  Future<UnlockThrottleState> crateApiCoreUnlockThrottleState() {
+  Future<UnlockThrottleState> crateApiVaultUnlockThrottleState() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -4487,18 +4519,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unlock_throttle_state,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreUnlockThrottleStateConstMeta,
+        constMeta: kCrateApiVaultUnlockThrottleStateConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreUnlockThrottleStateConstMeta =>
+  TaskConstMeta get kCrateApiVaultUnlockThrottleStateConstMeta =>
       const TaskConstMeta(debugName: "unlock_throttle_state", argNames: []);
 
   @override
-  Future<void> crateApiCoreUnlockVault({
+  Future<void> crateApiVaultUnlockVault({
     required String dbPath,
     required List<int> masterPassword,
   }) {
@@ -4519,20 +4551,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreUnlockVaultConstMeta,
+        constMeta: kCrateApiVaultUnlockVaultConstMeta,
         argValues: [dbPath, masterPassword],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreUnlockVaultConstMeta => const TaskConstMeta(
+  TaskConstMeta get kCrateApiVaultUnlockVaultConstMeta => const TaskConstMeta(
     debugName: "unlock_vault",
     argNames: ["dbPath", "masterPassword"],
   );
 
   @override
-  Future<void> crateApiCoreUnlockWithBiometricSecret({
+  Future<void> crateApiBiometricUnlockWithBiometricSecret({
     required List<int> secret,
   }) {
     return handler.executeNormal(
@@ -4551,21 +4583,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreUnlockWithBiometricSecretConstMeta,
+        constMeta: kCrateApiBiometricUnlockWithBiometricSecretConstMeta,
         argValues: [secret],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreUnlockWithBiometricSecretConstMeta =>
+  TaskConstMeta get kCrateApiBiometricUnlockWithBiometricSecretConstMeta =>
       const TaskConstMeta(
         debugName: "unlock_with_biometric_secret",
         argNames: ["secret"],
       );
 
   @override
-  Future<void> crateApiCoreUpdateFolder({
+  Future<void> crateApiFoldersUpdateFolder({
     required String uuid,
     required String name,
     String? parentUuid,
@@ -4588,20 +4620,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreUpdateFolderConstMeta,
+        constMeta: kCrateApiFoldersUpdateFolderConstMeta,
         argValues: [uuid, name, parentUuid],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreUpdateFolderConstMeta => const TaskConstMeta(
-    debugName: "update_folder",
-    argNames: ["uuid", "name", "parentUuid"],
-  );
+  TaskConstMeta get kCrateApiFoldersUpdateFolderConstMeta =>
+      const TaskConstMeta(
+        debugName: "update_folder",
+        argNames: ["uuid", "name", "parentUuid"],
+      );
 
   @override
-  Future<void> crateApiCoreUpdateRecord({required Record record}) {
+  Future<void> crateApiRecordsUpdateRecord({required Record record}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -4618,18 +4651,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreUpdateRecordConstMeta,
+        constMeta: kCrateApiRecordsUpdateRecordConstMeta,
         argValues: [record],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreUpdateRecordConstMeta =>
+  TaskConstMeta get kCrateApiRecordsUpdateRecordConstMeta =>
       const TaskConstMeta(debugName: "update_record", argNames: ["record"]);
 
   @override
-  Future<void> crateApiCoreUpdateRecordTags({
+  Future<void> crateApiRecordsUpdateRecordTags({
     required String uuid,
     required List<String> tags,
   }) {
@@ -4650,21 +4683,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreUpdateRecordTagsConstMeta,
+        constMeta: kCrateApiRecordsUpdateRecordTagsConstMeta,
         argValues: [uuid, tags],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreUpdateRecordTagsConstMeta =>
+  TaskConstMeta get kCrateApiRecordsUpdateRecordTagsConstMeta =>
       const TaskConstMeta(
         debugName: "update_record_tags",
         argNames: ["uuid", "tags"],
       );
 
   @override
-  Future<void> crateApiCoreUpsertFolder({
+  Future<void> crateApiFoldersUpsertFolder({
     required String uuid,
     required String name,
     String? parentUuid,
@@ -4689,20 +4722,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreUpsertFolderConstMeta,
+        constMeta: kCrateApiFoldersUpsertFolderConstMeta,
         argValues: [uuid, name, parentUuid, favorite],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreUpsertFolderConstMeta => const TaskConstMeta(
-    debugName: "upsert_folder",
-    argNames: ["uuid", "name", "parentUuid", "favorite"],
-  );
+  TaskConstMeta get kCrateApiFoldersUpsertFolderConstMeta =>
+      const TaskConstMeta(
+        debugName: "upsert_folder",
+        argNames: ["uuid", "name", "parentUuid", "favorite"],
+      );
 
   @override
-  Future<void> crateApiCoreUsageClear() {
+  Future<void> crateApiUsageUsageClear() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -4718,18 +4752,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreUsageClearConstMeta,
+        constMeta: kCrateApiUsageUsageClearConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreUsageClearConstMeta =>
+  TaskConstMeta get kCrateApiUsageUsageClearConstMeta =>
       const TaskConstMeta(debugName: "usage_clear", argNames: []);
 
   @override
-  Future<void> crateApiCoreUsageForget({required String uuid}) {
+  Future<void> crateApiUsageUsageForget({required String uuid}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -4746,18 +4780,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreUsageForgetConstMeta,
+        constMeta: kCrateApiUsageUsageForgetConstMeta,
         argValues: [uuid],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreUsageForgetConstMeta =>
+  TaskConstMeta get kCrateApiUsageUsageForgetConstMeta =>
       const TaskConstMeta(debugName: "usage_forget", argNames: ["uuid"]);
 
   @override
-  Future<List<RecordUsage>> crateApiCoreUsageList() {
+  Future<List<RecordUsage>> crateApiUsageUsageList() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -4773,18 +4807,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_record_usage,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreUsageListConstMeta,
+        constMeta: kCrateApiUsageUsageListConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreUsageListConstMeta =>
+  TaskConstMeta get kCrateApiUsageUsageListConstMeta =>
       const TaskConstMeta(debugName: "usage_list", argNames: []);
 
   @override
-  Future<int> crateApiCoreUsagePrune({required List<String> liveUuids}) {
+  Future<int> crateApiUsageUsagePrune({required List<String> liveUuids}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -4801,18 +4835,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_u_32,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreUsagePruneConstMeta,
+        constMeta: kCrateApiUsageUsagePruneConstMeta,
         argValues: [liveUuids],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreUsagePruneConstMeta =>
+  TaskConstMeta get kCrateApiUsageUsagePruneConstMeta =>
       const TaskConstMeta(debugName: "usage_prune", argNames: ["liveUuids"]);
 
   @override
-  Future<void> crateApiCoreUsageRecord({required String uuid, String? host}) {
+  Future<void> crateApiUsageUsageRecord({required String uuid, String? host}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -4830,20 +4864,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreUsageRecordConstMeta,
+        constMeta: kCrateApiUsageUsageRecordConstMeta,
         argValues: [uuid, host],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreUsageRecordConstMeta => const TaskConstMeta(
+  TaskConstMeta get kCrateApiUsageUsageRecordConstMeta => const TaskConstMeta(
     debugName: "usage_record",
     argNames: ["uuid", "host"],
   );
 
   @override
-  Future<bool> crateApiCoreVaultExists({required String dbPath}) {
+  Future<bool> crateApiVaultVaultExists({required String dbPath}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -4860,18 +4894,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_bool,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCoreVaultExistsConstMeta,
+        constMeta: kCrateApiVaultVaultExistsConstMeta,
         argValues: [dbPath],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreVaultExistsConstMeta =>
+  TaskConstMeta get kCrateApiVaultVaultExistsConstMeta =>
       const TaskConstMeta(debugName: "vault_exists", argNames: ["dbPath"]);
 
   @override
-  Future<void> crateApiCoreVerifyMasterPassword({required List<int> password}) {
+  Future<void> crateApiExportVerifyMasterPassword({
+    required List<int> password,
+  }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -4888,21 +4924,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_nexx_error,
         ),
-        constMeta: kCrateApiCoreVerifyMasterPasswordConstMeta,
+        constMeta: kCrateApiExportVerifyMasterPasswordConstMeta,
         argValues: [password],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreVerifyMasterPasswordConstMeta =>
+  TaskConstMeta get kCrateApiExportVerifyMasterPasswordConstMeta =>
       const TaskConstMeta(
         debugName: "verify_master_password",
         argNames: ["password"],
       );
 
   @override
-  Future<WifiData> crateApiCoreWifiDataDefault() {
+  Future<WifiData> crateApiTypesWifiDataDefault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -4918,14 +4954,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_wifi_data,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiCoreWifiDataDefaultConstMeta,
+        constMeta: kCrateApiTypesWifiDataDefaultConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreWifiDataDefaultConstMeta =>
+  TaskConstMeta get kCrateApiTypesWifiDataDefaultConstMeta =>
       const TaskConstMeta(debugName: "wifi_data_default", argNames: []);
 
   @protected

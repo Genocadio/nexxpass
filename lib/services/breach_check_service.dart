@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../core/rust/api/core.dart' as rust;
+import '../core/rust_api.dart' as rust;
 import 'vault_service.dart';
 
 /// A vault login whose password appeared in one or more public data breaches.

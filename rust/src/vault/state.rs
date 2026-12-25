@@ -73,13 +73,13 @@ pub struct VaultSession {
     /// opened from the list.
     pub record_index: Mutex<HashMap<String, i64>>,
     /// Session-level projection cache for list_records.
-    pub list_cache: Mutex<Option<Vec<crate::api::core::RecordListItem>>>,
+    pub list_cache: Mutex<Option<Vec<crate::api::types::RecordListItem>>>,
     /// Session-level projection cache for list_trashed_records.
-    pub trash_cache: Mutex<Option<Vec<crate::api::core::RecordListItem>>>,
+    pub trash_cache: Mutex<Option<Vec<crate::api::types::RecordListItem>>>,
     /// Session-level projection cache for autofill domain matching.
     pub autofill_cache: Mutex<Option<Vec<AutofillProjection>>>,
     /// Session-level projection cache for password health audit.
-    pub health_cache: Mutex<Option<crate::api::core::PasswordHealth>>,
+    pub health_cache: Mutex<Option<crate::api::passwords::PasswordHealth>>,
     /// Session-level projection cache for expiring records.
     pub expiry_cache: Mutex<Option<Vec<ExpiryCandidate>>>,
     /// Non-secret passkey lookup fields used to avoid decrypting every record
@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn test_poisoned_mutex_recovery() {
-        let _test_lock = crate::api::core::TEST_LOCK
+        let _test_lock = crate::api::internal::TEST_LOCK
             .lock()
             .unwrap_or_else(|p| p.into_inner());
 

@@ -10,7 +10,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/errors/vault_errors.dart';
 import '../../../app/tokens.dart';
-import '../../../core/rust/api/core.dart' as rust;
+import '../../../core/rust_api.dart' as rust;
 import '../../../services/vault_service.dart';
 import '../../../services/clipboard_service.dart';
 import '../../../services/platform_service.dart';

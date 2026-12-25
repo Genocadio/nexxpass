@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::api::core::*;
+    use crate::api::{autofill::*, internal::*, match_ranks::*, records::*, types::*, vault::*};
     use base64::Engine;
     use tempfile::NamedTempFile;
 

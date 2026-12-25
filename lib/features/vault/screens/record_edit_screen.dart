@@ -11,7 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/auto_lock_guard.dart';
 import '../../../app/tokens.dart';
-import '../../../core/rust/api/core.dart' as rust;
+import '../../../core/rust_api.dart' as rust;
 import '../../../core/rust/api/totp.dart' as rust_totp;
 import '../../../services/platform_service.dart';
 import '../../../services/qr_scanner.dart';

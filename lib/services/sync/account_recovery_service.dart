@@ -8,7 +8,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../core/constants/settings_store.dart';
-import '../../core/rust/api/core.dart' as rust_api;
+import '../../core/rust_api.dart' as rust_api;
 import '../../core/rust/errors.dart';
 import '../../services/vault_service.dart';
 import '../secure_storage_service.dart';

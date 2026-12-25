@@ -1,8 +1,11 @@
-use crate::api::core::{
-    add_record, create_vault, delete_record, get_record, list_records, set_db_path,
-    sync_decrypt_and_import_batch, sync_encrypt_record, sync_materialize_conflict_copy,
-    sync_record_conflicts, unlock_vault, NewRecord, SyncPullItem,
-};
+use crate::api::records::{add_record, delete_record, get_record, list_records};
+use crate::api::sync::SyncPullItem;
+use crate::api::sync_merge::{sync_materialize_conflict_copy, sync_record_conflicts};
+use crate::api::sync_pull::sync_decrypt_and_import_batch;
+use crate::api::types::NewRecord;
+use crate::api::usage::sync_encrypt_record;
+use crate::api::vault::set_db_path;
+use crate::api::vault::{create_vault, unlock_vault};
 
 const PASS: &[u8] = b"sync-pull-test";
 
@@ -10,7 +13,7 @@ fn with_vault(f: impl FnOnce()) {
     let tmp = tempfile::NamedTempFile::new().expect("tmp db");
     let db = tmp.path().to_str().unwrap().to_string();
     std::fs::remove_file(&db).ok();
-    let _guard = crate::api::core::TEST_LOCK
+    let _guard = crate::api::internal::TEST_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     set_db_path(db.clone());
@@ -32,7 +35,7 @@ fn pull_batch_decrypts_compares_and_imports_without_returning_record_json() {
 
         let mut remote = get_record(record_id.clone()).expect("read local record");
         remote.title = "Remote title".to_string();
-        crate::api::core::update_record(remote).expect("write remote fixture");
+        crate::api::records::update_record(remote).expect("write remote fixture");
         let blob = sync_encrypt_record(
             record_id.clone(),
             account_id.clone(),
@@ -44,7 +47,7 @@ fn pull_batch_decrypts_compares_and_imports_without_returning_record_json() {
 
         let mut local = get_record(record_id.clone()).expect("read remote fixture");
         local.title = "Local title".to_string();
-        crate::api::core::update_record(local).expect("restore local fixture");
+        crate::api::records::update_record(local).expect("restore local fixture");
         assert!(sync_record_conflicts(
             record_id.clone(),
             2,
@@ -207,7 +210,7 @@ fn pull_batch_overwrites_existing_record_despite_older_updated_at() {
         std::thread::sleep(std::time::Duration::from_secs(1));
         let mut local = get_record(record_id.clone()).expect("read local");
         local.title = "Local stale with newer clock".to_string();
-        crate::api::core::update_record(local).expect("update local");
+        crate::api::records::update_record(local).expect("update local");
 
         sync_decrypt_and_import_batch(
             vec![SyncPullItem {
@@ -232,7 +235,7 @@ fn pull_batch_overwrites_existing_record_despite_older_updated_at() {
 fn batch_duplicate_fingerprints_match_across_conflict_suffix_and_folder() {
     with_vault(|| {
         let folder_id =
-            crate::api::core::add_folder("Personal".to_string(), None).expect("add folder");
+            crate::api::folders::add_folder("Personal".to_string(), None).expect("add folder");
         let orig_id = add_record(NewRecord {
             title: "GitHub".to_string(),
             username: "octocat".to_string(),
@@ -250,9 +253,10 @@ fn batch_duplicate_fingerprints_match_across_conflict_suffix_and_folder() {
         })
         .expect("add copy");
 
-        let fps =
-            crate::api::core::sync_record_duplicate_fingerprints("(Conflicted Copy)".to_string())
-                .expect("batch fingerprints");
+        let fps = crate::api::sync_merge::sync_record_duplicate_fingerprints(
+            "(Conflicted Copy)".to_string(),
+        )
+        .expect("batch fingerprints");
         assert_eq!(fps.len(), 2);
         let orig_fp = fps.iter().find(|f| f.uuid == orig_id).expect("orig fp");
         let copy_fp = fps.iter().find(|f| f.uuid == copy_id).expect("copy fp");
@@ -274,7 +278,7 @@ fn trash_state_syncs_and_both_lists_follow() {
             ..NewRecord::default()
         })
         .expect("add record");
-        crate::api::core::trash_record(record_id.clone()).expect("trash");
+        crate::api::trash::trash_record(record_id.clone()).expect("trash");
         let trashed_blob = sync_encrypt_record(
             record_id.clone(),
             account_id.clone(),
@@ -285,9 +289,11 @@ fn trash_state_syncs_and_both_lists_follow() {
         .expect("encrypt trashed record");
 
         // The "other device": the same record, live again, caches warm.
-        crate::api::core::restore_record(record_id.clone()).expect("restore");
+        crate::api::trash::restore_record(record_id.clone()).expect("restore");
         assert!(list_records().unwrap().iter().any(|r| r.uuid == record_id));
-        assert!(crate::api::core::list_trashed_records().unwrap().is_empty());
+        assert!(crate::api::trash::list_trashed_records()
+            .unwrap()
+            .is_empty());
 
         sync_decrypt_and_import_batch(
             vec![SyncPullItem {
@@ -305,7 +311,7 @@ fn trash_state_syncs_and_both_lists_follow() {
             !list_records().unwrap().iter().any(|r| r.uuid == record_id),
             "a record trashed elsewhere leaves the list"
         );
-        let trash = crate::api::core::list_trashed_records().unwrap();
+        let trash = crate::api::trash::list_trashed_records().unwrap();
         assert_eq!(trash.len(), 1, "and shows in Recently Deleted");
         assert!(trash[0].trashed_at.is_some());
     });

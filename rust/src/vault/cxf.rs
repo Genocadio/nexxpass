@@ -1222,7 +1222,7 @@ mod tests {
         pt.created_at = rec.created_at.unwrap_or(1);
         pt.updated_at = rec.updated_at.unwrap_or(1);
         pt.record_type = rec.record_type;
-        pt.login = crate::api::core::build_import_login(rec);
+        pt.login = crate::api::internal::build_import_login(rec);
         pt.uris = rec.uris.clone();
         pt.secure_note = rec.secure_note.clone();
         pt.card = rec.card.clone();
@@ -1233,7 +1233,7 @@ mod tests {
 
     fn assert_valid(recs: &[ImportedRecord]) {
         for rec in recs {
-            crate::api::core::validate_record_payload(&to_plaintext(rec))
+            crate::api::convert::validate_record_payload(&to_plaintext(rec))
                 .unwrap_or_else(|e| panic!("record {:?} failed validation: {e}", rec.title));
         }
     }

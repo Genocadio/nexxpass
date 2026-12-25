@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:nexxpass/core/errors/vault_errors.dart';
-import 'package:nexxpass/core/rust/api/core.dart' as rust;
+import 'package:nexxpass/core/rust_api.dart' as rust;
 import 'package:nexxpass/features/autofill/autofill_platform_service.dart';
 import 'package:nexxpass/features/vault/providers/vault_provider.dart';
 import 'package:nexxpass/services/totp_service.dart';

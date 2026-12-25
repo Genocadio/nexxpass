@@ -6,8 +6,25 @@
 // Static analysis wrongly picks the IO variant, thus ignore this
 // ignore_for_file: argument_type_not_assignable
 
-import 'api/core.dart';
+import 'api/attachments.dart';
+import 'api/autofill.dart';
+import 'api/biometric.dart';
+import 'api/export.dart';
+import 'api/fido2.dart';
+import 'api/folders.dart';
+import 'api/import.dart';
+import 'api/organization.dart';
+import 'api/passwords.dart';
+import 'api/records.dart';
+import 'api/sync.dart';
+import 'api/sync_attachments.dart';
+import 'api/sync_merge.dart';
+import 'api/sync_pull.dart';
 import 'api/totp.dart';
+import 'api/trash.dart';
+import 'api/types.dart';
+import 'api/usage.dart';
+import 'api/vault.dart';
 
 import 'dart:async';
 import 'dart:convert';

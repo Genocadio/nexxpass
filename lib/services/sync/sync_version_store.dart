@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../core/rust/api/core.dart' as rust;
+import '../../core/rust_api.dart' as rust;
 import '../../core/rust/frb_generated.dart';
 
 /// Persistent local cache of item sync versions stored in the vault SQLite database.

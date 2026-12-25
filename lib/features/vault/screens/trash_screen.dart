@@ -6,7 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/errors/vault_errors.dart';
-import '../../../core/rust/api/core.dart' as rust;
+import '../../../core/rust_api.dart' as rust;
 import '../../../services/sync/sync_engine.dart';
 import '../../../services/vault_service.dart';
 import '../../../widgets/desktop_title_bar.dart';

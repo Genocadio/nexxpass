@@ -12,7 +12,7 @@ void initializeRecoveryRustApiFake() {
 
 class _RecoveryRustApiFake implements RustLibApi {
   @override
-  Future<Uint8List> crateApiCoreEncryptAccountRecoveryV3({
+  Future<Uint8List> crateApiExportEncryptAccountRecoveryV3({
     required List<int> payload,
     required String masterPassword,
     required int memoryKib,
@@ -54,7 +54,7 @@ class _RecoveryRustApiFake implements RustLibApi {
   }
 
   @override
-  Future<Uint8List> crateApiCoreDecryptAccountRecoveryV3({
+  Future<Uint8List> crateApiExportDecryptAccountRecoveryV3({
     required List<int> payload,
     required String masterPassword,
     required int memoryKib,
@@ -103,12 +103,12 @@ class _RecoveryRustApiFake implements RustLibApi {
   ).deriveKey(secretKey: SecretKey(utf8.encode(password)), nonce: salt);
 
   @override
-  Future<void> crateApiCoreSyncMetaSetWatermark({
+  Future<void> crateApiSyncSyncMetaSetWatermark({
     required int watermarkSeq,
   }) async {}
 
   @override
-  Future<void> crateApiCoreSyncMetaSetSeedState({
+  Future<void> crateApiSyncSyncMetaSetSeedState({
     required String seedState,
   }) async {}
 

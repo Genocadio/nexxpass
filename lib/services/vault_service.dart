@@ -7,7 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../core/constants/settings_store.dart';
 import '../core/errors/vault_errors.dart';
-import '../core/rust/api/core.dart' as rust;
+import '../core/rust_api.dart' as rust;
 import '../core/rust/errors.dart' as frb;
 import '../core/utils/perf_log.dart';
 import '../features/autofill/autofill_platform_service.dart';

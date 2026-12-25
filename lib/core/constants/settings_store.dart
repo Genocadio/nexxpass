@@ -6,7 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../services/secure_storage_service.dart';
 import '../../services/sync/sync_engine.dart';
-import '../rust/api/core.dart' as rust;
+import '../rust_api.dart' as rust;
 import '../rust/frb_generated.dart';
 
 /// Explicit state for the one-time local-vault-to-outbox seeding step.

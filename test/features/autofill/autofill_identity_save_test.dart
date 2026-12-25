@@ -1,6 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nexxpass/core/rust/api/core.dart' as rust;
+import 'package:nexxpass/core/rust_api.dart' as rust;
 import 'package:nexxpass/features/autofill/autofill_bridge.dart';
 import 'package:nexxpass/features/autofill/autofill_platform_service.dart';
 import 'package:nexxpass/services/vault_service.dart';

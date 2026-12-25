@@ -3,7 +3,7 @@
 > Reviewed: 2026-09-30. Scope: Android `AutofillService` path in
 > `android/app/src/main/kotlin/.../autofill/`, the Dart bridge
 > (`lib/features/autofill/autofill_bridge.dart`), and the Rust matcher
-> (`rust/src/api/core.rs`, `fill_records_for_domain`).
+> (`rust/src/api/autofill.rs`, `fill_records_for_domain`).
 >
 > Compared against the current (Sept 2026) behaviour of 1Password and Bitwarden
 > for Android. Sources listed in §7. This is an engineering review, not a
@@ -141,7 +141,7 @@ will notice, `P2` = architecture/perf, `P3` = roadmap.
 
 ### P0-1 — Domain matching crosses registrable domains (phishing risk)
 
-`domain_matches()` (`rust/src/api/core.rs:1352`) falls back to comparing
+`domain_matches()` (`rust/src/api/autofill.rs`) falls back to comparing
 `extract_domain_label()` values whenever both are ≥ 3 chars. The label extractor
 has no public-suffix knowledge, so:
 

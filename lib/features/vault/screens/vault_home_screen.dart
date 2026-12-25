@@ -12,7 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/errors/vault_errors.dart';
-import '../../../core/rust/api/core.dart' as rust;
+import '../../../core/rust_api.dart' as rust;
 import '../../../core/utils/perf_log.dart';
 import '../../../services/breach_check_service.dart';
 import '../../../services/clipboard_service.dart';

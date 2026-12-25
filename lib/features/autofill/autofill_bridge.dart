@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../core/constants/settings_store.dart';
-import '../../core/rust/api/core.dart' as rust;
+import '../../core/rust_api.dart' as rust;
 import '../../core/rust/frb_generated.dart';
 import '../../services/totp_service.dart';
 import '../../services/usage_service.dart';

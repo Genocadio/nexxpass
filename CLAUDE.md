@@ -41,7 +41,7 @@ When refactoring any oversized file below, split along these boundaries **withou
 
 | Monolith (Current LOC) | Target Decomposition |
 |---|---|
-| `rust/src/api/core.rs` (~10,170) | Split by domain under `rust/src/api/` (`vault.rs`, `records.rs`, `folders.rs`, `attachments.rs`, `autofill.rs`, `fido2.rs`, `sync.rs`, `import_export.rs`, `usage.rs`) and re-export cleanly for `flutter_rust_bridge`. |
+| `rust/src/api/core.rs` | **Done**: one module per domain under `rust/src/api/` (`types`, `vault`, `records`, `record_cache`, `folders`, `attachments`, `trash`, `organization`, `biometric`, `passwords`, `autofill`, `match_ranks`, `fido2`, `usage`, `sync`, `sync_attachments`, `sync_merge`, `sync_pull`, `import`, `import_merge`, `import_apply`, `export`, plus internal `convert` and `internal`; tests in `tests.rs`). FRB generates one Dart file per module; Dart imports them all through `lib/core/rust_api.dart`. |
 | `lib/features/vault/screens/vault_home_screen.dart` (~9,420) | Extract list/grid views, filter/sort controller, bulk actions, sidebar/dock, and record row widgets into `lib/features/vault/widgets/` and `controllers/`. |
 | `lib/features/vault/screens/record_edit_screen.dart` (~5,500) | Split per-record-type form sections (`login`, `card`, `identity`, `note`, `passkey`), URI/TOTP editors, and attachment picker into `lib/features/vault/widgets/edit/`. |
 | `lib/features/vault/screens/record_detail_screen.dart` (~2,950) | Split detail header, field renderers, passkey section, history viewer, and copy/TOTP actions into `lib/features/vault/widgets/detail/`. |

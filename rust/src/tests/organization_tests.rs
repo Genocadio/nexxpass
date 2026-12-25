@@ -7,7 +7,10 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::api::core::*;
+    use crate::api::{
+        attachments::*, autofill::*, export::*, folders::*, import::*, organization::*,
+        passwords::*, records::*, sync_attachments::*, trash::*, types::*, vault::*,
+    };
     use crate::errors::NexxError;
     use crate::vault::blobs::MAX_ATTACHMENT_BYTES;
     use tempfile::NamedTempFile;
@@ -20,7 +23,7 @@ mod tests {
     }
 
     fn lock_and_set_path(path: &str) -> std::sync::MutexGuard<'static, ()> {
-        let guard = crate::api::core::TEST_LOCK
+        let guard = crate::api::internal::TEST_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         set_db_path(path.to_string());

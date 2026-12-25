@@ -146,6 +146,12 @@ pub(super) fn create_shared_schema(conn: &Connection) -> Result<(), NexxError> {
             nonce      BLOB NOT NULL,
             ciphertext BLOB NOT NULL
         );
+
+        -- Items that never sync (conflict copies), so a write made with no
+        -- Dart running still leaves them out. Written through by Dart.
+        CREATE TABLE IF NOT EXISTS sync_local_only (
+            item_id TEXT PRIMARY KEY
+        );
         ",
         free = throttle::DEFAULT_FREE_ATTEMPTS,
         base = throttle::DEFAULT_BASE_DELAY_SECS,

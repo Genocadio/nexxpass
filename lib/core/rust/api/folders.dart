@@ -10,13 +10,15 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `clean_folder_name`, `update_folder_inner`
+// These functions are ignored because they are not marked as `pub`: `add_folder_unrecorded`, `clean_folder_name`, `set_folder_favorite_unrecorded`, `update_folder_inner`, `update_folder_unrecorded`
 
 /// List every folder, flat. The caller rebuilds the tree from `parent_uuid`.
 Future<List<Folder>> listFolders() =>
     RustLib.instance.api.crateApiFoldersListFolders();
 
 /// Create a folder, optionally nested under `parent_uuid`. Returns its UUID.
+///
+/// The change is recorded for upload ([`record_local_write`]).
 Future<String> addFolder({required String name, String? parentUuid}) => RustLib
     .instance
     .api
@@ -26,6 +28,8 @@ Future<String> addFolder({required String name, String? parentUuid}) => RustLib
 ///
 /// Moving a folder inside one of its own descendants is rejected
 /// ([`NexxError::FolderCycle`]) so the tree can never become a cycle.
+///
+/// The change is recorded for upload ([`record_local_write`]).
 Future<void> updateFolder({
   required String uuid,
   required String name,
@@ -57,6 +61,8 @@ Future<void> upsertFolder({
 /// carries it: setting it clears the star from every other folder in the
 /// same transaction. The invariant holds no matter which surface calls
 /// this, and `defaultFolderUuid` never has to break a tie.
+///
+/// The change is recorded for upload ([`record_local_write`]).
 Future<void> setFolderFavorite({
   required String uuid,
   required bool favorite,

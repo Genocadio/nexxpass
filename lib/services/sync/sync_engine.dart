@@ -110,14 +110,33 @@ class SyncEngine {
   }
 
   /// Runs [action] without enqueuing sync mutations for local vault writes.
-  /// Conflict copies use this so they stay local-only in v1.
+  /// Conflict copies use this so they stay local-only in v1. The vault's own
+  /// saves record themselves in Rust, so Rust is held off too
+  /// (`sync_local_suppress_begin`; the hold lapses by itself after ten
+  /// minutes if this never ends).
   Future<T> runWithoutLocalEnqueue<T>(Future<T> Function() action) async {
     _suppressLocalEnqueueCount++;
+    final hold = RustLib.instance.initialized
+        ? await rust.syncLocalSuppressBegin()
+        : null;
     try {
       return await action();
     } finally {
       _suppressLocalEnqueueCount--;
+      if (hold != null) await rust.syncLocalSuppressEnd(token: hold);
     }
+  }
+
+  /// After a vault save, which Rust records for upload itself
+  /// (`api/sync_local.rs`): pick up the new outbox row and push soon.
+  Future<void> localWriteRecorded() async {
+    if (!SettingsStore.syncEnabled) return;
+    try {
+      await _outbox.reload();
+    } catch (e) {
+      debugPrint('[SyncEngine] Outbox reload after a save failed: $e');
+    }
+    notifyLocalChange();
   }
 
   int _attachmentUploadCount = 0;

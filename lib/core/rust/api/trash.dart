@@ -10,10 +10,12 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `purge_expired_trash_with_envelopes`, `set_record_trashed`
+// These functions are ignored because they are not marked as `pub`: `purge_expired_trash_with_envelopes`, `restore_record_unrecorded`, `set_record_trashed`, `trash_record_unrecorded`
 
 /// Move a record to the trash. It disappears from `list_records` but keeps
 /// its envelope, attachments and manifest entry, and can be restored.
+///
+/// The change is recorded for upload ([`record_local_write`]).
 Future<void> trashRecord({required String uuid}) =>
     RustLib.instance.api.crateApiTrashTrashRecord(uuid: uuid);
 
@@ -23,6 +25,8 @@ Future<void> trashRecord({required String uuid}) =>
 /// it into the first live folder (by creation order) so nothing comes back
 /// outside a folder. A vault with no folders simply restores it folder-less —
 /// the UI's "Add folder" state still applies.
+///
+/// The change is recorded for upload ([`record_local_write`]).
 Future<void> restoreRecord({required String uuid}) =>
     RustLib.instance.api.crateApiTrashRestoreRecord(uuid: uuid);
 

@@ -69,9 +69,7 @@ mixin _RustVaultRecords on VaultService, _RustVaultMacAutofill {
   Future<String> addRecord(rust.NewRecord record) async {
     try {
       final uuid = await rust.addRecord(record: record);
-      unawaited(
-        SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: false),
-      );
+      unawaited(SyncEngine.instance.localWriteRecorded());
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
         _scheduleMacAutofillSync();
       }
@@ -85,12 +83,7 @@ mixin _RustVaultRecords on VaultService, _RustVaultMacAutofill {
   Future<void> updateRecord(rust.Record record) async {
     try {
       await rust.updateRecord(record: record);
-      unawaited(
-        SyncEngine.instance.enqueueLocalMutation(
-          uuid: record.uuid,
-          isDeleted: false,
-        ),
-      );
+      unawaited(SyncEngine.instance.localWriteRecorded());
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
         _scheduleMacAutofillSync();
       }
@@ -103,9 +96,7 @@ mixin _RustVaultRecords on VaultService, _RustVaultMacAutofill {
   Future<void> updateRecordTags(String uuid, List<String> tags) async {
     try {
       await rust.updateRecordTags(uuid: uuid, tags: tags);
-      unawaited(
-        SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: false),
-      );
+      unawaited(SyncEngine.instance.localWriteRecorded());
     } catch (e) {
       throw _mapError(e);
     }

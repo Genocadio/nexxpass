@@ -17,6 +17,7 @@ import '../features/vault/providers/vault_provider.dart' show formatRecordTitle;
 import 'device_key_service.dart';
 import 'platform_service.dart';
 import 'secure_storage_service.dart';
+import 'sync/sync_conflict_service.dart';
 import 'sync/sync_crypto.dart';
 import 'sync/sync_engine.dart';
 import 'totp_service.dart';

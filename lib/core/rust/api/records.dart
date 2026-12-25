@@ -10,7 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `authenticator_subtitle`, `load_passkey_projections`, `load_plaintext_by_uuid`, `load_record_by_uuid`, `persist_record_plaintext`, `record_type_name`
+// These functions are ignored because they are not marked as `pub`: `add_record_unrecorded`, `authenticator_subtitle`, `load_passkey_projections`, `load_plaintext_by_uuid`, `load_record_by_uuid`, `persist_record_plaintext`, `record_type_name`, `update_record_tags_unrecorded`, `update_record_unrecorded`
 
 /// Backward-compatible tag projection for older generated bridge code.
 Future<bool> isFavorite({required List<String> tags}) =>
@@ -24,10 +24,14 @@ Future<Record> getRecord({required String uuid}) =>
     RustLib.instance.api.crateApiRecordsGetRecord(uuid: uuid);
 
 /// Add a new record and return its generated UUID.
+///
+/// The change is recorded for upload ([`record_local_write`]).
 Future<String> addRecord({required NewRecord record}) =>
     RustLib.instance.api.crateApiRecordsAddRecord(record: record);
 
 /// Update an existing record.
+///
+/// The change is recorded for upload ([`record_local_write`]).
 Future<void> updateRecord({required Record record}) =>
     RustLib.instance.api.crateApiRecordsUpdateRecord(record: record);
 
@@ -49,6 +53,8 @@ Future<void> updateRecord({required Record record}) =>
 /// `favorite` is derived rather than preserved so the flag and the tag the UI
 /// actually reads can never drift apart — unstarring clears both, which is what
 /// keeps the autofill tie-break (sorted on `favorite`, not on tags) honest.
+///
+/// The change is recorded for upload ([`record_local_write`]).
 Future<void> updateRecordTags({
   required String uuid,
   required List<String> tags,

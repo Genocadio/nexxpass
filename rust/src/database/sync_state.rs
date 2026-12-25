@@ -309,3 +309,28 @@ pub fn sync_local_config_set(
     )?;
     Ok(())
 }
+
+/// Replace the set of items that never sync.
+pub fn sync_local_only_set(conn: &mut Connection, item_ids: &[String]) -> Result<(), NexxError> {
+    let tx = write_tx(conn)?;
+    tx.execute("DELETE FROM sync_local_only", [])?;
+    for id in item_ids {
+        tx.execute(
+            "INSERT OR IGNORE INTO sync_local_only (item_id) VALUES (?1)",
+            params![id],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn sync_local_only_contains(conn: &Connection, item_id: &str) -> Result<bool, NexxError> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM sync_local_only WHERE item_id = ?1",
+            params![item_id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}

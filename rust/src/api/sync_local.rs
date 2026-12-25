@@ -5,10 +5,21 @@
 //! session's sync write key and saves the outbox row, all here: the sync key
 //! never crosses FFI and a writer with no Dart running records the same way.
 //! Whether to record at all (`local_recording`) and the account the blobs are
-//! bound to live in `sync_meta`, written through by Dart.
+//! bound to live in `sync_meta`, and the items that never sync (conflict
+//! copies) in `sync_local_only`, all written through by Dart.
+//!
+//! The vault's own save functions (`add_record`, `update_record`, the folder,
+//! trash and passkey-registration writes) record their change through
+//! [`record_local_write`] once it is saved. Pull and import write through
+//! other paths and never record. Dart can hold recording off for writes it
+//! queues itself ([`sync_local_suppress_begin`]).
 //!
 //! Deletes still go through Dart: a tombstone carries a `delete_proof`
 //! signed with the identity key, which Dart holds until phase 2b.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -40,11 +51,71 @@ pub fn sync_local_config_set(recording: bool, account_id: String) -> Result<(), 
 
 /// Record a local create or edit of one record or folder for upload.
 ///
-/// Returns `false`, writing nothing, while recording is off. Fails (and
+/// Returns `false`, writing nothing, while recording is off or for an item
+/// that never syncs. Fails (and
 /// writes nothing) when the vault is locked, the item does not exist, no
 /// account is linked, or the sync key is missing: a blob under a wrong or
 /// made-up key is never queued.
 pub fn sync_record_local_put(item_id: String) -> Result<bool, NexxError> {
+    record_put(&item_id)
+}
+
+/// Record a change the vault just saved. Never fails the save: recording off,
+/// held off by Dart, or an item that never syncs is a quiet no-op, and an
+/// error is logged (the reconcile sweep picks up never-synced items).
+pub(crate) fn record_local_write(item_id: &str) {
+    if suppressed() {
+        return;
+    }
+    if let Err(_e) = record_put(item_id) {
+        debug_eprintln!("[sync] local write not recorded: {_e}");
+    }
+}
+
+/// Replace the set of items that never sync (local-only conflict copies).
+pub fn sync_local_only_set(item_ids: Vec<String>) -> Result<(), NexxError> {
+    let path = db_path()?;
+    let mut conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    database::sync_local_only_set(&mut conn, &item_ids)
+}
+
+/// How long a hold lasts if Dart never ends it (a crash or a hot restart),
+/// so recording cannot stay off for the rest of the process.
+const SUPPRESS_TTL: Duration = Duration::from_secs(10 * 60);
+
+static SUPPRESSIONS: Mutex<Vec<(u32, Instant)>> = Mutex::new(Vec::new());
+static NEXT_SUPPRESSION: AtomicU32 = AtomicU32::new(1);
+
+/// Hold recording off for the vault's own save functions until
+/// [`sync_local_suppress_end`] with the returned token (or ten minutes).
+/// Explicit [`sync_record_local_put`] calls are not affected.
+pub fn sync_local_suppress_begin() -> u32 {
+    let token = NEXT_SUPPRESSION.fetch_add(1, Ordering::Relaxed);
+    if let Ok(mut held) = SUPPRESSIONS.lock() {
+        held.push((token, Instant::now()));
+    }
+    token
+}
+
+pub fn sync_local_suppress_end(token: u32) {
+    if let Ok(mut held) = SUPPRESSIONS.lock() {
+        held.retain(|(t, _)| *t != token);
+    }
+}
+
+fn suppressed() -> bool {
+    match SUPPRESSIONS.lock() {
+        Ok(mut held) => {
+            held.retain(|(_, since)| since.elapsed() < SUPPRESS_TTL);
+            !held.is_empty()
+        }
+        // A poisoned lock: fail towards not recording, as a hold would.
+        Err(_) => true,
+    }
+}
+
+fn record_put(item_id: &str) -> Result<bool, NexxError> {
+    let item_id = item_id.to_string();
     let item_uuid = uuid::Uuid::parse_str(&item_id)
         .ok()
         .filter(|u| u.to_string() == item_id)
@@ -52,7 +123,7 @@ pub fn sync_record_local_put(item_id: String) -> Result<bool, NexxError> {
     state::with_session(|session| {
         let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let (recording, account_b64) = database::sync_local_config_get(&conn)?;
-        if !recording {
+        if !recording || database::sync_local_only_contains(&conn, &item_id)? {
             return Ok(false);
         }
         let account_id = decode_account_id(&account_b64)?;

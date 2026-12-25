@@ -227,3 +227,157 @@ fn a_second_device_imports_what_rust_recorded() {
         assert!(list_folders().unwrap().iter().any(|f| f.uuid == folder));
     });
 }
+
+// ── Step 2: the vault's own saves record themselves ─────────────────────────
+
+type Save = Box<dyn Fn()>;
+
+fn outbox_ids() -> Vec<String> {
+    let mut ids: Vec<String> = sync_outbox_get_pending()
+        .unwrap()
+        .into_iter()
+        .map(|r| r.item_id)
+        .collect();
+    ids.sort();
+    ids
+}
+
+fn sorted(mut ids: Vec<String>) -> Vec<String> {
+    ids.sort();
+    ids
+}
+
+#[test]
+fn saving_records_and_folders_records_them_for_upload() {
+    use crate::api::folders::{set_folder_favorite, update_folder};
+    use crate::api::records::{get_record, update_record, update_record_tags};
+    use crate::api::sync::sync_outbox_clear;
+    use crate::api::trash::{restore_record, trash_record};
+
+    with_vault(|| {
+        link(&active_only());
+        let folder = add_folder("Work".into(), None).unwrap();
+        let uuid = login();
+        assert_eq!(outbox_ids(), sorted(vec![folder.clone(), uuid.clone()]));
+
+        let saves: Vec<(&str, Save)> = vec![
+            ("update_record", {
+                let u = uuid.clone();
+                Box::new(move || {
+                    let mut r = get_record(u.clone()).unwrap();
+                    r.notes = Some("edited".into());
+                    update_record(r).unwrap();
+                })
+            }),
+            ("update_record_tags", {
+                let u = uuid.clone();
+                Box::new(move || update_record_tags(u.clone(), vec!["t".into()]).unwrap())
+            }),
+            ("trash_record", {
+                let u = uuid.clone();
+                Box::new(move || trash_record(u.clone()).unwrap())
+            }),
+            ("restore_record", {
+                let u = uuid.clone();
+                Box::new(move || restore_record(u.clone()).unwrap())
+            }),
+            ("update_folder", {
+                let f = folder.clone();
+                Box::new(move || update_folder(f.clone(), "Office".into(), None).unwrap())
+            }),
+            ("set_folder_favorite", {
+                let f = folder.clone();
+                Box::new(move || set_folder_favorite(f.clone(), true).unwrap())
+            }),
+        ];
+        for (name, save) in saves {
+            sync_outbox_clear().unwrap();
+            save();
+            assert_eq!(outbox_ids().len(), 1, "{name} recorded one put");
+        }
+
+        // The latest edit is what goes up.
+        sync_outbox_clear().unwrap();
+        let mut r = get_record(uuid.clone()).unwrap();
+        r.notes = Some("final".into());
+        update_record(r).unwrap();
+        assert_eq!(open(&only_row(), &ACTIVE)["notes"], "final");
+    });
+}
+
+#[test]
+fn a_new_passkey_is_recorded_for_upload() {
+    use crate::api::fido2::register_passkey;
+    with_vault(|| {
+        let folder = add_folder("Passkeys".into(), None).unwrap();
+        link(&active_only());
+        let opts = serde_json::json!({
+            "rp": { "id": "example.com", "name": "Example RP" },
+            "user": { "id": URL_SAFE_NO_PAD.encode(b"user-1"), "name": "u", "displayName": "U" },
+            "challenge": URL_SAFE_NO_PAD.encode(b"c1"),
+            "pubKeyCredParams": [{ "type": "public-key", "alg": -7 }],
+        });
+        let reg = register_passkey(
+            "https://example.com".into(),
+            opts.to_string(),
+            None,
+            Some(folder),
+        )
+        .unwrap();
+        assert_eq!(outbox_ids(), vec![reg.record_uuid]);
+    });
+}
+
+#[test]
+fn conflict_copies_are_never_recorded() {
+    use crate::api::records::{get_record, update_record};
+    use crate::api::sync_local::sync_local_only_set;
+    with_vault(|| {
+        link(&active_only());
+        let copy = login();
+        crate::api::sync::sync_outbox_clear().unwrap();
+        sync_local_only_set(vec![copy.clone()]).unwrap();
+
+        let mut r = get_record(copy.clone()).unwrap();
+        r.notes = Some("edited".into());
+        update_record(r).unwrap();
+        assert!(!sync_record_local_put(copy.clone()).unwrap());
+        assert!(outbox_ids().is_empty());
+
+        sync_local_only_set(vec![]).unwrap(); // resolved: syncs again
+        assert!(sync_record_local_put(copy).unwrap());
+    });
+}
+
+#[test]
+fn a_hold_stops_saves_recording_but_not_explicit_puts() {
+    use crate::api::sync_local::{sync_local_suppress_begin, sync_local_suppress_end};
+    with_vault(|| {
+        link(&active_only());
+        let token = sync_local_suppress_begin();
+        let uuid = login();
+        let held = outbox_ids();
+        assert!(sync_record_local_put(uuid.clone()).unwrap(), "explicit put");
+        sync_local_suppress_end(token);
+        assert!(held.is_empty(), "the save was not recorded during the hold");
+        assert_eq!(outbox_ids(), vec![uuid]);
+
+        crate::api::sync::sync_outbox_clear().unwrap();
+        let after = login();
+        assert_eq!(
+            outbox_ids(),
+            vec![after],
+            "recording resumes after the hold"
+        );
+    });
+}
+
+#[test]
+fn saves_record_nothing_while_recording_is_off() {
+    with_vault(|| {
+        sync_secrets_set(active_only().into_bytes()).unwrap();
+        login();
+        add_folder("Work".into(), None).unwrap();
+        assert!(outbox_ids().is_empty());
+    });
+}

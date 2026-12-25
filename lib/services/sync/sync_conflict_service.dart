@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/rust/frb_generated.dart';
 import '../../core/rust_api.dart' as rust;
 import '../vault_service.dart';
 import 'sync_duplicate_cleanup.dart';
@@ -86,6 +87,26 @@ class SyncConflictStore {
       conflictsNotifier.value = List.unmodifiable(_conflicts);
     } catch (e) {
       debugPrint('[SyncConflictStore] Failed to persist conflicts: $e');
+    }
+    await publishLocalOnly();
+  }
+
+  /// Writes the conflict copies through to the vault, where Rust leaves them
+  /// out when it records saves (`sync_local_only`). Called on every change
+  /// and after unlock.
+  Future<void> publishLocalOnly() async {
+    if (!RustLib.instance.initialized) return;
+    try {
+      await rust.syncLocalOnlySet(
+        itemIds: [
+          for (final c in _conflicts)
+            if (c.conflictedCopyUuid.isNotEmpty) c.conflictedCopyUuid,
+        ],
+      );
+    } catch (e) {
+      debugPrint(
+        '[SyncConflictStore] Conflict copies not saved to the vault: $e',
+      );
     }
   }
 

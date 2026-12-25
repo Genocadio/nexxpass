@@ -29,7 +29,7 @@ use std::sync::{Mutex, OnceLock};
 
 use crate::errors::NexxError;
 use crate::vault::throttle::{self, UnlockPolicy};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 /// Schema version stored in `PRAGMA user_version` for v2 vaults.
 pub const SCHEMA_VERSION_V2: i64 = 2;

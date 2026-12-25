@@ -152,6 +152,7 @@ class RustVaultService extends VaultService
           await SyncCrypto.instance.init();
         }
         await SettingsStore.publishLocalSyncConfig();
+        await SyncConflictStore.instance.publishLocalOnly();
       } catch (e) {
         debugPrint(
           '[VaultService] Sync credentials could not be loaded after unlock: $e',
@@ -317,6 +318,7 @@ class RustVaultService extends VaultService
           await SyncCrypto.instance.init();
         }
         await SettingsStore.publishLocalSyncConfig();
+        await SyncConflictStore.instance.publishLocalOnly();
       } catch (e) {
         debugPrint(
           '[VaultService] Sync credentials could not be loaded after biometric unlock: $e',

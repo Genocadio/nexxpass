@@ -703,11 +703,32 @@ records a put for a record or a folder in one transaction, and Dart's
 crosses FFI for an edit. If Rust's copy of the setting is off while Dart's is
 on (the first unlock after an update), Dart writes it again and retries once.
 Tests: `tests/sync_local_tests.rs`, including a second vault importing what
-Rust recorded; live, an `nxp import` on the Mac reached the phone. Still in Dart: the skip rules (pull in progress, suppressed
-local writes, conflict copies), and the call itself; **step 2** records inside
-`add_record` / `update_record` and the folder and passkey writes, with those
-rules held in Rust. The seed, repair and push-rebase paths keep encrypting in
+Rust recorded; live, an `nxp import` on the Mac reached the phone. The seed, repair and push-rebase paths keep encrypting in
 Dart: they only ever run inside a Dart sync.
+
+**2a, step 2 done (25 Dec 2026).** The vault's own saves record themselves:
+`add_record`, `update_record`, `update_record_tags`, `trash_record`,
+`restore_record`, `add_folder`, `update_folder`, `set_folder_favorite` and
+`register_passkey` are wrappers that save and then call
+`sync_local::record_local_write`, which never fails the save (an error is
+logged and the reconcile sweep still covers never-synced items). Recording
+runs just after the save commits, not inside its transaction, as Dart's did.
+The skip rules now live in Rust:
+- conflict copies: `sync_local_only` in SQLite, written through by
+  `SyncConflictStore.publishLocalOnly` on every change and after unlock;
+- writes Dart queues itself: `runWithoutLocalEnqueue` holds recording with a
+  token (`sync_local_suppress_begin` / `_end`) that lapses after ten minutes;
+- a pull needs no rule: it writes through `sync_commit_pull_page` and
+  `sync_materialize_conflict_copy`, which never record. A user's edit made
+  during a pull is now recorded; Dart used to drop it.
+Dart's VaultService no longer queues puts after these saves; it reloads the
+outbox and schedules a push (`SyncEngine.localWriteRecorded`). Explicit puts
+(conflict resolution, repair) still go through `enqueueLocalMutation`, which
+calls `sync_record_local_put`. New passkeys are now uploaded when they are
+made; before, only the next session's reconcile sweep found a new passkey
+record, and a passkey added to an existing (already synced) login was not
+queued until that login's next edit. Signing in with a passkey (sign counter)
+still records nothing, as before.
 
 ### Phase 3: one lock owner in Rust
 `VAULT_STATE` holds the auto-lock deadline (monotonic), the lock mode

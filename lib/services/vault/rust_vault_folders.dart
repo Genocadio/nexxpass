@@ -16,9 +16,7 @@ mixin _RustVaultFolders on VaultService {
   Future<String> addFolder({required String name, String? parentUuid}) async {
     try {
       final uuid = await rust.addFolder(name: name, parentUuid: parentUuid);
-      unawaited(
-        SyncEngine.instance.enqueueFolderMutation(uuid: uuid, isDeleted: false),
-      );
+      unawaited(SyncEngine.instance.localWriteRecorded());
       return uuid;
     } catch (e) {
       throw _mapError(e);
@@ -52,9 +50,7 @@ mixin _RustVaultFolders on VaultService {
   }) async {
     try {
       await rust.updateFolder(uuid: uuid, name: name, parentUuid: parentUuid);
-      unawaited(
-        SyncEngine.instance.enqueueFolderMutation(uuid: uuid, isDeleted: false),
-      );
+      unawaited(SyncEngine.instance.localWriteRecorded());
     } catch (e) {
       throw _mapError(e);
     }
@@ -67,9 +63,7 @@ mixin _RustVaultFolders on VaultService {
   }) async {
     try {
       await rust.setFolderFavorite(uuid: uuid, favorite: favorite);
-      unawaited(
-        SyncEngine.instance.enqueueFolderMutation(uuid: uuid, isDeleted: false),
-      );
+      unawaited(SyncEngine.instance.localWriteRecorded());
     } catch (e) {
       throw _mapError(e);
     }
@@ -143,9 +137,7 @@ mixin _RustVaultFolders on VaultService {
   Future<void> trashRecord(String uuid) async {
     try {
       await rust.trashRecord(uuid: uuid);
-      unawaited(
-        SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: false),
-      );
+      unawaited(SyncEngine.instance.localWriteRecorded());
     } catch (e) {
       throw _mapError(e);
     }
@@ -155,9 +147,7 @@ mixin _RustVaultFolders on VaultService {
   Future<void> restoreRecord(String uuid) async {
     try {
       await rust.restoreRecord(uuid: uuid);
-      unawaited(
-        SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: false),
-      );
+      unawaited(SyncEngine.instance.localWriteRecorded());
     } catch (e) {
       throw _mapError(e);
     }

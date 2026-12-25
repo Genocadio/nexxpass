@@ -5,6 +5,7 @@ use super::internal::{header_is_v2, now_unix, update_manifest_after_write};
 use super::organization::{load_folders_decrypted, rewrite_record_v2};
 use super::record_cache::update_passkey_cache_for_record;
 use super::records::{load_passkey_projections, load_record_by_uuid};
+use super::sync_local::record_local_write;
 use crate::database::{self, RawRecord};
 use crate::errors::NexxError;
 use crate::vault::header::VaultHeader;
@@ -235,7 +236,22 @@ pub fn discover_passkeys(rp_id: String) -> Result<Vec<PasskeyDescriptor>, NexxEr
 /// (Kotlin) must have already validated origin and performed user
 /// verification; `folder_uuid` must name a real folder (the app-level rule
 /// that nothing lives outside a folder).
+///
+/// The change is recorded for upload ([`record_local_write`]).
 pub fn register_passkey(
+    origin: String,
+    creation_options_json: String,
+    record_uuid: Option<String>,
+    folder_uuid: Option<String>,
+) -> Result<PasskeyRegistrationResult, NexxError> {
+    let result =
+        register_passkey_unrecorded(origin, creation_options_json, record_uuid, folder_uuid)?;
+    record_local_write(&result.record_uuid);
+    Ok(result)
+}
+
+/// [`register_passkey`] without recording the change for sync.
+fn register_passkey_unrecorded(
     origin: String,
     creation_options_json: String,
     record_uuid: Option<String>,

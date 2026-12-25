@@ -17,6 +17,7 @@ use super::record_cache::{
     warm_session_caches,
 };
 use super::sync_attachments::load_record_v2_with_rid;
+use super::sync_local::record_local_write;
 use super::types::{
     effective_login, effective_login_from_record, NewRecord, Record, RecordListItem, FAVORITE_TAG,
 };
@@ -195,7 +196,16 @@ pub fn get_record(uuid: String) -> Result<Record, NexxError> {
 }
 
 /// Add a new record and return its generated UUID.
+///
+/// The change is recorded for upload ([`record_local_write`]).
 pub fn add_record(record: NewRecord) -> Result<String, NexxError> {
+    let uuid = add_record_unrecorded(record)?;
+    record_local_write(&uuid);
+    Ok(uuid)
+}
+
+/// [`add_record`] without recording the change for sync.
+fn add_record_unrecorded(record: NewRecord) -> Result<String, NexxError> {
     state::with_session(|session| {
         let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
@@ -285,7 +295,17 @@ pub fn add_record(record: NewRecord) -> Result<String, NexxError> {
 }
 
 /// Update an existing record.
+///
+/// The change is recorded for upload ([`record_local_write`]).
 pub fn update_record(record: Record) -> Result<(), NexxError> {
+    let uuid = record.uuid.clone();
+    update_record_unrecorded(record)?;
+    record_local_write(&uuid);
+    Ok(())
+}
+
+/// [`update_record`] without recording the change for sync.
+fn update_record_unrecorded(record: Record) -> Result<(), NexxError> {
     state::with_session(|session| {
         let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
@@ -392,7 +412,16 @@ pub fn update_record(record: Record) -> Result<(), NexxError> {
 /// `favorite` is derived rather than preserved so the flag and the tag the UI
 /// actually reads can never drift apart — unstarring clears both, which is what
 /// keeps the autofill tie-break (sorted on `favorite`, not on tags) honest.
+///
+/// The change is recorded for upload ([`record_local_write`]).
 pub fn update_record_tags(uuid: String, tags: Vec<String>) -> Result<(), NexxError> {
+    update_record_tags_unrecorded(uuid.clone(), tags)?;
+    record_local_write(&uuid);
+    Ok(())
+}
+
+/// [`update_record_tags`] without recording the change for sync.
+fn update_record_tags_unrecorded(uuid: String, tags: Vec<String>) -> Result<(), NexxError> {
     state::with_session(|session| {
         let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;

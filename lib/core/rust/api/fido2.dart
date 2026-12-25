@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `insert_plaintext_record`, `rewrite_plaintext_record`
+// These functions are ignored because they are not marked as `pub`: `insert_plaintext_record`, `register_passkey_unrecorded`, `rewrite_plaintext_record`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Parses a `PublicKeyCredentialCreationOptions` request into a bridge
@@ -39,6 +39,8 @@ Future<List<PasskeyDescriptor>> discoverPasskeys({required String rpId}) =>
 /// (Kotlin) must have already validated origin and performed user
 /// verification; `folder_uuid` must name a real folder (the app-level rule
 /// that nothing lives outside a folder).
+///
+/// The change is recorded for upload ([`record_local_write`]).
 Future<PasskeyRegistrationResult> registerPasskey({
   required String origin,
   required String creationOptionsJson,

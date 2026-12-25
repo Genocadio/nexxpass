@@ -9,6 +9,7 @@ use super::record_cache::{
     warm_session_caches,
 };
 use super::records::{delete_record, load_record_by_uuid};
+use super::sync_local::record_local_write;
 use super::types::RecordListItem;
 use crate::database::{self};
 use crate::errors::NexxError;
@@ -17,7 +18,16 @@ use crate::vault::state::{self};
 
 /// Move a record to the trash. It disappears from `list_records` but keeps
 /// its envelope, attachments and manifest entry, and can be restored.
+///
+/// The change is recorded for upload ([`record_local_write`]).
 pub fn trash_record(uuid: String) -> Result<(), NexxError> {
+    trash_record_unrecorded(uuid.clone())?;
+    record_local_write(&uuid);
+    Ok(())
+}
+
+/// [`trash_record`] without recording the change for sync.
+fn trash_record_unrecorded(uuid: String) -> Result<(), NexxError> {
     set_record_trashed(uuid, Some(now_unix()))
 }
 
@@ -27,7 +37,16 @@ pub fn trash_record(uuid: String) -> Result<(), NexxError> {
 /// it into the first live folder (by creation order) so nothing comes back
 /// outside a folder. A vault with no folders simply restores it folder-less —
 /// the UI's "Add folder" state still applies.
+///
+/// The change is recorded for upload ([`record_local_write`]).
 pub fn restore_record(uuid: String) -> Result<(), NexxError> {
+    restore_record_unrecorded(uuid.clone())?;
+    record_local_write(&uuid);
+    Ok(())
+}
+
+/// [`restore_record`] without recording the change for sync.
+fn restore_record_unrecorded(uuid: String) -> Result<(), NexxError> {
     state::with_session(|session| {
         let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;

@@ -3,6 +3,7 @@
 use super::convert::folder_from_plaintext;
 use super::internal::{load_all_decrypted, now_unix, update_manifest_v2_after_write};
 use super::organization::{load_folders_decrypted, require_v2, rewrite_record_v2};
+use super::sync_local::record_local_write;
 use super::types::Folder;
 use crate::database::{self};
 use crate::errors::NexxError;
@@ -45,7 +46,16 @@ pub fn list_folders() -> Result<Vec<Folder>, NexxError> {
 }
 
 /// Create a folder, optionally nested under `parent_uuid`. Returns its UUID.
+///
+/// The change is recorded for upload ([`record_local_write`]).
 pub fn add_folder(name: String, parent_uuid: Option<String>) -> Result<String, NexxError> {
+    let uuid = add_folder_unrecorded(name, parent_uuid)?;
+    record_local_write(&uuid);
+    Ok(uuid)
+}
+
+/// [`add_folder`] without recording the change for sync.
+fn add_folder_unrecorded(name: String, parent_uuid: Option<String>) -> Result<String, NexxError> {
     state::with_session(|session| {
         let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;
@@ -99,7 +109,20 @@ pub fn add_folder(name: String, parent_uuid: Option<String>) -> Result<String, N
 ///
 /// Moving a folder inside one of its own descendants is rejected
 /// ([`NexxError::FolderCycle`]) so the tree can never become a cycle.
+///
+/// The change is recorded for upload ([`record_local_write`]).
 pub fn update_folder(
+    uuid: String,
+    name: String,
+    parent_uuid: Option<String>,
+) -> Result<(), NexxError> {
+    update_folder_unrecorded(uuid.clone(), name, parent_uuid)?;
+    record_local_write(&uuid);
+    Ok(())
+}
+
+/// [`update_folder`] without recording the change for sync.
+fn update_folder_unrecorded(
     uuid: String,
     name: String,
     parent_uuid: Option<String>,
@@ -182,7 +205,16 @@ pub fn upsert_folder(
 /// carries it: setting it clears the star from every other folder in the
 /// same transaction. The invariant holds no matter which surface calls
 /// this, and `defaultFolderUuid` never has to break a tie.
+///
+/// The change is recorded for upload ([`record_local_write`]).
 pub fn set_folder_favorite(uuid: String, favorite: bool) -> Result<(), NexxError> {
+    set_folder_favorite_unrecorded(uuid.clone(), favorite)?;
+    record_local_write(&uuid);
+    Ok(())
+}
+
+/// [`set_folder_favorite`] without recording the change for sync.
+fn set_folder_favorite_unrecorded(uuid: String, favorite: bool) -> Result<(), NexxError> {
     state::with_session(|session| {
         let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;

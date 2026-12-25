@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `decode_account_id`, `forget_sync_keyring`, `item_json`, `with_keyring`
+// These functions are ignored because they are not marked as `pub`: `decode_account_id`, `forget_sync_keyring`, `item_json`, `record_local_write`, `record_put`, `suppressed`, `with_keyring`
 
 /// Turn local recording on or off and set the account blobs are bound to
 /// (base64url of 32 bytes, or empty when no account is linked). Dart calls
@@ -23,9 +23,23 @@ Future<void> syncLocalConfigSet({
 
 /// Record a local create or edit of one record or folder for upload.
 ///
-/// Returns `false`, writing nothing, while recording is off. Fails (and
+/// Returns `false`, writing nothing, while recording is off or for an item
+/// that never syncs. Fails (and
 /// writes nothing) when the vault is locked, the item does not exist, no
 /// account is linked, or the sync key is missing: a blob under a wrong or
 /// made-up key is never queued.
 Future<bool> syncRecordLocalPut({required String itemId}) =>
     RustLib.instance.api.crateApiSyncLocalSyncRecordLocalPut(itemId: itemId);
+
+/// Replace the set of items that never sync (local-only conflict copies).
+Future<void> syncLocalOnlySet({required List<String> itemIds}) =>
+    RustLib.instance.api.crateApiSyncLocalSyncLocalOnlySet(itemIds: itemIds);
+
+/// Hold recording off for the vault's own save functions until
+/// [`sync_local_suppress_end`] with the returned token (or ten minutes).
+/// Explicit [`sync_record_local_put`] calls are not affected.
+Future<int> syncLocalSuppressBegin() =>
+    RustLib.instance.api.crateApiSyncLocalSyncLocalSuppressBegin();
+
+Future<void> syncLocalSuppressEnd({required int token}) =>
+    RustLib.instance.api.crateApiSyncLocalSyncLocalSuppressEnd(token: token);

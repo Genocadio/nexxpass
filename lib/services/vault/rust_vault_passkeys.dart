@@ -42,12 +42,14 @@ mixin _RustVaultPasskeys on VaultService {
     String? folderUuid,
   }) async {
     try {
-      return await rust.registerPasskey(
+      final result = await rust.registerPasskey(
         origin: origin,
         creationOptionsJson: creationOptionsJson,
         recordUuid: recordUuid,
         folderUuid: folderUuid,
       );
+      unawaited(SyncEngine.instance.localWriteRecorded());
+      return result;
     } catch (e) {
       throw _mapError(e);
     }

@@ -1,0 +1,23 @@
+{
+  // Type-checks the extension's pure modules from their JSDoc, without a build
+  // step: `npm run typecheck`. They run in the browser and under node tests.
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": true,
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "commonjs",
+    "types": [],
+    "skipLibCheck": true
+  },
+  "files": [
+    "types/extension.d.ts",
+    "src/lib/sender-trust.js",
+    "src/content/signup-detect.js",
+    "src/content/field-eligibility.js",
+    "src/content/field-overrides.js",
+    "src/content/suggest-filter.js"
+  ]
+}

@@ -70,8 +70,9 @@ void main() {
     return DateTime.fromMillisecondsSinceEpoch(epoch() * 1000);
   }
 
-  testWidgets('shows the code and ticks the countdown without re-fetching',
-      (tester) async {
+  testWidgets('shows the code and ticks the countdown without re-fetching', (
+    tester,
+  ) async {
     // Epoch 1000 sits 10s into a step that began at 990 → 20s left.
     var epoch = 1000;
     await pumpView(tester, epoch: () => epoch);
@@ -86,8 +87,11 @@ void main() {
 
     expect(find.text('15s'), findsOneWidget);
     expect(find.text('123 456'), findsOneWidget);
-    expect(fakeTotp.generatedFor, hasLength(1),
-        reason: 'the bridge is hit once per step, not once per second');
+    expect(
+      fakeTotp.generatedFor,
+      hasLength(1),
+      reason: 'the bridge is hit once per step, not once per second',
+    );
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -107,8 +111,9 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('tapping the code copies it and reports it to the screen',
-      (tester) async {
+  testWidgets('tapping the code copies it and reports it to the screen', (
+    tester,
+  ) async {
     String? clipboardText;
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -125,18 +130,24 @@ void main() {
       return null;
     });
     messenger.setMockMethodCallHandler(
-        const MethodChannel('com.nexxserve.nexxpass/platform'), (call) async {
-      if (call.method == 'setSensitiveClip') {
-        clipboardText = (call.arguments as Map)['text'] as String?;
-      } else if (call.method == 'clearSensitiveClip') {
-        clipboardText = '';
-      }
-      return null;
-    });
+      const MethodChannel('com.nexxserve.nexxpass/platform'),
+      (call) async {
+        if (call.method == 'setSensitiveClip') {
+          clipboardText = (call.arguments as Map)['text'] as String?;
+        } else if (call.method == 'clearSensitiveClip') {
+          clipboardText = '';
+        }
+        return null;
+      },
+    );
 
     String? copied;
     var epoch = 1000;
-    await pumpView(tester, epoch: () => epoch, onCopied: (code) => copied = code);
+    await pumpView(
+      tester,
+      epoch: () => epoch,
+      onCopied: (code) => copied = code,
+    );
 
     await tester.tap(find.byTooltip('Copy code'));
     await tester.pumpAndSettle();
@@ -151,8 +162,9 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('an unparseable secret shows its reason instead of a code',
-      (tester) async {
+  testWidgets('an unparseable secret shows its reason instead of a code', (
+    tester,
+  ) async {
     await pumpView(tester, epoch: () => 1000, stored: 'not!base32');
 
     expect(find.textContaining('not base32'), findsOneWidget);
@@ -160,8 +172,9 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('an empty secret renders nothing and never hits the bridge',
-      (tester) async {
+  testWidgets('an empty secret renders nothing and never hits the bridge', (
+    tester,
+  ) async {
     await pumpView(tester, epoch: () => 1000, stored: '');
 
     expect(find.byType(TotpCodeView), findsOneWidget);

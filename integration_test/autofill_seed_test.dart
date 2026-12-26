@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:nexxpass/core/rust/api/core.dart' as rust;
+import 'package:nexxpass/core/rust_api.dart' as rust;
 import 'package:nexxpass/core/rust/frb_generated.dart';
 import 'package:nexxpass/services/vault_service.dart';
 

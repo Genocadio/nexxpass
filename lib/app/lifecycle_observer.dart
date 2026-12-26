@@ -70,6 +70,11 @@ class AppLifecycleObserver with WidgetsBindingObserver {
   /// for long, long enough not to spin on the channel.
   static const _lockRetry = Duration(seconds: 5);
 
+  /// Minimum interval between `vaultNoteActivity()` FFI calls so pointer
+  /// moves / hover / typing never spam the Rust bridge.
+  static const _activityDebounce = Duration(seconds: 5);
+  DateTime? _lastActivitySentAt;
+
   /// Pointers currently held down. Auto-lock is suppressed while the user is
   /// physically touching the screen, whatever the clock says.
   int _activePointers = 0;
@@ -85,25 +90,43 @@ class AppLifecycleObserver with WidgetsBindingObserver {
     // Text input has no pointer event in this process (the IME is its own
     // window), so screens report keystrokes through this hook instead.
     noteUserInteraction = noteInteraction;
-    // On macOS, lock the vault when the system screen locks or enters sleep.
+    // On macOS/Android, route system screen-lock / sleep to Rust's single lock
+    // policy owner so every platform applies the exact same rules.
     SystemThemeService.onScreenLocked = _onSystemScreenLocked;
     SystemThemeService.onMainWindowClosed = _onMainWindowClosed;
-    // A fresh window from app start: opening never locks by itself.
+    // Push the active policy to Rust and arm the UI wake-up timer.
+    syncPolicy();
     resetInactivityTimer();
+  }
+
+  /// Pushes the current auto-lock policy to Rust and re-arms the foreground
+  /// UI wake-up timer. Called on startup, unlock, and Settings changes.
+  void syncPolicy() {
+    if (_disposed) return;
+    final timeoutSec = ref.read(autoLockTimeoutProvider);
+    final lockOnScreen = ref.read(lockOnScreenLockProvider);
+    unawaited(
+      VaultService.instance.setLockPolicy(
+        timeoutSeconds: timeoutSec,
+        lockOnScreenLock: lockOnScreen,
+      ),
+    );
+    if (_pausedAt == null) {
+      _armInactivityTimerOnly();
+    }
   }
 
   void _onSystemScreenLocked() {
     if (_disposed) return;
-    final timeoutSec = ref.read(autoLockTimeoutProvider);
-    // Explicit "Until device locks" mode always locks when the device locks.
-    if (timeoutSec == SettingsStore.autoLockOnDeviceLock) {
-      unawaited(_lock());
-      return;
-    }
-    if (!ref.read(lockOnScreenLockProvider)) return;
-    // Respect "Never (-1)" only if the user explicitly disabled auto-lock.
-    if (timeoutSec < 0) return;
-    unawaited(_lock());
+    unawaited(() async {
+      final wasUnlocked = VaultService.instance.isUnlocked();
+      final locked = await VaultService.instance.onDeviceLocked();
+      if (_disposed) return;
+      if (locked && wasUnlocked) {
+        await closeVaultSession();
+        if (!_disposed) finishVaultLock(ref.read);
+      }
+    }());
   }
 
   void _onMainWindowClosed() {
@@ -150,6 +173,17 @@ class AppLifecycleObserver with WidgetsBindingObserver {
   /// foreground inactivity window.
   void noteInteraction() => resetInactivityTimer();
 
+  void _notifyRustActivityDebounced() {
+    if (!VaultService.instance.isUnlocked()) return;
+    final now = DateTime.now();
+    if (_lastActivitySentAt != null &&
+        now.difference(_lastActivitySentAt!) < _activityDebounce) {
+      return;
+    }
+    _lastActivitySentAt = now;
+    unawaited(VaultService.instance.noteActivity());
+  }
+
   /// Restarts the foreground inactivity window with a full timeout.
   ///
   /// A no-op after [dispose]: the interaction hook registered in the
@@ -158,6 +192,7 @@ class AppLifecycleObserver with WidgetsBindingObserver {
   void resetInactivityTimer() {
     if (_disposed) return;
     _dirtyEditorRearmCount = 0;
+    _notifyRustActivityDebounced();
     _armInactivityTimerOnly();
   }
 
@@ -169,6 +204,8 @@ class AppLifecycleObserver with WidgetsBindingObserver {
     _bgTimer?.cancel();
     _bgTimer = null;
     _activePointers = 0;
+    _lastActivitySentAt = null;
+    syncPolicy();
     resetInactivityTimer();
   }
 
@@ -182,10 +219,21 @@ class AppLifecycleObserver with WidgetsBindingObserver {
     _inactivityTimer = Timer(Duration(seconds: timeoutSec), _onInactivity);
   }
 
+  int _graceWindowMsForCurrentTimeout() {
+    final timeoutSec = ref.read(autoLockTimeoutProvider);
+    final rawMs = timeoutSec > 0 ? timeoutSec * 1000 : 15000;
+    return rawMs.clamp(5000, 30000);
+  }
+
   void _onInactivity() {
     if (_activePointers > 0) {
       // The window expired mid-touch: the user IS interacting, so never
-      // lock. Re-arm; releasing the pointer restarts the window anyway.
+      // lock. Extend Rust's grace window and re-arm the UI timer; releasing
+      // the pointer restarts the window anyway.
+      unawaited(
+        VaultService.instance.extendGrace(_graceWindowMsForCurrentTimeout()),
+      );
+      unawaited(VaultService.instance.noteActivity());
       resetInactivityTimer();
       return;
     }
@@ -196,6 +244,10 @@ class AppLifecycleObserver with WidgetsBindingObserver {
       // so an abandoned dirty form does not suppress auto-lock indefinitely.
       if (_dirtyEditorRearmCount < _maxDirtyEditorRearms) {
         _dirtyEditorRearmCount++;
+        unawaited(
+          VaultService.instance.extendGrace(_graceWindowMsForCurrentTimeout()),
+        );
+        unawaited(VaultService.instance.noteActivity());
         _armInactivityTimerOnly();
         return;
       }
@@ -240,6 +292,7 @@ class AppLifecycleObserver with WidgetsBindingObserver {
       // cancelled) or delete the value the user is about to paste into another
       // app. The overdue clear is finished on resume via clearIfExpired().
       final timeoutSec = ref.read(autoLockTimeoutProvider);
+      unawaited(_notifyRustBackground(timeoutSec));
       if (timeoutSec == 0) {
         _onBackgroundTimeout();
       } else if (timeoutSec > 0) {
@@ -267,14 +320,43 @@ class AppLifecycleObserver with WidgetsBindingObserver {
           bg.cancel();
         }
       }
+      // Rust is the authoritative owner of sleep-inclusive expiry: check
+      // `noteForeground()` so an expired vault locks UI immediately even when
+      // Dart timers were suspended while the device slept.
+      unawaited(_notifyRustForeground());
       // Coming back always starts a fresh, full inactivity window — opening
       // the app never shortens the time the user gets to interact.
       _activePointers = 0;
+      _lastActivitySentAt = null;
       resetInactivityTimer();
       // The clipboard timer may not have run while the process was frozen, and
       // a background app cannot clear the clipboard; now that we are foreground
       // again, finish an overdue clear.
       unawaited(ClipboardService.instance.clearIfExpired());
+    }
+  }
+
+  Future<void> _notifyRustBackground(int timeoutSec) async {
+    if (_disposed || !VaultService.instance.isUnlocked()) return;
+    if (timeoutSec == 0) {
+      try {
+        if (await AutofillPlatformService.instance.shouldSuppressAutoLock()) {
+          await VaultService.instance.extendGrace(30000);
+        }
+      } catch (_) {}
+    }
+    final stillUnlocked = await VaultService.instance.noteBackground();
+    if (!stillUnlocked && !_disposed) {
+      finishVaultLock(ref.read);
+    }
+  }
+
+  Future<void> _notifyRustForeground() async {
+    if (_disposed) return;
+    final wasUnlocked = VaultService.instance.isUnlocked();
+    final stillUnlocked = await VaultService.instance.noteForeground();
+    if (wasUnlocked && !stillUnlocked && !_disposed) {
+      finishVaultLock(ref.read);
     }
   }
 
@@ -307,6 +389,7 @@ class AppLifecycleObserver with WidgetsBindingObserver {
       final defer = await AutofillPlatformService.instance
           .shouldSuppressAutoLock();
       if (defer) {
+        unawaited(VaultService.instance.extendGrace(30000));
         debugPrint(
           'AppLifecycleObserver: Suppressing lock — autofill session or flow active',
         );

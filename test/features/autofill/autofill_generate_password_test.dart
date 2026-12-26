@@ -15,8 +15,9 @@ void main() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final response = await messenger.handlePlatformMessage(
       kAutofillBridgeChannel.name,
-      kAutofillBridgeChannel.codec
-          .encodeMethodCall(MethodCall('generatePassword', args)),
+      kAutofillBridgeChannel.codec.encodeMethodCall(
+        MethodCall('generatePassword', args),
+      ),
       (ByteData? data) {},
     );
     return kAutofillBridgeChannel.codec.decodeEnvelope(response!);

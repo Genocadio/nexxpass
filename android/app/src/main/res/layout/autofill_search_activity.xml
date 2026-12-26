@@ -180,5 +180,19 @@
             android:maxLines="1"
             android:textColor="@color/nexxpass_unlock_on_surface_variant"
             android:textSize="12sp" />
+
+        <!-- Shown for an app: the picked login is tied to this app from now on. -->
+        <CheckBox
+            android:id="@+id/autofill_search_remember"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="2dp"
+            android:buttonTint="@color/nexxpass_unlock_primary"
+            android:checked="true"
+            android:minHeight="40dp"
+            android:textColor="@color/nexxpass_unlock_on_surface_variant"
+            android:textSize="12sp"
+            android:visibility="gone" />
     </LinearLayout>
 </FrameLayout>

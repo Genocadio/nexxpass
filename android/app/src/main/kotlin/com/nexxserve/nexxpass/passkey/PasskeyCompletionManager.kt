@@ -10,7 +10,6 @@ import androidx.credentials.exceptions.CreateCredentialCancellationException
 import androidx.credentials.exceptions.CreateCredentialUnknownException
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialUnknownException
-import androidx.credentials.exceptions.NoCredentialException
 import androidx.credentials.provider.BeginGetCredentialResponse
 import androidx.credentials.provider.PendingIntentHandler
 import androidx.credentials.provider.PublicKeyCredentialEntry
@@ -174,19 +173,10 @@ object PasskeyCompletionManager {
                 .setAutoSelectAllowed(descriptors.size == 1)
                 .build()
         }
-        if (entries.isEmpty()) {
-            // The unlock action has completed. Return a typed no-credential
-            // result so Credential Manager dismisses NexxPass and gives the
-            // calling app control again instead of leaving the user in its UI.
-            val intent = Intent()
-            PendingIntentHandler.setGetCredentialException(
-                intent,
-                NoCredentialException("No matching passkey is available in NexxPass."),
-            )
-            activity.setResult(Activity.RESULT_OK, intent)
-            activity.finish()
-            return
-        }
+        // An authentication action must answer with a begin-get response,
+        // even an empty one: Credential Manager then redraws its sheet without
+        // NexxPass (other providers, or "no sign-in"). An exception here left
+        // the sheet hidden behind a dimmed screen until Back was pressed.
         completeGetEntries(activity, entries)
     }
 

@@ -1,4 +1,5 @@
 import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -15,8 +16,9 @@ class SecureStorageService {
   static final SecureStorageService instance = SecureStorageService._();
   SecureStorageService._();
 
-  static const MethodChannel _channel =
-      MethodChannel('com.nexxserve.nexxpass/secure_storage');
+  static const MethodChannel _channel = MethodChannel(
+    'com.nexxserve.nexxpass/secure_storage',
+  );
 
   /// Test hooks for injecting hardware Keystore write failures.
   @visibleForTesting
@@ -33,7 +35,9 @@ class SecureStorageService {
   /// Fail-closed: returns false if the hardware-backed write cannot be verified.
   Future<bool> write(String key, String value) async {
     if (simulateWriteFailure || simulateWriteFailureKeys.contains(key)) {
-      debugPrint('[SecureStorageService] Simulating hardware write failure for key: $key');
+      debugPrint(
+        '[SecureStorageService] Simulating hardware write failure for key: $key',
+      );
       return false;
     }
     if (!_isAndroid) {

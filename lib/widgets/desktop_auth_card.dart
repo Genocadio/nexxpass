@@ -1,7 +1,7 @@
-import 'dart:io';
-
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../app/tokens.dart';
+import '../core/utils/platform_ui.dart';
 
 /// Adaptive container that centers and constrains authentication and onboarding
 /// surfaces on macOS and wider desktop screens, preventing overly wide layouts.
@@ -41,9 +41,9 @@ class DesktopAuthCard extends StatelessWidget {
 
         // Desktop layout triggers when there is enough horizontal room
         // for the card plus margin (or specifically on desktop platforms when room permits).
-        final isDesktopPlatform = !kIsWeb &&
-            (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
-        final useDesktopCard = screenWidth > (maxWidth + 48) ||
+        final isDesktopPlatform = isDesktopUi;
+        final useDesktopCard =
+            screenWidth > (maxWidth + 48) ||
             (isDesktopPlatform && screenWidth > 540);
 
         if (!useDesktopCard) {
@@ -52,7 +52,8 @@ class DesktopAuthCard extends StatelessWidget {
         }
 
         final compactHeight = constraints.maxHeight < 680;
-        final cardPadding = padding ??
+        final cardPadding =
+            padding ??
             EdgeInsets.symmetric(
               horizontal: 32,
               vertical: compactHeight ? 22 : 36,
@@ -65,9 +66,7 @@ class DesktopAuthCard extends StatelessWidget {
               vertical: compactHeight ? 12 : 28,
             ),
             child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: maxWidth,
-              ),
+              constraints: BoxConstraints(maxWidth: maxWidth),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -79,9 +78,9 @@ class DesktopAuthCard extends StatelessWidget {
                   Container(
                     decoration: BoxDecoration(
                       color: isDark
-                          ? const Color(0xFF16161B).withValues(alpha: 0.95)
+                          ? AppPalette.surfaceDark.withValues(alpha: 0.95)
                           : Colors.white.withValues(alpha: 0.98),
-                      borderRadius: BorderRadius.circular(24),
+                      borderRadius: BorderRadius.circular(AppRadius.lg),
                       border: Border.all(
                         color: isDark
                             ? Colors.white.withValues(alpha: 0.12)
@@ -90,8 +89,9 @@ class DesktopAuthCard extends StatelessWidget {
                       ),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black
-                              .withValues(alpha: isDark ? 0.35 : 0.06),
+                          color: Colors.black.withValues(
+                            alpha: isDark ? 0.35 : 0.06,
+                          ),
                           blurRadius: 32,
                           offset: const Offset(0, 10),
                         ),

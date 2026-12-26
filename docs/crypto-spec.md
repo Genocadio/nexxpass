@@ -565,6 +565,17 @@ Crypto-relevant steps of server plan §6.1:
    The user compares the codes. The code is a user-confirmation aid only; the
    signature and challenge binding authorize the pairing.
 
+   **Display.** Apps show one value from the code, not all six digits:
+   `v = code mod 100`, as an emoji (`PairingCode.emoji[v]`,
+   `lib/widgets/pairing_code.dart`) when `⌊code / 100⌋` is odd and as the
+   number `v` (0–99, no padding) when it is even, so every device shows the
+   same form. The approving device offers that value among three of the same
+   form, plus "None of these", and tapping the right one is the approval. A
+   value is 1 in 100, so the check stops a pairing the user did not start or
+   a wrong device being picked; like the full code, it is not a defence
+   against a server that grinds proposed keys, which the signature and
+   challenge binding cover.
+
 3. **Approval** — the existing device signs (§11) a `POST
    /v1/pairings/{pairing_id}/approve` whose JSON body binds, besides the
    pairing ID and the proposed keys, the `account_id`, the challenge `expiry`,

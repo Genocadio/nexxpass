@@ -55,7 +55,8 @@ class BiometricSeal {
   final Uint8List iv;
   final Uint8List wrappedSecret;
 
-  /// Where the Keystore key lives: `strongbox`, `hardware`, or `software`.
+  /// Where the key lives: on Android `strongbox`, `hardware`, `software` or
+  /// `device_credential`; on macOS `keychain` (Release) or `software` (Debug).
   final String backing;
   final int enrolledAt;
 }
@@ -72,14 +73,22 @@ abstract class BiometricUnlockService {
   /// Whether a Keystore key for NexxPass exists (previous enrolment).
   Future<bool> isEnrolled();
 
+  /// macOS: whether a paired Apple Watch can approve right now. False on
+  /// every other platform.
+  Future<bool> isWatchAvailable();
+
   /// Authenticate, then seal `secret` with a fresh Keystore AES-GCM key.
   ///
   /// `secret` is the 32-byte biometric secret S returned by the Rust core.
+  /// [allowWatch] (macOS only) lets a paired Apple Watch open the key too,
+  /// for a Mac with its lid closed; it is fixed into the key's access
+  /// control, so changing it means enrolling again.
   /// Returns the non-secret [BiometricSeal]. Throws [BiometricException] on
   /// hardware/policy failures and `cancelled` when the user dismisses.
   Future<BiometricSeal> enroll({
     required Uint8List secret,
     required bool allowDeviceCredential,
+    bool allowWatch = false,
   });
 
   /// Authenticate, then unwrap the sealed S from the Keystore.
@@ -121,13 +130,26 @@ class ChannelBiometricUnlockService implements BiometricUnlockService {
   Future<bool> isEnrolled() async => await _invoke<bool>('isEnrolled') ?? false;
 
   @override
+  Future<bool> isWatchAvailable() async {
+    try {
+      return await _channel.invokeMethod<bool>('isWatchAvailable') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  @override
   Future<BiometricSeal> enroll({
     required Uint8List secret,
     required bool allowDeviceCredential,
+    bool allowWatch = false,
   }) async {
     final result = await _invoke<Map<dynamic, dynamic>>('enroll', {
       'secret': secret,
       'allowDeviceCredential': allowDeviceCredential,
+      if (allowWatch) 'allowWatch': true,
     });
     if (result == null) {
       throw const BiometricDeniedException('Empty enrolment response');

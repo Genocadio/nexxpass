@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nexxpass/core/rust/api/core.dart' as rust;
+import 'package:nexxpass/core/rust_api.dart' as rust;
 import 'package:nexxpass/features/password_generator/screens/password_generator_screen.dart';
 import 'package:nexxpass/services/clipboard_service.dart';
 import 'package:nexxpass/services/vault_service.dart';
@@ -16,7 +16,8 @@ class _GeneratorVaultService extends FakeVaultService {
 
   @override
   Future<String> generatePassword(rust.PasswordGeneratorOptions opts) async {
-    final anyClass = opts.useUppercase ||
+    final anyClass =
+        opts.useUppercase ||
         opts.useLowercase ||
         opts.useDigits ||
         opts.useSymbols;
@@ -68,20 +69,21 @@ void main() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(SystemChannels.platform, null);
     messenger.setMockMethodCallHandler(
-        const MethodChannel('com.nexxserve.nexxpass/platform'), null);
+      const MethodChannel('com.nexxserve.nexxpass/platform'),
+      null,
+    );
   });
 
   Future<void> pumpScreen(WidgetTester tester) async {
     await tester.pumpWidget(
-      const ProviderScope(
-        child: MaterialApp(home: PasswordGeneratorScreen()),
-      ),
+      const ProviderScope(child: MaterialApp(home: PasswordGeneratorScreen())),
     );
     await tester.pumpAndSettle();
   }
 
-  testWidgets('opens with a generated password and copies exactly it',
-      (tester) async {
+  testWidgets('opens with a generated password and copies exactly it', (
+    tester,
+  ) async {
     await pumpScreen(tester);
 
     // Default options: 20 characters from all four classes.
@@ -101,8 +103,9 @@ void main() {
     ClipboardService.instance.cancelPendingClear();
   });
 
-  testWidgets('the last selected character class refuses to switch off',
-      (tester) async {
+  testWidgets('the last selected character class refuses to switch off', (
+    tester,
+  ) async {
     await pumpScreen(tester);
     expect(find.text('Generated-pw-20'), findsOneWidget);
 
@@ -119,7 +122,8 @@ void main() {
       await tester.pumpAndSettle();
     }
     expect(
-      tester.widget<FilterChip>(find.widgetWithText(FilterChip, 'Digits (0-9)'))
+      tester
+          .widget<FilterChip>(find.widgetWithText(FilterChip, 'Digits (0-9)'))
           .selected,
       isTrue,
     );

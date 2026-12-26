@@ -36,6 +36,7 @@ mixin _$NexxError {
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
     required TResult Function(BigInt retryAfterSecs) unlockThrottled,
+    required TResult Function() deviceKeyMissing,
   }) => throw _privateConstructorUsedError;
   @optionalTypeArgs
   TResult? whenOrNull<TResult extends Object?>({
@@ -55,6 +56,7 @@ mixin _$NexxError {
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
     TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult? Function()? deviceKeyMissing,
   }) => throw _privateConstructorUsedError;
   @optionalTypeArgs
   TResult maybeWhen<TResult extends Object?>({
@@ -74,6 +76,7 @@ mixin _$NexxError {
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
     TResult Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult Function()? deviceKeyMissing,
     required TResult orElse(),
   }) => throw _privateConstructorUsedError;
   @optionalTypeArgs
@@ -101,6 +104,8 @@ mixin _$NexxError {
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
     required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
+    required TResult Function(NexxError_DeviceKeyMissing value)
+    deviceKeyMissing,
   }) => throw _privateConstructorUsedError;
   @optionalTypeArgs
   TResult? mapOrNull<TResult extends Object?>({
@@ -123,6 +128,7 @@ mixin _$NexxError {
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult? Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
   }) => throw _privateConstructorUsedError;
   @optionalTypeArgs
   TResult maybeMap<TResult extends Object?>({
@@ -145,6 +151,7 @@ mixin _$NexxError {
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
     required TResult orElse(),
   }) => throw _privateConstructorUsedError;
 }
@@ -230,6 +237,7 @@ class _$NexxError_VaultNotFoundImpl extends NexxError_VaultNotFound {
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
     required TResult Function(BigInt retryAfterSecs) unlockThrottled,
+    required TResult Function() deviceKeyMissing,
   }) {
     return vaultNotFound();
   }
@@ -253,6 +261,7 @@ class _$NexxError_VaultNotFoundImpl extends NexxError_VaultNotFound {
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
     TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult? Function()? deviceKeyMissing,
   }) {
     return vaultNotFound?.call();
   }
@@ -276,6 +285,7 @@ class _$NexxError_VaultNotFoundImpl extends NexxError_VaultNotFound {
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
     TResult Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult Function()? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (vaultNotFound != null) {
@@ -310,6 +320,8 @@ class _$NexxError_VaultNotFoundImpl extends NexxError_VaultNotFound {
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
     required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
+    required TResult Function(NexxError_DeviceKeyMissing value)
+    deviceKeyMissing,
   }) {
     return vaultNotFound(this);
   }
@@ -336,6 +348,7 @@ class _$NexxError_VaultNotFoundImpl extends NexxError_VaultNotFound {
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult? Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
   }) {
     return vaultNotFound?.call(this);
   }
@@ -362,6 +375,7 @@ class _$NexxError_VaultNotFoundImpl extends NexxError_VaultNotFound {
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (vaultNotFound != null) {
@@ -437,6 +451,7 @@ class _$NexxError_VaultAlreadyExistsImpl extends NexxError_VaultAlreadyExists {
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
     required TResult Function(BigInt retryAfterSecs) unlockThrottled,
+    required TResult Function() deviceKeyMissing,
   }) {
     return vaultAlreadyExists();
   }
@@ -460,6 +475,7 @@ class _$NexxError_VaultAlreadyExistsImpl extends NexxError_VaultAlreadyExists {
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
     TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult? Function()? deviceKeyMissing,
   }) {
     return vaultAlreadyExists?.call();
   }
@@ -483,6 +499,7 @@ class _$NexxError_VaultAlreadyExistsImpl extends NexxError_VaultAlreadyExists {
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
     TResult Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult Function()? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (vaultAlreadyExists != null) {
@@ -517,6 +534,8 @@ class _$NexxError_VaultAlreadyExistsImpl extends NexxError_VaultAlreadyExists {
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
     required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
+    required TResult Function(NexxError_DeviceKeyMissing value)
+    deviceKeyMissing,
   }) {
     return vaultAlreadyExists(this);
   }
@@ -543,6 +562,7 @@ class _$NexxError_VaultAlreadyExistsImpl extends NexxError_VaultAlreadyExists {
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult? Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
   }) {
     return vaultAlreadyExists?.call(this);
   }
@@ -569,6 +589,7 @@ class _$NexxError_VaultAlreadyExistsImpl extends NexxError_VaultAlreadyExists {
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (vaultAlreadyExists != null) {
@@ -646,6 +667,7 @@ class _$NexxError_InvalidMasterPasswordImpl
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
     required TResult Function(BigInt retryAfterSecs) unlockThrottled,
+    required TResult Function() deviceKeyMissing,
   }) {
     return invalidMasterPassword();
   }
@@ -669,6 +691,7 @@ class _$NexxError_InvalidMasterPasswordImpl
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
     TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult? Function()? deviceKeyMissing,
   }) {
     return invalidMasterPassword?.call();
   }
@@ -692,6 +715,7 @@ class _$NexxError_InvalidMasterPasswordImpl
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
     TResult Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult Function()? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (invalidMasterPassword != null) {
@@ -726,6 +750,8 @@ class _$NexxError_InvalidMasterPasswordImpl
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
     required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
+    required TResult Function(NexxError_DeviceKeyMissing value)
+    deviceKeyMissing,
   }) {
     return invalidMasterPassword(this);
   }
@@ -752,6 +778,7 @@ class _$NexxError_InvalidMasterPasswordImpl
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult? Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
   }) {
     return invalidMasterPassword?.call(this);
   }
@@ -778,6 +805,7 @@ class _$NexxError_InvalidMasterPasswordImpl
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (invalidMasterPassword != null) {
@@ -854,6 +882,7 @@ class _$NexxError_VaultLockedImpl extends NexxError_VaultLocked {
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
     required TResult Function(BigInt retryAfterSecs) unlockThrottled,
+    required TResult Function() deviceKeyMissing,
   }) {
     return vaultLocked();
   }
@@ -877,6 +906,7 @@ class _$NexxError_VaultLockedImpl extends NexxError_VaultLocked {
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
     TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult? Function()? deviceKeyMissing,
   }) {
     return vaultLocked?.call();
   }
@@ -900,6 +930,7 @@ class _$NexxError_VaultLockedImpl extends NexxError_VaultLocked {
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
     TResult Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult Function()? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (vaultLocked != null) {
@@ -934,6 +965,8 @@ class _$NexxError_VaultLockedImpl extends NexxError_VaultLocked {
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
     required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
+    required TResult Function(NexxError_DeviceKeyMissing value)
+    deviceKeyMissing,
   }) {
     return vaultLocked(this);
   }
@@ -960,6 +993,7 @@ class _$NexxError_VaultLockedImpl extends NexxError_VaultLocked {
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult? Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
   }) {
     return vaultLocked?.call(this);
   }
@@ -986,6 +1020,7 @@ class _$NexxError_VaultLockedImpl extends NexxError_VaultLocked {
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (vaultLocked != null) {
@@ -1093,6 +1128,7 @@ class _$NexxError_VaultIntegrityErrorImpl
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
     required TResult Function(BigInt retryAfterSecs) unlockThrottled,
+    required TResult Function() deviceKeyMissing,
   }) {
     return vaultIntegrityError(kind);
   }
@@ -1116,6 +1152,7 @@ class _$NexxError_VaultIntegrityErrorImpl
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
     TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult? Function()? deviceKeyMissing,
   }) {
     return vaultIntegrityError?.call(kind);
   }
@@ -1139,6 +1176,7 @@ class _$NexxError_VaultIntegrityErrorImpl
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
     TResult Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult Function()? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (vaultIntegrityError != null) {
@@ -1173,6 +1211,8 @@ class _$NexxError_VaultIntegrityErrorImpl
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
     required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
+    required TResult Function(NexxError_DeviceKeyMissing value)
+    deviceKeyMissing,
   }) {
     return vaultIntegrityError(this);
   }
@@ -1199,6 +1239,7 @@ class _$NexxError_VaultIntegrityErrorImpl
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult? Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
   }) {
     return vaultIntegrityError?.call(this);
   }
@@ -1225,6 +1266,7 @@ class _$NexxError_VaultIntegrityErrorImpl
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (vaultIntegrityError != null) {
@@ -1312,6 +1354,7 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
     required TResult Function(BigInt retryAfterSecs) unlockThrottled,
+    required TResult Function() deviceKeyMissing,
   }) {
     return recordNotFound();
   }
@@ -1335,6 +1378,7 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
     TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult? Function()? deviceKeyMissing,
   }) {
     return recordNotFound?.call();
   }
@@ -1358,6 +1402,7 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
     TResult Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult Function()? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (recordNotFound != null) {
@@ -1392,6 +1437,8 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
     required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
+    required TResult Function(NexxError_DeviceKeyMissing value)
+    deviceKeyMissing,
   }) {
     return recordNotFound(this);
   }
@@ -1418,6 +1465,7 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult? Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
   }) {
     return recordNotFound?.call(this);
   }
@@ -1444,6 +1492,7 @@ class _$NexxError_RecordNotFoundImpl extends NexxError_RecordNotFound {
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (recordNotFound != null) {
@@ -1519,6 +1568,7 @@ class _$NexxError_FolderNotFoundImpl extends NexxError_FolderNotFound {
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
     required TResult Function(BigInt retryAfterSecs) unlockThrottled,
+    required TResult Function() deviceKeyMissing,
   }) {
     return folderNotFound();
   }
@@ -1542,6 +1592,7 @@ class _$NexxError_FolderNotFoundImpl extends NexxError_FolderNotFound {
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
     TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult? Function()? deviceKeyMissing,
   }) {
     return folderNotFound?.call();
   }
@@ -1565,6 +1616,7 @@ class _$NexxError_FolderNotFoundImpl extends NexxError_FolderNotFound {
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
     TResult Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult Function()? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (folderNotFound != null) {
@@ -1599,6 +1651,8 @@ class _$NexxError_FolderNotFoundImpl extends NexxError_FolderNotFound {
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
     required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
+    required TResult Function(NexxError_DeviceKeyMissing value)
+    deviceKeyMissing,
   }) {
     return folderNotFound(this);
   }
@@ -1625,6 +1679,7 @@ class _$NexxError_FolderNotFoundImpl extends NexxError_FolderNotFound {
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult? Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
   }) {
     return folderNotFound?.call(this);
   }
@@ -1651,6 +1706,7 @@ class _$NexxError_FolderNotFoundImpl extends NexxError_FolderNotFound {
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (folderNotFound != null) {
@@ -1726,6 +1782,7 @@ class _$NexxError_AttachmentNotFoundImpl extends NexxError_AttachmentNotFound {
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
     required TResult Function(BigInt retryAfterSecs) unlockThrottled,
+    required TResult Function() deviceKeyMissing,
   }) {
     return attachmentNotFound();
   }
@@ -1749,6 +1806,7 @@ class _$NexxError_AttachmentNotFoundImpl extends NexxError_AttachmentNotFound {
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
     TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult? Function()? deviceKeyMissing,
   }) {
     return attachmentNotFound?.call();
   }
@@ -1772,6 +1830,7 @@ class _$NexxError_AttachmentNotFoundImpl extends NexxError_AttachmentNotFound {
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
     TResult Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult Function()? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (attachmentNotFound != null) {
@@ -1806,6 +1865,8 @@ class _$NexxError_AttachmentNotFoundImpl extends NexxError_AttachmentNotFound {
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
     required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
+    required TResult Function(NexxError_DeviceKeyMissing value)
+    deviceKeyMissing,
   }) {
     return attachmentNotFound(this);
   }
@@ -1832,6 +1893,7 @@ class _$NexxError_AttachmentNotFoundImpl extends NexxError_AttachmentNotFound {
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult? Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
   }) {
     return attachmentNotFound?.call(this);
   }
@@ -1858,6 +1920,7 @@ class _$NexxError_AttachmentNotFoundImpl extends NexxError_AttachmentNotFound {
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (attachmentNotFound != null) {
@@ -1963,6 +2026,7 @@ class _$NexxError_InvalidRecordImpl extends NexxError_InvalidRecord {
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
     required TResult Function(BigInt retryAfterSecs) unlockThrottled,
+    required TResult Function() deviceKeyMissing,
   }) {
     return invalidRecord(field0);
   }
@@ -1986,6 +2050,7 @@ class _$NexxError_InvalidRecordImpl extends NexxError_InvalidRecord {
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
     TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult? Function()? deviceKeyMissing,
   }) {
     return invalidRecord?.call(field0);
   }
@@ -2009,6 +2074,7 @@ class _$NexxError_InvalidRecordImpl extends NexxError_InvalidRecord {
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
     TResult Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult Function()? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (invalidRecord != null) {
@@ -2043,6 +2109,8 @@ class _$NexxError_InvalidRecordImpl extends NexxError_InvalidRecord {
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
     required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
+    required TResult Function(NexxError_DeviceKeyMissing value)
+    deviceKeyMissing,
   }) {
     return invalidRecord(this);
   }
@@ -2069,6 +2137,7 @@ class _$NexxError_InvalidRecordImpl extends NexxError_InvalidRecord {
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult? Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
   }) {
     return invalidRecord?.call(this);
   }
@@ -2095,6 +2164,7 @@ class _$NexxError_InvalidRecordImpl extends NexxError_InvalidRecord {
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (invalidRecord != null) {
@@ -2210,6 +2280,7 @@ class _$NexxError_AttachmentTooLargeImpl extends NexxError_AttachmentTooLarge {
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
     required TResult Function(BigInt retryAfterSecs) unlockThrottled,
+    required TResult Function() deviceKeyMissing,
   }) {
     return attachmentTooLarge(limit);
   }
@@ -2233,6 +2304,7 @@ class _$NexxError_AttachmentTooLargeImpl extends NexxError_AttachmentTooLarge {
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
     TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult? Function()? deviceKeyMissing,
   }) {
     return attachmentTooLarge?.call(limit);
   }
@@ -2256,6 +2328,7 @@ class _$NexxError_AttachmentTooLargeImpl extends NexxError_AttachmentTooLarge {
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
     TResult Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult Function()? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (attachmentTooLarge != null) {
@@ -2290,6 +2363,8 @@ class _$NexxError_AttachmentTooLargeImpl extends NexxError_AttachmentTooLarge {
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
     required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
+    required TResult Function(NexxError_DeviceKeyMissing value)
+    deviceKeyMissing,
   }) {
     return attachmentTooLarge(this);
   }
@@ -2316,6 +2391,7 @@ class _$NexxError_AttachmentTooLargeImpl extends NexxError_AttachmentTooLarge {
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult? Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
   }) {
     return attachmentTooLarge?.call(this);
   }
@@ -2342,6 +2418,7 @@ class _$NexxError_AttachmentTooLargeImpl extends NexxError_AttachmentTooLarge {
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (attachmentTooLarge != null) {
@@ -2428,6 +2505,7 @@ class _$NexxError_FolderCycleImpl extends NexxError_FolderCycle {
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
     required TResult Function(BigInt retryAfterSecs) unlockThrottled,
+    required TResult Function() deviceKeyMissing,
   }) {
     return folderCycle();
   }
@@ -2451,6 +2529,7 @@ class _$NexxError_FolderCycleImpl extends NexxError_FolderCycle {
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
     TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult? Function()? deviceKeyMissing,
   }) {
     return folderCycle?.call();
   }
@@ -2474,6 +2553,7 @@ class _$NexxError_FolderCycleImpl extends NexxError_FolderCycle {
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
     TResult Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult Function()? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (folderCycle != null) {
@@ -2508,6 +2588,8 @@ class _$NexxError_FolderCycleImpl extends NexxError_FolderCycle {
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
     required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
+    required TResult Function(NexxError_DeviceKeyMissing value)
+    deviceKeyMissing,
   }) {
     return folderCycle(this);
   }
@@ -2534,6 +2616,7 @@ class _$NexxError_FolderCycleImpl extends NexxError_FolderCycle {
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult? Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
   }) {
     return folderCycle?.call(this);
   }
@@ -2560,6 +2643,7 @@ class _$NexxError_FolderCycleImpl extends NexxError_FolderCycle {
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (folderCycle != null) {
@@ -2665,6 +2749,7 @@ class _$NexxError_StorageErrorImpl extends NexxError_StorageError {
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
     required TResult Function(BigInt retryAfterSecs) unlockThrottled,
+    required TResult Function() deviceKeyMissing,
   }) {
     return storageError(field0);
   }
@@ -2688,6 +2773,7 @@ class _$NexxError_StorageErrorImpl extends NexxError_StorageError {
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
     TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult? Function()? deviceKeyMissing,
   }) {
     return storageError?.call(field0);
   }
@@ -2711,6 +2797,7 @@ class _$NexxError_StorageErrorImpl extends NexxError_StorageError {
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
     TResult Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult Function()? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (storageError != null) {
@@ -2745,6 +2832,8 @@ class _$NexxError_StorageErrorImpl extends NexxError_StorageError {
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
     required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
+    required TResult Function(NexxError_DeviceKeyMissing value)
+    deviceKeyMissing,
   }) {
     return storageError(this);
   }
@@ -2771,6 +2860,7 @@ class _$NexxError_StorageErrorImpl extends NexxError_StorageError {
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult? Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
   }) {
     return storageError?.call(this);
   }
@@ -2797,6 +2887,7 @@ class _$NexxError_StorageErrorImpl extends NexxError_StorageError {
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (storageError != null) {
@@ -2911,6 +3002,7 @@ class _$NexxError_CryptoErrorImpl extends NexxError_CryptoError {
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
     required TResult Function(BigInt retryAfterSecs) unlockThrottled,
+    required TResult Function() deviceKeyMissing,
   }) {
     return cryptoError(field0);
   }
@@ -2934,6 +3026,7 @@ class _$NexxError_CryptoErrorImpl extends NexxError_CryptoError {
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
     TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult? Function()? deviceKeyMissing,
   }) {
     return cryptoError?.call(field0);
   }
@@ -2957,6 +3050,7 @@ class _$NexxError_CryptoErrorImpl extends NexxError_CryptoError {
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
     TResult Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult Function()? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (cryptoError != null) {
@@ -2991,6 +3085,8 @@ class _$NexxError_CryptoErrorImpl extends NexxError_CryptoError {
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
     required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
+    required TResult Function(NexxError_DeviceKeyMissing value)
+    deviceKeyMissing,
   }) {
     return cryptoError(this);
   }
@@ -3017,6 +3113,7 @@ class _$NexxError_CryptoErrorImpl extends NexxError_CryptoError {
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult? Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
   }) {
     return cryptoError?.call(this);
   }
@@ -3043,6 +3140,7 @@ class _$NexxError_CryptoErrorImpl extends NexxError_CryptoError {
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (cryptoError != null) {
@@ -3171,6 +3269,7 @@ class _$NexxError_UnsupportedFormatVersionImpl
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
     required TResult Function(BigInt retryAfterSecs) unlockThrottled,
+    required TResult Function() deviceKeyMissing,
   }) {
     return unsupportedFormatVersion(found, supported);
   }
@@ -3194,6 +3293,7 @@ class _$NexxError_UnsupportedFormatVersionImpl
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
     TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult? Function()? deviceKeyMissing,
   }) {
     return unsupportedFormatVersion?.call(found, supported);
   }
@@ -3217,6 +3317,7 @@ class _$NexxError_UnsupportedFormatVersionImpl
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
     TResult Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult Function()? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (unsupportedFormatVersion != null) {
@@ -3251,6 +3352,8 @@ class _$NexxError_UnsupportedFormatVersionImpl
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
     required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
+    required TResult Function(NexxError_DeviceKeyMissing value)
+    deviceKeyMissing,
   }) {
     return unsupportedFormatVersion(this);
   }
@@ -3277,6 +3380,7 @@ class _$NexxError_UnsupportedFormatVersionImpl
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult? Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
   }) {
     return unsupportedFormatVersion?.call(this);
   }
@@ -3303,6 +3407,7 @@ class _$NexxError_UnsupportedFormatVersionImpl
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (unsupportedFormatVersion != null) {
@@ -3426,6 +3531,7 @@ class _$NexxError_UnsupportedCryptoProfileImpl
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
     required TResult Function(BigInt retryAfterSecs) unlockThrottled,
+    required TResult Function() deviceKeyMissing,
   }) {
     return unsupportedCryptoProfile(found);
   }
@@ -3449,6 +3555,7 @@ class _$NexxError_UnsupportedCryptoProfileImpl
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
     TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult? Function()? deviceKeyMissing,
   }) {
     return unsupportedCryptoProfile?.call(found);
   }
@@ -3472,6 +3579,7 @@ class _$NexxError_UnsupportedCryptoProfileImpl
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
     TResult Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult Function()? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (unsupportedCryptoProfile != null) {
@@ -3506,6 +3614,8 @@ class _$NexxError_UnsupportedCryptoProfileImpl
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
     required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
+    required TResult Function(NexxError_DeviceKeyMissing value)
+    deviceKeyMissing,
   }) {
     return unsupportedCryptoProfile(this);
   }
@@ -3532,6 +3642,7 @@ class _$NexxError_UnsupportedCryptoProfileImpl
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult? Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
   }) {
     return unsupportedCryptoProfile?.call(this);
   }
@@ -3558,6 +3669,7 @@ class _$NexxError_UnsupportedCryptoProfileImpl
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (unsupportedCryptoProfile != null) {
@@ -3675,6 +3787,7 @@ class _$NexxError_UnlockThrottledImpl extends NexxError_UnlockThrottled {
     unsupportedFormatVersion,
     required TResult Function(int found) unsupportedCryptoProfile,
     required TResult Function(BigInt retryAfterSecs) unlockThrottled,
+    required TResult Function() deviceKeyMissing,
   }) {
     return unlockThrottled(retryAfterSecs);
   }
@@ -3698,6 +3811,7 @@ class _$NexxError_UnlockThrottledImpl extends NexxError_UnlockThrottled {
     TResult? Function(int found, int supported)? unsupportedFormatVersion,
     TResult? Function(int found)? unsupportedCryptoProfile,
     TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult? Function()? deviceKeyMissing,
   }) {
     return unlockThrottled?.call(retryAfterSecs);
   }
@@ -3721,6 +3835,7 @@ class _$NexxError_UnlockThrottledImpl extends NexxError_UnlockThrottled {
     TResult Function(int found, int supported)? unsupportedFormatVersion,
     TResult Function(int found)? unsupportedCryptoProfile,
     TResult Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult Function()? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (unlockThrottled != null) {
@@ -3755,6 +3870,8 @@ class _$NexxError_UnlockThrottledImpl extends NexxError_UnlockThrottled {
     required TResult Function(NexxError_UnsupportedCryptoProfile value)
     unsupportedCryptoProfile,
     required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
+    required TResult Function(NexxError_DeviceKeyMissing value)
+    deviceKeyMissing,
   }) {
     return unlockThrottled(this);
   }
@@ -3781,6 +3898,7 @@ class _$NexxError_UnlockThrottledImpl extends NexxError_UnlockThrottled {
     TResult? Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult? Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
   }) {
     return unlockThrottled?.call(this);
   }
@@ -3807,6 +3925,7 @@ class _$NexxError_UnlockThrottledImpl extends NexxError_UnlockThrottled {
     TResult Function(NexxError_UnsupportedCryptoProfile value)?
     unsupportedCryptoProfile,
     TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
     required TResult orElse(),
   }) {
     if (unlockThrottled != null) {
@@ -3828,4 +3947,218 @@ abstract class NexxError_UnlockThrottled extends NexxError {
   @JsonKey(includeFromJson: false, includeToJson: false)
   _$$NexxError_UnlockThrottledImplCopyWith<_$NexxError_UnlockThrottledImpl>
   get copyWith => throw _privateConstructorUsedError;
+}
+
+/// @nodoc
+abstract class _$$NexxError_DeviceKeyMissingImplCopyWith<$Res> {
+  factory _$$NexxError_DeviceKeyMissingImplCopyWith(
+    _$NexxError_DeviceKeyMissingImpl value,
+    $Res Function(_$NexxError_DeviceKeyMissingImpl) then,
+  ) = __$$NexxError_DeviceKeyMissingImplCopyWithImpl<$Res>;
+}
+
+/// @nodoc
+class __$$NexxError_DeviceKeyMissingImplCopyWithImpl<$Res>
+    extends _$NexxErrorCopyWithImpl<$Res, _$NexxError_DeviceKeyMissingImpl>
+    implements _$$NexxError_DeviceKeyMissingImplCopyWith<$Res> {
+  __$$NexxError_DeviceKeyMissingImplCopyWithImpl(
+    _$NexxError_DeviceKeyMissingImpl _value,
+    $Res Function(_$NexxError_DeviceKeyMissingImpl) _then,
+  ) : super(_value, _then);
+
+  /// Create a copy of NexxError
+  /// with the given fields replaced by the non-null parameter values.
+}
+
+/// @nodoc
+
+class _$NexxError_DeviceKeyMissingImpl extends NexxError_DeviceKeyMissing {
+  const _$NexxError_DeviceKeyMissingImpl() : super._();
+
+  @override
+  String toString() {
+    return 'NexxError.deviceKeyMissing()';
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other.runtimeType == runtimeType &&
+            other is _$NexxError_DeviceKeyMissingImpl);
+  }
+
+  @override
+  int get hashCode => runtimeType.hashCode;
+
+  @override
+  @optionalTypeArgs
+  TResult when<TResult extends Object?>({
+    required TResult Function() vaultNotFound,
+    required TResult Function() vaultAlreadyExists,
+    required TResult Function() invalidMasterPassword,
+    required TResult Function() vaultLocked,
+    required TResult Function(IntegrityFailureKind kind) vaultIntegrityError,
+    required TResult Function() recordNotFound,
+    required TResult Function() folderNotFound,
+    required TResult Function() attachmentNotFound,
+    required TResult Function(String field0) invalidRecord,
+    required TResult Function(BigInt limit) attachmentTooLarge,
+    required TResult Function() folderCycle,
+    required TResult Function(String field0) storageError,
+    required TResult Function(String field0) cryptoError,
+    required TResult Function(int found, int supported)
+    unsupportedFormatVersion,
+    required TResult Function(int found) unsupportedCryptoProfile,
+    required TResult Function(BigInt retryAfterSecs) unlockThrottled,
+    required TResult Function() deviceKeyMissing,
+  }) {
+    return deviceKeyMissing();
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult? whenOrNull<TResult extends Object?>({
+    TResult? Function()? vaultNotFound,
+    TResult? Function()? vaultAlreadyExists,
+    TResult? Function()? invalidMasterPassword,
+    TResult? Function()? vaultLocked,
+    TResult? Function(IntegrityFailureKind kind)? vaultIntegrityError,
+    TResult? Function()? recordNotFound,
+    TResult? Function()? folderNotFound,
+    TResult? Function()? attachmentNotFound,
+    TResult? Function(String field0)? invalidRecord,
+    TResult? Function(BigInt limit)? attachmentTooLarge,
+    TResult? Function()? folderCycle,
+    TResult? Function(String field0)? storageError,
+    TResult? Function(String field0)? cryptoError,
+    TResult? Function(int found, int supported)? unsupportedFormatVersion,
+    TResult? Function(int found)? unsupportedCryptoProfile,
+    TResult? Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult? Function()? deviceKeyMissing,
+  }) {
+    return deviceKeyMissing?.call();
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult maybeWhen<TResult extends Object?>({
+    TResult Function()? vaultNotFound,
+    TResult Function()? vaultAlreadyExists,
+    TResult Function()? invalidMasterPassword,
+    TResult Function()? vaultLocked,
+    TResult Function(IntegrityFailureKind kind)? vaultIntegrityError,
+    TResult Function()? recordNotFound,
+    TResult Function()? folderNotFound,
+    TResult Function()? attachmentNotFound,
+    TResult Function(String field0)? invalidRecord,
+    TResult Function(BigInt limit)? attachmentTooLarge,
+    TResult Function()? folderCycle,
+    TResult Function(String field0)? storageError,
+    TResult Function(String field0)? cryptoError,
+    TResult Function(int found, int supported)? unsupportedFormatVersion,
+    TResult Function(int found)? unsupportedCryptoProfile,
+    TResult Function(BigInt retryAfterSecs)? unlockThrottled,
+    TResult Function()? deviceKeyMissing,
+    required TResult orElse(),
+  }) {
+    if (deviceKeyMissing != null) {
+      return deviceKeyMissing();
+    }
+    return orElse();
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult map<TResult extends Object?>({
+    required TResult Function(NexxError_VaultNotFound value) vaultNotFound,
+    required TResult Function(NexxError_VaultAlreadyExists value)
+    vaultAlreadyExists,
+    required TResult Function(NexxError_InvalidMasterPassword value)
+    invalidMasterPassword,
+    required TResult Function(NexxError_VaultLocked value) vaultLocked,
+    required TResult Function(NexxError_VaultIntegrityError value)
+    vaultIntegrityError,
+    required TResult Function(NexxError_RecordNotFound value) recordNotFound,
+    required TResult Function(NexxError_FolderNotFound value) folderNotFound,
+    required TResult Function(NexxError_AttachmentNotFound value)
+    attachmentNotFound,
+    required TResult Function(NexxError_InvalidRecord value) invalidRecord,
+    required TResult Function(NexxError_AttachmentTooLarge value)
+    attachmentTooLarge,
+    required TResult Function(NexxError_FolderCycle value) folderCycle,
+    required TResult Function(NexxError_StorageError value) storageError,
+    required TResult Function(NexxError_CryptoError value) cryptoError,
+    required TResult Function(NexxError_UnsupportedFormatVersion value)
+    unsupportedFormatVersion,
+    required TResult Function(NexxError_UnsupportedCryptoProfile value)
+    unsupportedCryptoProfile,
+    required TResult Function(NexxError_UnlockThrottled value) unlockThrottled,
+    required TResult Function(NexxError_DeviceKeyMissing value)
+    deviceKeyMissing,
+  }) {
+    return deviceKeyMissing(this);
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult? mapOrNull<TResult extends Object?>({
+    TResult? Function(NexxError_VaultNotFound value)? vaultNotFound,
+    TResult? Function(NexxError_VaultAlreadyExists value)? vaultAlreadyExists,
+    TResult? Function(NexxError_InvalidMasterPassword value)?
+    invalidMasterPassword,
+    TResult? Function(NexxError_VaultLocked value)? vaultLocked,
+    TResult? Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
+    TResult? Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult? Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult? Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult? Function(NexxError_InvalidRecord value)? invalidRecord,
+    TResult? Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult? Function(NexxError_FolderCycle value)? folderCycle,
+    TResult? Function(NexxError_StorageError value)? storageError,
+    TResult? Function(NexxError_CryptoError value)? cryptoError,
+    TResult? Function(NexxError_UnsupportedFormatVersion value)?
+    unsupportedFormatVersion,
+    TResult? Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
+    TResult? Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult? Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
+  }) {
+    return deviceKeyMissing?.call(this);
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult maybeMap<TResult extends Object?>({
+    TResult Function(NexxError_VaultNotFound value)? vaultNotFound,
+    TResult Function(NexxError_VaultAlreadyExists value)? vaultAlreadyExists,
+    TResult Function(NexxError_InvalidMasterPassword value)?
+    invalidMasterPassword,
+    TResult Function(NexxError_VaultLocked value)? vaultLocked,
+    TResult Function(NexxError_VaultIntegrityError value)? vaultIntegrityError,
+    TResult Function(NexxError_RecordNotFound value)? recordNotFound,
+    TResult Function(NexxError_FolderNotFound value)? folderNotFound,
+    TResult Function(NexxError_AttachmentNotFound value)? attachmentNotFound,
+    TResult Function(NexxError_InvalidRecord value)? invalidRecord,
+    TResult Function(NexxError_AttachmentTooLarge value)? attachmentTooLarge,
+    TResult Function(NexxError_FolderCycle value)? folderCycle,
+    TResult Function(NexxError_StorageError value)? storageError,
+    TResult Function(NexxError_CryptoError value)? cryptoError,
+    TResult Function(NexxError_UnsupportedFormatVersion value)?
+    unsupportedFormatVersion,
+    TResult Function(NexxError_UnsupportedCryptoProfile value)?
+    unsupportedCryptoProfile,
+    TResult Function(NexxError_UnlockThrottled value)? unlockThrottled,
+    TResult Function(NexxError_DeviceKeyMissing value)? deviceKeyMissing,
+    required TResult orElse(),
+  }) {
+    if (deviceKeyMissing != null) {
+      return deviceKeyMissing(this);
+    }
+    return orElse();
+  }
+}
+
+abstract class NexxError_DeviceKeyMissing extends NexxError {
+  const factory NexxError_DeviceKeyMissing() = _$NexxError_DeviceKeyMissingImpl;
+  const NexxError_DeviceKeyMissing._() : super._();
 }

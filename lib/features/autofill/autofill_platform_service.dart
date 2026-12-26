@@ -37,6 +37,22 @@ abstract class AutofillPlatformService {
   /// Sets the persisted in-app fill toggle.
   Future<void> setFillEnabled(bool enabled);
 
+  /// The installed Chromium browsers that say whether they hand their forms
+  /// to the autofill service ("Autofill using another service"). Empty off
+  /// Android, and for browsers too old to say.
+  Future<List<BrowserAutofillMode>> browserAutofillStatus() async => const [];
+
+  /// Opens a browser's settings so the user can switch it to the autofill
+  /// service. False when it could not be opened.
+  Future<bool> openBrowserAutofillSettings(String packageName) async => false;
+
+  /// Whether a filled-in form asks to save what was typed (logins, cards,
+  /// details).
+  Future<bool> isSaveOffersEnabled();
+
+  /// Turns the offer to save on or off.
+  Future<void> setSaveOffersEnabled(bool enabled);
+
   /// Whether suggestions ride the keyboard's inline suggestion strip
   /// (Android 11+ `InlinePresentation`) instead of only the dropdown below
   /// the form field.
@@ -155,6 +171,66 @@ class ChannelAutofillPlatformService extends AutofillPlatformService {
       await _channel.invokeMethod<void>('setFillEnabled', {'enabled': enabled});
     } on PlatformException {
       // Best-effort — the toggle is persisted natively.
+    } on MissingPluginException {
+      // Best-effort.
+    }
+  }
+
+  @override
+  Future<List<BrowserAutofillMode>> browserAutofillStatus() async {
+    try {
+      final raw = await _channel.invokeMethod<List<Object?>>(
+        'browserAutofillStatus',
+      );
+      return [
+        for (final item in raw ?? const <Object?>[])
+          if (item is Map)
+            BrowserAutofillMode(
+              packageName: item['package'] as String? ?? '',
+              label: item['label'] as String? ?? '',
+              usesAutofillService: item['usesAutofillService'] == true,
+            ),
+      ];
+    } on PlatformException {
+      return const [];
+    } on MissingPluginException {
+      return const [];
+    }
+  }
+
+  @override
+  Future<bool> openBrowserAutofillSettings(String packageName) async {
+    try {
+      return await _channel.invokeMethod<bool>('openBrowserAutofillSettings', {
+            'package': packageName,
+          }) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> isSaveOffersEnabled() async {
+    try {
+      return await _channel.invokeMethod<bool>('isSaveOffersEnabled') ?? true;
+    } on PlatformException {
+      return true;
+    } on MissingPluginException {
+      return true;
+    }
+  }
+
+  @override
+  Future<void> setSaveOffersEnabled(bool enabled) async {
+    try {
+      await _channel.invokeMethod<void>('setSaveOffersEnabled', {
+        'enabled': enabled,
+      });
+    } on PlatformException {
+      // Best-effort — the choice is persisted natively.
     } on MissingPluginException {
       // Best-effort.
     }
@@ -414,4 +490,17 @@ class ChannelAutofillPlatformService extends AutofillPlatformService {
       return null;
     });
   }
+}
+
+/// One browser's autofill mode: whether its forms reach NexxPass.
+class BrowserAutofillMode {
+  const BrowserAutofillMode({
+    required this.packageName,
+    required this.label,
+    required this.usesAutofillService,
+  });
+
+  final String packageName;
+  final String label;
+  final bool usesAutofillService;
 }

@@ -1,6 +1,3 @@
-import 'dart:io';
-
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -12,6 +9,9 @@ import '../../../widgets/desktop_title_bar.dart';
 import '../../../widgets/filled_button_spinner.dart';
 import '../providers/settings_provider.dart';
 import '../widgets/settings_frosted_widgets.dart';
+import '../../../app/tokens.dart';
+import '../../../core/utils/platform_ui.dart';
+import '../../../widgets/app_toast.dart';
 
 /// Interactive setup wizard for connecting the local vault to the sync backend.
 ///
@@ -21,18 +21,14 @@ import '../widgets/settings_frosted_widgets.dart';
 class SyncSetupWizardScreen extends ConsumerStatefulWidget {
   final bool isReconfiguring;
 
-  const SyncSetupWizardScreen({
-    super.key,
-    this.isReconfiguring = false,
-  });
+  const SyncSetupWizardScreen({super.key, this.isReconfiguring = false});
 
   @override
   ConsumerState<SyncSetupWizardScreen> createState() =>
       _SyncSetupWizardScreenState();
 }
 
-class _SyncSetupWizardScreenState
-    extends ConsumerState<SyncSetupWizardScreen> {
+class _SyncSetupWizardScreenState extends ConsumerState<SyncSetupWizardScreen> {
   bool _isSaving = false;
 
   Future<void> _completeSetup() async {
@@ -52,10 +48,10 @@ class _SyncSetupWizardScreenState
 
       if (!mounted) return;
       final state = SyncEngine.instance.currentState;
-      final syncFailed =
-          state == SyncState.error || state == SyncState.offline;
+      final syncFailed = state == SyncState.error || state == SyncState.offline;
       setState(() => _isSaving = false);
-      ScaffoldMessenger.of(context).showSnackBar(
+      AppToast.snack(
+        context,
         SnackBar(
           content: Row(
             children: [
@@ -63,7 +59,7 @@ class _SyncSetupWizardScreenState
                 syncFailed
                     ? Icons.cloud_off_rounded
                     : Icons.check_circle_outline,
-                color: syncFailed ? Colors.orangeAccent : Colors.greenAccent,
+                color: syncFailed ? AppColors.warningStrong : AppColors.success,
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -84,7 +80,8 @@ class _SyncSetupWizardScreenState
     } catch (e) {
       if (!mounted) return;
       setState(() => _isSaving = false);
-      ScaffoldMessenger.of(context).showSnackBar(
+      AppToast.snack(
+        context,
         SnackBar(
           content: Text('Could not enable sync: $e'),
           behavior: SnackBarBehavior.floating,
@@ -97,15 +94,14 @@ class _SyncSetupWizardScreenState
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final isMacOS = !kIsWeb && Platform.isMacOS;
+    final isMacOS = isMacOSUi;
     final primaryBlack = isDark ? Colors.white : const Color(0xFF111114);
     final title = widget.isReconfiguring
         ? 'Sync Server Configuration'
         : 'Backup & Sync Wizard';
 
     return Scaffold(
-      backgroundColor:
-          isDark ? const Color(0xFF0B0C12) : const Color(0xFFF7F8FC),
+      backgroundColor: isDark ? AppPalette.canvasDark : AppPalette.canvasLight,
       extendBodyBehindAppBar: true,
       appBar: isMacOS
           ? DesktopTitleBar(title: title, transparent: true)
@@ -143,7 +139,7 @@ class _SyncSetupWizardScreenState
                                           ? Colors.white
                                           : theme.colorScheme.primary)
                                       .withValues(alpha: 0.10),
-                              borderRadius: BorderRadius.circular(22),
+                              borderRadius: BorderRadius.circular(AppRadius.lg),
                               border: Border.all(
                                 color:
                                     (isDark
@@ -221,7 +217,7 @@ class _SyncSetupWizardScreenState
                           style: FilledButton.styleFrom(
                             minimumSize: const Size(double.infinity, 50),
                             shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(24),
+                              borderRadius: BorderRadius.circular(AppRadius.lg),
                             ),
                           ),
                           onPressed: _isSaving ? null : _completeSetup,
@@ -249,7 +245,7 @@ class _SyncSetupWizardScreenState
                           style: TextButton.styleFrom(
                             padding: const EdgeInsets.symmetric(vertical: 12),
                             shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(24),
+                              borderRadius: BorderRadius.circular(AppRadius.lg),
                             ),
                           ),
                           onPressed: _isSaving

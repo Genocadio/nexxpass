@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "NexxPass",
-  "version": "1.0.0",
-  "description": "Secure password and passkey manager for Chrome and Firefox",
+  "name": "__MSG_extName__",
+  "default_locale": "en",
+  "version": "1.0.2",
+  "description": "__MSG_extDescription__",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7iiVKWxt0vGE534QB3HUCfdqFVYRK1VfdTxQlK2Y+fXr089s3zqU8a3IrHkOqZV5T7txnWASq7qWShxNT/vI5LERPmtfIxS+QqzbEln6/xcr5jyytifhszRvZXz1Jn4/yPATmCMnjRuCTsskA5tghzJCnhx6lMmE0U48GUcFl6zhQgbE0Pw0ekMfpvXK1M2WcipxKwA/t/ucgwrHQ6CrrsexBMALT/yGyK148ykqZ5T+ieajvfVXy6RzxRtjUjh8xxGP2znAdkbG4pPFVf3ejgRNrBVhzgz9yBnnz5w8icd7bJ2c5HqzzlgZ7akJTVDvWuQEi0faqHgQqohyxcoR/wIDAQAB",
   "browser_specific_settings": {
     "gecko": {
@@ -22,8 +23,18 @@
     "storage",
     "clipboardWrite",
     "alarms",
-    "privacy"
+    "privacy",
+    "contextMenus"
   ],
+  "commands": {
+    "fill-focused-field": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+L",
+        "mac": "Command+Shift+L"
+      },
+      "description": "__MSG_cmdFillDescription__"
+    }
+  },
   "options_ui": {
     "page": "src/options/options.html",
     "open_in_tab": true
@@ -63,6 +74,7 @@
     "service_worker": "src/background/background.js",
     "scripts": [
       "src/lib/native-messaging.js",
+      "src/lib/sender-trust.js",
       "src/background/background.js"
     ]
   },
@@ -84,7 +96,21 @@
       ],
       "js": [
         "src/content/field-eligibility.js",
-        "src/content/content.js"
+        "src/content/field-overrides.js",
+        "src/content/suggest-filter.js",
+        "src/content/signup-detect.js",
+        "src/content/core.js",
+        "src/content/trusted-ui.js",
+        "src/content/detection.js",
+        "src/content/overlay.js",
+        "src/content/menu.js",
+        "src/content/fill.js",
+        "src/content/capture.js",
+        "src/content/save-banner.js",
+        "src/content/passkeys.js",
+        "src/content/manual.js",
+        "src/content/inline-menu.js",
+        "src/content/main.js"
       ],
       "run_at": "document_end",
       "all_frames": true

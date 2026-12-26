@@ -22,6 +22,40 @@
 
     <main class="cards">
       <section class="card">
+        <div class="card-copy">
+          <h2 data-i18n="optSuggestionsTitle">Show suggestions</h2>
+          <p data-i18n="optSuggestionsBody">When NexxPass shows its list of logins and password suggestions on a page.</p>
+        </div>
+        <div class="choice-list" role="radiogroup" aria-labelledby="menuTriggerLabel">
+          <span id="menuTriggerLabel" class="visually-hidden" data-i18n="optSuggestionsTitle">Show suggestions</span>
+          <label class="choice"><input type="radio" name="menuTrigger" value="click">
+            <span><strong data-i18n="optTriggerClick">When I click a login field</strong>
+            <small data-i18n="optTriggerClickHint">Also opens with the down arrow. Stays closed when there is nothing to suggest.</small></span></label>
+          <label class="choice"><input type="radio" name="menuTrigger" value="icon">
+            <span><strong data-i18n="optTriggerIcon">Only when I click the NexxPass icon</strong>
+            <small data-i18n="optTriggerIconHint">The icon in the field opens the list.</small></span></label>
+          <label class="choice"><input type="radio" name="menuTrigger" value="off">
+            <span><strong data-i18n="optTriggerOff">Off</strong>
+            <small data-i18n="optTriggerOffHint">No icons in fields. Right-click a field or use the keyboard shortcut instead.</small></span></label>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-copy">
+          <h2 data-i18n="optKindsTitle">Also suggest</h2>
+          <p data-i18n="optKindsBody">Besides logins, on forms that clearly ask for them. The right-click menu works either way.</p>
+        </div>
+        <div class="choice-list">
+          <label class="choice"><input type="checkbox" id="suggestCards">
+            <span><strong data-i18n="optKindCards">Payment cards</strong>
+            <small data-i18n="optKindCardsHint">On card number, expiry and security code fields.</small></span></label>
+          <label class="choice"><input type="checkbox" id="suggestIdentities">
+            <span><strong data-i18n="optKindIdentities">Addresses and contact info</strong>
+            <small data-i18n="optKindIdentitiesHint">On address and contact forms, and your saved email on sign-up forms. Never on a lone email or phone field.</small></span></label>
+        </div>
+      </section>
+
+      <section class="card">
         <div class="card-row">
           <div class="card-copy">
             <h2>Default Browser Password Manager</h2>
@@ -52,6 +86,62 @@
         <div class="card-actions">
           <button type="button" class="btn btn-primary" id="testConnectionBtn">Check Connection</button>
         </div>
+      </section>
+
+      <section class="card">
+        <div class="card-copy">
+          <h2 data-i18n="optAliasTitle">Masked / Alias Emails</h2>
+          <p data-i18n="optAliasBody">Offer a one-click email alias generator right next to your saved emails on sign-up forms.</p>
+        </div>
+        <div class="alias-form">
+          <label class="field-stack">
+            <span data-i18n="optAliasProvider">Provider</span>
+            <select id="aliasProvider" class="field-control">
+              <option value="off" data-i18n="optAliasOff">Off</option>
+              <option value="custom" data-i18n="aliasProviderCustom">Custom domain</option>
+              <option value="simplelogin">SimpleLogin</option>
+              <option value="addy">Addy.io</option>
+              <option value="fastmail">Fastmail</option>
+              <option value="duckduckgo">DuckDuckGo</option>
+            </select>
+          </label>
+          <label class="field-stack hidden" id="aliasDomainRow">
+            <span data-i18n="optAliasDomain">Catch-all domain</span>
+            <input type="text" id="aliasCustomDomain" class="field-control" placeholder="aliases.example.com" autocomplete="off">
+          </label>
+          <label class="field-stack hidden" id="aliasApiKeyRow">
+            <span data-i18n="optAliasApiKey">API key / token</span>
+            <input type="password" id="aliasApiKey" class="field-control" placeholder="Paste API key or token" autocomplete="off">
+          </label>
+          <p class="status-note hidden" id="aliasSavedNote" data-i18n="optAliasSaved">Saved</p>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-copy">
+          <h2 data-i18n="optClipboardTitle">Clear copied secrets</h2>
+          <p data-i18n="optClipboardBody">Automatically clear passwords and 2FA codes copied by NexxPass from your clipboard.</p>
+        </div>
+        <div class="choice-list" role="radiogroup" aria-labelledby="clipboardClearLabel">
+          <span id="clipboardClearLabel" class="visually-hidden" data-i18n="optClipboardTitle">Clear copied secrets</span>
+          <label class="choice"><input type="radio" name="clipboardClearSec" value="30">
+            <span><strong data-i18n="optClipboard30s">After 30 seconds</strong>
+            <small data-i18n="optClipboard30sHint">Matches NexxPass desktop and menu bar default.</small></span></label>
+          <label class="choice"><input type="radio" name="clipboardClearSec" value="60">
+            <span><strong data-i18n="optClipboard60s">After 60 seconds</strong>
+            <small data-i18n="optClipboard60sHint">Extra time for slower two-step forms.</small></span></label>
+          <label class="choice"><input type="radio" name="clipboardClearSec" value="0">
+            <span><strong data-i18n="optClipboardNever">Never</strong>
+            <small data-i18n="optClipboardNeverHint">Keep copied secrets on the clipboard until overwritten.</small></span></label>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-copy">
+          <h2 data-i18n="optPausedSitesTitle">Paused Sites</h2>
+          <p data-i18n="optPausedSitesBody">Sites where field icons and automatic suggestions are paused. Right-click or the keyboard shortcut still work.</p>
+        </div>
+        <div id="pausedSitesList" class="domain-list"></div>
       </section>
 
       <section class="card">

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../services/sync/sync_conflict_service.dart';
 import 'sync_conflict_dialog.dart';
+import '../../../app/tokens.dart';
 
 /// Prominent banner shown while any sync conflict copy is unresolved.
 ///
@@ -24,19 +25,17 @@ class SyncConflictBanner extends StatelessWidget {
         return Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
           child: Material(
-            color: Colors.amber.withValues(alpha: 0.18),
+            color: AppColors.warningStrong.withValues(alpha: 0.18),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(AppRadius.md),
               side: BorderSide(
-                color: Colors.amber.withValues(alpha: 0.45),
+                color: AppColors.warningStrong.withValues(alpha: 0.45),
               ),
             ),
             child: InkWell(
-              borderRadius: BorderRadius.circular(14),
-              onTap: () => SyncConflictResolutionDialog.show(
-                context,
-                conflicts.first,
-              ),
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              onTap: () =>
+                  SyncConflictResolutionDialog.show(context, conflicts.first),
               child: Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 12,
@@ -46,7 +45,7 @@ class SyncConflictBanner extends StatelessWidget {
                   children: [
                     const Icon(
                       Icons.sync_problem_rounded,
-                      color: Colors.amber,
+                      color: AppColors.warningStrong,
                       size: 20,
                     ),
                     const SizedBox(width: 10),
@@ -65,7 +64,7 @@ class SyncConflictBanner extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
-                        color: Colors.amber,
+                        color: AppColors.warningStrong,
                       ),
                     ),
                   ],

@@ -23,7 +23,7 @@ object CardFieldClassifier {
     /**
      * The role a field plays within a card form.
      *
-     * Public because [NexxPassAutofillService.CardTarget] names it, and that
+     * Public because [CardTarget] names it, and that
      * type crosses into the search activity.
      */
     enum class CardRole {

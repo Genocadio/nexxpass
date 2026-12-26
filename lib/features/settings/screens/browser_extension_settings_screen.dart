@@ -9,6 +9,10 @@ import '../../../widgets/floating_pill_header.dart';
 import '../../../widgets/macos_ui_ref_kit.dart';
 import '../providers/settings_provider.dart';
 import '../widgets/settings_frosted_widgets.dart';
+import '../../../app/tokens.dart';
+import '../../../widgets/app_toast.dart';
+import '../../../widgets/rounded_spinner.dart';
+import '../../../widgets/app_switch.dart';
 
 /// Browser Extension Settings Screen
 ///
@@ -50,9 +54,8 @@ class _BrowserExtensionSettingsScreenState
           SettingsStore.browserExtensionEnabled;
       final savedMode = SettingsStore.browserAccessMode;
       // Migrate legacy 'custom' mode cleanly to 'ask' (policy-only modes).
-      final normalizedSaved = (savedMode == 'off' ||
-              savedMode == 'ask' ||
-              savedMode == 'allow_all')
+      final normalizedSaved =
+          (savedMode == 'off' || savedMode == 'ask' || savedMode == 'allow_all')
           ? savedMode
           : null;
       final resolvedMode =
@@ -102,9 +105,7 @@ class _BrowserExtensionSettingsScreenState
       await _loadExtensionConfig();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Error: $e')));
+      AppToast.snack(context, SnackBar(content: Text('Error: $e')));
     }
   }
 
@@ -118,9 +119,7 @@ class _BrowserExtensionSettingsScreenState
       await _loadExtensionConfig();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Error: $e')));
+      AppToast.snack(context, SnackBar(content: Text('Error: $e')));
     }
   }
 
@@ -145,8 +144,8 @@ class _BrowserExtensionSettingsScreenState
         width: 20,
         height: 20,
         decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: isDark ? const Color(0xFF181C2A) : Colors.white,
+          borderRadius: AppRadius.radiusXs,
+          color: isDark ? AppPalette.surfaceDark : Colors.white,
           border: Border.all(
             color: selected
                 ? accent
@@ -168,7 +167,7 @@ class _BrowserExtensionSettingsScreenState
       final selected = _accessMode == mode;
       return InkWell(
         onTap: () => _setAccessMode(mode),
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(AppRadius.md),
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 12),
           decoration: BoxDecoration(
@@ -215,9 +214,9 @@ class _BrowserExtensionSettingsScreenState
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
         decoration: BoxDecoration(
           color: isDark
-              ? const Color(0xFF191D2C).withValues(alpha: 0.68)
+              ? AppPalette.surfaceDark.withValues(alpha: 0.68)
               : Colors.white.withValues(alpha: 0.72),
-          borderRadius: BorderRadius.circular(28),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
           border: Border.all(color: MacosUiTokens.paneBorder(isDark)),
           boxShadow: [
             BoxShadow(
@@ -232,13 +231,11 @@ class _BrowserExtensionSettingsScreenState
     }
 
     // Show currently allowed Chromium & Gecko extension sessions (no Safari).
-    final allowedBrowsers = _browsers
-        .where((b) {
-          final key = b.key.toLowerCase();
-          if (key == 'safari') return false;
-          return b.isAllowed;
-        })
-        .toList();
+    final allowedBrowsers = _browsers.where((b) {
+      final key = b.key.toLowerCase();
+      if (key == 'safari') return false;
+      return b.isAllowed;
+    }).toList();
 
     return Material(
       color: Colors.transparent,
@@ -279,12 +276,12 @@ class _BrowserExtensionSettingsScreenState
                 modeRow(
                   mode: 'ask',
                   title: 'Ask each time',
-                  subtitle: 'Every new browser requests access on extension install',
+                  subtitle: 'New browsers ask first',
                 ),
                 modeRow(
                   mode: 'allow_all',
                   title: 'Allow all',
-                  subtitle: 'Automatically allow browser extensions to connect',
+                  subtitle: 'Let extensions connect without asking',
                   isLast: true,
                 ),
               ],
@@ -323,7 +320,7 @@ class _BrowserExtensionSettingsScreenState
             child: _loadingBrowsers
                 ? const Padding(
                     padding: EdgeInsets.all(20),
-                    child: Center(child: CircularProgressIndicator()),
+                    child: Center(child: RoundedSpinner()),
                   )
                 : allowedBrowsers.isEmpty
                 ? Padding(
@@ -381,9 +378,9 @@ class _BrowserExtensionSettingsScreenState
                                     width: 34,
                                     height: 34,
                                     decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
+                                      borderRadius: AppRadius.radiusSm,
                                       color: isDark
-                                          ? const Color(0xFF3A3F52)
+                                          ? AppPalette.raisedDark
                                           : const Color(0xFF5F5F64),
                                     ),
                                     child: const Icon(
@@ -421,7 +418,9 @@ class _BrowserExtensionSettingsScreenState
                                     color: Colors.transparent,
                                     child: InkWell(
                                       onTap: () => _revokeBrowserSession(b),
-                                      borderRadius: BorderRadius.circular(999),
+                                      borderRadius: BorderRadius.circular(
+                                        AppRadius.sm,
+                                      ),
                                       child: Container(
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 12,
@@ -431,9 +430,7 @@ class _BrowserExtensionSettingsScreenState
                                           color: redTone.withValues(
                                             alpha: isDark ? 0.16 : 0.10,
                                           ),
-                                          borderRadius: BorderRadius.circular(
-                                            999,
-                                          ),
+                                          borderRadius: AppRadius.radiusXs,
                                           border: Border.all(
                                             color: redTone.withValues(
                                               alpha: isDark ? 0.35 : 0.24,
@@ -585,13 +582,14 @@ class _BrowserExtensionSettingsScreenState
                       const SizedBox(height: 4),
                       Text(
                         'Allow the NexxPass browser extension to access your vault for autofill.',
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: Colors.grey),
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
                       ),
                     ],
                   ),
                 ),
-                Switch(
+                AppSwitch(
                   value: isEnabled ?? false,
                   onChanged: (value) async {
                     try {
@@ -601,7 +599,8 @@ class _BrowserExtensionSettingsScreenState
 
                       if (!context.mounted) return;
 
-                      ScaffoldMessenger.of(context).showSnackBar(
+                      AppToast.snack(
+                        context,
                         SnackBar(
                           content: Text(
                             value
@@ -613,8 +612,10 @@ class _BrowserExtensionSettingsScreenState
                       );
                     } catch (e) {
                       if (!context.mounted) return;
-                      ScaffoldMessenger.of(context)
-                          .showSnackBar(SnackBar(content: Text('Error: $e')));
+                      AppToast.snack(
+                        context,
+                        SnackBar(content: Text('Error: $e')),
+                      );
                     }
                   },
                 ),
@@ -638,13 +639,14 @@ class _BrowserExtensionSettingsScreenState
                         _allowAllBrowsers
                             ? 'All detected browsers can connect. Turn off to allow only registered browsers below.'
                             : 'Only registered browsers toggled on below can access your vault.',
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: Colors.grey),
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
                       ),
                     ],
                   ),
                 ),
-                Switch(
+                AppSwitch(
                   value: _allowAllBrowsers,
                   onChanged: (isEnabled ?? false)
                       ? (value) async {
@@ -687,7 +689,7 @@ class _BrowserExtensionSettingsScreenState
             if (isLoading)
               const Padding(
                 padding: EdgeInsets.all(16),
-                child: CircularProgressIndicator(),
+                child: RoundedSpinner(),
               )
             else if (browsers.isEmpty)
               Padding(
@@ -695,8 +697,9 @@ class _BrowserExtensionSettingsScreenState
                 child: Center(
                   child: Text(
                     'No connected browsers detected',
-                    style: Theme.of(context).textTheme.bodyMedium
-                        ?.copyWith(color: Colors.grey),
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
               )
@@ -749,14 +752,17 @@ class _BrowserExtensionSettingsScreenState
                 const SizedBox(height: 4),
                 Text(
                   'Extension ID: $idPreview',
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: Colors.grey, fontFamily: 'Courier'),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    fontFamily: 'Courier',
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   '$sessionPreview • ${browser.requestCount} req${browser.lastConnectedRaw.isNotEmpty ? ' • ${_formatTime(browser.lastConnected)}' : ''}',
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: Colors.grey),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ],
             ),
@@ -777,10 +783,14 @@ class _BrowserExtensionSettingsScreenState
                     decoration: BoxDecoration(
                       color: browser.isConnected
                           ? (browser.isAllowed
-                                ? Colors.green.withValues(alpha: 0.12)
-                                : Colors.orange.withValues(alpha: 0.12))
+                                ? AppColors.success.withValues(alpha: 0.12)
+                                : AppColors.warningStrong.withValues(
+                                    alpha: 0.12,
+                                  ))
                           : (browser.isAllowed && browser.isRegistered
-                                ? Colors.blue.withValues(alpha: 0.12)
+                                ? AppColors.recordNeutral.withValues(
+                                    alpha: 0.12,
+                                  )
                                 : Colors.grey.withValues(alpha: 0.12)),
                       borderRadius: BorderRadius.circular(4),
                     ),
@@ -794,16 +804,20 @@ class _BrowserExtensionSettingsScreenState
                                 : (browser.isAllowed ? 'Allowed' : 'Blocked')),
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
                         color: browser.isConnected
-                            ? (browser.isAllowed ? Colors.green : Colors.orange)
+                            ? (browser.isAllowed
+                                  ? AppColors.success
+                                  : AppColors.warningStrong)
                             : (browser.isAllowed && browser.isRegistered
-                                  ? Colors.blue
-                                  : Colors.grey),
+                                  ? AppColors.recordNeutral
+                                  : Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant),
                         fontWeight: FontWeight.w500,
                       ),
                     ),
                   ),
                   const SizedBox(height: 6),
-                  Switch(
+                  AppSwitch(
                     value: _allowAllBrowsers ? true : browser.isAllowed,
                     onChanged: _allowAllBrowsers
                         ? null
@@ -893,13 +907,13 @@ class _BrowserExtensionSettingsScreenState
             height: 28,
             decoration: BoxDecoration(
               color: Theme.of(context).colorScheme.primary,
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(AppRadius.md),
             ),
             child: Center(
               child: Text(
                 step.toString(),
-                style: const TextStyle(
-                  color: Colors.white,
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.onPrimary,
                   fontWeight: FontWeight.bold,
                   fontSize: 14,
                 ),
@@ -919,8 +933,9 @@ class _BrowserExtensionSettingsScreenState
                 const SizedBox(height: 4),
                 Text(
                   description,
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: Colors.grey),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ],
             ),
@@ -1041,15 +1056,15 @@ class _BrowserExtensionSettingsScreenState
                 );
                 if (!context.mounted) return;
                 Navigator.pop(context);
-                ScaffoldMessenger.of(context).showSnackBar(
+                AppToast.snack(
+                  context,
                   SnackBar(content: Text('Access revoked for ${browser.name}')),
                 );
                 setState(() {}); // Refresh the browser list
               } catch (e) {
                 if (!context.mounted) return;
                 Navigator.pop(context);
-                ScaffoldMessenger.of(context)
-                    .showSnackBar(SnackBar(content: Text('Error: $e')));
+                AppToast.snack(context, SnackBar(content: Text('Error: $e')));
               }
             },
             icon: const Icon(Icons.link_off_rounded, size: 18),
@@ -1166,9 +1181,9 @@ class _BrowserExtensionSettingsScreenState
           padding: const EdgeInsets.all(22),
           decoration: BoxDecoration(
             color: isDark
-                ? const Color(0xFF181C2C).withValues(alpha: 0.96)
+                ? AppPalette.surfaceDark.withValues(alpha: 0.96)
                 : Colors.white.withValues(alpha: 0.95),
-            borderRadius: BorderRadius.circular(28),
+            borderRadius: BorderRadius.circular(AppRadius.lg),
             border: Border.all(color: MacosUiTokens.paneBorder(isDark)),
             boxShadow: [
               BoxShadow(
@@ -1193,7 +1208,10 @@ class _BrowserExtensionSettingsScreenState
               const SizedBox(height: 4),
               Text(
                 'Choose your browser engine to install NexxPass.',
-                style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: scheme.onSurfaceVariant,
+                ),
               ),
               const SizedBox(height: 16),
               MacosSettingsCard(
@@ -1205,13 +1223,13 @@ class _BrowserExtensionSettingsScreenState
                       width: 34,
                       height: 34,
                       decoration: BoxDecoration(
-                        shape: BoxShape.circle,
+                        borderRadius: AppRadius.radiusSm,
                         color: accent,
                       ),
-                      child: const Icon(
+                      child: Icon(
                         CupertinoIcons.globe,
                         size: 16,
-                        color: Colors.white,
+                        color: AppPalette.on(accent),
                       ),
                     ),
                     trailing: Icon(
@@ -1232,7 +1250,7 @@ class _BrowserExtensionSettingsScreenState
                       width: 34,
                       height: 34,
                       decoration: BoxDecoration(
-                        shape: BoxShape.circle,
+                        borderRadius: AppRadius.radiusSm,
                         color: MacosUiTokens.statusAmber(isDark),
                       ),
                       child: const Icon(

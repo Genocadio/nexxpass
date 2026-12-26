@@ -83,7 +83,7 @@ void main() {
 
       // Submit change
       await tester.runAsync(() async {
-        await tester.tap(find.widgetWithText(FilledButton, 'Update'));
+        await tester.tap(find.widgetWithText(FilledButton, 'Update Password'));
         await Future<void>.delayed(const Duration(milliseconds: 150));
       });
       await tester.pumpAndSettle();

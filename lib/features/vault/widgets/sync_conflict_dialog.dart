@@ -1,19 +1,19 @@
 import 'dart:ui';
+
 import 'package:material_ui/material_ui.dart';
+
 import '../../../app/tokens.dart';
-import '../../../core/rust/api/core.dart' as rust;
+import '../../../core/rust_api.dart' as rust;
 import '../../../services/sync/sync_conflict_service.dart';
 import '../../../services/vault_service.dart';
+import '../../../widgets/rounded_spinner.dart';
 
 /// Interactive modal dialog displaying a side-by-side field diff comparison
 /// between the canonical cloud version of a record and its locally conflicted copy.
 class SyncConflictResolutionDialog extends StatefulWidget {
   final SyncConflict conflict;
 
-  const SyncConflictResolutionDialog({
-    super.key,
-    required this.conflict,
-  });
+  const SyncConflictResolutionDialog({super.key, required this.conflict});
 
   static Future<void> show(BuildContext context, SyncConflict conflict) {
     return showDialog<void>(
@@ -44,12 +44,14 @@ class _SyncConflictResolutionDialogState
 
   Future<void> _loadRecords() async {
     try {
-      final current =
-          await VaultService.instance.getRecord(widget.conflict.originalUuid);
+      final current = await VaultService.instance.getRecord(
+        widget.conflict.originalUuid,
+      );
       rust.Record? conflicted;
       try {
-        conflicted = await VaultService.instance
-            .getRecord(widget.conflict.conflictedCopyUuid);
+        conflicted = await VaultService.instance.getRecord(
+          widget.conflict.conflictedCopyUuid,
+        );
       } catch (_) {}
 
       if (mounted) {
@@ -75,18 +77,20 @@ class _SyncConflictResolutionDialogState
       backgroundColor: Colors.transparent,
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
           child: Container(
             constraints: const BoxConstraints(maxWidth: 620),
             decoration: BoxDecoration(
               color: isDark
-                  ? const Color(0xFF161622).withValues(alpha: 0.95)
+                  ? AppPalette.surfaceDark.withValues(alpha: 0.95)
                   : Colors.white.withValues(alpha: 0.95),
-              borderRadius: BorderRadius.circular(24),
+              borderRadius: BorderRadius.circular(AppRadius.lg),
               border: Border.all(
-                color: Colors.amber.withValues(alpha: isDark ? 0.4 : 0.3),
+                color: AppColors.warningStrong.withValues(
+                  alpha: isDark ? 0.4 : 0.3,
+                ),
                 width: 1.5,
               ),
               boxShadow: [
@@ -100,7 +104,7 @@ class _SyncConflictResolutionDialogState
             child: _loading
                 ? const Padding(
                     padding: EdgeInsets.all(48),
-                    child: Center(child: CircularProgressIndicator()),
+                    child: Center(child: RoundedSpinner()),
                   )
                 : _buildContent(context, theme, isDark),
           ),
@@ -119,7 +123,11 @@ class _SyncConflictResolutionDialogState
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.info_outline, size: 48, color: Colors.orange),
+            const Icon(
+              Icons.info_outline,
+              size: 48,
+              color: AppColors.warningStrong,
+            ),
             const SizedBox(height: 12),
             const Text(
               'Conflicted record is no longer available.',
@@ -128,8 +136,9 @@ class _SyncConflictResolutionDialogState
             const SizedBox(height: 16),
             FilledButton(
               onPressed: () {
-                SyncConflictStore.instance
-                    .dismissConflict(widget.conflict.originalUuid);
+                SyncConflictStore.instance.dismissConflict(
+                  widget.conflict.originalUuid,
+                );
                 Navigator.of(context).pop();
               },
               child: const Text('Dismiss'),
@@ -151,12 +160,12 @@ class _SyncConflictResolutionDialogState
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: Colors.amber.withValues(alpha: 0.15),
-                  shape: BoxShape.circle,
+                  color: AppColors.warningStrong.withValues(alpha: 0.15),
+                  borderRadius: AppRadius.radiusSm,
                 ),
                 child: const Icon(
                   Icons.sync_problem_rounded,
-                  color: Colors.amber,
+                  color: AppColors.warningStrong,
                   size: 24,
                 ),
               ),
@@ -283,8 +292,9 @@ class _SyncConflictResolutionDialogState
                     ? null
                     : () async {
                         setState(() => _busy = true);
-                        await SyncConflictStore.instance
-                            .resolveKeepBoth(widget.conflict);
+                        await SyncConflictStore.instance.resolveKeepBoth(
+                          widget.conflict,
+                        );
                         if (context.mounted) Navigator.of(context).pop();
                       },
                 child: const Text('Keep Both'),
@@ -294,8 +304,9 @@ class _SyncConflictResolutionDialogState
                     ? null
                     : () async {
                         setState(() => _busy = true);
-                        await SyncConflictStore.instance
-                            .resolveKeepConflicted(widget.conflict);
+                        await SyncConflictStore.instance.resolveKeepConflicted(
+                          widget.conflict,
+                        );
                         if (context.mounted) Navigator.of(context).pop();
                       },
                 child: const Text('Keep Conflicted Copy'),
@@ -305,8 +316,9 @@ class _SyncConflictResolutionDialogState
                     ? null
                     : () async {
                         setState(() => _busy = true);
-                        await SyncConflictStore.instance
-                            .resolveKeepCurrent(widget.conflict);
+                        await SyncConflictStore.instance.resolveKeepCurrent(
+                          widget.conflict,
+                        );
                         if (context.mounted) Navigator.of(context).pop();
                       },
                 child: const Text('Keep Cloud Version'),
@@ -332,12 +344,12 @@ class _SyncConflictResolutionDialogState
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: differs
-            ? Colors.amber.withValues(alpha: isDark ? 0.12 : 0.08)
+            ? AppColors.warningStrong.withValues(alpha: isDark ? 0.12 : 0.08)
             : (isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.04)),
         borderRadius: BorderRadius.circular(AppRadius.md),
         border: Border.all(
           color: differs
-              ? Colors.amber.withValues(alpha: 0.35)
+              ? AppColors.warningStrong.withValues(alpha: 0.35)
               : Colors.transparent,
           width: 1,
         ),
@@ -352,16 +364,18 @@ class _SyncConflictResolutionDialogState
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.bold,
-                  color: differs ? Colors.amber : Colors.grey,
+                  color: differs ? AppColors.warningStrong : Colors.grey,
                 ),
               ),
               if (differs) ...[
                 const SizedBox(width: 6),
                 Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 1,
+                  ),
                   decoration: BoxDecoration(
-                    color: Colors.amber.withValues(alpha: 0.2),
+                    color: AppColors.warningStrong.withValues(alpha: 0.2),
                     borderRadius: BorderRadius.circular(4),
                   ),
                   child: const Text(
@@ -369,7 +383,7 @@ class _SyncConflictResolutionDialogState
                     style: TextStyle(
                       fontSize: 9,
                       fontWeight: FontWeight.bold,
-                      color: Colors.amber,
+                      color: AppColors.warningStrong,
                     ),
                   ),
                 ),

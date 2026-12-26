@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'rounded_spinner.dart';
+
 /// Indeterminate spinner for a [FilledButton] that is busy.
 ///
 /// The arc is painted in [ColorScheme.primary], which is also
@@ -30,7 +32,7 @@ class FilledButtonSpinner extends StatelessWidget {
   Widget build(BuildContext context) {
     return SizedBox.square(
       dimension: size,
-      child: CircularProgressIndicator(
+      child: RoundedSpinner(
         strokeWidth: 2,
         color: Theme.of(context).colorScheme.primary,
       ),

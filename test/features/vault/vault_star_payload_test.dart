@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nexxpass/core/rust/api/core.dart' as rust;
+import 'package:nexxpass/core/rust_api.dart' as rust;
 import 'package:nexxpass/features/vault/screens/record_detail_screen.dart';
 import 'package:nexxpass/services/vault_service.dart';
 
@@ -31,7 +31,8 @@ void main() {
     setUp(() async {
       fakeVault = _SpyVaultService(hasVault: true);
       await fakeVault.unlockVault(
-          Uint8List.fromList('testpassword123'.codeUnits));
+        Uint8List.fromList('testpassword123'.codeUnits),
+      );
       VaultService.instance = fakeVault;
     });
 
@@ -52,126 +53,147 @@ void main() {
     /// string. Any dropped field shows up as a diff rather than as a record
     /// that quietly lost its credential.
     String fingerprint(rust.Record r) => <String, Object?>{
-          'title': r.title,
-          'username': r.username,
-          'password': r.password,
-          'url': r.url,
-          'totpSecret': r.totpSecret,
-          'uris': r.uris.map((u) => u.uri).toList(),
-          'notes': r.notes,
-          'archived': r.archived,
-          'createdAt': r.createdAt,
-          'recordType': r.recordType,
-          'login': r.login,
-          'secureNote': r.secureNote,
-          'card': r.card,
-          'identity': r.identity,
-          'sshKey': r.sshKey,
-          'wifi': r.wifi,
-          'database': r.database,
-          'apiCredential': r.apiCredential,
-          'passkey': r.passkey,
-          'customFields': r.customFields,
-          'securityQuestions': r.securityQuestions,
-          'passwordHistory': r.passwordHistory,
-          'linkedRecords': r.linkedRecords,
-          'folderUuid': r.folderUuid,
-          'attachments': r.attachments,
-          'trashedAt': r.trashedAt,
-        }.toString();
+      'title': r.title,
+      'username': r.username,
+      'password': r.password,
+      'url': r.url,
+      'totpSecret': r.totpSecret,
+      'uris': r.uris.map((u) => u.uri).toList(),
+      'notes': r.notes,
+      'archived': r.archived,
+      'createdAt': r.createdAt,
+      'recordType': r.recordType,
+      'login': r.login,
+      'secureNote': r.secureNote,
+      'card': r.card,
+      'identity': r.identity,
+      'sshKey': r.sshKey,
+      'wifi': r.wifi,
+      'database': r.database,
+      'apiCredential': r.apiCredential,
+      'passkey': r.passkey,
+      'customFields': r.customFields,
+      'securityQuestions': r.securityQuestions,
+      'passwordHistory': r.passwordHistory,
+      'linkedRecords': r.linkedRecords,
+      'folderUuid': r.folderUuid,
+      'attachments': r.attachments,
+      'trashedAt': r.trashedAt,
+    }.toString();
 
     testWidgets(
-        'a login holding a passkey, custom fields and history keeps all of it',
-        (tester) async {
-      final uuid = await fakeVault.addRecord(rust.NewRecord(
-        title: 'GitHub',
-        username: 'ada@example.com',
-        password: 'hunter2',
-        tags: const ['work'],
-        recordType: rust.RecordType.login,
-        uris: const [],
-        login: rust.LoginData(
-          username: 'ada@example.com',
-          password: 'hunter2',
-          secondPassword: 'second-secret',
-          passwordChangedAt: 1700000000,
-          totp: null,
-          uris: const [],
-        ),
-        passkey: rust.PasskeyData(
-          credentialId: 'Y3JlZGVudGlhbC1pZA',
-          rpId: 'github.com',
-          rpName: 'GitHub',
-          privateKey: 'cHJpdmF0ZS1rZXktaGVyZQ',
-          publicKeyCose: 'oQFB',
-          signCount: 7,
-          discoverable: true,
-          transports: const ['internal'],
-        ),
-        customFields: [
-          rust.CustomField(
-            name: 'recovery code',
-            value: 'RC-1234-5678',
-            fieldType: 'secret',
-            section: 'Recovery',
-            sortOrder: 0,
+      'a login holding a passkey, custom fields and history keeps all of it',
+      (tester) async {
+        final uuid = await fakeVault.addRecord(
+          rust.NewRecord(
+            title: 'GitHub',
+            username: 'ada@example.com',
+            password: 'hunter2',
+            tags: const ['work'],
+            recordType: rust.RecordType.login,
+            uris: const [],
+            login: rust.LoginData(
+              username: 'ada@example.com',
+              password: 'hunter2',
+              secondPassword: 'second-secret',
+              passwordChangedAt: 1700000000,
+              totp: null,
+              uris: const [],
+            ),
+            passkey: rust.PasskeyData(
+              credentialId: 'Y3JlZGVudGlhbC1pZA',
+              rpId: 'github.com',
+              rpName: 'GitHub',
+              privateKey: 'cHJpdmF0ZS1rZXktaGVyZQ',
+              publicKeyCose: 'oQFB',
+              signCount: 7,
+              discoverable: true,
+              transports: const ['internal'],
+            ),
+            customFields: [
+              rust.CustomField(
+                name: 'recovery code',
+                value: 'RC-1234-5678',
+                fieldType: 'secret',
+                section: 'Recovery',
+                sortOrder: 0,
+              ),
+            ],
+            securityQuestions: [
+              rust.SecurityQuestion(
+                question: "First pet's name?",
+                answer: 'Rex',
+              ),
+            ],
+            passwordHistory: [
+              rust.PasswordHistoryEntry(
+                password: 'older',
+                changedAt: 1700000000,
+              ),
+            ],
           ),
-        ],
-        securityQuestions: [
-          rust.SecurityQuestion(question: "First pet's name?", answer: 'Rex'),
-        ],
-        passwordHistory: [
-          rust.PasswordHistoryEntry(password: 'older', changedAt: 1700000000),
-        ],
-      ));
+        );
 
-      final before = await fakeVault.getRecord(uuid);
-      final beforeFingerprint = fingerprint(before);
+        final before = await fakeVault.getRecord(uuid);
+        final beforeFingerprint = fingerprint(before);
 
-      await pumpDetail(tester, uuid);
-      await tester.tap(find.byTooltip('Add to favorites'));
-      await tester.pumpAndSettle();
+        await pumpDetail(tester, uuid);
+        await tester.tap(find.byTooltip('Add to favorites'));
+        await tester.pumpAndSettle();
 
-      final starred = await fakeVault.getRecord(uuid);
-      expect(fingerprint(starred), beforeFingerprint,
-          reason: 'a star must not change a single field but the tags');
-      expect(starred.passkey?.privateKey, 'cHJpdmF0ZS1rZXktaGVyZQ',
-          reason: 'this is what the bug used to delete');
-      expect(starred.login?.secondPassword, 'second-secret');
-      expect(starred.customFields.single.value, 'RC-1234-5678');
-      expect(starred.securityQuestions.single.answer, 'Rex');
-      expect(starred.passwordHistory.single.password, 'older');
-      expect(starred.tags, containsAll(['work', 'fav']));
-      expect(find.byTooltip('Remove from favorites'), findsOneWidget);
+        final starred = await fakeVault.getRecord(uuid);
+        expect(
+          fingerprint(starred),
+          beforeFingerprint,
+          reason: 'a star must not change a single field but the tags',
+        );
+        expect(
+          starred.passkey?.privateKey,
+          'cHJpdmF0ZS1rZXktaGVyZQ',
+          reason: 'this is what the bug used to delete',
+        );
+        expect(starred.login?.secondPassword, 'second-secret');
+        expect(starred.customFields.single.value, 'RC-1234-5678');
+        expect(starred.securityQuestions.single.answer, 'Rex');
+        expect(starred.passwordHistory.single.password, 'older');
+        expect(starred.tags, containsAll(['work', 'fav']));
+        expect(find.byTooltip('Remove from favorites'), findsOneWidget);
 
-      // …and unstarring takes only the tag back off.
-      await tester.tap(find.byTooltip('Remove from favorites'));
-      await tester.pumpAndSettle();
+        // …and unstarring takes only the tag back off.
+        await tester.tap(find.byTooltip('Remove from favorites'));
+        await tester.pumpAndSettle();
 
-      final unstarred = await fakeVault.getRecord(uuid);
-      expect(fingerprint(unstarred), beforeFingerprint,
-          reason: 'an unstar is just as narrow as a star');
-      expect(unstarred.tags, ['work']);
-      expect(unstarred.passkey, isNotNull);
-      await tester.pumpWidget(const SizedBox());
-    });
+        final unstarred = await fakeVault.getRecord(uuid);
+        expect(
+          fingerprint(unstarred),
+          beforeFingerprint,
+          reason: 'an unstar is just as narrow as a star',
+        );
+        expect(unstarred.tags, ['work']);
+        expect(unstarred.passkey, isNotNull);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
 
-    testWidgets('a Wi-Fi record keeps its network name and password',
-        (tester) async {
-      final uuid = await fakeVault.addRecord(rust.NewRecord(
-        title: 'Home Wi-Fi',
-        username: '',
-        password: '',
-        tags: const [],
-        recordType: rust.RecordType.wifi,
-        uris: const [],
-        wifi: rust.WifiData(
-          ssid: 'CasaWiFi',
-          security: 'wpa3',
-          password: 'router-secret',
-          hidden: true,
+    testWidgets('a Wi-Fi record keeps its network name and password', (
+      tester,
+    ) async {
+      final uuid = await fakeVault.addRecord(
+        rust.NewRecord(
+          title: 'Home Wi-Fi',
+          username: '',
+          password: '',
+          tags: const [],
+          recordType: rust.RecordType.wifi,
+          uris: const [],
+          wifi: rust.WifiData(
+            ssid: 'CasaWiFi',
+            security: 'wpa3',
+            password: 'router-secret',
+            hidden: true,
+          ),
         ),
-      ));
+      );
 
       final beforeFingerprint = fingerprint(await fakeVault.getRecord(uuid));
 
@@ -187,52 +209,62 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('the star goes through the narrow tag write, never a full edit',
-        (tester) async {
-      final uuid = await fakeVault.addRecord(rust.NewRecord(
-        title: 'SSH key',
-        username: '',
-        password: '',
-        tags: const [],
-        recordType: rust.RecordType.sshKey,
-        uris: const [],
-        sshKey: rust.SshKeyData(
-          privateKey: 'LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0t',
-          publicKey: 'ssh-ed25519 AAAA',
-          keyType: 'ed25519',
-          comment: 'deploy',
-        ),
-      ));
+    testWidgets(
+      'the star goes through the narrow tag write, never a full edit',
+      (tester) async {
+        final uuid = await fakeVault.addRecord(
+          rust.NewRecord(
+            title: 'SSH key',
+            username: '',
+            password: '',
+            tags: const [],
+            recordType: rust.RecordType.sshKey,
+            uris: const [],
+            sshKey: rust.SshKeyData(
+              privateKey: 'LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0t',
+              publicKey: 'ssh-ed25519 AAAA',
+              keyType: 'ed25519',
+              comment: 'deploy',
+            ),
+          ),
+        );
 
-      fakeVault.calls.clear();
-      await pumpDetail(tester, uuid);
-      fakeVault.calls.clear();
+        fakeVault.calls.clear();
+        await pumpDetail(tester, uuid);
+        fakeVault.calls.clear();
 
-      await tester.tap(find.byTooltip('Add to favorites'));
-      await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Add to favorites'));
+        await tester.pumpAndSettle();
 
-      expect(fakeVault.calls, ['updateRecordTags'],
-          reason: 'a star must not be able to rewrite the payload at all — '
-              'no full-record write may happen, not even a correct one');
-      await tester.pumpWidget(const SizedBox());
-    });
+        expect(
+          fakeVault.calls,
+          ['updateRecordTags'],
+          reason:
+              'a star must not be able to rewrite the payload at all — '
+              'no full-record write may happen, not even a correct one',
+        );
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
 
     testWidgets('a starred SSH key sorts first in the list without losing '
         'its private key', (tester) async {
-      final uuid = await fakeVault.addRecord(rust.NewRecord(
-        title: 'SSH key',
-        username: '',
-        password: '',
-        tags: const [],
-        recordType: rust.RecordType.sshKey,
-        uris: const [],
-        sshKey: rust.SshKeyData(
-          privateKey: 'LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0t',
-          publicKey: 'ssh-ed25519 AAAA',
-          keyType: 'ed25519',
-          comment: 'deploy',
+      final uuid = await fakeVault.addRecord(
+        rust.NewRecord(
+          title: 'SSH key',
+          username: '',
+          password: '',
+          tags: const [],
+          recordType: rust.RecordType.sshKey,
+          uris: const [],
+          sshKey: rust.SshKeyData(
+            privateKey: 'LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0t',
+            publicKey: 'ssh-ed25519 AAAA',
+            keyType: 'ed25519',
+            comment: 'deploy',
+          ),
         ),
-      ));
+      );
 
       await pumpDetail(tester, uuid);
       await tester.tap(find.byTooltip('Add to favorites'));
@@ -240,9 +272,13 @@ void main() {
 
       final stored = await fakeVault.getRecord(uuid);
       expect(stored.sshKey?.privateKey, 'LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0t');
-      expect(stored.favorite, isTrue,
-          reason: 'the derived flag follows the tag, so the autofill '
-              'tie-break that reads `favorite` agrees with the UI');
+      expect(
+        stored.favorite,
+        isTrue,
+        reason:
+            'the derived flag follows the tag, so the autofill '
+            'tie-break that reads `favorite` agrees with the UI',
+      );
       expect(fakeVault.storedSummaries.first.uuid, uuid);
       await tester.pumpWidget(const SizedBox());
     });

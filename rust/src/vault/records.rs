@@ -56,6 +56,11 @@ pub enum RecordType {
     /// inside the record envelope like every other secret. Appended last so
     /// existing variant indices stay stable.
     Passkey,
+    /// Environment variables for one project and stage (`docs/cli-env.md`).
+    /// Never offered by autofill. Appended last so indices stay stable;
+    /// app versions before it quarantine such records instead of showing
+    /// them.
+    Environment,
 }
 
 impl Zeroize for RecordType {
@@ -226,20 +231,6 @@ pub struct AttachmentRef {
     pub created_at: i64,
 }
 
-#[cfg(test)]
-mod attachment_ref_tests {
-    use super::AttachmentRef;
-
-    #[test]
-    fn older_attachment_refs_default_to_no_sync_id() {
-        let reference: AttachmentRef = serde_json::from_str(
-            r#"{"aid":3,"filename":"file.pdf","mime":"application/pdf","size":10,"created_at":1}"#,
-        )
-        .unwrap();
-        assert!(reference.sync_id.is_empty());
-    }
-}
-
 /// How a stored URI is compared against the site requesting a fill.
 ///
 /// Fieldless, so there is nothing secret to zeroise; see [`RecordType`].
@@ -405,6 +396,51 @@ pub struct DatabaseData {
     pub options: Vec<CustomField>,
 }
 
+/// Environment variables for one `(project, stage)`, e.g. `billing-api` /
+/// `production` (`docs/cli-env.md`). One record per stage, so stages sync,
+/// merge and (later) share independently.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct EnvironmentData {
+    /// Project slug, e.g. `billing-api`; groups stages in the app and CLI.
+    pub project: String,
+    /// Stage name, e.g. `development`, `staging`, `production`.
+    pub stage: String,
+    /// Always ask before handing these to the CLI; approvals are never
+    /// remembered. On by default for production-like stage names.
+    #[serde(default)]
+    pub protected: bool,
+    /// Variables in `.env` order.
+    #[serde(default)]
+    pub entries: Vec<EnvVar>,
+}
+
+/// One environment variable.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct EnvVar {
+    /// A POSIX name: `[A-Za-z_][A-Za-z0-9_]*`.
+    pub key: String,
+    /// The value; `${OTHER}` expands from the same stage.
+    pub value: String,
+    /// Masked in the app and in `nxp run --mask` output. Defaults to true:
+    /// unknown means secret.
+    #[serde(default = "default_true")]
+    pub secret: bool,
+    /// A comment, kept on `.env` import and export.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    /// Kept but not exported (`# KEY=value` in a `.env`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub disabled: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 /// API key, bearer/basic token and OAuth client credential shapes.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct ApiCredentialData {
@@ -477,6 +513,35 @@ pub struct PasskeyData {
     /// Transports reported to Relying Parties (e.g. `["internal"]`).
     #[serde(default = "default_passkey_transports")]
     pub transports: Vec<String>,
+    /// base64url 32-byte PRF (hmac-secret) secret used when the user was
+    /// verified; what sites' `prf` outputs are derived from (fido2.rs).
+    /// None for passkeys made before PRF support or imported without one.
+    /// Changing or losing it changes every key a site derived, so it is
+    /// carried over on every edit and travels with the record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prf_cred_with_uv: Option<String>,
+    /// The CTAP2 without-UV secret. Never answered (results need UV); kept
+    /// so an export carries the full hmac-secret pair.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prf_cred_without_uv: Option<String>,
+}
+
+impl PasskeyData {
+    /// Keeps `previous`'s PRF secrets when this is the same credential and
+    /// carries none itself: the app edits records through a projection
+    /// without them, and dropping one would break every site-derived key.
+    pub fn keep_prf_secrets_from(&mut self, previous: Option<&PasskeyData>) {
+        let Some(prev) = previous else { return };
+        if prev.credential_id != self.credential_id {
+            return;
+        }
+        if self.prf_cred_with_uv.is_none() {
+            self.prf_cred_with_uv = prev.prf_cred_with_uv.clone();
+        }
+        if self.prf_cred_without_uv.is_none() {
+            self.prf_cred_without_uv = prev.prf_cred_without_uv.clone();
+        }
+    }
 }
 
 fn default_passkey_transports() -> Vec<String> {
@@ -589,6 +654,10 @@ pub struct RecordPlaintext {
     pub database: Option<DatabaseData>,
     #[serde(default)]
     pub api_credential: Option<ApiCredentialData>,
+    /// Skipped when empty so records of every other type serialise exactly
+    /// as before (older app versions ignore the absent field).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<EnvironmentData>,
     /// A passkey (WebAuthn/FIDO2) credential. May ride alongside a `login`
     /// payload (a login that also holds a passkey) or stand alone on a
     /// `Passkey`-type record.
@@ -797,4 +866,18 @@ pub fn decrypt_record_v2(
     let record: RecordPlaintext = serde_json::from_slice(&padded[RECORD_LEN_PREFIX..end])
         .map_err(|e| deserialise_error("v2", e))?;
     Ok(record)
+}
+
+#[cfg(test)]
+mod attachment_ref_tests {
+    use super::AttachmentRef;
+
+    #[test]
+    fn older_attachment_refs_default_to_no_sync_id() {
+        let reference: AttachmentRef = serde_json::from_str(
+            r#"{"aid":3,"filename":"file.pdf","mime":"application/pdf","size":10,"created_at":1}"#,
+        )
+        .unwrap();
+        assert!(reference.sync_id.is_empty());
+    }
 }

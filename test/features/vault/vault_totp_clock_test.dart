@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nexxpass/core/rust/api/core.dart' as rust;
+import 'package:nexxpass/core/rust_api.dart' as rust;
 import 'package:nexxpass/features/autofill/autofill_platform_service.dart';
 import 'package:nexxpass/features/vault/screens/vault_home_screen.dart';
 import 'package:nexxpass/services/clipboard_service.dart';
@@ -12,6 +12,8 @@ import 'package:nexxpass/services/vault_service.dart';
 import '../../helpers/autofill_platform_service_fake.dart';
 import '../../helpers/totp_service_fake.dart';
 import '../../helpers/vault_service_fake.dart';
+
+import 'package:nexxpass/widgets/rounded_progress_ring.dart';
 
 void main() {
   late FakeVaultService fakeVault;
@@ -87,7 +89,12 @@ void main() {
     );
   });
 
+  /// A phone: the dashboard's scope cards (a window 768 or wider gets the
+  /// tablet layout instead).
   Future<void> pumpHome(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1170, 2532);
+    tester.view.devicePixelRatio = 3.0;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(
       const ProviderScope(child: MaterialApp(home: VaultHomeScreen())),
     );
@@ -96,7 +103,7 @@ void main() {
 
   /// The dashboard lists no rows — the clock lives on a list page.
   Future<void> openAllList(WidgetTester tester) async {
-    await tester.tap(find.text('All'));
+    await tester.tap(find.text('All').last);
     await tester.pumpAndSettle();
   }
 
@@ -114,16 +121,12 @@ void main() {
 
     // The ring counts the current step down off the wall clock.
     final before = tester
-        .widget<CircularProgressIndicator>(
-          find.byType(CircularProgressIndicator),
-        )
-        .value!;
+        .widget<RoundedProgressRing>(find.byType(RoundedProgressRing))
+        .value;
     await tester.pump(const Duration(seconds: 1));
     final after = tester
-        .widget<CircularProgressIndicator>(
-          find.byType(CircularProgressIndicator),
-        )
-        .value!;
+        .widget<RoundedProgressRing>(find.byType(RoundedProgressRing))
+        .value;
     expect(before, inInclusiveRange(0.0, 1.0));
     expect(after, isNot(before));
   });
@@ -142,7 +145,7 @@ void main() {
     // The code was already in hand, so copying does not hit the bridge again.
     expect(fakeTotp.generatedFor, ['JBSWY3DPEHPK3PXP']);
     expect(clipboardText, '123456');
-    expect(find.text('2FA code copied.'), findsOneWidget);
+    expect(find.text('2FA code copied'), findsOneWidget);
     // Copying is not a navigation: the code stays on the row.
     expect(find.text('123 456'), findsOneWidget);
 

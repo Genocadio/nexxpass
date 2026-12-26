@@ -6,6 +6,20 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/tokens.dart';
 
+// Concentric corners, derived from the sizes: the 44-pt centre button keeps
+// the control radius and sits 8 pt inside the 60-pt dock, so the dock's
+// corner is 8 + 8 = 16 (the same as the macOS window corner); the 38-pt
+// active-tab highlight sits 11 pt in, so its corner is 16 - 11 = 5.
+const double _dockHeight = 60;
+const double _centerButton = 44;
+const double _dockRadius = AppRadius.sm + (_dockHeight - _centerButton) / 2;
+const double _tabHighlight = 24 + 6 * 2 + 2; // icon + padding + border
+const double _tabRadius = _dockRadius - (_dockHeight - _tabHighlight) / 2;
+const BorderRadius _dockCorners = BorderRadius.all(
+  Radius.circular(_dockRadius),
+);
+const BorderRadius _tabCorners = BorderRadius.all(Radius.circular(_tabRadius));
+
 /// An individual navigation target inside [AppDock].
 class AppDockItem {
   final IconData icon;
@@ -35,7 +49,7 @@ class AppDockItem {
 ///   visibly refract and blur underneath.
 /// - Unclipped dual-layer ambient and depth shadows.
 /// - Specular glass highlight border (`1.4px`).
-/// - Modern monochrome palette: active tab has a subtle pill background highlight
+/// - Modern monochrome palette: active tab has a subtle rounded-square highlight
 ///   with solid deep black (light) / white (dark) icon. Inactive tabs are high-contrast slate.
 /// - Integrated high-contrast center action button.
 class AppDock extends StatelessWidget {
@@ -76,10 +90,10 @@ class AppDock extends StatelessWidget {
 
     final dockSurface = Container(
       decoration: BoxDecoration(
-        borderRadius: AppRadius.pillAll,
+        borderRadius: _dockCorners,
         // Crisp frosted glass background with high contrast in light mode
         color: isDark
-            ? const Color(0xFF14141E).withValues(alpha: skipBlur ? 0.94 : 0.65)
+            ? AppPalette.surfaceDark.withValues(alpha: skipBlur ? 0.94 : 0.65)
             : Colors.white.withValues(alpha: skipBlur ? 0.96 : 0.92),
         border: Border.all(
           color: isDark
@@ -94,7 +108,7 @@ class AppDock extends StatelessWidget {
           // Subtle glass specular gradient sheen
           Container(
             decoration: BoxDecoration(
-              borderRadius: AppRadius.pillAll,
+              borderRadius: _dockCorners,
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
@@ -119,13 +133,16 @@ class AppDock extends StatelessWidget {
               children: [
                 // Left items
                 for (final item in leftItems)
-                  Expanded(child: _DockIconSlot(item: item, isDark: isDark)),
+                  Expanded(
+                    child: _DockIconSlot(item: item, isDark: isDark),
+                  ),
 
                 // Center Action Button
                 if (hasCenter)
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: centerWidget ??
+                    child:
+                        centerWidget ??
                         _DefaultCenterButton(
                           tooltip: centerActionTooltip,
                           onPressed: onCenterAction!,
@@ -135,7 +152,9 @@ class AppDock extends StatelessWidget {
 
                 // Right items
                 for (final item in rightItems)
-                  Expanded(child: _DockIconSlot(item: item, isDark: isDark)),
+                  Expanded(
+                    child: _DockIconSlot(item: item, isDark: isDark),
+                  ),
               ],
             ),
           ),
@@ -146,9 +165,9 @@ class AppDock extends StatelessWidget {
     return RepaintBoundary(
       child: Container(
         margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        height: 60,
+        height: _dockHeight,
         decoration: BoxDecoration(
-          borderRadius: AppRadius.pillAll,
+          borderRadius: _dockCorners,
           // Dual-layer unclipped shadows with enhanced light mode depth
           boxShadow: [
             BoxShadow(
@@ -168,7 +187,7 @@ class AppDock extends StatelessWidget {
           ],
         ),
         child: ClipRRect(
-          borderRadius: AppRadius.pillAll,
+          borderRadius: _dockCorners,
           child: skipBlur
               ? dockSurface
               : BackdropFilter(
@@ -185,21 +204,16 @@ class _DockIconSlot extends StatelessWidget {
   final AppDockItem item;
   final bool isDark;
 
-  const _DockIconSlot({
-    required this.item,
-    required this.isDark,
-  });
+  const _DockIconSlot({required this.item, required this.isDark});
 
   @override
   Widget build(BuildContext context) {
-    // High-contrast scheme: active is solid black (light) / white (dark) with pill bg
+    // High-contrast scheme: active is solid black (light) / white (dark) with a rounded-square bg
     // Inactive is crisp slate-600 (light) / zinc-400 (dark) for full WCAG AA contrast
     final activeColor = isDark
         ? const Color(0xFFFFFFFF)
         : const Color(0xFF111114);
-    final inactiveColor = isDark
-        ? const Color(0xFFA1A1AA)
-        : const Color(0xFF4B5563);
+    final inactiveColor = isDark ? Color(0xFF9A9AA0) : Color(0xFF55555B);
 
     return Center(
       child: Tooltip(
@@ -208,23 +222,23 @@ class _DockIconSlot extends StatelessWidget {
           color: Colors.transparent,
           child: InkWell(
             onTap: item.onTap,
-            borderRadius: AppRadius.pillAll,
+            borderRadius: _tabCorners,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 200),
               curve: Curves.easeOutCubic,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               decoration: BoxDecoration(
-                borderRadius: AppRadius.pillAll,
+                borderRadius: _tabCorners,
                 color: item.isSelected
                     ? (isDark
-                        ? Colors.white.withValues(alpha: 0.14)
-                        : const Color(0xFF111114).withValues(alpha: 0.09))
+                          ? Colors.white.withValues(alpha: 0.14)
+                          : const Color(0xFF111114).withValues(alpha: 0.09))
                     : Colors.transparent,
                 border: Border.all(
                   color: item.isSelected
                       ? (isDark
-                          ? Colors.white.withValues(alpha: 0.20)
-                          : Colors.black.withValues(alpha: 0.10))
+                            ? Colors.white.withValues(alpha: 0.20)
+                            : Colors.black.withValues(alpha: 0.10))
                       : Colors.transparent,
                   width: 1.0,
                 ),
@@ -253,7 +267,7 @@ class _DockIconSlot extends StatelessWidget {
                         width: 7,
                         height: 7,
                         decoration: BoxDecoration(
-                          color: item.badgeColor ?? const Color(0xFFFF453A),
+                          color: item.badgeColor ?? AppPalette.redLight,
                           shape: BoxShape.circle,
                         ),
                       ),
@@ -284,14 +298,14 @@ class _DefaultCenterButton extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       child: Container(
-        width: 44,
-        height: 44,
+        width: _centerButton,
+        height: _centerButton,
         decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: const Color(0xFFB46EFA),
+          borderRadius: AppRadius.radiusSm,
+          color: AppPalette.accent(isDark),
           boxShadow: [
             BoxShadow(
-              color: const Color(0xFFB46EFA).withValues(alpha: 0.45),
+              color: Colors.black.withValues(alpha: isDark ? 0.4 : 0.18),
               blurRadius: 14,
               offset: const Offset(0, 3),
             ),
@@ -300,13 +314,15 @@ class _DefaultCenterButton extends StatelessWidget {
         child: Material(
           color: Colors.transparent,
           child: InkWell(
-            customBorder: const CircleBorder(),
+            customBorder: const RoundedRectangleBorder(
+              borderRadius: AppRadius.radiusSm,
+            ),
             onTap: onPressed,
-            child: const Center(
+            child: Center(
               child: Icon(
                 Icons.add_rounded,
                 size: 26,
-                color: Colors.white,
+                color: AppPalette.onAccent(isDark),
               ),
             ),
           ),

@@ -1,11 +1,9 @@
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexxpass/app/app.dart';
-import 'package:nexxpass/core/rust/api/core.dart' as rust;
+import 'package:nexxpass/core/rust_api.dart' as rust;
 import 'package:nexxpass/features/authentication/screens/create_vault_screen.dart';
 import 'package:nexxpass/features/authentication/screens/unlock_screen.dart';
 import 'package:nexxpass/features/onboarding/screens/onboarding_screen.dart';
@@ -25,9 +23,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'helpers/autofill_platform_service_fake.dart';
 import 'helpers/vault_service_fake.dart';
 
+import 'package:nexxpass/core/utils/platform_ui.dart';
+
 /// SecuritySettingsScreen calls the quick-unlock switch "Touch ID" on macOS.
 String get _quickUnlockLabel =>
-    Platform.isMacOS ? 'Unlock with Touch ID' : 'Use biometrics to unlock';
+    isMacOSUi ? 'Unlock with Touch ID' : 'Use biometrics to unlock';
 
 /// Opens the new-record menu through whichever add affordance the current
 /// layout uses: the floating dock on mobile, the top-bar button on desktop.
@@ -103,7 +103,10 @@ void main() {
         expect(find.text('Master password'), findsOneWidget);
         expect(find.byType(TextField), findsOneWidget);
         // When empty and no biometrics, locked icon is displayed
-        expect(find.byIcon(Icons.lock_outline_rounded), findsAtLeastNWidgets(1));
+        expect(
+          find.byIcon(Icons.lock_outline_rounded),
+          findsAtLeastNWidgets(1),
+        );
 
         // When text is entered, unlock icon appears and can be submitted
         await tester.enterText(find.byType(TextField), 'password123');
@@ -154,7 +157,7 @@ void main() {
 
         // The "Lock Vault Now" tile is intentionally hidden on macOS, where
         // locking is handled by the window/menu-bar close behaviour.
-        if (!Platform.isMacOS) {
+        if (!isMacOSUi) {
           await tester.scrollUntilVisible(
             find.text('Lock Vault Now'),
             100.0,

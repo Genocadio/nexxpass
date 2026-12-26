@@ -9,7 +9,7 @@
     android:paddingTop="10dp"
     android:paddingBottom="10dp"
     android:minHeight="54dp"
-    android:background="@android:color/transparent">
+    android:background="@color/nexxpass_unlock_surface">
 
     <ImageView
         android:id="@+id/autofill_icon"
@@ -31,7 +31,7 @@
             android:layout_height="wrap_content"
             android:textSize="15sp"
             android:textStyle="bold"
-            android:textColor="?android:attr/textColorPrimary"
+            android:textColor="@color/nexxpass_unlock_on_surface"
             android:ellipsize="end"
             android:maxLines="1" />
 
@@ -40,7 +40,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:textSize="13sp"
-            android:textColor="?android:attr/textColorSecondary"
+            android:textColor="@color/nexxpass_unlock_on_surface_variant"
             android:ellipsize="end"
             android:maxLines="1" />
     </LinearLayout>

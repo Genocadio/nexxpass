@@ -43,9 +43,18 @@ pub const FLAG_AT: u8 = 0x40;
 
 /// Credential id length in bytes (128-bit, the WebAuthn minimum).
 const CREDENTIAL_ID_LEN: usize = 32;
-/// AAGUID reported for this software authenticator — all zeros, the
-/// convention for a non-hardware, non-attested authenticator.
-const AAGUID: [u8; 16] = [0u8; 16];
+/// NexxPass's AAGUID, `f73cfca6-65db-4109-b343-2fd549433015`: the 16 bytes
+/// in attested credential data that tell a site which authenticator made a
+/// passkey, so its account page can show "NexxPass" beside it rather than an
+/// unknown key. It identifies the product, never a user or device: every
+/// NexxPass install reports the same value, and attestation stays `none`.
+/// Fixed for good once shipped; sites key their labels on it.
+pub const AAGUID: [u8; 16] = [
+    0xf7, 0x3c, 0xfc, 0xa6, 0x65, 0xdb, 0x41, 0x09, 0xb3, 0x43, 0x2f, 0xd5, 0x49, 0x43, 0x30, 0x15,
+];
+
+/// [`AAGUID`] in its usual written form.
+pub const AAGUID_STR: &str = "f73cfca6-65db-4109-b343-2fd549433015";
 
 // ── base64url ────────────────────────────────────────────────────────────────
 
@@ -284,6 +293,8 @@ pub struct ParsedCreationOptions {
     pub resident_key: String,
     /// Explicit proof of user verification (biometric or vault master-auth).
     pub user_verified: bool,
+    /// The `prf` extension, when the site asked for it.
+    pub prf: Option<PrfRequest>,
 }
 
 /// Parsed `PublicKeyCredentialRequestOptions` (WebAuthn §5.5.4).
@@ -296,6 +307,8 @@ pub struct ParsedAssertionOptions {
     pub user_verification: String,
     /// Explicit proof of user verification (biometric or vault master-auth).
     pub user_verified: bool,
+    /// The `prf` extension, when the site asked for it.
+    pub prf: Option<PrfRequest>,
 }
 
 /// The platform hands us the bare options object; some wrappers nest it
@@ -400,6 +413,7 @@ pub fn parse_creation_options(request_json: &str) -> Result<ParsedCreationOption
         None => (parse_uv(&v), "preferred".to_string()),
     };
     let user_verified = parse_verified_state(&v);
+    let prf = parse_prf(&v)?;
 
     Ok(ParsedCreationOptions {
         rp_id,
@@ -412,6 +426,7 @@ pub fn parse_creation_options(request_json: &str) -> Result<ParsedCreationOption
         user_verification,
         resident_key,
         user_verified,
+        prf,
     })
 }
 
@@ -445,6 +460,7 @@ pub fn parse_assertion_options(request_json: &str) -> Result<ParsedAssertionOpti
         .unwrap_or_default();
     let user_verification = parse_uv(&v);
     let user_verified = parse_verified_state(&v);
+    let prf = parse_prf(&v)?;
 
     Ok(ParsedAssertionOptions {
         rp_id,
@@ -452,7 +468,176 @@ pub fn parse_assertion_options(request_json: &str) -> Result<ParsedAssertionOpti
         allow_credential_ids,
         user_verification,
         user_verified,
+        prf,
     })
+}
+
+// ── PRF (WebAuthn §10.1.4 over CTAP2 hmac-secret) ───────────────────────────
+//
+// A site asks for `extensions.prf` to derive keys from a passkey (to encrypt
+// its own data end to end). NexxPass is both the client and the authenticator
+// here, so it does both halves itself:
+//   salt   = SHA-256("WebAuthn PRF" ‖ 0x00 ‖ input)        (client)
+//   output = HMAC-SHA256(credential secret, salt)           (hmac-secret)
+// Each passkey holds two random 32-byte secrets, one for ceremonies with user
+// verification and one without, as CTAP2 and the Credential Exchange Format
+// (`hmacCredentials`) do. Results are only given after user verification, so
+// only the with-UV secret is used; the other is kept for export fidelity.
+
+/// Length of each PRF credential secret.
+pub const PRF_SECRET_LEN: usize = 32;
+
+/// One `prf.eval` value: `first`, and an optional `second`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PrfEval {
+    pub first: Vec<u8>,
+    pub second: Option<Vec<u8>>,
+}
+
+/// The `prf` extension input. Present (even empty) means the site asked;
+/// at create that alone answers `enabled`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PrfRequest {
+    pub eval: Option<PrfEval>,
+    /// `evalByCredential`: raw credential id → inputs for that credential.
+    pub eval_by_credential: Vec<(Vec<u8>, PrfEval)>,
+}
+
+impl PrfRequest {
+    /// The inputs for `credential_id`: its own entry first, else `eval`.
+    pub fn inputs_for(&self, credential_id: &[u8]) -> Option<&PrfEval> {
+        self.eval_by_credential
+            .iter()
+            .find(|(id, _)| id.as_slice() == credential_id)
+            .map(|(_, e)| e)
+            .or(self.eval.as_ref())
+    }
+}
+
+fn parse_prf_eval(v: &Json) -> Result<Option<PrfEval>, NexxError> {
+    let Some(obj) = v.as_object() else {
+        return Ok(None);
+    };
+    let first = obj
+        .get("first")
+        .and_then(Json::as_str)
+        .ok_or_else(|| NexxError::InvalidRecord("prf eval needs first".into()))?;
+    let second = obj
+        .get("second")
+        .and_then(Json::as_str)
+        .map(b64u_decode)
+        .transpose()?;
+    Ok(Some(PrfEval {
+        first: b64u_decode(first)?,
+        second,
+    }))
+}
+
+fn parse_prf(options: &Json) -> Result<Option<PrfRequest>, NexxError> {
+    let Some(prf) = options.get("extensions").and_then(|e| e.get("prf")) else {
+        return Ok(None);
+    };
+    if !prf.is_object() {
+        return Ok(None);
+    }
+    let eval = match prf.get("eval") {
+        Some(e) => parse_prf_eval(e)?,
+        None => None,
+    };
+    let mut eval_by_credential = Vec::new();
+    if let Some(map) = prf.get("evalByCredential").and_then(Json::as_object) {
+        for (id, e) in map {
+            // WebAuthn: a key that isn't valid base64url is a SyntaxError.
+            let raw = b64u_decode(id)?;
+            if let Some(e) = parse_prf_eval(e)? {
+                eval_by_credential.push((raw, e));
+            }
+        }
+    }
+    Ok(Some(PrfRequest {
+        eval,
+        eval_by_credential,
+    }))
+}
+
+/// A fresh random PRF credential secret.
+pub fn generate_prf_secret() -> Vec<u8> {
+    let mut secret = vec![0u8; PRF_SECRET_LEN];
+    rand::rngs::OsRng.fill_bytes(&mut secret);
+    secret
+}
+
+/// The client half: the salt WebAuthn hands hmac-secret for one input.
+pub fn prf_salt(input: &[u8]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(b"WebAuthn PRF");
+    h.update([0u8]);
+    h.update(input);
+    h.finalize().into()
+}
+
+/// One PRF output: HMAC-SHA256(secret, prf_salt(input)).
+pub fn prf_output(secret: &[u8], input: &[u8]) -> Result<[u8; 32], NexxError> {
+    use hmac::{Hmac, Mac};
+    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(secret)
+        .map_err(|e| NexxError::CryptoError(format!("prf hmac: {e}")))?;
+    mac.update(&prf_salt(input));
+    Ok(mac.finalize().into_bytes().into())
+}
+
+/// `{first, second?}` as base64url, the JSON form of `prf.results`.
+pub fn prf_results_json(secret: &[u8], eval: &PrfEval) -> Result<Json, NexxError> {
+    let mut out = serde_json::Map::new();
+    out.insert(
+        "first".into(),
+        json!(b64u_encode(&prf_output(secret, &eval.first)?)),
+    );
+    if let Some(second) = &eval.second {
+        out.insert(
+            "second".into(),
+            json!(b64u_encode(&prf_output(secret, second)?)),
+        );
+    }
+    Ok(Json::Object(out))
+}
+
+/// `clientExtensionResults` for a create. `secret` is the new passkey's
+/// with-UV PRF secret; results are only computed when the user was verified.
+pub fn creation_extension_results(
+    request: Option<&PrfRequest>,
+    secret: &[u8],
+    credential_id: &[u8],
+    user_verified: bool,
+) -> Result<Json, NexxError> {
+    let Some(req) = request else {
+        return Ok(json!({}));
+    };
+    let mut prf = serde_json::Map::new();
+    prf.insert("enabled".into(), json!(true));
+    if user_verified {
+        if let Some(eval) = req.inputs_for(credential_id) {
+            prf.insert("results".into(), prf_results_json(secret, eval)?);
+        }
+    }
+    Ok(json!({ "prf": prf }))
+}
+
+/// `clientExtensionResults` for an assertion. Empty unless the site asked,
+/// the passkey has a PRF secret, and the user was verified: a site must not
+/// get key material from a mere tap.
+pub fn assertion_extension_results(
+    request: Option<&PrfRequest>,
+    secret: Option<&[u8]>,
+    credential_id: &[u8],
+    user_verified: bool,
+) -> Result<Json, NexxError> {
+    let (Some(req), Some(secret), true) = (request, secret, user_verified) else {
+        return Ok(json!({}));
+    };
+    match req.inputs_for(credential_id) {
+        Some(eval) => Ok(json!({ "prf": { "results": prf_results_json(secret, eval)? } })),
+        None => Ok(json!({})),
+    }
 }
 
 // ── Key generation & COSE ────────────────────────────────────────────────────
@@ -893,6 +1078,25 @@ pub fn registration_response_json(
     authenticator_data: &[u8],
     public_key_spki: Option<&[u8]>,
 ) -> Result<String, NexxError> {
+    registration_response_json_with_extensions(
+        credential_id,
+        client_data_json,
+        attestation_object,
+        authenticator_data,
+        public_key_spki,
+        json!({}),
+    )
+}
+
+/// [registration_response_json] with `clientExtensionResults` (e.g. `prf`).
+pub fn registration_response_json_with_extensions(
+    credential_id: &[u8],
+    client_data_json: &[u8],
+    attestation_object: &[u8],
+    authenticator_data: &[u8],
+    public_key_spki: Option<&[u8]>,
+    client_extension_results: Json,
+) -> Result<String, NexxError> {
     let id = b64u_encode(credential_id);
     let mut response = serde_json::Map::new();
     response.insert(
@@ -917,7 +1121,7 @@ pub fn registration_response_json(
         "rawId": id,
         "type": "public-key",
         "authenticatorAttachment": "platform",
-        "clientExtensionResults": {},
+        "clientExtensionResults": client_extension_results,
         "response": response,
     });
     serde_json::to_string(&v).map_err(Into::into)
@@ -931,6 +1135,25 @@ pub fn assertion_response_json(
     authenticator_data: &[u8],
     signature: &[u8],
     user_handle: Option<&[u8]>,
+) -> Result<String, NexxError> {
+    assertion_response_json_with_extensions(
+        credential_id,
+        client_data_json,
+        authenticator_data,
+        signature,
+        user_handle,
+        json!({}),
+    )
+}
+
+/// [assertion_response_json] with `clientExtensionResults` (e.g. `prf`).
+pub fn assertion_response_json_with_extensions(
+    credential_id: &[u8],
+    client_data_json: &[u8],
+    authenticator_data: &[u8],
+    signature: &[u8],
+    user_handle: Option<&[u8]>,
+    client_extension_results: Json,
 ) -> Result<String, NexxError> {
     let id = b64u_encode(credential_id);
     let mut response = serde_json::Map::new();
@@ -951,7 +1174,7 @@ pub fn assertion_response_json(
         "rawId": id,
         "type": "public-key",
         "authenticatorAttachment": "platform",
-        "clientExtensionResults": {},
+        "clientExtensionResults": client_extension_results,
         "response": response,
     });
     serde_json::to_string(&v).map_err(Into::into)

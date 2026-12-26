@@ -1,6 +1,7 @@
 package com.nexxserve.nexxpass.passkey
 
-import android.app.KeyguardManager
+import com.nexxserve.nexxpass.autofill.AutofillEngineManager
+import com.nexxserve.nexxpass.autofill.AutofillWorker
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.CancellationSignal
@@ -15,7 +16,6 @@ import androidx.credentials.exceptions.CreateCredentialUnknownException
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.GetCredentialUnknownException
-import androidx.credentials.exceptions.NoCredentialException
 import androidx.credentials.provider.AuthenticationAction
 import androidx.credentials.provider.BeginCreateCredentialRequest
 import androidx.credentials.provider.BeginCreateCredentialResponse
@@ -28,14 +28,15 @@ import androidx.credentials.provider.CredentialProviderService
 import androidx.credentials.provider.ProviderClearCredentialStateRequest
 import androidx.credentials.provider.PublicKeyCredentialEntry
 import com.nexxserve.nexxpass.R
-import com.nexxserve.nexxpass.autofill.NexxPassAutofillService
 import org.json.JSONObject
 
 /**
  * NexxPass credential provider (passkeys, Android 14+).
  *
- * A thin shell, exactly like Bitwarden's: the framework calls in on a binder
- * thread, we answer with entries / an unlock action / a create entry, and the
+ * A thin shell: the framework calls in on the **main thread**, so the begin-get
+ * hands its vault work to [worker] (the bridge refuses to block the main
+ * thread) and answers through the callback from there. We answer with
+ * entries / an unlock action / a create entry, and the
  * user's eventual pick fires a PendingIntent back into this process (through
  * [PasskeyTrampolineActivity] → MainActivity → Flutter).
  *
@@ -51,7 +52,7 @@ import org.json.JSONObject
  *
  * The vault session (and therefore the Rust bridge) lives in the main Flutter
  * engine's isolate, shared process-wide. We reach it through the same
- * [NexxPassAutofillService.obtainEngine] + bridge the autofill service uses.
+ * [AutofillEngineManager.obtainEngine] + bridge the autofill service uses.
  * When the vault is locked we do not unlock here — we hand back an
  * [AuthenticationAction] whose PendingIntent brings MainActivity up, lets
  * Flutter run its unlock UI, and answers the begin-get with credential
@@ -68,9 +69,14 @@ class NexxPassCredentialProviderService : CredentialProviderService() {
 
         /** How long a begin-get waits for the Dart bridge to answer. */
         private const val BRIDGE_QUERY_TIMEOUT_MS = 3000L
+    }
 
-        /** Action MainActivity watches for to start a passkey ceremony. */
-        const val ACTION_PASSKEY_FLOW = "com.nexxserve.nexxpass.passkey.ACTION_PASSKEY_FLOW"
+    /** Vault queries for begin-get run here, never on the main thread. */
+    private val worker = AutofillWorker.newExecutor("nexxpass-passkey-begin")
+
+    override fun onDestroy() {
+        worker.shutdown()
+        super.onDestroy()
     }
 
     // ── Begin create ─────────────────────────────────────────────────────────
@@ -88,22 +94,9 @@ class NexxPassCredentialProviderService : CredentialProviderService() {
             return
         }
 
-        // A passkey only meets WebAuthn user-verification guarantees if the
-        // device itself can verify a human (PIN / pattern / password /
-        // biometrics). On a phone with no screen lock there is nothing to bind
-        // the credential to — anyone holding the unlocked phone could use it —
-        // so don't even offer NexxPass as a save target. Assertion (sign-in)
-        // is deliberately not gated: reading an existing passkey is not a
-        // new capability being minted.
-        if (getSystemService(KeyguardManager::class.java)?.isDeviceSecure != true) {
-            Log.w(TAG, "onBeginCreateCredentialRequest: device has no screen lock / auth set")
-            callback.onError(
-                CreateCredentialUnknownException(
-                    "Set a screen lock (PIN, pattern, or password) on this phone before saving passkeys.",
-                ),
-            )
-            return
-        }
+        // A phone with no screen lock is still offered as a save target: the
+        // ceremony then proves user verification with the master password
+        // (see PasskeyTrampolineActivity), never by the open vault alone.
 
         // The framework exposes the raw options JSON directly on the request
         // (no candidate-query bundle dance needed for the public-key type).
@@ -205,6 +198,35 @@ class NexxPassCredentialProviderService : CredentialProviderService() {
         val callingPackage = callingApp.packageName
         val clientDataHash = option.clientDataHash
 
+        try {
+            worker.execute {
+                if (cancellationSignal.isCanceled) return@execute
+                try {
+                    answerBeginGet(
+                        request, option, requestJson, origin, rpId,
+                        callingPackage, clientDataHash, callback,
+                    )
+                } catch (e: Exception) {
+                    Log.e(TAG, "onBeginGetCredentialRequest failed: ${e.javaClass.simpleName}")
+                    callback.onError(GetCredentialUnknownException("Vault did not answer"))
+                }
+            }
+        } catch (e: java.util.concurrent.RejectedExecutionException) {
+            callback.onError(GetCredentialUnknownException("NexxPass is shutting down"))
+        }
+    }
+
+    /** The begin-get answer, off the main thread so the bridge can be asked. */
+    private fun answerBeginGet(
+        request: BeginGetCredentialRequest,
+        option: BeginGetPublicKeyCredentialOption,
+        requestJson: String,
+        origin: String,
+        rpId: String,
+        callingPackage: String,
+        clientDataHash: ByteArray?,
+        callback: OutcomeReceiver<BeginGetCredentialResponse, GetCredentialException>,
+    ) {
         // Reach the shared vault session. A null engine (bridge still coming up)
         // is treated as locked: the unlock row brings the app up either way.
         val unlocked = isVaultUnlocked()
@@ -240,8 +262,10 @@ class NexxPassCredentialProviderService : CredentialProviderService() {
             return
         }
         if (descriptors.isEmpty()) {
+            // Nothing to offer: an empty answer, so the sheet shows the
+            // other providers (or "no sign-in") instead of an error.
             Log.i(TAG, "onBeginGetCredentialRequest: no matching passkeys")
-            callback.onError(NoCredentialException("No matching passkey is available in NexxPass."))
+            callback.onResult(BeginGetCredentialResponse())
             return
         }
         Log.i(TAG, "onBeginGetCredentialRequest: offering ${descriptors.size} entries")
@@ -287,8 +311,8 @@ class NexxPassCredentialProviderService : CredentialProviderService() {
 
     /** Whether the shared vault session is unlocked, via the Dart bridge. */
     private fun isVaultUnlocked(): Boolean {
-        val engine = NexxPassAutofillService.obtainEngine(this) ?: return false
-        val result = NexxPassAutofillService.queryBridge(
+        val engine = AutofillEngineManager.obtainEngine(this) ?: return false
+        val result = AutofillEngineManager.queryBridge(
             engine,
             "isUnlocked",
             null,
@@ -305,8 +329,8 @@ class NexxPassCredentialProviderService : CredentialProviderService() {
         rpId: String,
         requestJson: String? = null,
     ): List<PasskeyDescriptorView>? {
-        val engine = NexxPassAutofillService.obtainEngine(this) ?: return null
-        val raw = NexxPassAutofillService.queryBridge(
+        val engine = AutofillEngineManager.obtainEngine(this) ?: return null
+        val raw = AutofillEngineManager.queryBridge(
             engine,
             METHOD_DISCOVER_PASSKEYS,
             mapOf<String, Any?>(

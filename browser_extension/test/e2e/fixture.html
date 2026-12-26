@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<!-- Fixture for content.e2e.mjs: the content script with a stub chrome.* API. -->
+<html><head><meta charset="utf-8"><style>input,button{display:block;width:240px;height:28px;margin:6px}</style>
+<!--MESSAGES: filled in by content.e2e.mjs from _locales/en -->
+<script>
+window.__msgs=[];
+window.__respond=(m)=>{
+  switch(m.type){
+    case 'showAutofillMenu': return {success:true,vaultStatus:'unlocked',credentials:[{id:'c1',title:'example',username:'old@x.com',recordType:'login',domain:'x',scheme:'https'}],passkeys:[]};
+    case 'getVaultStatus': return {success:true,data:{status:'unlocked'}};
+    case 'contentScriptReady': return {received:true,vaultStatus:'unlocked',pendingSave:window.__handoff||null};
+    case 'getCredentialForFill': return {success:true,data:{recordType:'login',username:'old@x.com',password:'Pw1-filled',customFields:[]}};
+    case 'capturePendingSave': return {success:true,alreadySaved:false,matchedCredential:null};
+    default: return {success:true};
+  }};
+window.__i18n=(key,subs=[])=>{const m=(window.__messages||{})[key]; if(!m) return ''; let text=m.message;
+  for(const [name,ph] of Object.entries(m.placeholders||{})){const n=Number(ph.content.slice(1)); text=text.split('$'+name.toUpperCase()+'$').join(subs[n-1] ?? '');}
+  return text;};
+window.chrome={i18n:{getMessage:(k,s)=>window.__i18n(k,s)},runtime:{id:'test',getURL:(p)=>'/'+p,sendMessage:(m)=>{__msgs.push(JSON.parse(JSON.stringify(m)));return Promise.resolve(window.__respond(m));},
+  // The test plays the background: __toContent(message) calls the content script's listener.
+  onMessage:{addListener(fn){window.__toContent=(m)=>new Promise(r=>fn(m,{id:'test'},r));}}},
+  // storage.local lives in localStorage so it outlasts a reload, like the real one.
+  storage:{local:{
+    get:async(keys)=>{const all=JSON.parse(localStorage.getItem('__nexxpassStorage')||'{}');
+      if(keys==null) return all; const list=typeof keys==='string'?[keys]:Array.isArray(keys)?keys:Object.keys(keys);
+      const out={}; for(const k of list){ if(k in all) out[k]=all[k]; else if(keys&&typeof keys==='object'&&!Array.isArray(keys)) out[k]=keys[k]; } return out;},
+    set:async(o)=>{const all=JSON.parse(localStorage.getItem('__nexxpassStorage')||'{}'); localStorage.setItem('__nexxpassStorage',JSON.stringify({...all,...o}));}},
+  session:{get:async()=>({}),set:async()=>{}}}};
+</script></head><body>
+<h1>Create your account</h1>
+<form id="signup" action="/register" onsubmit="event.preventDefault(); this.style.display='none'">
+  <input type="email" name="email" id="email">
+  <input type="password" name="password" id="p1" autocomplete="new-password">
+  <input type="password" name="password_confirm" id="p2">
+  <button type="submit" id="signupSubmit">Create account</button>
+</form>
+<form id="change" onsubmit="event.preventDefault(); this.style.display='none'">
+  <input type="password" name="current_password" id="c0" autocomplete="current-password">
+  <input type="password" name="new_password" id="c1" autocomplete="new-password">
+  <input type="password" name="confirm_new_password" id="c2" autocomplete="new-password">
+  <button type="submit" id="changeSubmit">Change password</button>
+</form>
+<form id="login" onsubmit="event.preventDefault(); setTimeout(() => this.style.display='none', 300)">
+  <input type="email" name="email" id="lu">
+  <input type="password" name="password" id="lp">
+  <button type="submit" id="loginSubmit">Sign in</button>
+</form>
+<form id="fail" onsubmit="event.preventDefault()">
+  <input type="text" name="username" id="fu"><input type="password" name="password" id="fp"><button type="submit" id="failSubmit">Sign in</button>
+</form>
+<form id="scripted" onsubmit="event.preventDefault(); this.style.display='none'">
+  <input type="text" name="username" id="su"><input type="password" name="password" id="sp"><button type="submit" id="scriptedSubmit">Sign in</button>
+</form>
+<form id="inline" onsubmit="event.preventDefault()">
+  <input type="email" name="email" id="iu"><input type="password" name="password" id="ip"><button type="submit">Sign in</button>
+</form>
+<form id="bank" onsubmit="event.preventDefault()">
+  <!-- Detection can't tell what these are: the user picks them from the right-click menu. -->
+  <input type="text" name="customer_ref" id="mu"><input type="text" name="secret_code" id="mpw"><button type="submit">Go</button>
+</form>
+<form id="join" onsubmit="event.preventDefault()">
+  <!-- Sign-up: the saved email is offered on the email field. -->
+  <input type="email" name="email" id="jemail" autocomplete="email"><input type="password" id="jp1" autocomplete="new-password"><input type="password" id="jp2" autocomplete="new-password">
+</form>
+<form id="addr" onsubmit="event.preventDefault()">
+  <input id="aname" autocomplete="name"><input id="aemail" type="email" autocomplete="email"><input id="atel" type="tel" autocomplete="tel">
+  <input id="astreet" autocomplete="street-address"><input id="azip" autocomplete="postal-code"><input id="aorg" autocomplete="organization">
+  <select id="acountry" autocomplete="country"><option value="">Country</option><option value="FR">France</option><option value="DE">Germany</option></select>
+</form>
+<form id="ship" onsubmit="event.preventDefault()">
+  <!-- A typical checkout form: no autocomplete attributes, labels as the
+       only hint, plain "address" and "name"-style field names. -->
+  <label for="f1">First name</label><input id="f1" name="field_1">
+  <label for="f2">Last name</label><input id="f2" name="field_2">
+  <label for="f3">Email address</label><input id="f3" name="field_3" type="email">
+  <label>Address <input id="f4" name="address"></label>
+  <label>City <input id="f5" name="city"></label>
+  <label>ZIP code <input id="f6" name="zip"></label>
+</form>
+<form id="news" onsubmit="event.preventDefault()"><input type="email" id="nl" autocomplete="email" placeholder="Newsletter"></form>
+<form id="pay" onsubmit="event.preventDefault()">
+  <input id="ccnum" autocomplete="cc-number"><select id="ccmonth" autocomplete="cc-exp-month"><option>01</option><option>02</option><option>03</option><option>04</option></select>
+  <select id="ccyear" autocomplete="cc-exp-year"><option>2026</option><option>2027</option><option>2028</option></select><input id="cccvc" autocomplete="cc-csc">
+</form>
+<input name="valid_until" id="cfa"><input name="pin" id="cfb">
+<div style="position:relative"><input type="password" name="password" id="covered"><div style="position:absolute;inset:0;background:#fff"></div></div>
+<form id="resetForm" action="/reset-password" onsubmit="event.preventDefault()">
+  <input type="password" name="new_password" id="rp1" autocomplete="new-password">
+  <input type="password" name="confirm_password" id="rp2" autocomplete="new-password">
+  <button type="button" id="resetBtn" onclick="document.getElementById('resetForm').style.display='none'">Reset password</button>
+</form>
+<!--CONTENT_SCRIPTS: filled in by content.e2e.mjs from manifest.json -->
+</body></html>

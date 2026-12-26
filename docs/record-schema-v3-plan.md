@@ -41,11 +41,11 @@ Nested: `CardData` (16 fields), `IdentityData` (37 fields), `RecordUri { uri, ma
 
 ### 1.3 Bridge & UI
 
-- `rust/src/api/core.rs` mirrors every field into FRB types `Record` / `NewRecord` / `RecordListItem` (username/password/url/totpSecret/uris at root); Dart classes generated in `lib/core/rust/api/core.dart`.
+- `rust/src/api/types.rs` mirrors every field into FRB types `Record` / `NewRecord` / `RecordListItem` (username/password/url/totpSecret/uris at root); Dart classes generated in `lib/core/rust/api/types.dart`.
 - Six **whole-`Record` round-trip sites** rebuild every field: `record_edit_screen.dart:1181,1268`, `record_detail_screen.dart:314`, `vault_home_screen.dart:108`, `autofill_bridge.dart:617`, `test/helpers/vault_service_fake.dart:111,194,589`.
 - Favourites: `FAVORITE_TAG = "fav"` (`core.rs:2361`) + Dart `favoriteTag` (`vault_provider.dart:22`).
 
-### 1.4 Importers today (`rust/src/vault/importers.rs`)
+### 1.4 Importers today (`rust/src/vault/importers/`)
 
 Support Bitwarden JSON, 1Password .1pux/JSON, universal CSV. At commit (`core.rs:3662`) they hardcode `folder_uuid: None`, `created_at = now`, `tags = []`, and **discard** custom fields, security questions, password history, favourites, timestamps, folders; Bitwarden SSH-key items are silently skipped (`importers.rs:436`). Proton Pass: not supported (misdetected as .1pux).
 
@@ -214,7 +214,7 @@ No serde aliases, no fold-in readers, no migration transaction for the pre-relea
 - Clearer deserialization error for legacy payloads (§3.5).
 - **Exit:** `cargo build` — compiler enumerates every downstream touch-point; `cargo test` failures are the Phase 2/3 checklist.
 
-### Phase 2 — Rust API core (`rust/src/api/core.rs`)
+### Phase 2 — Rust API core (`rust/src/api/`)
 - Bridge mirror structs for every typed payload and custom-field union; preserve `PasskeyData` on `Record`/`NewRecord`; update `Record`, `NewRecord` (−root username/password/url/totpSecret/uris, +typed payloads/favorite/archived/customFields/securityQuestions/passwordHistory/linkedRecords); `RecordListItem`: `url?` → `primaryUri?`, +`favorite`/`archived`.
 - Conversions: `to/from_stored_login`, identity +`address_line3`, card untouched; rework `record_from_plaintext`.
 - CRUD `add_record`/`update_record` carry all new fields and reject mismatched type/payload combinations; list projections and search never expose secret subfields.
@@ -222,7 +222,7 @@ No serde aliases, no fold-in readers, no migration transaction for the pre-relea
 - Import commit path (`import_vault_records`): pass through `favorite`, `folder_uuid`, source timestamps, tags, and the three new vectors (v1 and v2 branches).
 - **Exit:** `cargo test` green except importer tests (Phase 3) — clippy/fmt clean.
 
-### Phase 3 — Importers (`rust/src/vault/importers.rs`)
+### Phase 3 — Importers (`rust/src/vault/importers/`)
 `ImportedRecord` mirrors the new schema. Per format, map supported source values into the typed payloads and preserve unrecognized fields using the §3.3 fallback; importer fidelity limits remain explicit:
 - **Bitwarden JSON:** `folders[]` → folders (+`folderId` mapping) · `favorite` · `creationDate`/`revisionDate` timestamps · `fields[]` → typed/sectioned custom_fields · SQ heuristic (`/question/i` field + adjacent answer → `security_questions`) · `passwordHistory` (ISO→unix) · `sshKey` items → `SshKey` · identity `address3` · notes type → `SecureNote` · `login.fido2Credentials` → usable `PasskeyData` only when private-key material is present and valid.
 - **1Password 1PUX/JSON:** vault→folder · `favIndex`→favorite · archived→`archived: true` · `tags[]` · `createdAt`/`updatedAt` · designations username/password/one-time password/second password → `login.*` · sections → custom_fields with value-type, section and order preservation · question-shaped sections → `security_questions` · `passwordHistory` · Secure Note / SSH Key / Wi-Fi / Database / API Credential categories map to their corresponding typed data where source fields are known.
@@ -231,7 +231,7 @@ No serde aliases, no fold-in readers, no migration transaction for the pre-relea
 - **Exit:** `cargo test` fully green.
 
 ### Phase 4 — Bridge regeneration
-- `flutter_rust_bridge_codegen generate`; commit generated `frb_generated.*` + `lib/core/rust/api/core.dart`.
+- `flutter_rust_bridge_codegen generate`; commit generated `frb_generated.*` + `lib/core/rust/api/*.dart`.
 - **Exit:** `flutter analyze` clean on generated code.
 
 ### Phase 5 — Flutter UI & services

@@ -26,11 +26,8 @@ class FakeTotpService extends TotpService {
   /// the timestamp like the real engine does).
   final int? fixedRemaining;
 
-  FakeTotpService({
-    this.rejectWith,
-    List<String>? codes,
-    this.fixedRemaining,
-  }) : codes = codes ?? ['123456'];
+  FakeTotpService({this.rejectWith, List<String>? codes, this.fixedRemaining})
+    : codes = codes ?? ['123456'];
 
   @override
   Future<TotpSetup> parseSetup(String input) async {
@@ -87,8 +84,7 @@ class FakeTotpService extends TotpService {
     }
     final index = generatedFor.length - 1;
     final code = codes[index.clamp(0, codes.length - 1)];
-    final remaining =
-        fixedRemaining ?? (30 - (timestamp % 30));
+    final remaining = fixedRemaining ?? (30 - (timestamp % 30));
     return TotpCode(
       valid: true,
       error: '',

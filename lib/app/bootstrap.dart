@@ -9,16 +9,18 @@ import '../core/constants/settings_store.dart';
 import '../core/rust/frb_generated.dart';
 import '../core/utils/perf_log.dart';
 import '../features/autofill/autofill_bridge.dart';
-import '../features/passkey/passkey_ceremony.dart';
 import '../features/vault/providers/vault_provider.dart';
 import '../services/browser_extension_bridge.dart';
 import '../services/platform_service.dart';
 import '../services/sync/sync_engine.dart';
+import '../features/cli_agent/cli_agent_service.dart';
+import '../features/ssh_agent/ssh_agent_service.dart';
 import '../services/vault_service.dart';
 import '../widgets/ambient_auth_backdrop.dart';
 import '../widgets/app_logo.dart';
 import 'app.dart';
 import 'theme.dart';
+import '../app/tokens.dart';
 
 /// Startup gate around [NexxPassApp].
 ///
@@ -94,12 +96,6 @@ class _NexxPassBootstrapState extends State<NexxPassBootstrap> {
       // Serve autofill queries from the main engine's isolate so the
       // AutofillService can reach the Rust bridge without a background engine.
       registerAutofillBridgeHandler();
-      // Serve passkey ceremonies from the main engine's isolate. The Kotlin
-      // credential provider delivers requests through the passkey channel;
-      // registering here (right after the Rust bridge is up) means the
-      // handler answers on the first invoke, before any UI has mounted —
-      // the ceremony controller runs headless until the overlay watches it.
-      registerPasskeyChannelHandler();
       // Seed the router's vault-existence answer so its redirect can stay
       // synchronous — it used to await a disk probe on every navigation.
       // Bounded, because startup must never hang on a slow plugin call.
@@ -127,6 +123,10 @@ class _NexxPassBootstrapState extends State<NexxPassBootstrap> {
       debugPrint('[Bootstrap] ready');
       perfLog('bootstrap.ready in ${bootSw.elapsedMilliseconds}ms');
       SyncEngine.instance.initialize();
+      // macOS: serve ~/.nxp-ssh.sock when the user turned the agent on.
+      unawaited(SshAgentService.instance.initialize());
+      // macOS: serve ~/.nxp-cli.sock for the nxp command when turned on.
+      unawaited(CliAgentService.instance.initialize());
     } catch (error, stack) {
       debugPrint('[Bootstrap] startup failed: $error\n$stack');
       if (!mounted) return;
@@ -151,12 +151,12 @@ class _NexxPassBootstrapState extends State<NexxPassBootstrap> {
           final theme = Theme.of(context);
           final isDark = theme.brightness == Brightness.dark;
           final accent = isDark
-              ? const Color(0xFF818CF8)
+              ? AppPalette.inkDark
               : theme.colorScheme.primary;
           return Scaffold(
             backgroundColor: isDark
-                ? const Color(0xFF0B0C12)
-                : const Color(0xFFF7F8FC),
+                ? AppPalette.canvasDark
+                : AppPalette.canvasLight,
             body: Stack(
               fit: StackFit.expand,
               children: [
@@ -172,10 +172,12 @@ class _NexxPassBootstrapState extends State<NexxPassBootstrap> {
                             width: 108,
                             height: 108,
                             decoration: BoxDecoration(
-                              shape: BoxShape.circle,
+                              borderRadius: AppRadius.radiusSm,
                               gradient: RadialGradient(
                                 colors: [
-                                  accent.withValues(alpha: isDark ? 0.22 : 0.14),
+                                  accent.withValues(
+                                    alpha: isDark ? 0.22 : 0.14,
+                                  ),
                                   accent.withValues(alpha: 0.0),
                                 ],
                               ),
@@ -209,7 +211,9 @@ class _NexxPassBootstrapState extends State<NexxPassBootstrap> {
                             SizedBox(
                               width: 120,
                               child: ClipRRect(
-                                borderRadius: BorderRadius.circular(999),
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.sm,
+                                ),
                                 child: LinearProgressIndicator(
                                   minHeight: 3,
                                   color: accent,
@@ -226,13 +230,17 @@ class _NexxPassBootstrapState extends State<NexxPassBootstrap> {
                               padding: const EdgeInsets.all(20),
                               decoration: BoxDecoration(
                                 color: isDark
-                                    ? const Color(0xFF141622)
-                                        .withValues(alpha: 0.90)
+                                    ? AppPalette.surfaceDark.withValues(
+                                        alpha: 0.90,
+                                      )
                                     : Colors.white.withValues(alpha: 0.94),
-                                borderRadius: BorderRadius.circular(24),
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.lg,
+                                ),
                                 border: Border.all(
-                                  color: theme.colorScheme.error
-                                      .withValues(alpha: 0.35),
+                                  color: theme.colorScheme.error.withValues(
+                                    alpha: 0.35,
+                                  ),
                                 ),
                               ),
                               child: Column(

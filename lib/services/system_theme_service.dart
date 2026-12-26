@@ -9,10 +9,12 @@ import 'package:flutter/services.dart';
 class SystemThemeService {
   SystemThemeService._();
 
-  static const MethodChannel _channel =
-      MethodChannel('com.nexxserve.nexxpass/macos_window');
-  static const MethodChannel _androidDeviceLockChannel =
-      MethodChannel('com.nexxserve.nexxpass/device_lock');
+  static const MethodChannel _channel = MethodChannel(
+    'com.nexxserve.nexxpass/macos_window',
+  );
+  static const MethodChannel _androidDeviceLockChannel = MethodChannel(
+    'com.nexxserve.nexxpass/device_lock',
+  );
 
   /// Fallback macOS system blue accent color (#007AFF).
   static const Color defaultMacOsAccentColor = Color(0xFF007AFF);
@@ -23,20 +25,22 @@ class SystemThemeService {
   /// Notifier for the live detected native macOS system accent color.
   static final ValueNotifier<Color?> macOsSystemAccentColor =
       ValueNotifier<Color?>(
-    (!kIsWeb && Platform.isMacOS) ? defaultMacOsAccentColor : null,
-  );
+        (!kIsWeb && Platform.isMacOS) ? defaultMacOsAccentColor : null,
+      );
 
   /// Live notifier for macOS "Open at Login" registration status.
-  static final ValueNotifier<bool> launchAtLoginNotifier =
-      ValueNotifier<bool>(true);
+  static final ValueNotifier<bool> launchAtLoginNotifier = ValueNotifier<bool>(
+    true,
+  );
 
   /// Live notifier for macOS "Keep Running in Background" (App Nap prevention) status.
   static final ValueNotifier<bool> keepInBackgroundNotifier =
       ValueNotifier<bool>(true);
 
   /// Live notifier for macOS Menu Bar Quick Access status item visibility.
-  static final ValueNotifier<bool> menuBarEnabledNotifier =
-      ValueNotifier<bool>(true);
+  static final ValueNotifier<bool> menuBarEnabledNotifier = ValueNotifier<bool>(
+    true,
+  );
 
   /// Optional callback invoked when macOS reports that the screen locked or went to sleep.
   static VoidCallback? onScreenLocked;
@@ -132,8 +136,9 @@ class SystemThemeService {
   static Future<Color?> fetchSystemAccentColor() async {
     if (kIsWeb || !Platform.isMacOS) return null;
     try {
-      final colorStr =
-          await _channel.invokeMethod<String>('getSystemAccentColor');
+      final colorStr = await _channel.invokeMethod<String>(
+        'getSystemAccentColor',
+      );
       if (colorStr != null) {
         final color = parseHexColor(colorStr);
         if (color != null) {

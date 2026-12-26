@@ -10,8 +10,8 @@ rm -rf "$TMP_CHROME" "$TMP_FIREFOX"
 mkdir -p "$TMP_CHROME" "$TMP_FIREFOX" "$DIST_DIR"
 
 # Copy extension assets & source files
-cp -R "$SCRIPT_DIR/assets" "$SCRIPT_DIR/src" "$TMP_CHROME/"
-cp -R "$SCRIPT_DIR/assets" "$SCRIPT_DIR/src" "$TMP_FIREFOX/"
+cp -R "$SCRIPT_DIR/assets" "$SCRIPT_DIR/src" "$SCRIPT_DIR/_locales" "$TMP_CHROME/"
+cp -R "$SCRIPT_DIR/assets" "$SCRIPT_DIR/src" "$SCRIPT_DIR/_locales" "$TMP_FIREFOX/"
 
 # Generate Chromium-specific manifest.json (service_worker only)
 /usr/bin/python3 - "$SCRIPT_DIR/manifest.json" "$TMP_CHROME/manifest.json" "$TMP_FIREFOX/manifest.json" <<'PY'
@@ -47,8 +47,8 @@ with open(firefox_out, "w", encoding="utf-8") as f:
 PY
 
 rm -f "$DIST_DIR/nexxpass-chromium.zip" "$DIST_DIR/nexxpass-firefox.zip"
-(cd "$TMP_CHROME" && zip -qr "$DIST_DIR/nexxpass-chromium.zip" assets src manifest.json -x '*.DS_Store' -x '*.py')
-(cd "$TMP_FIREFOX" && zip -qr "$DIST_DIR/nexxpass-firefox.zip" assets src manifest.json -x '*.DS_Store' -x '*.py')
+(cd "$TMP_CHROME" && zip -qr "$DIST_DIR/nexxpass-chromium.zip" assets src _locales manifest.json -x '*.DS_Store' -x '*.py')
+(cd "$TMP_FIREFOX" && zip -qr "$DIST_DIR/nexxpass-firefox.zip" assets src _locales manifest.json -x '*.DS_Store' -x '*.py')
 
 rm -rf "$TMP_CHROME" "$TMP_FIREFOX"
 

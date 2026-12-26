@@ -66,20 +66,23 @@ void main() {
       expect(plan.scanned, 4);
     });
 
-    test('normalizes timestamps, uuids, attachment ids and repeated suffixes', () {
-      final a = record('Mail', uuid: 'a', createdAt: 1, updatedAt: 2);
-      final b = record(
-        'Mail (Conflicted Copy) (Conflicted Copy)',
-        uuid: 'b',
-        createdAt: 99999,
-        updatedAt: 99999,
-      );
+    test(
+      'normalizes timestamps, uuids, attachment ids and repeated suffixes',
+      () {
+        final a = record('Mail', uuid: 'a', createdAt: 1, updatedAt: 2);
+        final b = record(
+          'Mail (Conflicted Copy) (Conflicted Copy)',
+          uuid: 'b',
+          createdAt: 99999,
+          updatedAt: 99999,
+        );
 
-      expect(
-        jsonEncode(canonicalDuplicatePayload(a)),
-        jsonEncode(canonicalDuplicatePayload(b)),
-      );
-    });
+        expect(
+          jsonEncode(canonicalDuplicatePayload(a)),
+          jsonEncode(canonicalDuplicatePayload(b)),
+        );
+      },
+    );
 
     test('reports exact duplicates without a conflict marker but never deletes them', () {
       final plan = planDuplicateCleanup(<String, Map<String, dynamic>>{
@@ -99,11 +102,7 @@ void main() {
     test('keeps one copy when no non-conflict original survives', () {
       final plan = planDuplicateCleanup(<String, Map<String, dynamic>>{
         'a': record('Orphan (Conflicted Copy)', uuid: 'a'),
-        'b': record(
-          'Orphan (Conflicted Copy)',
-          uuid: 'b',
-          createdAt: 100,
-        ),
+        'b': record('Orphan (Conflicted Copy)', uuid: 'b', createdAt: 100),
       });
 
       expect(plan.deleteUuids, hasLength(1));

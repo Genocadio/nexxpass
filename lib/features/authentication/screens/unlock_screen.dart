@@ -22,6 +22,10 @@ import '../../../widgets/ambient_auth_backdrop.dart';
 import '../../../widgets/app_logo.dart';
 import '../../../widgets/desktop_title_bar.dart';
 import '../../../widgets/macos_ui_ref_kit.dart';
+import '../../../app/tokens.dart';
+import '../../../core/utils/platform_ui.dart';
+import '../../../widgets/rounded_orbit_painter.dart';
+import '../../../widgets/rounded_spinner.dart';
 
 class UnlockScreen extends ConsumerStatefulWidget {
   const UnlockScreen({super.key});
@@ -310,8 +314,13 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
       final unlockStarted = Stopwatch()..start();
       final passwordBytes = encodeMasterPassword(password);
       final legacyBytes = encodeLegacyMasterPassword(password);
-      final fallback = listEquals(passwordBytes, legacyBytes) ? null : legacyBytes;
-      await VaultService.instance.unlockVault(passwordBytes, fallbackPassword: fallback);
+      final fallback = listEquals(passwordBytes, legacyBytes)
+          ? null
+          : legacyBytes;
+      await VaultService.instance.unlockVault(
+        passwordBytes,
+        fallbackPassword: fallback,
+      );
       debugPrint(
         '[Unlock] master password accepted in '
         '${unlockStarted.elapsedMilliseconds}ms',
@@ -359,9 +368,10 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final isMac =
-        !kIsWeb &&
-        (Platform.isMacOS || theme.platform == TargetPlatform.macOS);
-    final accent = isMac ? MacosUiTokens.accent(isDark) : theme.colorScheme.primary;
+        !kIsWeb && (isMacOSUi || theme.platform == TargetPlatform.macOS);
+    final accent = isMac
+        ? MacosUiTokens.accent(isDark)
+        : theme.colorScheme.primary;
     final skipBlur = !kIsWeb && Platform.isAndroid;
     final isLoading = ref.watch(authLoadingProvider);
     final hasText = _passwordController.text.isNotEmpty;
@@ -381,7 +391,9 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
         : isLoading
         ? 'Unlocking vault…'
         : canUseBiometrics
-        ? (isMac ? 'Empty field uses Touch ID' : 'Biometric ready · Encrypted locally')
+        ? (isMac
+              ? 'Empty field uses Touch ID'
+              : 'Biometric ready · Encrypted locally')
         : 'Vault locked · Encrypted locally';
 
     final cardSurface = Container(
@@ -391,12 +403,12 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
           : const EdgeInsets.fromLTRB(24, 30, 24, 26),
       decoration: BoxDecoration(
         color: isDark
-            ? const Color(0xFF141622).withValues(alpha: skipBlur ? 0.90 : 0.72)
+            ? AppPalette.surfaceDark.withValues(alpha: skipBlur ? 0.90 : 0.72)
             : Colors.white.withValues(alpha: skipBlur ? 0.94 : 0.78),
-        borderRadius: BorderRadius.circular(28),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         border: Border.all(
           color: _unlockSucceeded
-              ? const Color(0xFF22C55E).withValues(alpha: 0.55)
+              ? AppColors.success.withValues(alpha: 0.55)
               : (isDark
                     ? Colors.white.withValues(alpha: 0.12)
                     : Colors.white.withValues(alpha: 0.85)),
@@ -426,19 +438,19 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
             shakeAnimation: _shakeController,
             child: isMac
                 ? Container(
-                    width: 68,
-                    height: 68,
+                    width: _sealTile,
+                    height: _sealTile,
                     decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: _unlockSucceeded
-                          ? const Color(0xFF22C55E)
-                          : accent,
+                      borderRadius: BorderRadius.circular(_sealTileRadius),
+                      color: _unlockSucceeded ? AppColors.success : accent,
                     ),
                     child: Icon(
                       _unlockSucceeded
                           ? Icons.lock_open_rounded
                           : Icons.lock_outline_rounded,
-                      color: Colors.white,
+                      color: _unlockSucceeded
+                          ? Colors.white
+                          : AppPalette.on(accent),
                       size: 30,
                     ),
                   )
@@ -462,7 +474,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
                 fontSize: 12.5,
                 fontWeight: FontWeight.w500,
                 color: _unlockSucceeded
-                    ? const Color(0xFF22C55E)
+                    ? AppColors.success
                     : theme.colorScheme.onSurfaceVariant.withValues(
                         alpha: 0.85,
                       ),
@@ -481,13 +493,13 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
               hintText: isMac ? 'Master password' : null,
               filled: true,
               fillColor: isDark
-                  ? const Color(0xFF0E101A).withValues(alpha: 0.72)
+                  ? AppPalette.surfaceDark.withValues(alpha: 0.72)
                   : Colors.white.withValues(alpha: 0.86),
               contentPadding: isMac
                   ? const EdgeInsets.symmetric(horizontal: 18, vertical: 14)
                   : const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(isMac ? 999 : 24),
+                borderRadius: AppRadius.radiusSm,
                 borderSide: BorderSide(
                   color: isDark
                       ? Colors.white.withValues(alpha: 0.14)
@@ -496,7 +508,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
                 ),
               ),
               enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(isMac ? 999 : 24),
+                borderRadius: AppRadius.radiusSm,
                 borderSide: BorderSide(
                   color: isDark
                       ? Colors.white.withValues(alpha: 0.14)
@@ -505,11 +517,8 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
                 ),
               ),
               focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(isMac ? 999 : 24),
-                borderSide: BorderSide(
-                  color: accent,
-                  width: 1.8,
-                ),
+                borderRadius: AppRadius.radiusSm,
+                borderSide: BorderSide(color: accent, width: 1.8),
               ),
               suffixIcon: Padding(
                 padding: const EdgeInsets.only(right: 6),
@@ -527,9 +536,8 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
                         size: 20,
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
-                      onPressed: () => setState(
-                        () => _obscurePassword = !_obscurePassword,
-                      ),
+                      onPressed: () =>
+                          setState(() => _obscurePassword = !_obscurePassword),
                     ),
                     const SizedBox(width: 2),
                     if (isLoading)
@@ -538,7 +546,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
                         child: SizedBox(
                           width: 20,
                           height: 20,
-                          child: CircularProgressIndicator(
+                          child: RoundedSpinner(
                             strokeWidth: 2,
                             color: theme.colorScheme.primary,
                           ),
@@ -549,7 +557,9 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
                         color: accent,
                         elevation: 2,
                         shadowColor: accent.withValues(alpha: 0.4),
-                        shape: const CircleBorder(),
+                        shape: const RoundedRectangleBorder(
+                          borderRadius: AppRadius.radiusNested,
+                        ),
                         clipBehavior: Clip.antiAlias,
                         child: InkWell(
                           key: const Key('unlock_submit_button'),
@@ -561,9 +571,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
                               height: isMac ? 36 : 40,
                               child: Icon(
                                 Icons.arrow_forward_rounded,
-                                color: isMac
-                                    ? Colors.white
-                                    : theme.colorScheme.onPrimary,
+                                color: AppPalette.on(accent),
                                 size: 20,
                               ),
                             ),
@@ -575,7 +583,9 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
                         color: accent,
                         elevation: 2,
                         shadowColor: accent.withValues(alpha: 0.4),
-                        shape: const CircleBorder(),
+                        shape: const RoundedRectangleBorder(
+                          borderRadius: AppRadius.radiusNested,
+                        ),
                         clipBehavior: Clip.antiAlias,
                         child: InkWell(
                           key: const Key('unlock_biometric_button'),
@@ -587,9 +597,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
                               height: isMac ? 36 : 40,
                               child: Icon(
                                 Icons.fingerprint_rounded,
-                                color: isMac
-                                    ? Colors.white
-                                    : theme.colorScheme.onPrimary,
+                                color: AppPalette.on(accent),
                                 size: 22,
                               ),
                             ),
@@ -635,7 +643,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
               style: theme.textTheme.bodySmall?.copyWith(
                 fontSize: 12,
                 color: _unlockSucceeded
-                    ? const Color(0xFF22C55E)
+                    ? AppColors.success
                     : theme.colorScheme.onSurfaceVariant,
               ),
             ),
@@ -653,7 +661,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
     );
 
     final frostedCard = ClipRRect(
-      borderRadius: BorderRadius.circular(28),
+      borderRadius: BorderRadius.circular(AppRadius.lg),
       child: skipBlur
           ? cardSurface
           : BackdropFilter(
@@ -673,13 +681,10 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
       },
       child: Scaffold(
         backgroundColor: isDark
-            ? const Color(0xFF0B0C12)
-            : const Color(0xFFF7F8FC),
+            ? AppPalette.canvasDark
+            : AppPalette.canvasLight,
         extendBodyBehindAppBar: true,
-        appBar: const DesktopTitleBar(
-          title: 'NexxPass',
-          transparent: true,
-        ),
+        appBar: const DesktopTitleBar(title: 'NexxPass', transparent: true),
         body: Stack(
           fit: StackFit.expand,
           children: [
@@ -701,6 +706,15 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
     );
   }
 }
+
+/// The seal's shapes are rounded squares around one centre: each is the
+/// tile's corner plus the gap out to it, so the curves stay parallel.
+const double _sealTile = 68;
+const double _sealTileRadius = AppRadius.lg;
+const double _sealTrack = 94;
+const double _sealHalo = 104;
+
+double _concentric(double side) => _sealTileRadius + (side - _sealTile) / 2;
 
 /// Interactive seal halo around [AppLogo]:
 /// - Idle: gentle breathing ring
@@ -735,12 +749,10 @@ class _VaultSealHalo extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ringColor = unlocked
-        ? const Color(0xFF22C55E)
+        ? AppColors.success
         : hasError
         ? errorColor
-        : (isDark
-              ? const Color(0xFF818CF8)
-              : primaryColor.withValues(alpha: 0.85));
+        : (isDark ? AppPalette.inkDark : primaryColor.withValues(alpha: 0.85));
 
     return AnimatedBuilder(
       animation: Listenable.merge([
@@ -781,10 +793,12 @@ class _VaultSealHalo extends StatelessWidget {
                   duration: const Duration(milliseconds: 220),
                   curve: Curves.easeOutCubic,
                   child: Container(
-                    width: 104,
-                    height: 104,
+                    width: _sealHalo,
+                    height: _sealHalo,
                     decoration: BoxDecoration(
-                      shape: BoxShape.circle,
+                      borderRadius: BorderRadius.circular(
+                        _concentric(_sealHalo),
+                      ),
                       gradient: RadialGradient(
                         colors: [
                           ringColor.withValues(alpha: haloAlpha * 0.55),
@@ -798,13 +812,14 @@ class _VaultSealHalo extends StatelessWidget {
                     ),
                   ),
                 ),
-                // Spinning arc during KDF unlock
+                // A stroke running round the seal during KDF unlock.
                 if (isLoading)
-                  Transform.rotate(
-                    angle: spinAnimation.value * math.pi * 2,
-                    child: CustomPaint(
-                      size: const Size(94, 94),
-                      painter: _SealArcPainter(color: ringColor),
+                  CustomPaint(
+                    size: const Size.square(_sealTrack),
+                    painter: RoundedOrbitPainter(
+                      color: ringColor,
+                      phase: spinAnimation.value,
+                      radius: _concentric(_sealTrack),
                     ),
                   ),
                 // Subtle contraction on the logo itself while unlocking
@@ -826,29 +841,4 @@ class _VaultSealHalo extends StatelessWidget {
       child: child,
     );
   }
-}
-
-class _SealArcPainter extends CustomPainter {
-  final Color color;
-
-  const _SealArcPainter({required this.color});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.4
-      ..strokeCap = StrokeCap.round
-      ..shader = SweepGradient(
-        startAngle: 0,
-        endAngle: math.pi * 1.4,
-        colors: [color.withValues(alpha: 0.0), color],
-      ).createShader(rect);
-    canvas.drawArc(rect.deflate(2), 0, math.pi * 1.25, false, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _SealArcPainter oldDelegate) =>
-      oldDelegate.color != color;
 }

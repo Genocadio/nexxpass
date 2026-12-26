@@ -1,7 +1,4 @@
-import 'dart:io';
-
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -18,6 +15,9 @@ import 'preferences_settings_screen.dart';
 import 'security_settings_screen.dart';
 import 'sync_settings_screen.dart';
 import 'sync_setup_wizard_screen.dart';
+import '../../../app/tokens.dart';
+import '../../../core/utils/platform_ui.dart';
+import '../../../widgets/app_switch.dart';
 
 export 'about_settings_screen.dart';
 export 'browser_extension_settings_screen.dart';
@@ -34,6 +34,8 @@ enum SettingsCategory {
   importExport,
   autofill,
   browserExtension,
+  sshAgent,
+  cliAgent,
   about,
 }
 
@@ -73,7 +75,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
             ),
             subtitle: const Text(
-              'Master password, biometrics, auto-lock, clipboard, favicons',
+              'Unlock, auto-lock, clipboard',
               style: TextStyle(fontSize: 12.5),
             ),
             trailing: const Icon(Icons.chevron_right, size: 20),
@@ -121,7 +123,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
             ),
             subtitle: const Text(
-              'Fill saved credentials in other apps and browsers',
+              'Fill in apps and browsers',
               style: TextStyle(fontSize: 12.5),
             ),
             trailing: const Icon(Icons.chevron_right, size: 20),
@@ -139,7 +141,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
         ),
 
-        if (!kIsWeb && Platform.isMacOS)
+        if (isMacOSUi)
           // 3b. Browser Extension (macOS)
           FrostedSettingsCard(
             child: ListTile(
@@ -214,10 +216,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         break;
                       case SyncState.offline:
                         subtitleText = 'Offline • Network unreachable';
-                        subtitleColor = Colors.orange;
+                        subtitleColor = AppColors.warningStrong;
                         leadingIcon = const SettingsIconBadge(
                           icon: Icons.cloud_off_rounded,
-                          color: Colors.orange,
+                          color: AppColors.warningStrong,
                         );
                         break;
                       case SyncState.error:
@@ -270,7 +272,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     );
                   },
                 )
-              : SwitchListTile.adaptive(
+              : AppSwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   secondary: const SettingsIconBadge(
                     icon: CupertinoIcons.arrow_2_circlepath_circle,
@@ -280,7 +282,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
                   ),
                   subtitle: Text(
-                    'Local only • Vault is stored solely on this device',
+                    'Local only',
                     style: TextStyle(
                       fontSize: 12.5,
                       color: (isDark ? Colors.white : const Color(0xFF111114))
@@ -330,7 +332,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
         ),
 
-        if (kIsWeb || !Platform.isMacOS) ...[
+        if (!isMacOSUi) ...[
           const SizedBox(height: 28),
 
           // Lock Vault Action

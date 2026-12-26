@@ -1,7 +1,10 @@
 import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../../core/rust/api/core.dart' as rust;
+
+import '../../core/rust/frb_generated.dart';
+import '../../core/rust_api.dart' as rust;
 import '../vault_service.dart';
 import 'sync_duplicate_cleanup.dart';
 import 'sync_engine.dart';
@@ -27,22 +30,22 @@ class SyncConflict {
   // Omit `original_title` from unencrypted SharedPreferences so vault titles
   // and URLs never leak in cleartext outside the encrypted SQLite database.
   Map<String, dynamic> toJson() => {
-        'original_uuid': originalUuid,
-        'conflicted_copy_uuid': conflictedCopyUuid,
-        'remote_version': remoteVersion,
-        'detected_at': detectedAt.millisecondsSinceEpoch,
-      };
+    'original_uuid': originalUuid,
+    'conflicted_copy_uuid': conflictedCopyUuid,
+    'remote_version': remoteVersion,
+    'detected_at': detectedAt.millisecondsSinceEpoch,
+  };
 
   factory SyncConflict.fromJson(Map<String, dynamic> json) => SyncConflict(
-        originalUuid: json['original_uuid'] as String,
-        originalTitle: json['original_title'] as String? ?? 'Untitled',
-        conflictedCopyUuid: json['conflicted_copy_uuid'] as String,
-        remoteVersion: (json['remote_version'] as num?)?.toInt() ?? 1,
-        detectedAt: DateTime.fromMillisecondsSinceEpoch(
-          (json['detected_at'] as num?)?.toInt() ??
-              DateTime.now().millisecondsSinceEpoch,
-        ),
-      );
+    originalUuid: json['original_uuid'] as String,
+    originalTitle: json['original_title'] as String? ?? 'Untitled',
+    conflictedCopyUuid: json['conflicted_copy_uuid'] as String,
+    remoteVersion: (json['remote_version'] as num?)?.toInt() ?? 1,
+    detectedAt: DateTime.fromMillisecondsSinceEpoch(
+      (json['detected_at'] as num?)?.toInt() ??
+          DateTime.now().millisecondsSinceEpoch,
+    ),
+  );
 }
 
 /// Manages active record conflicts, persisting them locally and notifying the UI.
@@ -85,6 +88,26 @@ class SyncConflictStore {
     } catch (e) {
       debugPrint('[SyncConflictStore] Failed to persist conflicts: $e');
     }
+    await publishLocalOnly();
+  }
+
+  /// Writes the conflict copies through to the vault, where Rust leaves them
+  /// out when it records saves (`sync_local_only`). Called on every change
+  /// and after unlock.
+  Future<void> publishLocalOnly() async {
+    if (!RustLib.instance.initialized) return;
+    try {
+      await rust.syncLocalOnlySet(
+        itemIds: [
+          for (final c in _conflicts)
+            if (c.conflictedCopyUuid.isNotEmpty) c.conflictedCopyUuid,
+        ],
+      );
+    } catch (e) {
+      debugPrint(
+        '[SyncConflictStore] Conflict copies not saved to the vault: $e',
+      );
+    }
   }
 
   bool hasConflict(String uuid) {
@@ -124,10 +147,12 @@ class SyncConflictStore {
         )
         .map((c) => c.conflictedCopyUuid)
         .toList(growable: false);
-    _conflicts.removeWhere((c) =>
-        c.originalUuid == originalUuid ||
-        (conflictedCopyUuid.isNotEmpty &&
-            c.conflictedCopyUuid == conflictedCopyUuid));
+    _conflicts.removeWhere(
+      (c) =>
+          c.originalUuid == originalUuid ||
+          (conflictedCopyUuid.isNotEmpty &&
+              c.conflictedCopyUuid == conflictedCopyUuid),
+    );
     _conflicts.add(
       SyncConflict(
         originalUuid: originalUuid,
@@ -210,7 +235,9 @@ class SyncConflictStore {
   /// deletes the conflicted copy, and clears the conflict.
   Future<void> resolveKeepConflicted(SyncConflict conflict) async {
     try {
-      final copy = await VaultService.instance.getRecord(conflict.conflictedCopyUuid);
+      final copy = await VaultService.instance.getRecord(
+        conflict.conflictedCopyUuid,
+      );
       final orig = await VaultService.instance.getRecord(conflict.originalUuid);
 
       final updated = rust.Record(
@@ -236,6 +263,7 @@ class SyncConflictStore {
         wifi: copy.wifi,
         database: copy.database,
         apiCredential: copy.apiCredential,
+        environment: copy.environment,
         passkey: copy.passkey,
         customFields: copy.customFields,
         securityQuestions: copy.securityQuestions,

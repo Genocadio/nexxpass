@@ -7,7 +7,10 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::api::core::*;
+    use crate::api::{
+        attachments::*, autofill::*, export::*, folders::*, import::*, organization::*,
+        passwords::*, records::*, sync_attachments::*, trash::*, types::*, vault::*,
+    };
     use crate::errors::NexxError;
     use crate::vault::blobs::MAX_ATTACHMENT_BYTES;
     use tempfile::NamedTempFile;
@@ -20,7 +23,7 @@ mod tests {
     }
 
     fn lock_and_set_path(path: &str) -> std::sync::MutexGuard<'static, ()> {
-        let guard = crate::api::core::TEST_LOCK
+        let guard = crate::api::internal::TEST_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         set_db_path(path.to_string());
@@ -890,36 +893,44 @@ mod tests {
         assert_eq!(trashed.len(), 1);
         assert_eq!(trashed[0].uuid, drop_id);
 
-        // Trashing another record must invalidate trash_cache immediately.
+        // Trash, restore and purge keep the projections warm and correct:
+        // no full-vault decrypt after each change.
+        let cached = || {
+            crate::vault::state::with_session(|s| {
+                Ok((
+                    s.trash_cache
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .map(|v| v.iter().map(|i| i.uuid.clone()).collect::<Vec<_>>()),
+                    s.list_cache
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .map(|v| v.iter().map(|i| i.uuid.clone()).collect::<Vec<_>>()),
+                ))
+            })
+            .expect("session")
+        };
+
         trash_record(keep.clone()).expect("trash Keep");
-        let after_trash =
-            crate::vault::state::with_session(|s| Ok(s.trash_cache.lock().unwrap().is_none()))
-                .expect("session");
-        assert!(after_trash, "trash_record must invalidate trash_cache");
-
-        // Next list_trashed_records repopulates the cache with both entries.
+        let (trash, live) = cached();
+        let trash = trash.expect("trash_cache stays warm after trash_record");
+        assert_eq!(trash.len(), 2);
+        assert_eq!(trash[0], keep, "newest deletion first");
+        assert!(!live.expect("list_cache stays warm").contains(&keep));
         assert_eq!(list_trashed_records().expect("list trashed 2").len(), 2);
-        let cached_after_list = crate::vault::state::with_session(|s| {
-            Ok(s.trash_cache.lock().unwrap().as_ref().map(|v| v.len()))
-        })
-        .expect("session");
-        assert_eq!(cached_after_list, Some(2));
 
-        // Restoring a record must invalidate trash_cache.
-        restore_record(keep).expect("restore Keep");
-        let after_restore =
-            crate::vault::state::with_session(|s| Ok(s.trash_cache.lock().unwrap().is_none()))
-                .expect("session");
-        assert!(after_restore, "restore_record must invalidate trash_cache");
-        assert_eq!(list_trashed_records().expect("list trashed 1").len(), 1);
+        restore_record(keep.clone()).expect("restore Keep");
+        let (trash, live) = cached();
+        assert_eq!(trash.expect("warm after restore"), vec![drop_id.clone()]);
+        assert!(live.expect("warm after restore").contains(&keep));
 
-        // Purging a record must invalidate trash_cache.
         purge_record(drop_id).expect("purge Drop");
-        let after_purge =
-            crate::vault::state::with_session(|s| Ok(s.trash_cache.lock().unwrap().is_none()))
-                .expect("session");
-        assert!(after_purge, "purge_record must invalidate trash_cache");
+        let (trash, _) = cached();
+        assert!(trash.expect("warm after purge").is_empty());
         assert!(list_trashed_records().expect("list trashed 0").is_empty());
+        assert_eq!(purge_expired_trash().expect("purge expired"), 0);
 
         lock_vault().expect("lock");
     }

@@ -4,8 +4,10 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nexxpass/core/rust/api/core.dart' as rust;
+import 'package:nexxpass/core/errors/vault_errors.dart';
+import 'package:nexxpass/core/rust_api.dart' as rust;
 import 'package:nexxpass/features/autofill/autofill_platform_service.dart';
+import 'package:nexxpass/features/vault/providers/vault_provider.dart';
 import 'package:nexxpass/features/vault/screens/trash_screen.dart';
 import 'package:nexxpass/features/vault/screens/vault_home_screen.dart';
 import 'package:nexxpass/services/vault_service.dart';
@@ -13,9 +15,11 @@ import 'package:nexxpass/services/vault_service.dart';
 import '../../helpers/autofill_platform_service_fake.dart';
 import '../../helpers/vault_service_fake.dart';
 
-/// These tests run on the macOS host where Platform.isMacOS is true, so
-/// VaultHomeScreen intentionally renders its desktop layout. Assertions target
-/// the current desktop UI (folder dropdown, sidebar scopes, desktop panes).
+/// Folders, trash and alerts in the macOS shell (sidebar folders and scopes,
+/// list and detail panes). Every test runs as macOS, whatever machine runs
+/// the suite.
+final _macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
+
 void main() {
   late FakeVaultService fakeVault;
 
@@ -34,27 +38,27 @@ void main() {
   });
 
   Future<String> addLogin(String title) => fakeVault.addRecord(
-        rust.NewRecord(
-          title: title,
-          username: '$title@example.com',
-          password: 'pw',
-          tags: const [],
-          recordType: rust.RecordType.login,
-          uris: const [],
-        ),
-      );
+    rust.NewRecord(
+      title: title,
+      username: '$title@example.com',
+      password: 'pw',
+      tags: const [],
+      recordType: rust.RecordType.login,
+      uris: const [],
+    ),
+  );
 
   Future<String> addLoginTo(String title, String folder) => fakeVault.addRecord(
-        rust.NewRecord(
-          title: title,
-          username: '$title@example.com',
-          password: 'pw',
-          tags: const [],
-          recordType: rust.RecordType.login,
-          uris: const [],
-          folderUuid: folder,
-        ),
-      );
+    rust.NewRecord(
+      title: title,
+      username: '$title@example.com',
+      password: 'pw',
+      tags: const [],
+      recordType: rust.RecordType.login,
+      uris: const [],
+      folderUuid: folder,
+    ),
+  );
 
   void giveRoom(WidgetTester tester) {
     tester.view.physicalSize = const Size(1200, 900);
@@ -82,20 +86,11 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  /// Opens the desktop folder dropdown from the top bar folder button.
-  Future<void> openFolderDropdown(WidgetTester tester) async {
-    await tester.tap(find.byTooltip('Filter by Folder'));
-    await tester.pumpAndSettle();
-  }
-
-  /// Selects a folder by its visible name in the open folder dropdown.
+  /// Opens a folder from the sidebar's Folders list; "All Items" clears it.
   Future<void> selectFolder(WidgetTester tester, String name) async {
-    await openFolderDropdown(tester);
-    await tester.tap(find.text(name).last);
+    await tester.tap(find.text(name).first);
     await tester.pumpAndSettle();
   }
-
-  Finder desktopSearchField() => find.byType(TextField).first;
 
   testWidgets('the folder filter scopes records to one folder', (tester) async {
     final work = await fakeVault.addFolder(name: 'Work');
@@ -126,7 +121,7 @@ void main() {
     await pumpHome(tester);
     expect(find.text('Console'), findsAtLeastNWidgets(1));
 
-    await openScope(tester, 'All');
+    await openScope(tester, 'All Items');
     expect(find.text('Console'), findsAtLeastNWidgets(1));
     expect(find.text('Personal mail'), findsAtLeastNWidgets(1));
 
@@ -135,11 +130,11 @@ void main() {
     expect(find.text('Console'), findsAtLeastNWidgets(1));
     expect(find.text('Personal mail'), findsNothing);
 
-    // "All Folders" clears the scoping.
-    await selectFolder(tester, 'All Folders');
+    // "All Items" clears the scoping.
+    await selectFolder(tester, 'All Items');
     expect(find.text('Console'), findsAtLeastNWidgets(1));
     expect(find.text('Personal mail'), findsAtLeastNWidgets(1));
-  });
+  }, variant: _macOS);
 
   testWidgets('a lone folder can be browsed directly', (tester) async {
     final personal = await fakeVault.addFolder(name: 'Personal');
@@ -158,10 +153,10 @@ void main() {
     await pumpHome(tester);
 
     expect(find.text('Only record'), findsAtLeastNWidgets(1));
-    await openFolderDropdown(tester);
-    expect(find.text('Personal'), findsAtLeastNWidgets(1));
-    expect(find.text('New Folder...'), findsOneWidget);
-  });
+    await selectFolder(tester, 'Personal');
+    expect(find.text('Only record'), findsAtLeastNWidgets(1));
+    expect(find.text('FOLDERS'), findsOneWidget);
+  }, variant: _macOS);
 
   testWidgets('two folders are both available in the folder filter', (
     tester,
@@ -172,11 +167,10 @@ void main() {
 
     await pumpHome(tester);
 
-    await openFolderDropdown(tester);
-    expect(find.text('All Folders'), findsAtLeastNWidgets(1));
+    expect(find.text('All Items'), findsAtLeastNWidgets(1));
     expect(find.text('Personal'), findsAtLeastNWidgets(1));
     expect(find.text('Work'), findsAtLeastNWidgets(1));
-  });
+  }, variant: _macOS);
 
   testWidgets('a non-empty trash earns a Recently Deleted entry', (
     tester,
@@ -187,13 +181,13 @@ void main() {
     await pumpHome(tester);
 
     expect(scopeFinder('Recently Deleted'), findsAtLeastNWidgets(1));
-  });
+  }, variant: _macOS);
 
   testWidgets('an empty trash earns no Recently Deleted entry', (tester) async {
     await pumpHome(tester);
 
     expect(scopeFinder('Recently Deleted'), findsNothing);
-  });
+  }, variant: _macOS);
 
   testWidgets('a card expiry within 30 days raises the vault alert', (
     tester,
@@ -221,20 +215,15 @@ void main() {
     );
 
     await pumpHome(tester);
-    await tester.tap(scopeFinder('Security Health').first);
-    await tester.pumpAndSettle();
+    // The alert: a notice bell beside the sync status.
+    expect(find.byTooltip('1 notice'), findsOneWidget);
 
-    final expiring = find.textContaining('Expiring Cards');
-    if (expiring.evaluate().isNotEmpty) {
-      await tester.tap(expiring.first);
-      await tester.pumpAndSettle();
-    }
-    expect(
-      find.textContaining('Expiring Soon').evaluate().isNotEmpty ||
-          find.textContaining('expired').evaluate().isNotEmpty,
-      isTrue,
-    );
-  });
+    await openScope(tester, 'Password Monitor');
+    await tester.tap(find.textContaining('Expiring ').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Old Visa'), findsAtLeastNWidgets(1));
+    expect(find.textContaining('expired'), findsAtLeastNWidgets(1));
+  }, variant: _macOS);
 
   testWidgets('trashed records are listed and can be restored or purged', (
     tester,
@@ -291,7 +280,42 @@ void main() {
       contains('Keep me'),
     );
     expect(keep, isNotEmpty);
-  });
+  }, variant: _macOS);
+
+  testWidgets('the trash keeps itself current and restores optimistically', (
+    tester,
+  ) async {
+    final first = await addLogin('First gone');
+    final second = await addLogin('Second gone');
+    await fakeVault.trashRecord(first);
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: TrashScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('First gone'), findsOneWidget);
+    // No refresh button: the list follows the vault on its own.
+    expect(find.byTooltip('Refresh'), findsNothing);
+
+    // A delete elsewhere in the app updates the vault list; the trash follows.
+    await fakeVault.trashRecord(second);
+    container.read(recordsProvider.notifier).state = await fakeVault
+        .listRecords();
+    await tester.pumpAndSettle();
+    expect(find.text('Second gone'), findsOneWidget);
+
+    // A restore the vault refuses puts the row back and says why.
+    fakeVault.restoreRecordError = const RecordNotFoundError();
+    await tester.tap(find.text('Restore').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Second gone'), findsOneWidget);
+    expect(find.text('First gone'), findsOneWidget);
+  }, variant: _macOS);
 
   testWidgets('the desktop view reports on the folder being browsed', (
     tester,
@@ -303,8 +327,8 @@ void main() {
 
     await pumpHome(tester);
 
-    // "All Folders" shows all records.
-    await openScope(tester, 'All');
+    // "All Items" shows all records.
+    await openScope(tester, 'All Items');
     expect(find.text('Personal mail'), findsAtLeastNWidgets(1));
     expect(find.text('Console'), findsAtLeastNWidgets(1));
 
@@ -313,7 +337,7 @@ void main() {
     // Only the selected folder's records remain.
     expect(find.text('Console'), findsAtLeastNWidgets(1));
     expect(find.text('Personal mail'), findsNothing);
-  });
+  }, variant: _macOS);
 
   testWidgets('the trash entry is not scoped to a folder', (tester) async {
     final personal = await fakeVault.addFolder(name: 'Personal');
@@ -329,7 +353,7 @@ void main() {
     // A folder with nothing in it does not hide the trash entry.
     await selectFolder(tester, 'Work');
     expect(scopeFinder('Recently Deleted'), findsAtLeastNWidgets(1));
-  });
+  }, variant: _macOS);
 
   testWidgets('the last folder can be deleted and the vault offers Add folder', (
     tester,
@@ -339,7 +363,7 @@ void main() {
 
     await pumpHome(tester);
 
-    // Desktop folder dropdown has no delete action; verify the service/UI
+    // The sidebar has no delete action here; verify the service/UI
     // invariant: deleting the last folder leaves no folders, trashes contents,
     // and the vault falls back to the add-folder flow.
     await fakeVault.deleteFolder(personal);
@@ -348,13 +372,12 @@ void main() {
 
     expect(await fakeVault.listFolders(), isEmpty);
     expect(await fakeVault.listRecords(), isEmpty);
-    expect(
-      (await fakeVault.listTrashedRecords()).map((r) => r.title),
-      ['Kept'],
-    );
+    expect((await fakeVault.listTrashedRecords()).map((r) => r.title), [
+      'Kept',
+    ]);
 
     // With nowhere to put things, adding asks for a folder.
-    await tester.tap(find.byTooltip('New Item (⌘N)'));
+    await tester.tap(find.byTooltip('New item'));
     await tester.pumpAndSettle();
     expect(find.text('Your vault needs a folder first'), findsOneWidget);
     expect(find.text('Login'), findsNothing);
@@ -362,13 +385,13 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Add folder').last);
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, 'Personal');
-    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.tap(find.text('Create'));
     await tester.pumpAndSettle();
 
     expect(find.text('Login'), findsOneWidget);
     expect(find.text('Payment Card'), findsOneWidget);
     expect((await fakeVault.listFolders()).single.name, 'Personal');
-  });
+  }, variant: _macOS);
 
   testWidgets('starring a folder clears the star on the others', (
     tester,
@@ -377,7 +400,7 @@ void main() {
     final work = await fakeVault.addFolder(name: 'Work');
     await addLoginTo('Kept', personal);
 
-    // Desktop folder dropdown has no star controls; verify the invariant
+    // The sidebar has no star controls; verify the invariant
     // through service behavior used by the UI.
     await fakeVault.setFolderFavorite(uuid: personal, favorite: true);
     var starred = (await fakeVault.listFolders())
@@ -398,10 +421,9 @@ void main() {
 
     // UI still renders folders after changes.
     await pumpHome(tester);
-    await openFolderDropdown(tester);
     expect(find.text('Personal'), findsAtLeastNWidgets(1));
     expect(find.text('Work'), findsAtLeastNWidgets(1));
-  });
+  }, variant: _macOS);
 
   testWidgets('root records are filed into the default folder on load', (
     tester,
@@ -417,7 +439,7 @@ void main() {
     expect(filed.folderUuid, personal);
     await tester.pumpAndSettle();
     expect(find.text('Orphan'), findsAtLeastNWidgets(1));
-  });
+  }, variant: _macOS);
 
   testWidgets(
     '"Save as new" on a conflicted capture asks which folder when the vault has no default',
@@ -453,13 +475,17 @@ void main() {
       await tester.pumpAndSettle();
 
       final records = await fakeVault.listRecords();
-      expect(records, hasLength(2),
-          reason: 'the capture became a second login');
+      expect(
+        records,
+        hasLength(2),
+        reason: 'the capture became a second login',
+      );
       final added = records.firstWhere((r) => r.uuid != original);
       expect(added.title, 'GitHub');
       expect(added.folderUuid, work);
       expect(platform.pendingSaves, isEmpty, reason: 'nothing was requeued');
       expect(platform.requeuedSaves, isEmpty);
     },
+    variant: _macOS,
   );
 }

@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../core/rust/api/core.dart' as rust;
+import '../../core/rust_api.dart' as rust;
 import '../../core/rust/frb_generated.dart';
 
 /// Persistent local cache of item sync versions stored in the vault SQLite database.
@@ -151,6 +151,13 @@ class SyncVersionStore {
 
   int getVersion(String itemId) {
     return _versions[itemId] ?? 0;
+  }
+
+  /// Re-reads one item's version from the vault after Rust moved it on (a
+  /// deletion it recorded: `api/sync_local.rs`).
+  Future<void> refreshFromVault(String itemId) async {
+    if (!RustLib.instance.initialized) return;
+    _versions[itemId] = (await rust.syncVersionGet(itemId: itemId)).toInt();
   }
 
   /// Synchronizes the in-memory version map after Rust commits a pull page

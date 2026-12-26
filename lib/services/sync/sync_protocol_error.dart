@@ -64,11 +64,15 @@ class SyncProtocolError extends HttpException {
   final String? legacyCode;
   final int? statusCode;
 
+  /// How long the server asked us to wait (`retry_after_s`), if it did.
+  final int? retryAfterSeconds;
+
   SyncProtocolError({
     required this.code,
     required String message,
     this.legacyCode,
     this.statusCode,
+    this.retryAfterSeconds,
     Uri? uri,
   }) : super(message, uri: uri);
 
@@ -77,6 +81,7 @@ class SyncProtocolError extends HttpException {
     String? canonicalCode,
     required String message,
     int? statusCode,
+    int? retryAfterSeconds,
     Uri? uri,
   }) {
     final normalized = canonicalSyncErrorCode(canonicalCode ?? rawCode);
@@ -85,6 +90,7 @@ class SyncProtocolError extends HttpException {
       legacyCode: rawCode.toUpperCase() == normalized ? null : rawCode,
       message: message,
       statusCode: statusCode,
+      retryAfterSeconds: retryAfterSeconds,
       uri: uri,
     );
   }
@@ -106,6 +112,7 @@ class SyncProtocolError extends HttpException {
       canonicalCode: body['code_canonical'] as String?,
       message: message,
       statusCode: statusCode,
+      retryAfterSeconds: (body['retry_after_s'] as num?)?.toInt(),
       uri: uri,
     );
   }
@@ -143,3 +150,27 @@ const Set<String> pullCheckpointResetCodes = <String>{
 
 bool isPullCheckpointResetError(Object error) =>
     matchesAnySyncErrorCode(error, pullCheckpointResetCodes);
+
+/// The account's sync key was rotated by another device, and this device
+/// only holds the old one: it can neither read new items nor write ones the
+/// server accepts. Until this client implements rotation hand-off, the fix
+/// is to pair the device again (which delivers the current key).
+class SyncKeyRotatedError implements Exception {
+  const SyncKeyRotatedError({
+    this.seenKeyVersion,
+    required this.heldKeyVersion,
+  });
+
+  /// The version the server used, when known.
+  final int? seenKeyVersion;
+  final int heldKeyVersion;
+
+  /// What the person sees.
+  static const String userMessage =
+      'The sync key was changed on another device. Pair this device again '
+      'to keep syncing.';
+
+  @override
+  String toString() =>
+      'SyncKeyRotatedError(seen: $seenKeyVersion, held: $heldKeyVersion)';
+}

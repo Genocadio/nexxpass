@@ -15,7 +15,7 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::api::core::*;
+    use crate::api::{biometric::*, export::*, vault::*};
     use crate::database;
     use crate::errors::NexxError;
     use crate::vault::throttle::{self, UnlockPolicy};
@@ -25,7 +25,7 @@ mod tests {
     const BAD: &[u8] = b"definitely the wrong password";
 
     fn lock_and_set_path(path: &str) -> std::sync::MutexGuard<'static, ()> {
-        let guard = crate::api::core::TEST_LOCK
+        let guard = crate::api::internal::TEST_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         set_db_path(path.to_string());

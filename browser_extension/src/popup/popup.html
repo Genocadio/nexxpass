@@ -13,7 +13,7 @@
     <!-- Loading State -->
     <section id="loadingState" class="view view-centered">
       <div class="spinner" aria-hidden="true"></div>
-      <p class="muted-copy">Connecting to NexxPass…</p>
+      <p class="muted-copy" data-i18n="popupConnecting">Connecting to NexxPass…</p>
     </section>
 
     <!-- Not Available State -->
@@ -25,11 +25,11 @@
           <line x1="12" y1="17" x2="12.01" y2="17"/>
         </svg>
       </div>
-      <h2 class="seal-title">NexxPass Not Running</h2>
-      <p class="muted-copy">Open the NexxPass desktop app to connect your vault.</p>
+      <h2 class="seal-title" data-i18n="popupNotRunningTitle">NexxPass Not Running</h2>
+      <p class="muted-copy" data-i18n="popupNotRunningBody">Open the NexxPass desktop app to connect your vault.</p>
       <div class="pill-actions">
-        <button type="button" class="pill-btn pill-btn-primary" id="retryButton">Retry Connection</button>
-        <button type="button" class="pill-btn pill-btn-glass" id="offlineSettingsButton">Settings</button>
+        <button type="button" class="pill-btn pill-btn-primary" id="retryButton" data-i18n="popupRetry">Retry Connection</button>
+        <button type="button" class="pill-btn pill-btn-glass" id="offlineSettingsButton" data-i18n="popupSettings">Settings</button>
       </div>
     </section>
 
@@ -42,14 +42,14 @@
           <line x1="15" y1="9" x2="9" y2="15"/>
         </svg>
       </div>
-      <h2 id="accessTitle" class="seal-title">Access Revoked</h2>
+      <h2 id="accessTitle" class="seal-title" data-i18n="accessRevokedTitle">Access Revoked</h2>
       <p id="accessMessage" class="muted-copy">
         This browser's access was removed in NexxPass settings.
       </p>
       <p id="accessError" class="inline-error hidden" role="alert"></p>
       <div class="pill-actions">
-        <button type="button" class="pill-btn pill-btn-primary" id="requestAccessButton">Request Access</button>
-        <button type="button" class="pill-btn pill-btn-glass" id="recheckAccessButton">Check Again</button>
+        <button type="button" class="pill-btn pill-btn-primary" id="requestAccessButton" data-i18n="requestAccess">Request Access</button>
+        <button type="button" class="pill-btn pill-btn-glass" id="recheckAccessButton" data-i18n="popupCheckAgain">Check Again</button>
       </div>
       <p id="accessUninstallHint" class="unlock-hint">
         Don't need NexxPass in this browser? You can uninstall this extension.
@@ -64,22 +64,22 @@
           <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
         </svg>
       </div>
-      <h2 class="seal-title">NexxPass is locked</h2>
+      <h2 class="seal-title" data-i18n="lockedTitle">NexxPass is locked</h2>
 
       <form id="unlockForm" class="unlock-pill-wrap" autocomplete="off">
         <input
           type="password"
           id="masterPasswordInput"
           class="unlock-pill-input"
-          placeholder="Master password"
+          placeholder="Master password" data-i18n-placeholder="popupMasterPassword"
           autocomplete="current-password"
         >
         <button
           type="submit"
           id="unlockButton"
           class="unlock-circle-btn"
-          title="Unlock with Touch ID or Master Password"
-          aria-label="Unlock NexxPass"
+          title="Unlock with Touch ID or Master Password" data-i18n-title="popupUnlockTitle"
+          aria-label="Unlock NexxPass" data-i18n-aria-label="unlockNexxPass"
         >
           <!-- Touch ID icon when empty, Arrow when password entered -->
           <svg id="unlockTouchIdIcon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -101,7 +101,7 @@
       </form>
 
       <p id="unlockError" class="inline-error hidden" role="alert"></p>
-      <p class="unlock-hint">Empty field uses Touch ID</p>
+      <p class="unlock-hint" data-i18n="popupTouchIdHint">Empty field uses Touch ID</p>
     </section>
 
     <!-- View 2 & 3 · Unlocked State -->
@@ -109,22 +109,31 @@
       <header class="site-header">
         <div class="site-meta">
           <h1 id="siteDomainTitle" class="site-domain">NexxPass</h1>
-          <p id="siteMatchSubtitle" class="site-subtitle">Checking site…</p>
+          <p id="siteMatchSubtitle" class="site-subtitle" data-i18n="popupCheckingSite">Checking site…</p>
         </div>
         <div class="header-actions">
-          <button type="button" class="icon-circle-btn" id="toggleSearchButton" title="Search vault" aria-label="Search vault">
+          <button type="button" class="icon-circle-btn hidden" id="pauseSiteButton" title="Pause autofill on this site" data-i18n-title="popupPauseSite" aria-label="Pause autofill on this site" data-i18n-aria-label="popupPauseSite" aria-pressed="false">
+            <svg id="pauseSiteIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="6" y="5" width="4" height="14" rx="1"/>
+              <rect x="14" y="5" width="4" height="14" rx="1"/>
+            </svg>
+            <svg id="resumeSiteIcon" class="hidden" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="6 4 20 12 6 20 6 4"/>
+            </svg>
+          </button>
+          <button type="button" class="icon-circle-btn" id="toggleSearchButton" title="Search vault" data-i18n-title="popupSearchVaultLabel" aria-label="Search vault" data-i18n-aria-label="popupSearchVaultLabel">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="11" cy="11" r="7.5"/>
               <path d="m20 20-4.2-4.2"/>
             </svg>
           </button>
-          <button type="button" class="icon-circle-btn" id="settingsButton" title="Extension settings" aria-label="Extension settings">
+          <button type="button" class="icon-circle-btn" id="settingsButton" title="Extension settings" data-i18n-title="popupExtensionSettings" aria-label="Extension settings" data-i18n-aria-label="popupExtensionSettings">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="3"/>
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
             </svg>
           </button>
-          <button type="button" class="icon-circle-btn" id="lockButton" title="Lock vault" aria-label="Lock vault">
+          <button type="button" class="icon-circle-btn" id="lockButton" title="Lock vault" data-i18n-title="popupLockVault" aria-label="Lock vault" data-i18n-aria-label="popupLockVault">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="5" y="11" width="14" height="10" rx="2"/>
               <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
@@ -132,6 +141,15 @@
           </button>
         </div>
       </header>
+
+      <!-- Chrome's own password manager is also on: offer to turn it off once -->
+      <div id="browserPmNotice" class="browser-pm-notice hidden" role="note">
+        <p data-i18n="browserPmNotice">Chrome's own autofill is also on (passwords, addresses or cards), so you may see two suggestion lists. Turn it off?</p>
+        <div class="browser-pm-actions">
+          <button type="button" class="pill-btn pill-btn-primary" id="browserPmTurnOff" data-i18n="browserPmTurnOff">Turn off</button>
+          <button type="button" class="pill-btn pill-btn-glass" id="browserPmDismiss" data-i18n="browserPmDismiss">Not now</button>
+        </div>
+      </div>
 
       <!-- Capsule Search Bar (shown on no-match View 3 or when search toggled) -->
       <div id="searchBarWrap" class="search-pill hidden">
@@ -143,10 +161,10 @@
           type="text"
           id="searchInput"
           class="search-input"
-          placeholder="Search vault…"
+          placeholder="Search vault…" data-i18n-placeholder="searchVault"
           autocomplete="off"
         >
-        <button type="button" id="clearSearchButton" class="search-clear hidden" aria-label="Clear search">×</button>
+        <button type="button" id="clearSearchButton" class="search-clear hidden" aria-label="Clear search" data-i18n-aria-label="popupClearSearch">×</button>
       </div>
 
       <!-- Credentials / Matches / Search Results List -->
@@ -161,9 +179,9 @@
           <svg id="footerPlusIcon" class="hidden" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 5v14M5 12h14"/>
           </svg>
-          <span id="primaryFooterLabel">Generate password</span>
+          <span id="primaryFooterLabel" data-i18n="popupGeneratePassword">Generate password</span>
         </button>
-        <button type="button" id="secondaryFooterAction" class="icon-circle-btn footer-secondary-btn" title="Add login for this site" aria-label="Add login for this site">
+        <button type="button" id="secondaryFooterAction" class="icon-circle-btn footer-secondary-btn" title="Add login for this site" data-i18n-title="popupAddLoginForSite" aria-label="Add login for this site" data-i18n-aria-label="popupAddLoginForSite">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 5v14M5 12h14"/>
           </svg>
@@ -175,20 +193,20 @@
     <div id="generateModal" class="sheet-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="genTitle">
       <div class="sheet-card">
         <div class="sheet-header">
-          <h3 id="genTitle">Password Generator</h3>
-          <button type="button" class="icon-circle-btn icon-circle-sm" id="closeGenerateModal" aria-label="Close">×</button>
+          <h3 id="genTitle" data-i18n="popupGeneratorTitle">Password Generator</h3>
+          <button type="button" class="icon-circle-btn icon-circle-sm" id="closeGenerateModal" aria-label="Close" data-i18n-aria-label="popupClose">×</button>
         </div>
         <div class="sheet-body">
           <div class="gen-preview-box">
             <div id="generatedPasswordPreview" class="gen-preview-text" aria-live="polite"></div>
             <div class="gen-preview-actions">
-              <button type="button" class="icon-circle-btn icon-circle-sm" id="regenerateButton" title="Regenerate" aria-label="Regenerate password">
+              <button type="button" class="icon-circle-btn icon-circle-sm" id="regenerateButton" title="Regenerate" data-i18n-title="popupRegenerate" aria-label="Regenerate password" data-i18n-aria-label="popupRegeneratePassword">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/>
                   <path d="M21 3v5h-5"/>
                 </svg>
               </button>
-              <button type="button" class="icon-circle-btn icon-circle-sm" id="copyGeneratedButton" title="Copy password" aria-label="Copy password">
+              <button type="button" class="icon-circle-btn icon-circle-sm" id="copyGeneratedButton" title="Copy password" data-i18n-title="popupCopyPassword" aria-label="Copy password" data-i18n-aria-label="popupCopyPassword">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
                   <rect x="9" y="9" width="13" height="13" rx="2"/>
                   <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
@@ -202,7 +220,7 @@
           </div>
 
           <div class="gen-length-row">
-            <span class="field-label">Length</span>
+            <span class="field-label" data-i18n="popupLength">Length</span>
             <input type="range" id="lengthRange" min="8" max="64" value="20" class="gen-slider">
             <span id="lengthValue" class="gen-length-badge">20</span>
           </div>
@@ -215,8 +233,8 @@
           </div>
         </div>
         <div class="sheet-footer">
-          <button type="button" class="pill-btn pill-btn-glass" id="closeGenerateButton">Close</button>
-          <button type="button" class="pill-btn pill-btn-primary" id="useGeneratedButton">Fill &amp; Copy</button>
+          <button type="button" class="pill-btn pill-btn-glass" id="closeGenerateButton" data-i18n="popupClose">Close</button>
+          <button type="button" class="pill-btn pill-btn-primary" id="useGeneratedButton" data-i18n="popupFillCopy">Fill &amp; Copy</button>
         </div>
       </div>
     </div>
@@ -225,42 +243,42 @@
     <div id="newItemModal" class="sheet-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="newItemHeading">
       <div class="sheet-card">
         <div class="sheet-header">
-          <h3 id="newItemHeading">Add Item</h3>
-          <button type="button" class="icon-circle-btn icon-circle-sm" id="closeNewItemModal" aria-label="Close">×</button>
+          <h3 id="newItemHeading" data-i18n="popupAddItem">Add Item</h3>
+          <button type="button" class="icon-circle-btn icon-circle-sm" id="closeNewItemModal" aria-label="Close" data-i18n-aria-label="popupClose">×</button>
         </div>
         <div class="sheet-body new-item-body">
-          <div class="segmented-pills" role="tablist" aria-label="Item type">
-            <button type="button" class="seg-pill active" data-type="login">Login</button>
-            <button type="button" class="seg-pill" data-type="card">Card</button>
-            <button type="button" class="seg-pill" data-type="identity">Identity</button>
+          <div class="segmented-pills" role="tablist" aria-label="Item type" data-i18n-aria-label="popupItemType">
+            <button type="button" class="seg-pill active" data-type="login" data-i18n="popupTypeLogin">Login</button>
+            <button type="button" class="seg-pill" data-type="card" data-i18n="fieldCard">Card</button>
+            <button type="button" class="seg-pill" data-type="identity" data-i18n="identity">Identity</button>
           </div>
 
           <div class="form-stack">
             <label class="field-group">
-              <span>Title</span>
-              <input type="text" id="newItemTitle" placeholder="e.g. GitHub">
+              <span data-i18n="popupFieldTitle">Title</span>
+              <input type="text" id="newItemTitle" placeholder="e.g. GitHub" data-i18n-placeholder="popupTitleExample">
             </label>
 
             <div id="newItemLoginFields" class="type-fields">
               <label class="field-group">
-                <span>Website</span>
+                <span data-i18n="popupFieldWebsite">Website</span>
                 <input type="text" id="newItemUrl" placeholder="https://example.com">
               </label>
               <label class="field-group">
-                <span>Username or Email</span>
+                <span data-i18n="popupFieldUsernameOrEmail">Username or Email</span>
                 <input type="text" id="newItemUsername" placeholder="user@example.com">
               </label>
               <label class="field-group">
-                <span>Password</span>
+                <span data-i18n="fieldPassword">Password</span>
                 <div class="input-with-actions">
-                  <input type="password" id="newItemPassword" placeholder="Enter password">
-                  <button type="button" class="icon-circle-btn icon-circle-sm" id="toggleNewPasswordBtn" title="Show/hide password" aria-label="Show or hide password">
+                  <input type="password" id="newItemPassword" placeholder="Enter password" data-i18n-placeholder="popupEnterPassword">
+                  <button type="button" class="icon-circle-btn icon-circle-sm" id="toggleNewPasswordBtn" title="Show/hide password" data-i18n-title="popupShowHide" aria-label="Show or hide password" data-i18n-aria-label="popupShowHide">
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                       <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/>
                       <circle cx="12" cy="12" r="3"/>
                     </svg>
                   </button>
-                  <button type="button" class="icon-circle-btn icon-circle-sm" id="fillNewPasswordBtn" title="Generate password" aria-label="Generate password">
+                  <button type="button" class="icon-circle-btn icon-circle-sm" id="fillNewPasswordBtn" title="Generate password" data-i18n-title="popupGeneratePassword" aria-label="Generate password" data-i18n-aria-label="popupGeneratePassword">
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                       <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/>
                     </svg>
@@ -268,27 +286,27 @@
                 </div>
               </label>
               <label class="field-group">
-                <span>2FA Secret (Optional)</span>
-                <input type="text" id="newItemTotp" placeholder="Base32 secret or otpauth:// URI">
+                <span data-i18n="popupFieldTotp">2FA Secret (Optional)</span>
+                <input type="text" id="newItemTotp" placeholder="Base32 secret or otpauth:// URI" data-i18n-placeholder="popupTotpPlaceholder">
               </label>
             </div>
 
             <div id="newItemCardFields" class="type-fields hidden">
               <label class="field-group">
-                <span>Cardholder Name</span>
-                <input type="text" id="newItemCardHolder" placeholder="Full name on card">
+                <span data-i18n="popupFieldCardholder">Cardholder Name</span>
+                <input type="text" id="newItemCardHolder" placeholder="Full name on card" data-i18n-placeholder="popupCardholderPlaceholder">
               </label>
               <label class="field-group">
-                <span>Card Number</span>
+                <span data-i18n="popupFieldCardNumber">Card Number</span>
                 <input type="text" id="newItemCardNumber" placeholder="1234 5678 9012 3456">
               </label>
               <div class="field-row-3">
                 <label class="field-group">
-                  <span>Month</span>
+                  <span data-i18n="popupFieldMonth">Month</span>
                   <input type="number" id="newItemCardMonth" min="1" max="12" placeholder="MM">
                 </label>
                 <label class="field-group">
-                  <span>Year</span>
+                  <span data-i18n="popupFieldYear">Year</span>
                   <input type="number" id="newItemCardYear" min="2024" max="2099" placeholder="YYYY">
                 </label>
                 <label class="field-group">
@@ -300,19 +318,19 @@
 
             <div id="newItemIdentityFields" class="type-fields hidden">
               <label class="field-group">
-                <span>Full Name</span>
+                <span data-i18n="popupFieldFullName">Full Name</span>
                 <input type="text" id="newItemFullName" placeholder="Jane Doe">
               </label>
               <label class="field-group">
-                <span>Email</span>
+                <span data-i18n="popupFieldEmail">Email</span>
                 <input type="email" id="newItemEmail" placeholder="jane@example.com">
               </label>
               <label class="field-group">
-                <span>Phone</span>
+                <span data-i18n="popupFieldPhone">Phone</span>
                 <input type="tel" id="newItemPhone" placeholder="+1 555 0100">
               </label>
               <label class="field-group">
-                <span>Street Address</span>
+                <span data-i18n="popupFieldStreet">Street Address</span>
                 <input type="text" id="newItemAddress" placeholder="123 Main St">
               </label>
             </div>
@@ -321,8 +339,8 @@
           </div>
         </div>
         <div class="sheet-footer">
-          <button type="button" class="pill-btn pill-btn-glass" id="cancelNewItemButton">Cancel</button>
-          <button type="button" class="pill-btn pill-btn-primary" id="saveNewItemButton">Save</button>
+          <button type="button" class="pill-btn pill-btn-glass" id="cancelNewItemButton" data-i18n="popupCancel">Cancel</button>
+          <button type="button" class="pill-btn pill-btn-primary" id="saveNewItemButton" data-i18n="save">Save</button>
         </div>
       </div>
     </div>

@@ -1,14 +1,16 @@
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
+
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/rust/api/core.dart' as rust;
+import '../../../core/rust_api.dart' as rust;
 import '../../../services/vault_service.dart';
 import '../../../services/clipboard_service.dart';
 import '../../../app/tokens.dart';
 import '../../../widgets/floating_pill_header.dart';
+import '../../../widgets/rounded_spinner.dart';
 
 class PasswordGeneratorScreen extends StatefulWidget {
   final bool showAppBar;
@@ -175,9 +177,9 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: isDark
-            ? const Color(0xFF14141E).withValues(alpha: skipBlur ? 0.92 : 0.58)
+            ? AppPalette.surfaceDark.withValues(alpha: skipBlur ? 0.92 : 0.58)
             : Colors.white.withValues(alpha: skipBlur ? 0.95 : 0.55),
-        borderRadius: BorderRadius.circular(28),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         border: Border.all(
           color: isDark
               ? Colors.white.withValues(alpha: 0.20)
@@ -193,276 +195,250 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
         ],
       ),
       child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        // Password Text Box
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 18,
-                            vertical: 20,
-                          ),
-                          decoration: BoxDecoration(
-                            color: isDark
-                                ? Colors.black.withValues(alpha: 0.32)
-                                : Colors.black.withValues(alpha: 0.04),
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(
-                              color: isDark
-                                  ? Colors.white.withValues(alpha: 0.10)
-                                  : Colors.black.withValues(alpha: 0.06),
-                              width: 1.2,
-                            ),
-                          ),
-                          child: _loading
-                              ? const Center(
-                                  child: SizedBox(
-                                    width: 26,
-                                    height: 26,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2.5,
-                                    ),
-                                  ),
-                                )
-                              : _error != null
-                              ? Text(
-                                  _error!,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    color: theme.colorScheme.error,
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                )
-                              : SelectableText(
-                                  _generated,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontFamily: AppFonts.macOsMono,
-                                    fontFamilyFallback: AppFonts.monoFallback,
-                                    fontSize: _length > 32
-                                        ? 15
-                                        : (_length > 20 ? 17 : 20),
-                                    letterSpacing: 1.4,
-                                    fontWeight: FontWeight.w600,
-                                    color: isDark
-                                        ? Colors.white
-                                        : AppColors.mainBlack,
-                                  ),
-                                ),
-                        ),
-
-                        const SizedBox(height: 16),
-
-                        // Strength Progress Bar (5 Equal Segments)
-                        Row(
-                          children: List.generate(5, (index) {
-                            final filled = index < strength.$3;
-                            return Expanded(
-                              child: Container(
-                                height: 5,
-                                margin: EdgeInsets.only(
-                                  right: index < 4 ? 4 : 0,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: filled
-                                      ? strength.$2
-                                      : (isDark
-                                          ? Colors.white.withValues(alpha: 0.12)
-                                          : Colors.black.withValues(alpha: 0.08)),
-                                  borderRadius: BorderRadius.circular(3),
-                                ),
-                              ),
-                            );
-                          }),
-                        ),
-
-                        const SizedBox(height: 10),
-
-                        // Strength & Entropy Readout Row
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.shield_rounded,
-                                  size: 16,
-                                  color: strength.$2,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  strength.$1,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: strength.$2,
-                                    letterSpacing: 0.3,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            Text(
-                              '${_entropyBits.round()} bits • $_poolSize pool',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: isDark
-                                    ? Colors.white.withValues(alpha: 0.65)
-                                    : Colors.black.withValues(alpha: 0.55),
-                              ),
-                            ),
-                          ],
-                        ),
-
-                        const SizedBox(height: 4),
-
-                        // Understandable Strength Hint
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            strength.$4,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              height: 1.3,
-                              color: isDark
-                                  ? Colors.white.withValues(alpha: 0.50)
-                                  : Colors.black.withValues(alpha: 0.50),
-                            ),
-                          ),
-                        ),
-
-                        const SizedBox(height: 18),
-
-                        // Centered Action Buttons
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            // Copy Pill Button (Obsidian Black)
-                            Expanded(
-                              child: FilledButton.icon(
-                                onPressed: _loading ||
-                                        _error != null ||
-                                        _generated.isEmpty
-                                    ? null
-                                    : _copyPassword,
-                                icon: Icon(
-                                  _copyConfirmation != null
-                                      ? Icons.check_rounded
-                                      : Icons.copy_rounded,
-                                  size: 18,
-                                ),
-                                label: Text(
-                                  _copyConfirmation != null ? 'Copied' : 'Copy',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: isDark
-                                      ? Colors.white
-                                      : AppColors.mainBlack,
-                                  foregroundColor: isDark
-                                      ? AppColors.mainBlack
-                                      : Colors.white,
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 13,
-                                  ),
-                                  shape: const StadiumBorder(),
-                                  elevation: 0,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            // Regenerate Pill Button (Frosted Outline)
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                onPressed: _loading ? null : _generate,
-                                icon: const Icon(
-                                  Icons.refresh_rounded,
-                                  size: 18,
-                                ),
-                                label: const Text(
-                                  'Regenerate',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: isDark
-                                      ? Colors.white
-                                      : AppColors.mainBlack,
-                                  side: BorderSide(
-                                    color: isDark
-                                        ? Colors.white.withValues(alpha: 0.25)
-                                        : Colors.black.withValues(alpha: 0.18),
-                                    width: 1.3,
-                                  ),
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 13,
-                                  ),
-                                  shape: const StadiumBorder(),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-
-                        // Copy Auto-clear Notification Pill
-                        if (_copyConfirmation != null) ...[
-                          const SizedBox(height: 12),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 6,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppColors.success.withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(
-                                color: AppColors.success.withValues(alpha: 0.35),
-                                width: 1,
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(
-                                  Icons.check_circle_rounded,
-                                  size: 14,
-                                  color: AppColors.success,
-                                ),
-                                const SizedBox(width: 6),
-                                Flexible(
-                                  child: Text(
-                                    _copyConfirmation!,
-                                    textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w500,
-                                      color: AppColors.success,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ],
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          // Password Text Box
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 20),
+            decoration: BoxDecoration(
+              color: isDark
+                  ? Colors.black.withValues(alpha: 0.32)
+                  : Colors.black.withValues(alpha: 0.04),
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              border: Border.all(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.10)
+                    : Colors.black.withValues(alpha: 0.06),
+                width: 1.2,
+              ),
+            ),
+            child: _loading
+                ? const Center(
+                    child: SizedBox(
+                      width: 26,
+                      height: 26,
+                      child: RoundedSpinner(strokeWidth: 2.5),
                     ),
+                  )
+                : _error != null
+                ? Text(
+                    _error!,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: theme.colorScheme.error,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  )
+                : SelectableText(
+                    _generated,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontFamily: AppFonts.macOsMono,
+                      fontFamilyFallback: AppFonts.monoFallback,
+                      fontSize: _length > 32 ? 15 : (_length > 20 ? 17 : 20),
+                      letterSpacing: 1.4,
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? Colors.white : AppColors.mainBlack,
+                    ),
+                  ),
+          ),
+
+          const SizedBox(height: 16),
+
+          // Strength Progress Bar (5 Equal Segments)
+          Row(
+            children: List.generate(5, (index) {
+              final filled = index < strength.$3;
+              return Expanded(
+                child: Container(
+                  height: 5,
+                  margin: EdgeInsets.only(right: index < 4 ? 4 : 0),
+                  decoration: BoxDecoration(
+                    color: filled
+                        ? strength.$2
+                        : (isDark
+                              ? Colors.white.withValues(alpha: 0.12)
+                              : Colors.black.withValues(alpha: 0.08)),
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                ),
+              );
+            }),
+          ),
+
+          const SizedBox(height: 10),
+
+          // Strength & Entropy Readout Row
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.shield_rounded, size: 16, color: strength.$2),
+                  const SizedBox(width: 6),
+                  Text(
+                    strength.$1,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.stateText(strength.$2, isDark: isDark),
+                      letterSpacing: 0.3,
+                    ),
+                  ),
+                ],
+              ),
+              Text(
+                '${_entropyBits.round()} bits • $_poolSize pool',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.65)
+                      : Colors.black.withValues(alpha: 0.64),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 4),
+
+          // Understandable Strength Hint
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              strength.$4,
+              style: TextStyle(
+                fontSize: 11.5,
+                height: 1.3,
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.60)
+                    : Colors.black.withValues(alpha: 0.64),
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 18),
+
+          // Centered Action Buttons
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              // Copy Pill Button (Obsidian Black)
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: _loading || _error != null || _generated.isEmpty
+                      ? null
+                      : _copyPassword,
+                  icon: Icon(
+                    _copyConfirmation != null
+                        ? Icons.check_rounded
+                        : Icons.copy_rounded,
+                    size: 18,
+                  ),
+                  label: Text(
+                    _copyConfirmation != null ? 'Copied' : 'Copy',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                    ),
+                  ),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: isDark
+                        ? Colors.white
+                        : AppColors.mainBlack,
+                    foregroundColor: isDark
+                        ? AppColors.mainBlack
+                        : Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: const RoundedRectangleBorder(
+                      borderRadius: AppRadius.radiusSm,
+                    ),
+                    elevation: 0,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              // Regenerate Pill Button (Frosted Outline)
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _loading ? null : _generate,
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text(
+                    'Regenerate',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: isDark
+                        ? Colors.white
+                        : AppColors.mainBlack,
+                    side: BorderSide(
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.25)
+                          : Colors.black.withValues(alpha: 0.18),
+                      width: 1.3,
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: const RoundedRectangleBorder(
+                      borderRadius: AppRadius.radiusSm,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          // Copy Auto-clear Notification Pill
+          if (_copyConfirmation != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              decoration: BoxDecoration(
+                color: AppColors.success.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(AppRadius.lg),
+                border: Border.all(
+                  color: AppColors.success.withValues(alpha: 0.35),
+                  width: 1,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.check_circle_rounded,
+                    size: 14,
+                    color: AppColors.success,
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      _copyConfirmation!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: AppColors.success,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
     );
 
     final lengthCard = Container(
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
       decoration: BoxDecoration(
         color: isDark
-            ? const Color(0xFF14141E).withValues(alpha: skipBlur ? 0.90 : 0.50)
+            ? AppPalette.surfaceDark.withValues(alpha: skipBlur ? 0.90 : 0.50)
             : Colors.white.withValues(alpha: skipBlur ? 0.94 : 0.50),
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         border: Border.all(
           color: isDark
               ? Colors.white.withValues(alpha: 0.16)
@@ -471,152 +447,131 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
         ),
       ),
       child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        // Centered Header & Length Badge
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              'Length',
-                              style: theme.textTheme.titleSmall?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 0.2,
-                              ),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: isDark
-                                    ? Colors.white.withValues(alpha: 0.15)
-                                    : AppColors.mainBlack.withValues(alpha: 0.08),
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: isDark
-                                      ? Colors.white.withValues(alpha: 0.20)
-                                      : Colors.black.withValues(alpha: 0.10),
-                                ),
-                              ),
-                              child: Text(
-                                '$_length chars',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 13,
-                                  color: isDark
-                                      ? Colors.white
-                                      : AppColors.mainBlack,
-                                ),
-                              ),
-                            ),
-                          ],
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          // Centered Header & Length Badge
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Length',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.2,
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.15)
+                      : AppColors.mainBlack.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  border: Border.all(
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.20)
+                        : Colors.black.withValues(alpha: 0.10),
+                  ),
+                ),
+                child: Text(
+                  '$_length chars',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                    color: isDark ? Colors.white : AppColors.mainBlack,
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 6),
+
+          // Smooth Slider
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              activeTrackColor: isDark ? Colors.white : AppColors.mainBlack,
+              inactiveTrackColor: isDark
+                  ? Colors.white.withValues(alpha: 0.15)
+                  : Colors.black.withValues(alpha: 0.10),
+              thumbColor: isDark ? Colors.white : AppColors.mainBlack,
+              trackHeight: 4,
+            ),
+            child: Slider(
+              value: _length.toDouble(),
+              min: 8,
+              max: 128,
+              divisions: 120,
+              label: '$_length',
+              onChanged: (v) => setState(() => _length = v.round()),
+              onChangeEnd: (_) => _generate(),
+            ),
+          ),
+
+          // Quick Presets Row (Equal Sized Pills)
+          Row(
+            children: _quickPresets.map((preset) {
+              final isCurrent = _length == preset;
+              return Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: InkWell(
+                    onTap: () {
+                      setState(() => _length = preset);
+                      _generate();
+                    },
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 7),
+                      decoration: BoxDecoration(
+                        color: isCurrent
+                            ? (isDark ? Colors.white : AppColors.mainBlack)
+                            : (isDark
+                                  ? Colors.white.withValues(alpha: 0.08)
+                                  : Colors.black.withValues(alpha: 0.04)),
+                        borderRadius: BorderRadius.circular(AppRadius.md),
+                        border: Border.all(
+                          color: isCurrent
+                              ? (isDark ? Colors.white : AppColors.mainBlack)
+                              : (isDark
+                                    ? Colors.white.withValues(alpha: 0.12)
+                                    : Colors.black.withValues(alpha: 0.08)),
+                          width: 1,
                         ),
-
-                        const SizedBox(height: 6),
-
-                        // Smooth Slider
-                        SliderTheme(
-                          data: SliderTheme.of(context).copyWith(
-                            activeTrackColor: isDark
-                                ? Colors.white
-                                : AppColors.mainBlack,
-                            inactiveTrackColor: isDark
-                                ? Colors.white.withValues(alpha: 0.15)
-                                : Colors.black.withValues(alpha: 0.10),
-                            thumbColor: isDark
-                                ? Colors.white
-                                : AppColors.mainBlack,
-                            trackHeight: 4,
+                      ),
+                      child: Center(
+                        child: Text(
+                          '$preset',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: isCurrent
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                            color: isCurrent
+                                ? (isDark ? AppColors.mainBlack : Colors.white)
+                                : (isDark ? Colors.white70 : Colors.black87),
                           ),
-                          child: Slider(
-                            value: _length.toDouble(),
-                            min: 8,
-                            max: 128,
-                            divisions: 120,
-                            label: '$_length',
-                            onChanged: (v) =>
-                                setState(() => _length = v.round()),
-                            onChangeEnd: (_) => _generate(),
-                          ),
                         ),
-
-                        // Quick Presets Row (Equal Sized Pills)
-                        Row(
-                          children: _quickPresets.map((preset) {
-                            final isCurrent = _length == preset;
-                            return Expanded(
-                              child: Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 3),
-                                child: InkWell(
-                                  onTap: () {
-                                    setState(() => _length = preset);
-                                    _generate();
-                                  },
-                                  borderRadius: BorderRadius.circular(12),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 7,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: isCurrent
-                                          ? (isDark
-                                              ? Colors.white
-                                              : AppColors.mainBlack)
-                                          : (isDark
-                                              ? Colors.white
-                                                  .withValues(alpha: 0.08)
-                                              : Colors.black
-                                                  .withValues(alpha: 0.04)),
-                                      borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(
-                                        color: isCurrent
-                                            ? (isDark
-                                                ? Colors.white
-                                                : AppColors.mainBlack)
-                                            : (isDark
-                                                ? Colors.white
-                                                    .withValues(alpha: 0.12)
-                                                : Colors.black
-                                                    .withValues(alpha: 0.08)),
-                                        width: 1,
-                                      ),
-                                    ),
-                                    child: Center(
-                                      child: Text(
-                                        '$preset',
-                                        style: TextStyle(
-                                          fontSize: 12.5,
-                                          fontWeight: isCurrent
-                                              ? FontWeight.w700
-                                              : FontWeight.w500,
-                                          color: isCurrent
-                                              ? (isDark
-                                                  ? AppColors.mainBlack
-                                                  : Colors.white)
-                                              : (isDark
-                                                  ? Colors.white70
-                                                  : Colors.black87),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                      ],
+                      ),
                     ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ],
+      ),
     );
 
     final content = Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 520),
         child: SingleChildScrollView(
-          padding: widget.padding ??
+          padding:
+              widget.padding ??
               (widget.showAppBar
                   ? EdgeInsets.fromLTRB(
                       20,
@@ -630,7 +585,7 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
             children: [
               // ── 1. Hero Frosted Password Display ──────────────────────────
               ClipRRect(
-                borderRadius: BorderRadius.circular(28),
+                borderRadius: BorderRadius.circular(AppRadius.lg),
                 child: skipBlur
                     ? heroCard
                     : BackdropFilter(
@@ -643,7 +598,7 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
 
               // ── 2. Length Selector Card ───────────────────────────────────
               ClipRRect(
-                borderRadius: BorderRadius.circular(24),
+                borderRadius: BorderRadius.circular(AppRadius.lg),
                 child: skipBlur
                     ? lengthCard
                     : BackdropFilter(
@@ -770,7 +725,7 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
   }) {
     final skipBlur = !kIsWeb && Platform.isAndroid;
     return ClipRRect(
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(AppRadius.md),
       child: skipBlur
           ? _buildOptionCardBody(
               label: label,
@@ -806,91 +761,90 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
     required bool skipBlur,
   }) {
     return Container(
-          decoration: BoxDecoration(
-            color: selected
-                ? (isDark
-                    ? const Color(0xFF1E1E2C).withValues(alpha: 0.70)
-                    : Colors.white.withValues(alpha: 0.85))
-                : (isDark
-                    ? const Color(0xFF14141E).withValues(alpha: 0.40)
-                    : Colors.white.withValues(alpha: 0.40)),
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: selected
-                  ? (isDark
-                      ? Colors.white.withValues(alpha: 0.40)
-                      : AppColors.mainBlack.withValues(alpha: 0.75))
-                  : (isDark
-                      ? Colors.white.withValues(alpha: 0.12)
-                      : Colors.black.withValues(alpha: 0.08)),
-              width: selected ? 1.5 : 1.0,
-            ),
-          ),
-          child: Theme(
-            data: Theme.of(context).copyWith(
-              canvasColor: Colors.transparent,
-              splashColor: Colors.transparent,
-              highlightColor: Colors.transparent,
-            ),
-            child: FilterChip(
-              label: SizedBox(
-                width: double.infinity,
-                child: Row(
-                  children: [
-                    Container(
-                      width: 32,
-                      height: 32,
-                      decoration: BoxDecoration(
-                        color: selected
-                            ? (isDark
-                                ? Colors.white.withValues(alpha: 0.18)
-                                : AppColors.mainBlack.withValues(alpha: 0.08))
-                            : (isDark
-                                ? Colors.white.withValues(alpha: 0.06)
-                                : Colors.black.withValues(alpha: 0.04)),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(
-                        icon,
-                        size: 16,
-                        color: selected
-                            ? (isDark ? Colors.white : AppColors.mainBlack)
-                            : (isDark ? Colors.white54 : Colors.black45),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight:
-                              selected ? FontWeight.w700 : FontWeight.w500,
-                          color: selected
-                              ? (isDark ? Colors.white : AppColors.mainBlack)
-                              : (isDark ? Colors.white70 : Colors.black87),
-                        ),
-                      ),
-                    ),
-                  ],
+      decoration: BoxDecoration(
+        color: selected
+            ? (isDark
+                  ? AppPalette.surfaceDark.withValues(alpha: 0.70)
+                  : Colors.white.withValues(alpha: 0.85))
+            : (isDark
+                  ? AppPalette.surfaceDark.withValues(alpha: 0.40)
+                  : Colors.white.withValues(alpha: 0.40)),
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(
+          color: selected
+              ? (isDark
+                    ? Colors.white.withValues(alpha: 0.40)
+                    : AppColors.mainBlack.withValues(alpha: 0.75))
+              : (isDark
+                    ? Colors.white.withValues(alpha: 0.12)
+                    : Colors.black.withValues(alpha: 0.08)),
+          width: selected ? 1.5 : 1.0,
+        ),
+      ),
+      child: Theme(
+        data: Theme.of(context).copyWith(
+          canvasColor: Colors.transparent,
+          splashColor: Colors.transparent,
+          highlightColor: Colors.transparent,
+        ),
+        child: FilterChip(
+          label: SizedBox(
+            width: double.infinity,
+            child: Row(
+              children: [
+                Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? (isDark
+                              ? Colors.white.withValues(alpha: 0.18)
+                              : AppColors.mainBlack.withValues(alpha: 0.08))
+                        : (isDark
+                              ? Colors.white.withValues(alpha: 0.06)
+                              : Colors.black.withValues(alpha: 0.04)),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                  ),
+                  child: Icon(
+                    icon,
+                    size: 16,
+                    color: selected
+                        ? (isDark ? Colors.white : AppColors.mainBlack)
+                        : (isDark ? Colors.white54 : Colors.black45),
+                  ),
                 ),
-              ),
-              selected: selected,
-              onSelected: onSelected,
-              showCheckmark: false,
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-              backgroundColor: Colors.transparent,
-              selectedColor: Colors.transparent,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-                side: BorderSide.none,
-              ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: selected
+                          ? (isDark ? Colors.white : AppColors.mainBlack)
+                          : (isDark ? Colors.white70 : Colors.black87),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-        );
+          selected: selected,
+          onSelected: onSelected,
+          showCheckmark: false,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+          backgroundColor: Colors.transparent,
+          selectedColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadius.md),
+            side: BorderSide.none,
+          ),
+        ),
+      ),
+    );
   }
 
   /// Builds a full-width frosted option card for 'Exclude ambiguous'.
@@ -907,116 +861,119 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
       decoration: BoxDecoration(
         color: selected
             ? (isDark
-                ? const Color(0xFF1E1E2C).withValues(alpha: skipBlur ? 0.92 : 0.70)
-                : Colors.white.withValues(alpha: skipBlur ? 0.95 : 0.85))
+                  ? AppPalette.surfaceDark.withValues(
+                      alpha: skipBlur ? 0.92 : 0.70,
+                    )
+                  : Colors.white.withValues(alpha: skipBlur ? 0.95 : 0.85))
             : (isDark
-                ? const Color(0xFF14141E).withValues(alpha: skipBlur ? 0.85 : 0.40)
-                : Colors.white.withValues(alpha: skipBlur ? 0.85 : 0.40)),
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: selected
-                  ? (isDark
-                      ? Colors.white.withValues(alpha: 0.40)
-                      : AppColors.mainBlack.withValues(alpha: 0.75))
-                  : (isDark
-                      ? Colors.white.withValues(alpha: 0.12)
-                      : Colors.black.withValues(alpha: 0.08)),
-              width: selected ? 1.5 : 1.0,
-            ),
-          ),
-          child: Theme(
-            data: Theme.of(context).copyWith(
-              canvasColor: Colors.transparent,
-              splashColor: Colors.transparent,
-              highlightColor: Colors.transparent,
-            ),
-            child: FilterChip(
-              label: SizedBox(
-                width: double.infinity,
-                child: Row(
-                  children: [
-                    Container(
-                      width: 32,
-                      height: 32,
-                      decoration: BoxDecoration(
-                        color: selected
-                            ? (isDark
-                                ? Colors.white.withValues(alpha: 0.18)
-                                : AppColors.mainBlack.withValues(alpha: 0.08))
-                            : (isDark
-                                ? Colors.white.withValues(alpha: 0.06)
-                                : Colors.black.withValues(alpha: 0.04)),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(
-                        icon,
-                        size: 16,
-                        color: selected
-                            ? (isDark ? Colors.white : AppColors.mainBlack)
-                            : (isDark ? Colors.white54 : Colors.black45),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            label,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight:
-                                  selected ? FontWeight.w700 : FontWeight.w500,
-                              color: selected
-                                  ? (isDark ? Colors.white : AppColors.mainBlack)
-                                  : (isDark ? Colors.white70 : Colors.black87),
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            description,
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: isDark
-                                  ? Colors.white.withValues(alpha: 0.50)
-                                  : Colors.black.withValues(alpha: 0.50),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Icon(
-                      selected
-                          ? Icons.check_circle_rounded
-                          : Icons.circle_outlined,
-                      size: 18,
-                      color: selected
-                          ? (isDark ? Colors.white : AppColors.mainBlack)
-                          : (isDark
-                              ? Colors.white.withValues(alpha: 0.3)
-                              : Colors.black.withValues(alpha: 0.2)),
-                    ),
-                  ],
+                  ? AppPalette.surfaceDark.withValues(
+                      alpha: skipBlur ? 0.85 : 0.40,
+                    )
+                  : Colors.white.withValues(alpha: skipBlur ? 0.85 : 0.40)),
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(
+          color: selected
+              ? (isDark
+                    ? Colors.white.withValues(alpha: 0.40)
+                    : AppColors.mainBlack.withValues(alpha: 0.75))
+              : (isDark
+                    ? Colors.white.withValues(alpha: 0.12)
+                    : Colors.black.withValues(alpha: 0.08)),
+          width: selected ? 1.5 : 1.0,
+        ),
+      ),
+      child: Theme(
+        data: Theme.of(context).copyWith(
+          canvasColor: Colors.transparent,
+          splashColor: Colors.transparent,
+          highlightColor: Colors.transparent,
+        ),
+        child: FilterChip(
+          label: SizedBox(
+            width: double.infinity,
+            child: Row(
+              children: [
+                Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? (isDark
+                              ? Colors.white.withValues(alpha: 0.18)
+                              : AppColors.mainBlack.withValues(alpha: 0.08))
+                        : (isDark
+                              ? Colors.white.withValues(alpha: 0.06)
+                              : Colors.black.withValues(alpha: 0.04)),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                  ),
+                  child: Icon(
+                    icon,
+                    size: 16,
+                    color: selected
+                        ? (isDark ? Colors.white : AppColors.mainBlack)
+                        : (isDark ? Colors.white54 : Colors.black45),
+                  ),
                 ),
-              ),
-              selected: selected,
-              onSelected: onSelected,
-              showCheckmark: false,
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-              backgroundColor: Colors.transparent,
-              selectedColor: Colors.transparent,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-                side: BorderSide.none,
-              ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        label,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: selected
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: selected
+                              ? (isDark ? Colors.white : AppColors.mainBlack)
+                              : (isDark ? Colors.white70 : Colors.black87),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        description,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.60)
+                              : Colors.black.withValues(alpha: 0.64),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Icon(
+                  selected ? Icons.check_circle_rounded : Icons.circle_outlined,
+                  size: 18,
+                  color: selected
+                      ? (isDark ? Colors.white : AppColors.mainBlack)
+                      : (isDark
+                            ? Colors.white.withValues(alpha: 0.45)
+                            : Colors.black.withValues(alpha: 0.45)),
+                ),
+              ],
             ),
           ),
-        );
+          selected: selected,
+          onSelected: onSelected,
+          showCheckmark: false,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          backgroundColor: Colors.transparent,
+          selectedColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadius.md),
+            side: BorderSide.none,
+          ),
+        ),
+      ),
+    );
     return ClipRRect(
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(AppRadius.md),
       child: skipBlur
           ? card
           : BackdropFilter(
@@ -1026,4 +983,3 @@ class _PasswordGeneratorScreenState extends State<PasswordGeneratorScreen> {
     );
   }
 }
-

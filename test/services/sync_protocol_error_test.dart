@@ -43,6 +43,21 @@ void main() {
   });
 
   group('SyncProtocolError.fromErrorBody', () {
+    test('a rate limit carries how long to wait', () {
+      final error = SyncProtocolError.fromErrorBody(
+        body: {
+          'code': 'rate_limited',
+          'code_canonical': 'RATE_LIMITED',
+          'message': 'Too many requests.',
+          'retry_after_s': 42,
+        },
+        statusCode: 429,
+      );
+      expect(error.code, SyncErrorCode.rateLimited);
+      expect(error.retryAfterSeconds, 42);
+      expect(syncErrorCode(error), SyncErrorCode.rateLimited);
+    });
+
     test('prefers canonical code and records the legacy code', () {
       final error = SyncProtocolError.fromErrorBody(
         body: <String, dynamic>{

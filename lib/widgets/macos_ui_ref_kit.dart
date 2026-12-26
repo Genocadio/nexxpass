@@ -5,71 +5,65 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/tokens.dart';
+
 /// Shared macOS desktop UI primitives aligned with the Vaultly `ui_ref`
 /// Liquid Glass design system (supports both Light and Dark themes).
 class MacosUiTokens {
   MacosUiTokens._();
 
-  static const Color accentLight = Color(0xFF0A63D6);
-  static const Color accentDark = Color(0xFF4F8BFF);
+  /// Window corner, pane inset and pane corner: see [AppRadius].
+  static const double windowCornerRadius = AppRadius.windowCorner;
+  static const double windowInset = AppRadius.windowInset;
+  static const double paneRadius = AppRadius.md;
+
+  // Same values as AppPalette (lib/app/tokens.dart) and the browser
+  // extension: neutral surfaces, ink, and the brand as the only accent.
+  static const Color accentLight = AppPalette.inkLight;
+  static const Color accentDark = AppPalette.inkDark;
 
   static Color accent(bool isDark) => isDark ? accentDark : accentLight;
 
-  static LinearGradient windowBackdropGradient(bool isDark) => isDark
-      ? const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF0A0F22), Color(0xFF16132B), Color(0xFF221426)],
-          stops: [0.0, 0.5, 1.0],
-        )
-      : const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFFC9DCFF), Color(0xFFE6D9FF), Color(0xFFFFDCD2)],
-          stops: [0.0, 0.5, 1.0],
-        );
+  /// Text or icon colour on an [accent] background.
+  static Color onAccent(bool isDark) => AppPalette.onAccent(isDark);
+
+  /// Flat neutral canvas (kept as a gradient for existing callers).
+  static LinearGradient windowBackdropGradient(bool isDark) => LinearGradient(
+    colors: [AppPalette.canvas(isDark), AppPalette.canvas(isDark)],
+  );
 
   static Color paneSurface(bool isDark) => isDark
-      ? const Color(0xFF151826).withValues(alpha: 0.80)
-      : Colors.white.withValues(alpha: 0.78);
+      ? AppPalette.surfaceDark.withValues(alpha: 0.92)
+      : Colors.white.withValues(alpha: 0.92);
 
   static Color detailSurface(bool isDark) => isDark
-      ? const Color(0xFF181C2C).withValues(alpha: 0.86)
-      : Colors.white.withValues(alpha: 0.88);
+      ? AppPalette.surfaceDark.withValues(alpha: 0.96)
+      : Colors.white.withValues(alpha: 0.96);
 
   static Color sidebarSurface(bool isDark) => isDark
-      ? const Color(0xFF111420).withValues(alpha: 0.74)
-      : Colors.white.withValues(alpha: 0.68);
+      ? AppPalette.canvasDark.withValues(alpha: 0.9)
+      : AppPalette.canvasLight.withValues(alpha: 0.9);
 
-  static Color paneBorder(bool isDark) => isDark
-      ? Colors.white.withValues(alpha: 0.14)
-      : Colors.white.withValues(alpha: 0.78);
+  static Color paneBorder(bool isDark) => AppPalette.border(isDark);
 
   static Color hairline(bool isDark) => isDark
-      ? Colors.white.withValues(alpha: 0.09)
-      : Colors.black.withValues(alpha: 0.06);
+      ? Colors.white.withValues(alpha: 0.08)
+      : AppPalette.inkLight.withValues(alpha: 0.06);
 
-  static Color canvasBackground(bool isDark) =>
-      isDark ? const Color(0xFF0A0F22) : const Color(0xFFE6D9FF);
+  static Color canvasBackground(bool isDark) => AppPalette.canvas(isDark);
 
-  static Color pillFill(bool isDark) => isDark
-      ? Colors.white.withValues(alpha: 0.09)
-      : Colors.white.withValues(alpha: 0.72);
+  static Color pillFill(bool isDark) => AppPalette.subtle(isDark);
 
   static Color selectedPillFill(bool isDark) =>
-      accent(isDark).withValues(alpha: isDark ? 0.24 : 0.16);
+      accent(isDark).withValues(alpha: isDark ? 0.14 : 0.08);
 
-  // High-contrast semantic status tones for Light & Dark glass surfaces.
-  static Color statusRed(bool isDark) =>
-      isDark ? const Color(0xFFFF6B63) : const Color(0xFFC4261D);
-  static Color statusAmber(bool isDark) =>
-      isDark ? const Color(0xFFF59E0B) : const Color(0xFFD9730D);
-  static Color statusPurple(bool isDark) =>
-      isDark ? const Color(0xFFB388FF) : const Color(0xFF7A3FC0);
-  static Color statusTeal(bool isDark) =>
-      isDark ? const Color(0xFF38BDF8) : const Color(0xFF0F7B8A);
-  static Color statusGreen(bool isDark) =>
-      isDark ? const Color(0xFF34D399) : const Color(0xFF1A7F45);
+  // State colours. Purple and teal are neutral now: a chart still tells
+  // five categories apart (red, amber, ink, grey, green) without new hues.
+  static Color statusRed(bool isDark) => AppPalette.red(isDark);
+  static Color statusAmber(bool isDark) => AppPalette.amber(isDark);
+  static Color statusPurple(bool isDark) => AppPalette.ink(isDark);
+  static Color statusTeal(bool isDark) => AppColors.recordNeutral;
+  static Color statusGreen(bool isDark) => AppPalette.green(isDark);
 }
 
 /// 3-segment top progress bar matching `Setup 1/2/3 · ui_ref`.
@@ -106,7 +100,7 @@ class MacosStepProgressBar extends StatelessWidget {
                   height: 3.5,
                   decoration: BoxDecoration(
                     color: i <= currentStep ? activeColor : trackColor,
-                    borderRadius: BorderRadius.circular(999),
+                    borderRadius: BorderRadius.circular(AppRadius.sm),
                   ),
                 ),
               ),
@@ -154,7 +148,7 @@ class MacosSelectionCard extends StatelessWidget {
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -164,7 +158,7 @@ class MacosSelectionCard extends StatelessWidget {
                 : (isDark
                       ? Colors.white.withValues(alpha: 0.04)
                       : Colors.white.withValues(alpha: 0.85)),
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(AppRadius.lg),
             border: Border.all(
               color: selected
                   ? accent
@@ -180,14 +174,20 @@ class MacosSelectionCard extends StatelessWidget {
                 width: 40,
                 height: 40,
                 decoration: BoxDecoration(
-                  shape: BoxShape.circle,
+                  borderRadius: AppRadius.radiusSm,
                   color: selected
                       ? accent
                       : (isDark
                             ? Colors.white.withValues(alpha: 0.14)
                             : const Color(0xFF5F6368)),
                 ),
-                child: Icon(icon, color: Colors.white, size: 20),
+                child: Icon(
+                  icon,
+                  color: selected
+                      ? MacosUiTokens.onAccent(isDark)
+                      : Colors.white,
+                  size: 20,
+                ),
               ),
               const SizedBox(width: 14),
               Expanded(
@@ -218,7 +218,7 @@ class MacosSelectionCard extends StatelessWidget {
                 width: 20,
                 height: 20,
                 decoration: BoxDecoration(
-                  shape: BoxShape.circle,
+                  borderRadius: AppRadius.radiusXs,
                   border: Border.all(
                     color: selected
                         ? accent
@@ -257,11 +257,11 @@ class MacosStrengthSegments extends StatelessWidget {
     final idx = score.clamp(0, 4);
     const labels = ['Very weak', 'Weak', 'Fair', 'Strong', 'Very strong'];
     const colors = [
-      Color(0xFFEF4444),
-      Color(0xFFF97316),
-      Color(0xFFEAB308),
-      Color(0xFF16A34A),
-      Color(0xFF15803D),
+      AppPalette.redLight,
+      Color(0xFFEA580C),
+      AppPalette.amberLight,
+      Color(0xFF65A30D),
+      AppPalette.greenLight,
     ];
     final activeColor = colors[idx];
     final filledCount = idx + 1;
@@ -283,7 +283,7 @@ class MacosStrengthSegments extends StatelessWidget {
                   height: 4,
                   decoration: BoxDecoration(
                     color: i < filledCount ? activeColor : emptyColor,
-                    borderRadius: BorderRadius.circular(999),
+                    borderRadius: BorderRadius.circular(AppRadius.sm),
                   ),
                 ),
               ),
@@ -330,7 +330,7 @@ class MacosFloatingPane extends StatelessWidget {
     super.key,
     required this.child,
     this.isSidebar = false,
-    this.borderRadius = 20,
+    this.borderRadius = MacosUiTokens.paneRadius,
     this.padding,
   });
 
@@ -345,10 +345,7 @@ class MacosFloatingPane extends StatelessWidget {
             ? MacosUiTokens.sidebarSurface(isDark)
             : MacosUiTokens.paneSurface(isDark),
         borderRadius: BorderRadius.circular(borderRadius),
-        border: Border.all(
-          color: MacosUiTokens.paneBorder(isDark),
-          width: 1.0,
-        ),
+        border: Border.all(color: MacosUiTokens.paneBorder(isDark), width: 1.0),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: isDark ? 0.30 : 0.06),
@@ -391,9 +388,9 @@ class MacosSettingsCard extends StatelessWidget {
       padding: padding,
       decoration: BoxDecoration(
         color: isDark
-            ? const Color(0xFF191D2C).withValues(alpha: 0.68)
+            ? AppPalette.surfaceDark.withValues(alpha: 0.68)
             : Colors.white.withValues(alpha: 0.72),
-        borderRadius: BorderRadius.circular(28),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         border: Border.all(color: MacosUiTokens.paneBorder(isDark)),
         boxShadow: [
           BoxShadow(
@@ -487,10 +484,7 @@ class MacosSettingsRow extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 10),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: trailing!,
-                    ),
+                    Align(alignment: Alignment.centerRight, child: trailing!),
                   ],
                 )
               : Row(
@@ -526,10 +520,7 @@ class MacosSettingsRow extends StatelessWidget {
                     ),
                     if (trailing != null) ...[
                       const SizedBox(width: 12),
-                      Flexible(
-                        flex: 0,
-                        child: trailing!,
-                      ),
+                      Flexible(flex: 0, child: trailing!),
                     ],
                   ],
                 ),
@@ -542,7 +533,7 @@ class MacosSettingsRow extends StatelessWidget {
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(AppRadius.md),
         child: row,
       ),
     );
@@ -604,7 +595,7 @@ class MacosChoiceChip extends StatelessWidget {
       color: Colors.transparent,
       child: InkWell(
         onTap: enabled ? onTap : null,
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 130),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
@@ -612,7 +603,7 @@ class MacosChoiceChip extends StatelessWidget {
             color: selected
                 ? MacosUiTokens.selectedPillFill(isDark)
                 : MacosUiTokens.pillFill(isDark),
-            borderRadius: BorderRadius.circular(999),
+            borderRadius: BorderRadius.circular(AppRadius.sm),
             border: Border.all(
               color: selected
                   ? accent
@@ -670,14 +661,14 @@ class MacosGlassPillButton extends StatelessWidget {
       color: Colors.transparent,
       child: InkWell(
         onTap: onPressed,
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
         child: Container(
           padding: padding,
           decoration: BoxDecoration(
             color: primary
                 ? accent.withValues(alpha: isDisabled ? 0.45 : 1.0)
                 : MacosUiTokens.pillFill(isDark),
-            borderRadius: BorderRadius.circular(999),
+            borderRadius: BorderRadius.circular(AppRadius.sm),
             border: primary
                 ? null
                 : Border.all(color: MacosUiTokens.paneBorder(isDark)),
@@ -724,7 +715,7 @@ class MacosSettingsTag extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       decoration: BoxDecoration(
         color: MacosUiTokens.selectedPillFill(isDark),
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
       ),
       child: Text(
         label,
@@ -740,7 +731,7 @@ class MacosSettingsTag extends StatelessWidget {
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
         child: pill,
       ),
     );
@@ -778,7 +769,7 @@ class MacosSearchPill extends StatelessWidget {
         final focused = focusNode.hasFocus;
         final hasText = controller.text.isNotEmpty;
         return ClipRRect(
-          borderRadius: BorderRadius.circular(999),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 140),
             curve: Curves.easeOutCubic,
@@ -787,10 +778,10 @@ class MacosSearchPill extends StatelessWidget {
             decoration: BoxDecoration(
               color: focused
                   ? (isDark
-                        ? const Color(0xFF1E2233).withValues(alpha: 0.92)
+                        ? AppPalette.surfaceDark.withValues(alpha: 0.92)
                         : Colors.white.withValues(alpha: 0.94))
                   : MacosUiTokens.pillFill(isDark),
-              borderRadius: BorderRadius.circular(999),
+              borderRadius: BorderRadius.circular(AppRadius.sm),
               border: Border.all(
                 color: focused
                     ? accent.withValues(alpha: 0.85)
@@ -899,15 +890,15 @@ class MacosGlassDialog extends StatelessWidget {
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: maxWidth),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(28),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
           child: BackdropFilter(
             filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
             child: Container(
               decoration: BoxDecoration(
                 color: isDark
-                    ? const Color(0xFF181C2C).withValues(alpha: 0.94)
+                    ? AppPalette.surfaceDark.withValues(alpha: 0.94)
                     : Colors.white.withValues(alpha: 0.95),
-                borderRadius: BorderRadius.circular(28),
+                borderRadius: BorderRadius.circular(AppRadius.lg),
                 border: Border.all(
                   color: isDark
                       ? Colors.white.withValues(alpha: 0.14)
@@ -935,7 +926,7 @@ class MacosGlassDialog extends StatelessWidget {
                           width: 38,
                           height: 38,
                           decoration: BoxDecoration(
-                            shape: BoxShape.circle,
+                            borderRadius: AppRadius.radiusSm,
                             color: accent.withValues(
                               alpha: isDark ? 0.22 : 0.12,
                             ),
@@ -980,19 +971,16 @@ class MacosGlassDialog extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 18),
-                  Flexible(
-                    child: SingleChildScrollView(child: child),
-                  ),
+                  Flexible(child: SingleChildScrollView(child: child)),
                   if (actions.isNotEmpty) ...[
                     const SizedBox(height: 20),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        for (var i = 0; i < actions.length; i++) ...[
-                          if (i > 0) const SizedBox(width: 8),
-                          actions[i],
-                        ],
-                      ],
+                    // Wraps rather than overflowing when the dialog is
+                    // narrow (a phone, or long button labels).
+                    Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: actions,
                     ),
                   ],
                 ],

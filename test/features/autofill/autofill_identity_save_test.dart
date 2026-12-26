@@ -1,6 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nexxpass/core/rust/api/core.dart' as rust;
+import 'package:nexxpass/core/rust_api.dart' as rust;
 import 'package:nexxpass/features/autofill/autofill_bridge.dart';
 import 'package:nexxpass/features/autofill/autofill_platform_service.dart';
 import 'package:nexxpass/services/vault_service.dart';
@@ -66,22 +66,21 @@ void main() {
     String postalCode = '62704',
     String country = 'US',
     Map<String, Object?> extra = const {},
-  }) =>
-      {
-        'title': title,
-        'url': url ?? '',
-        'package': package ?? '',
-        'identity': true,
-        'identityFullName': fullName,
-        'identityEmail': email,
-        'identityStreetAddress': street,
-        'identityLocality': locality,
-        'identityRegion': region,
-        'identityPostalCode': postalCode,
-        'identityCountry': country,
-        'identityPhone': phone,
-        ...extra,
-      };
+  }) => {
+    'title': title,
+    'url': url ?? '',
+    'package': package ?? '',
+    'identity': true,
+    'identityFullName': fullName,
+    'identityEmail': email,
+    'identityStreetAddress': street,
+    'identityLocality': locality,
+    'identityRegion': region,
+    'identityPostalCode': postalCode,
+    'identityCountry': country,
+    'identityPhone': phone,
+    ...extra,
+  };
 
   group('identity save', () {
     test('creates an identity record, not a login with no password', () async {
@@ -149,8 +148,16 @@ void main() {
       // A name and a postcode alone are as likely to be a newsletter signup as
       // a person, and an all-blank capture means the form was misread.
       final decoded = await sendSave(
-        capture(email: '', fullName: '', phone: '', street: '', locality: '',
-            region: '', postalCode: '62704', country: ''),
+        capture(
+          email: '',
+          fullName: '',
+          phone: '',
+          street: '',
+          locality: '',
+          region: '',
+          postalCode: '62704',
+          country: '',
+        ),
       );
       expect(decoded['success'], isFalse);
       expect(decoded['error'], contains('identity'));
@@ -163,21 +170,21 @@ void main() {
       expect(decoded['error'], contains('locked'));
     });
 
-    test('a second capture of the same person is confirmed, not duplicated',
-        () async {
-      await unlock();
-      await sendSave(capture());
-      expect(await fakeVault.listRecords(), hasLength(1));
+    test(
+      'a second capture of the same person is confirmed, not duplicated',
+      () async {
+        await unlock();
+        await sendSave(capture());
+        expect(await fakeVault.listRecords(), hasLength(1));
 
-      // Same person, same site, one field changed. Must not stack up records.
-      final conflict = await sendSave(
-        capture(phone: '555-0199'),
-      );
-      expect(conflict['success'], isFalse);
-      expect(conflict['needsConfirmation'], isTrue);
-      expect((conflict['existing'] as Map)['recordType'], 'identity');
-      expect(await fakeVault.listRecords(), hasLength(1));
-    });
+        // Same person, same site, one field changed. Must not stack up records.
+        final conflict = await sendSave(capture(phone: '555-0199'));
+        expect(conflict['success'], isFalse);
+        expect(conflict['needsConfirmation'], isTrue);
+        expect((conflict['existing'] as Map)['recordType'], 'identity');
+        expect(await fakeVault.listRecords(), hasLength(1));
+      },
+    );
 
     test('a different person on the same site is a separate record', () async {
       await unlock();
@@ -199,11 +206,13 @@ void main() {
       // form that never asked for the email or the street reports neither.
       // Overwriting with that subset would erase them.
       final updated = await sendSave({
-        ...capture(extra: {
-          'identityEmail': '',
-          'identityStreetAddress': '',
-          'identityPostalCode': '62705',
-        }),
+        ...capture(
+          extra: {
+            'identityEmail': '',
+            'identityStreetAddress': '',
+            'identityPostalCode': '62705',
+          },
+        ),
         'action': 'update',
       });
       expect(updated['success'], isTrue);
@@ -212,38 +221,38 @@ void main() {
       final records = await fakeVault.listRecords();
       expect(records, hasLength(1));
       final saved = await fakeVault.getRecord(records.first.uuid);
-      expect(saved.identity!.email, 'sam@example.com',
-          reason: 'a field the form did not ask for must survive');
+      expect(
+        saved.identity!.email,
+        'sam@example.com',
+        reason: 'a field the form did not ask for must survive',
+      );
       expect(saved.identity!.streetAddress, '12 Elm St');
       // The field the form did ask for is updated.
       expect(saved.identity!.postalCode, '62705');
     });
 
-    test('a capture with no identifier at all is not merged into a record',
-        () async {
-      await unlock();
-      await sendSave(capture());
+    test(
+      'a capture with no identifier at all is not merged into a record',
+      () async {
+        await unlock();
+        await sendSave(capture());
 
-      // No name, no email, no SSN: there is nothing to say this is the same
-      // person, so claiming a record would overwrite a stranger's details.
-      final result = await sendSave(capture(
-        email: '',
-        fullName: '',
-        phone: '555-0199',
-      ));
-      expect(result['success'], isTrue);
-      expect(result['updated'], isFalse);
-      expect(await fakeVault.listRecords(), hasLength(2));
-    });
+        // No name, no email, no SSN: there is nothing to say this is the same
+        // person, so claiming a record would overwrite a stranger's details.
+        final result = await sendSave(
+          capture(email: '', fullName: '', phone: '555-0199'),
+        );
+        expect(result['success'], isTrue);
+        expect(result['updated'], isFalse);
+        expect(await fakeVault.listRecords(), hasLength(2));
+      },
+    );
 
     test('"save as new" keeps both records', () async {
       await unlock();
       await sendSave(capture());
 
-      final created = await sendSave({
-        ...capture(),
-        'action': 'new',
-      });
+      final created = await sendSave({...capture(), 'action': 'new'});
       expect(created['success'], isTrue);
       expect(await fakeVault.listRecords(), hasLength(2));
     });
@@ -257,8 +266,7 @@ void main() {
 
       // The retry path re-sends only the echoed capture, so a dropped
       // identity key here turns an update into a rejected empty capture.
-      final resolved =
-          await resolveAutofillSave(echoed, action: 'update');
+      final resolved = await resolveAutofillSave(echoed, action: 'update');
       expect(resolved['success'], isTrue);
 
       final records = await fakeVault.listRecords();
@@ -269,25 +277,27 @@ void main() {
       expect(saved.recordType, rust.RecordType.identity);
     });
 
-    test('a pending capture taken while locked drains into an identity',
-        () async {
-      await unlock();
-      fakePlatform.pendingSaves.add(
-        '{"title":"Shop","url":"https://shop.example.com",'
-        '"package":"com.shop.app","identity":true,'
-        '"identityFullName":"Sam Rivera","identityEmail":"sam@example.com",'
-        '"identityStreetAddress":"12 Elm St","identityPhone":"555-0100"}',
-      );
+    test(
+      'a pending capture taken while locked drains into an identity',
+      () async {
+        await unlock();
+        fakePlatform.pendingSaves.add(
+          '{"title":"Shop","url":"https://shop.example.com",'
+          '"package":"com.shop.app","identity":true,'
+          '"identityFullName":"Sam Rivera","identityEmail":"sam@example.com",'
+          '"identityStreetAddress":"12 Elm St","identityPhone":"555-0100"}',
+        );
 
-      final pending = await processPendingAutofillSaves();
-      expect(pending.savedCount, 1);
-      expect(pending.conflicts, isEmpty);
+        final pending = await processPendingAutofillSaves();
+        expect(pending.savedCount, 1);
+        expect(pending.conflicts, isEmpty);
 
-      final records = await fakeVault.listRecords();
-      expect(records.first.recordType, 'identity');
-      final saved = await fakeVault.getRecord(records.first.uuid);
-      expect(saved.identity!.email, 'sam@example.com');
-    });
+        final records = await fakeVault.listRecords();
+        expect(records.first.recordType, 'identity');
+        final saved = await fakeVault.getRecord(records.first.uuid);
+        expect(saved.identity!.email, 'sam@example.com');
+      },
+    );
 
     test('a login capture is unaffected by identity handling', () async {
       await unlock();

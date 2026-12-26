@@ -6,6 +6,7 @@ import 'package:nexxpass/features/settings/providers/settings_provider.dart';
 import 'package:nexxpass/features/settings/screens/preferences_settings_screen.dart';
 import 'package:nexxpass/features/settings/screens/security_settings_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:nexxpass/widgets/app_switch.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -74,23 +75,26 @@ void main() {
       await tester.scrollUntilVisible(sectionFinder, 200);
       expect(sectionFinder, findsOneWidget);
 
+      // The list builds rows lazily: scroll to each before checking it.
       final clipFinder = find.text('Clipboard auto-clear');
+      await tester.scrollUntilVisible(clipFinder, 200);
       expect(clipFinder, findsOneWidget);
 
       final iconFinder = find.text('Show website icons');
+      await tester.scrollUntilVisible(iconFinder, 200);
       expect(iconFinder, findsOneWidget);
 
       // Toggle website icons switch
       final iconTile = find.ancestor(
         of: find.text('Show website icons'),
-        matching: find.byType(SwitchListTile),
+        matching: find.byType(AppSwitchListTile),
       );
       await tester.scrollUntilVisible(iconTile, 200);
       await tester.ensureVisible(iconTile);
       await tester.pumpAndSettle();
       final iconSwitch = find.descendant(
         of: iconTile,
-        matching: find.byType(Switch),
+        matching: find.byType(AppSwitch),
       );
       await tester.tap(iconSwitch);
       await tester.pumpAndSettle();

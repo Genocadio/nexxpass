@@ -8,7 +8,10 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::api::core::*;
+    use crate::api::{
+        attachments::*, autofill::*, fido2::*, folders::*, import::*, organization::*,
+        passwords::*, records::*, trash::*, types::*, vault::*,
+    };
     use tempfile::NamedTempFile;
 
     fn temp_db_path() -> (NamedTempFile, String) {
@@ -19,7 +22,7 @@ mod tests {
     }
 
     fn lock_and_set_path(path: String) -> std::sync::MutexGuard<'static, ()> {
-        let guard = crate::api::core::TEST_LOCK
+        let guard = crate::api::internal::TEST_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         set_db_path(path);
@@ -35,6 +38,9 @@ mod tests {
     }
 
     fn assert_caches_populated() {
+        // The health audit is built on its own read (it is dropped, not
+        // patched, by a one-record change), so read it like the UI does.
+        let _ = password_health();
         crate::vault::state::with_session(|session| {
             assert!(
                 session.list_cache.lock().unwrap().is_some(),
@@ -53,6 +59,25 @@ mod tests {
                 "health_cache should be populated"
             );
             Ok(())
+        })
+        .unwrap();
+    }
+
+    /// A change to one record patches the projections in place (no
+    /// full-vault decrypt on the next read); only the cross-record health
+    /// audit is dropped. The reads that follow check the patched values.
+    fn assert_caches_patched() {
+        crate::vault::state::with_session(|session| {
+            let warm = session.list_cache.lock().unwrap().is_some()
+                && session.trash_cache.lock().unwrap().is_some()
+                && session.autofill_cache.lock().unwrap().is_some()
+                && session.expiry_cache.lock().unwrap().is_some();
+            let health_dropped = session.health_cache.lock().unwrap().is_none();
+            Ok((warm, health_dropped))
+        })
+        .map(|(warm, health_dropped)| {
+            assert!(warm, "projections stay warm after a one-record change");
+            assert!(health_dropped, "health is recomputed after a change");
         })
         .unwrap();
     }
@@ -108,7 +133,7 @@ mod tests {
             ..Default::default()
         })
         .expect("add_record");
-        assert_caches_cleared();
+        assert_caches_patched();
         assert_record_index(&uuid, Some(1));
 
         // Reading list_records repopulates cache with new record
@@ -137,7 +162,7 @@ mod tests {
         let mut rec = get_record(uuid.clone()).expect("get_record");
         rec.title = "GitHub Enterprise".to_string();
         update_record(rec).expect("update_record");
-        assert_caches_cleared();
+        assert_caches_patched();
         assert_record_index(&uuid, Some(1));
 
         // Verify update reflected in list_records
@@ -149,7 +174,7 @@ mod tests {
         // 4. update_record_tags invalidates cache
         update_record_tags(uuid.clone(), vec!["fav".to_string(), "dev".to_string()])
             .expect("update tags");
-        assert_caches_cleared();
+        assert_caches_patched();
 
         let list3 = list_records().expect("list_records");
         assert_eq!(list3.len(), 1);
@@ -158,7 +183,7 @@ mod tests {
 
         // 5. move_record_to_trash invalidates cache
         trash_record(uuid.clone()).expect("trash");
-        assert_caches_cleared();
+        assert_caches_patched();
 
         let list4 = list_records().expect("list_records");
         assert_eq!(list4.len(), 0, "trashed record excluded from list");
@@ -170,7 +195,7 @@ mod tests {
 
         // 6. restore_record_from_trash invalidates cache
         restore_record(uuid.clone()).expect("restore");
-        assert_caches_cleared();
+        assert_caches_patched();
 
         let list5 = list_records().expect("list_records");
         assert_eq!(list5.len(), 1, "restored record back in list");
@@ -183,7 +208,7 @@ mod tests {
 
         // 8. delete_record invalidates cache
         delete_record(uuid.clone()).expect("delete");
-        assert_caches_cleared();
+        assert_caches_patched();
         assert_record_index(&uuid, None);
 
         let list6 = list_records().expect("list_records");
@@ -273,7 +298,7 @@ mod tests {
             ..Default::default()
         })
         .expect("add card");
-        assert_caches_cleared();
+        assert_caches_patched();
 
         // Expiring records warms/uses cache
         let expiring = expiring_records(3650).expect("expiring_records");
@@ -287,7 +312,7 @@ mod tests {
         let mut rec = get_record(card_uuid.clone()).expect("get_record");
         rec.title = "Visa Platinum".to_string();
         update_record(rec).expect("update");
-        assert_caches_cleared();
+        assert_caches_patched();
 
         let expiring2 = expiring_records(3650).expect("expiring_records");
         assert_eq!(expiring2.len(), 1);
@@ -322,7 +347,7 @@ mod tests {
             b"%PDF-1.4 mock attachment content".to_vec(),
         )
         .expect("add_attachment");
-        assert_caches_cleared();
+        assert_caches_patched();
 
         let list_with_att = list_records().expect("list");
         assert_caches_populated();
@@ -330,7 +355,7 @@ mod tests {
         assert_eq!(item.attachment_count, 1);
 
         delete_attachment(rec_id.clone(), aid.aid).expect("delete_attachment");
-        assert_caches_cleared();
+        assert_caches_patched();
 
         let list_without_att = list_records().expect("list");
         assert_caches_populated();

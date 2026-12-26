@@ -1,4 +1,5 @@
 import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -15,11 +16,11 @@ class PlatformService {
   );
 
   static Future<Map<String, dynamic>> Function(Map<String, dynamic> request)?
-      _browserExtensionHandler;
+  _browserExtensionHandler;
   static Future<Map<String, dynamic>> Function(Map<String, dynamic> args)?
-      _menuBarUnlockHandler;
+  _menuBarUnlockHandler;
   static void Function(String? browserKey)?
-      _revokeBrowserExtensionSessionHandler;
+  _revokeBrowserExtensionSessionHandler;
 
   static void _ensureMethodCallHandler() {
     if (_browserExtensionHandler == null &&
@@ -31,13 +32,15 @@ class PlatformService {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'onBrowserExtensionRequest' &&
           _browserExtensionHandler != null) {
-        final args = (call.arguments as Map?)?.cast<String, dynamic>() ??
+        final args =
+            (call.arguments as Map?)?.cast<String, dynamic>() ??
             const <String, dynamic>{};
         return _browserExtensionHandler!(args);
       }
       if (call.method == 'onMenuBarUnlockRequest' &&
           _menuBarUnlockHandler != null) {
-        final args = (call.arguments as Map?)?.cast<String, dynamic>() ??
+        final args =
+            (call.arguments as Map?)?.cast<String, dynamic>() ??
             const <String, dynamic>{};
         return _menuBarUnlockHandler!(args);
       }
@@ -54,7 +57,8 @@ class PlatformService {
   /// Registers a Dart handler for incoming `onBrowserExtensionRequest` calls
   /// forwarded from `BrowserExtensionManager` on macOS.
   static void setBrowserExtensionRequestHandler(
-    Future<Map<String, dynamic>> Function(Map<String, dynamic> request)? handler,
+    Future<Map<String, dynamic>> Function(Map<String, dynamic> request)?
+    handler,
   ) {
     _browserExtensionHandler = handler;
     _ensureMethodCallHandler();
@@ -83,10 +87,9 @@ class PlatformService {
     if (kIsWeb || !Platform.isMacOS) return;
 
     try {
-      await _channel.invokeMethod<void>(
-        'setVaultUnlocked',
-        {'unlocked': unlocked},
-      );
+      await _channel.invokeMethod<void>('setVaultUnlocked', {
+        'unlocked': unlocked,
+      });
     } on PlatformException {
       // Unsupported — ignore.
     } on MissingPluginException {
@@ -99,10 +102,7 @@ class PlatformService {
     if (kIsWeb || !Platform.isMacOS) return;
 
     try {
-      await _channel.invokeMethod<void>(
-        'setVaultExists',
-        {'exists': exists},
-      );
+      await _channel.invokeMethod<void>('setVaultExists', {'exists': exists});
     } on PlatformException {
       // Unsupported — ignore.
     } on MissingPluginException {
@@ -342,10 +342,9 @@ class PlatformService {
     if (!Platform.isMacOS) return;
 
     try {
-      await _channel.invokeMethod<void>(
-        'setBrowserExtensionEnabled',
-        {'enabled': enabled},
-      );
+      await _channel.invokeMethod<void>('setBrowserExtensionEnabled', {
+        'enabled': enabled,
+      });
     } on PlatformException {
       // Unsupported — ignore
     } on MissingPluginException {
@@ -372,10 +371,9 @@ class PlatformService {
     if (!Platform.isMacOS) return;
 
     try {
-      await _channel.invokeMethod<void>(
-        'setAllowAllBrowsers',
-        {'allowAll': allowAll},
-      );
+      await _channel.invokeMethod<void>('setAllowAllBrowsers', {
+        'allowAll': allowAll,
+      });
     } on PlatformException {
       // Unsupported — ignore
     } on MissingPluginException {
@@ -388,10 +386,10 @@ class PlatformService {
     if (!Platform.isMacOS) return;
 
     try {
-      await _channel.invokeMethod<void>(
-        'setBrowserAllowed',
-        {'browser': browser, 'allowed': allowed},
-      );
+      await _channel.invokeMethod<void>('setBrowserAllowed', {
+        'browser': browser,
+        'allowed': allowed,
+      });
     } on PlatformException {
       // Unsupported — ignore
     } on MissingPluginException {
@@ -407,13 +405,10 @@ class PlatformService {
     if (!Platform.isMacOS) return;
 
     try {
-      await _channel.invokeMethod<void>(
-        'revokeBrowserAccess',
-        {
-          'extensionId': extensionId,
-          'browser': ?browser,
-        },
-      );
+      await _channel.invokeMethod<void>('revokeBrowserAccess', {
+        'extensionId': extensionId,
+        'browser': ?browser,
+      });
     } on PlatformException {
       rethrow;
     } on MissingPluginException {
@@ -445,6 +440,40 @@ class PlatformService {
     }
   }
 
+  /// Shows a vault notice as a macOS notification, replacing an earlier one
+  /// with the same [id]. False when notifications are off or unavailable.
+  static Future<bool> postSystemNotice({
+    required String id,
+    required String title,
+    String body = '',
+  }) async {
+    if (kIsWeb || !Platform.isMacOS) return false;
+    try {
+      return await _channel.invokeMethod<bool>('postNotice', {
+            'id': id,
+            'title': title,
+            'body': body,
+          }) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// Takes a notice's macOS notification away once the notice is resolved.
+  static Future<void> clearSystemNotice(String id) async {
+    if (kIsWeb || !Platform.isMacOS) return;
+    try {
+      await _channel.invokeMethod<bool>('clearNotice', {'id': id});
+    } on PlatformException {
+      // Ignore
+    } on MissingPluginException {
+      // Ignore
+    }
+  }
+
   /// Cleans up all macOS system integrations (Login Item, LaunchAgent plist,
   /// Browser Native Messaging manifests, AutoFill credential identities, and
   /// Keychain entries) and optionally deletes local vault data and moves
@@ -457,14 +486,11 @@ class PlatformService {
     if (kIsWeb || !Platform.isMacOS) return;
 
     try {
-      await _channel.invokeMethod<void>(
-        'performUninstallCleanup',
-        {
-          'deleteVaultData': deleteVaultData,
-          'moveAppToTrash': moveAppToTrash,
-          'quitAfter': quitAfter,
-        },
-      );
+      await _channel.invokeMethod<void>('performUninstallCleanup', {
+        'deleteVaultData': deleteVaultData,
+        'moveAppToTrash': moveAppToTrash,
+        'quitAfter': quitAfter,
+      });
     } on PlatformException {
       // Ignore
     } on MissingPluginException {

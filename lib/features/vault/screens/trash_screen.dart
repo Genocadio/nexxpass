@@ -1,18 +1,22 @@
-import 'dart:io';
+import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/errors/vault_errors.dart';
-import '../../../core/rust/api/core.dart' as rust;
+import '../../../core/rust_api.dart' as rust;
+import '../../../services/sync/sync_engine.dart';
 import '../../../services/vault_service.dart';
 import '../../../widgets/desktop_title_bar.dart';
 import '../../../widgets/floating_pill_header.dart';
 import '../../../widgets/macos_ui_ref_kit.dart';
 import '../providers/vault_provider.dart';
+import '../../../core/utils/platform_ui.dart';
+import '../../../app/tokens.dart';
+import '../../../widgets/app_toast.dart';
+import '../../../widgets/rounded_spinner.dart';
 
 /// Recently Deleted: records that were moved to the trash and are purged
 /// automatically 30 days after deletion.
@@ -20,7 +24,14 @@ import '../providers/vault_provider.dart';
 /// Every row can be restored or deleted for good. Restoring refreshes the
 /// vault list provider so the record reappears the moment the user goes back.
 class TrashScreen extends ConsumerStatefulWidget {
-  const TrashScreen({super.key});
+  const TrashScreen({super.key, this.embedded = false, this.onRestored});
+
+  /// Shown as a section of the desktop window, beside the sidebar like
+  /// Monitor or Generator: no window chrome of its own and no Back button.
+  final bool embedded;
+
+  /// Called after a restore or a purge, so the host can refresh its counts.
+  final VoidCallback? onRestored;
 
   @override
   ConsumerState<TrashScreen> createState() => _TrashScreenState();
@@ -31,32 +42,78 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
   bool _loading = true;
   String? _error;
 
+  /// Rows restored or purged but not yet confirmed by the vault: hidden at
+  /// once, put back if the vault refuses.
+  final Set<String> _pending = {};
+  late final AppLifecycleListener _lifecycle;
+  Timer? _retry;
+  int _retries = 0;
+
   @override
   void initState() {
     super.initState();
     _load();
+    // A delete or restore on another device lands here while it is open.
+    SyncEngine.instance.syncRevisionNotifier.addListener(_onSynced);
+    // Coming back to the app also purges anything that aged past 30 days.
+    _lifecycle = AppLifecycleListener(onResume: _onSynced);
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
+  @override
+  void dispose() {
+    SyncEngine.instance.syncRevisionNotifier.removeListener(_onSynced);
+    _lifecycle.dispose();
+    _retry?.cancel();
+    super.dispose();
+  }
+
+  void _onSynced() {
+    if (mounted) unawaited(_load(quiet: true));
+  }
+
+  /// A failed load retries on its own a few times, more slowly each time,
+  /// so a transient error clears without the user doing anything.
+  void _scheduleRetry() {
+    _retry?.cancel();
+    if (_retries >= 3) return;
+    _retries++;
+    _retry = Timer(Duration(seconds: 2 << _retries), () {
+      if (mounted) unawaited(_load(quiet: true));
     });
+  }
+
+  List<rust.RecordListItem> get _visible =>
+      _items.where((i) => !_pending.contains(i.uuid)).toList();
+
+  Future<void> _load({bool quiet = false}) async {
+    if (!quiet) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
-      // Housekeeping first: anything past the 30-day window is gone for good.
-      await VaultService.instance.purgeExpiredTrash();
+      // Anything past the 30-day window is purged first, so it never shows.
+      // Both read the trash list Rust keeps in memory: no vault decrypt.
+      final purged = await VaultService.instance.purgeExpiredTrash();
       final items = await VaultService.instance.listTrashedRecords();
       if (!mounted) return;
+      _retries = 0;
       setState(() {
         _items = items;
         _loading = false;
+        _error = null;
       });
+      if (purged > 0) unawaited(_refreshVaultList());
     } catch (e) {
       if (!mounted) return;
+      // A quiet reload keeps showing what is already on screen.
+      if (quiet && _error == null && !_loading) return;
       setState(() {
         _loading = false;
         _error = e is VaultError ? e.userMessage : 'Could not open the trash.';
       });
+      _scheduleRetry();
     }
   }
 
@@ -69,22 +126,25 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
   }
 
   Future<void> _restore(rust.RecordListItem item) async {
+    // Optimistic: the row leaves at once and comes back if the vault says no.
+    setState(() => _pending.add(item.uuid));
+    AppToast.snack(
+      context,
+      SnackBar(content: Text('Restored "${item.title}".')),
+    );
     try {
       await VaultService.instance.restoreRecord(item.uuid);
       await _refreshVaultList();
+      widget.onRestored?.call();
       if (!mounted) return;
-      setState(
-        () => _items = _items.where((i) => i.uuid != item.uuid).toList(),
-      );
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('Restored "${item.title}".')));
+      setState(() {
+        _pending.remove(item.uuid);
+        _items = _items.where((i) => i.uuid != item.uuid).toList();
+      });
     } on VaultError catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(e.userMessage)));
-      }
+      if (!mounted) return;
+      setState(() => _pending.remove(item.uuid));
+      AppToast.snack(context, SnackBar(content: Text(e.userMessage)));
     }
   }
 
@@ -117,18 +177,19 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
       ),
     );
     if (confirmed != true || !mounted) return;
+    setState(() => _pending.add(item.uuid));
     try {
       await VaultService.instance.purgeRecord(item.uuid);
+      widget.onRestored?.call();
       if (!mounted) return;
-      setState(
-        () => _items = _items.where((i) => i.uuid != item.uuid).toList(),
-      );
+      setState(() {
+        _pending.remove(item.uuid);
+        _items = _items.where((i) => i.uuid != item.uuid).toList();
+      });
     } on VaultError catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(e.userMessage)));
-      }
+      if (!mounted) return;
+      setState(() => _pending.remove(item.uuid));
+      AppToast.snack(context, SnackBar(content: Text(e.userMessage)));
     }
   }
 
@@ -144,13 +205,167 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // A record deleted anywhere in the app (list, menu bar, extension) shows
+    // up here without a refresh.
+    ref.listen(recordsProvider, (_, _) => _onSynced());
+    final visible = _visible;
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final isMacOS = !kIsWeb && Platform.isMacOS;
+    final isMacOS = isMacOSUi;
 
     if (isMacOS) {
       final scheme = theme.colorScheme;
       final accent = MacosUiTokens.accent(isDark);
+      final pane = MacosFloatingPane(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Stack(
+              children: [
+                const Positioned.fill(
+                  child: DesktopWindowDragRegion(child: SizedBox.expand()),
+                ),
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    24,
+                    widget.embedded ? 20 : 34,
+                    24,
+                    10,
+                  ),
+                  child: Row(
+                    children: [
+                      if (!widget.embedded) ...[
+                        MacosGlassPillButton(
+                          label: 'Back',
+                          icon: CupertinoIcons.chevron_left,
+                          onPressed: () => Navigator.of(context).maybePop(),
+                        ),
+                        const SizedBox(width: 14),
+                      ],
+                      Expanded(
+                        child: Text(
+                          'Recently Deleted',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.3,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            Expanded(
+              child: _loading
+                  ? const Center(child: RoundedSpinner())
+                  : _error != null
+                  ? _ErrorState(message: _error!, onRetry: _load)
+                  : visible.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(32),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              CupertinoIcons.trash,
+                              size: 46,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              'The trash is empty',
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Deleted items stay here for 30 days, then are removed for good.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : ListView(
+                      padding: const EdgeInsets.fromLTRB(28, 8, 28, 28),
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: Text(
+                            'Items are permanently deleted 30 days after they were moved to the trash.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                        MacosSettingsCard(
+                          children: [
+                            for (var i = 0; i < visible.length; i++)
+                              MacosSettingsRow(
+                                title: visible[i].title,
+                                subtitle:
+                                    '${_ageLabel(visible[i].trashedAt)}'
+                                    '${visible[i].attachmentCount > 0 ? ' · ${visible[i].attachmentCount} attachment${visible[i].attachmentCount == 1 ? '' : 's'}' : ''}',
+                                isLast: i == visible.length - 1,
+                                leading: Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    borderRadius: AppRadius.radiusSm,
+                                    color: accent.withValues(
+                                      alpha: isDark ? 0.22 : 0.14,
+                                    ),
+                                  ),
+                                  child: Icon(
+                                    CupertinoIcons.trash,
+                                    size: 16,
+                                    color: accent,
+                                  ),
+                                ),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    MacosGlassPillButton(
+                                      label: 'Restore',
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 6,
+                                      ),
+                                      onPressed: () => _restore(visible[i]),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    IconButton(
+                                      tooltip: 'Delete forever',
+                                      icon: Icon(
+                                        CupertinoIcons.delete,
+                                        size: 18,
+                                        color: MacosUiTokens.statusRed(isDark),
+                                      ),
+                                      onPressed: () => _purge(visible[i]),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      );
+      if (widget.embedded) return pane;
       return Scaffold(
         backgroundColor: MacosUiTokens.canvasBackground(isDark),
         body: DecoratedBox(
@@ -158,157 +373,8 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
             gradient: MacosUiTokens.windowBackdropGradient(isDark),
           ),
           child: Padding(
-            padding: const EdgeInsets.all(10),
-            child: MacosFloatingPane(
-              borderRadius: 24,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Stack(
-                    children: [
-                      const Positioned.fill(
-                        child: DesktopWindowDragRegion(child: SizedBox.expand()),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(24, 34, 24, 10),
-                        child: Row(
-                          children: [
-                            MacosGlassPillButton(
-                              label: 'Back',
-                              icon: CupertinoIcons.chevron_left,
-                              onPressed: () => Navigator.of(context).maybePop(),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Text(
-                                'Recently Deleted',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.headlineSmall?.copyWith(
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: -0.3,
-                                ),
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: 'Refresh',
-                              icon: const Icon(CupertinoIcons.refresh, size: 17),
-                              onPressed: _load,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  Expanded(
-                    child: _loading
-                        ? const Center(child: CircularProgressIndicator())
-                        : _error != null
-                        ? _ErrorState(message: _error!, onRetry: _load)
-                        : _items.isEmpty
-                        ? Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(32),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    CupertinoIcons.trash,
-                                    size: 46,
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                  const SizedBox(height: 12),
-                                  Text(
-                                    'The trash is empty',
-                                    style: theme.textTheme.titleMedium
-                                        ?.copyWith(fontWeight: FontWeight.w700),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    'Deleted items stay here for 30 days, then are removed for good.',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      color: scheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          )
-                        : ListView(
-                            padding: const EdgeInsets.fromLTRB(28, 8, 28, 28),
-                            children: [
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 12),
-                                child: Text(
-                                  'Items are permanently deleted 30 days after they were moved to the trash.',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              ),
-                              MacosSettingsCard(
-                                children: [
-                                  for (var i = 0; i < _items.length; i++)
-                                    MacosSettingsRow(
-                                      title: _items[i].title,
-                                      subtitle:
-                                          '${_ageLabel(_items[i].trashedAt)}'
-                                          '${_items[i].attachmentCount > 0 ? ' · ${_items[i].attachmentCount} attachment${_items[i].attachmentCount == 1 ? '' : 's'}' : ''}',
-                                      isLast: i == _items.length - 1,
-                                      leading: Container(
-                                        width: 34,
-                                        height: 34,
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: accent.withValues(
-                                            alpha: isDark ? 0.22 : 0.14,
-                                          ),
-                                        ),
-                                        child: Icon(
-                                          CupertinoIcons.trash,
-                                          size: 16,
-                                          color: accent,
-                                        ),
-                                      ),
-                                      trailing: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          MacosGlassPillButton(
-                                            label: 'Restore',
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 14,
-                                              vertical: 6,
-                                            ),
-                                            onPressed: () =>
-                                                _restore(_items[i]),
-                                          ),
-                                          const SizedBox(width: 6),
-                                          IconButton(
-                                            tooltip: 'Delete forever',
-                                            icon: Icon(
-                                              CupertinoIcons.delete,
-                                              size: 18,
-                                              color: MacosUiTokens.statusRed(
-                                                isDark,
-                                              ),
-                                            ),
-                                            onPressed: () => _purge(_items[i]),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ],
-                          ),
-                  ),
-                ],
-              ),
-            ),
+            padding: const EdgeInsets.all(MacosUiTokens.windowInset),
+            child: pane,
           ),
         ),
       );
@@ -317,15 +383,18 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
     final headerOffset = floatingHeaderTopOffset(context);
     return Scaffold(
       extendBodyBehindAppBar: true,
-      appBar: const FloatingPillAppBar(title: 'Recently deleted'),
+      appBar: FloatingPillAppBar(
+        title: 'Recently deleted',
+        showBackButton: widget.embedded ? false : null,
+      ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(child: RoundedSpinner())
           : _error != null
           ? _ErrorState(message: _error!, onRetry: _load)
           : RefreshIndicator(
               edgeOffset: headerOffset,
               onRefresh: _load,
-              child: _items.isEmpty
+              child: visible.isEmpty
                   ? ListView(
                       physics: const AlwaysScrollableScrollPhysics(),
                       padding: EdgeInsets.only(top: headerOffset),
@@ -334,7 +403,7 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
                         Icon(
                           Icons.delete_outline,
                           size: 56,
-                          color: theme.colorScheme.outline,
+                          color: theme.colorScheme.onSurfaceVariant,
                         ),
                         const SizedBox(height: 12),
                         Center(
@@ -351,7 +420,7 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
                             'removed for good.',
                             textAlign: TextAlign.center,
                             style: theme.textTheme.bodyMedium?.copyWith(
-                              color: theme.colorScheme.outline,
+                              color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
                         ),
@@ -366,11 +435,11 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
                             'Items are permanently deleted 30 days after they '
                             'were moved to the trash.',
                             style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.outline,
+                              color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
                         ),
-                        for (final item in _items)
+                        for (final item in visible)
                           Card(
                             margin: const EdgeInsets.symmetric(vertical: 4),
                             child: ListTile(
@@ -409,16 +478,18 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
                       ],
                     ),
             ),
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          child: OutlinedButton.icon(
-            onPressed: () => context.pop(),
-            icon: const Icon(Icons.arrow_back),
-            label: const Text('Back to vault'),
-          ),
-        ),
-      ),
+      bottomNavigationBar: widget.embedded
+          ? null
+          : SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: OutlinedButton.icon(
+                  onPressed: () => context.pop(),
+                  icon: const Icon(Icons.arrow_back),
+                  label: const Text('Back to vault'),
+                ),
+              ),
+            ),
     );
   }
 }

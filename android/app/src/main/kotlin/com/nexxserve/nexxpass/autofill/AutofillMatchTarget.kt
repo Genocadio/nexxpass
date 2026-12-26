@@ -44,6 +44,47 @@ internal object AutofillMatchTarget {
         if (domain.isNotEmpty() || packageIsBrowser) "" else packageName
 
     /**
+     * The matcher's view of an app: `android://<digest>[,<digest>…]@<package>`
+     * with every certificate the app is signed with (its rotation history
+     * included), so a login pinned to the app's certificate is offered only to
+     * it. Empty in, empty out. When the certificates cannot be read the bare
+     * package goes out, which matches only logins with no pin.
+     */
+    fun appFacet(context: Context, packageName: String): String {
+        if (packageName.isEmpty()) return ""
+        return facetOf(packageName, OriginTrust.signingCertFingerprints(context, packageName))
+            ?: packageName
+    }
+
+    /**
+     * The pin to store for [packageName]: its current signing certificate (the
+     * newest of its rotation history), or "" when it cannot be read.
+     */
+    fun pinFacet(context: Context, packageName: String): String {
+        if (packageName.isEmpty()) return ""
+        val current = OriginTrust.signingCertFingerprints(context, packageName).lastOrNull()
+            ?: return ""
+        return facetOf(packageName, listOf(current)).orEmpty()
+    }
+
+    /** `android://<base64url digest>,…@<package>` from colon-hex digests; null without one. */
+    fun facetOf(packageName: String, fingerprints: Collection<String>): String? {
+        val digests = fingerprints.mapNotNull { hexToBase64Url(it) }
+        if (digests.isEmpty()) return null
+        return "android://${digests.joinToString(",")}@${packageName.trim().lowercase()}"
+    }
+
+    private fun hexToBase64Url(fingerprint: String): String? {
+        val parts = fingerprint.trim().split(':')
+        if (parts.size != 32) return null
+        val bytes = ByteArray(32)
+        for ((i, h) in parts.withIndex()) {
+            bytes[i] = (h.toIntOrNull(16) ?: return null).toByte()
+        }
+        return java.util.Base64.getUrlEncoder().encodeToString(bytes)
+    }
+
+    /**
      * Whether [packageName] is a web browser.
      *
      * Resolved by asking the package manager who handles a `https` `VIEW` intent.

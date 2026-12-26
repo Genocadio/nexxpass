@@ -7,9 +7,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/constants/app_constants.dart';
 import '../features/authentication/providers/auth_provider.dart';
+import '../features/autofill/external_lock.dart';
+import '../features/autofill/external_unlock.dart';
 import '../features/biometric/providers/biometric_providers.dart';
-import '../features/passkey/passkey_ceremony.dart';
-import '../features/passkey/passkey_ceremony_overlay.dart';
 import '../features/settings/providers/settings_provider.dart';
 import '../features/vault/providers/vault_provider.dart';
 import '../services/browser_extension_bridge.dart';
@@ -49,20 +49,23 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
       },
       onLocked: _handleGlobalLockVault,
     );
-    // The passkey ceremony unlocks the vault from outside the unlock screen;
-    // flip the same provider the router and unlock screen use so the rest of
-    // the app agrees the vault is open.
-    PasskeyCeremonyController.instance.onUnlocked = () {
+    // The native AutoFill / passkey prompts unlock the vault from outside the
+    // unlock screen; flip the same provider the router and unlock screen use
+    // so the rest of the app agrees the vault is open.
+    ExternalUnlock.onUnlocked = () {
       ref.read(isUnlockedProvider.notifier).state = true;
+      _lifecycleObserver.noteExternalUnlock();
     };
+    ExternalLock.onLocked = _handleExternalLock;
     SyncEngine.instance.localVaultWipedNotifier.addListener(
       _handleLocalVaultWiped,
     );
+    // Apply the saved screen capture setting on launch: FLAG_SECURE on
+    // Android, hidden-from-capture windows on macOS.
+    unawaited(
+      PlatformService.setSecureFlag(ref.read(flagSecureEnabledProvider)),
+    );
     if (kIsWeb || !Platform.isMacOS) {
-      // Apply the persisted FLAG_SECURE setting on launch (Android only).
-      unawaited(
-        PlatformService.setSecureFlag(ref.read(flagSecureEnabledProvider)),
-      );
       // Register NexxPass with the system as a credential-transfer export
       // source (Android 16+), so other password managers can pull credentials
       // out. The actual export stays gated behind unlock + confirmation.
@@ -90,6 +93,9 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
     if (SystemThemeService.onLockVaultCommand == _handleGlobalLockVault) {
       SystemThemeService.onLockVaultCommand = null;
     }
+    if (ExternalLock.onLocked == _handleExternalLock) {
+      ExternalLock.onLocked = null;
+    }
     _lifecycleObserver.dispose();
     super.dispose();
   }
@@ -114,6 +120,14 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
     }());
   }
 
+  /// Handles locks initiated outside the main UI (Rust lazy deadline expiry,
+  /// Android `ACTION_SCREEN_OFF`, macOS screen lock/sleep, or epoch advance).
+  void _handleExternalLock() {
+    if (!mounted) return;
+    unawaited(closeVaultSession());
+    finishVaultLock(ref.read);
+  }
+
   Future<void> _syncUnlockedVaultAndRoute() async {
     try {
       final records = await VaultService.instance.listRecords();
@@ -133,6 +147,7 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
     ref.listen<bool>(isUnlockedProvider, (_, unlocked) {
       if (unlocked) {
         unawaited(PlatformService.setVaultExists(true));
+        _lifecycleObserver.syncPolicy();
       }
       unawaited(PlatformService.setVaultUnlocked(unlocked));
       if (unlocked) {
@@ -140,6 +155,12 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
       } else {
         BrowserExtensionBridge.revokeSession();
       }
+    });
+    ref.listen<int>(autoLockTimeoutProvider, (_, _) {
+      _lifecycleObserver.syncPolicy();
+    });
+    ref.listen<bool>(lockOnScreenLockProvider, (_, _) {
+      _lifecycleObserver.syncPolicy();
     });
     ref.listen(recordsProvider, (_, _) {
       if (ref.read(isUnlockedProvider)) {
@@ -182,29 +203,7 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
           ),
           themeMode: themeMode,
           routerConfig: router,
-          // The passkey ceremony overlay sits above the router so it is
-          // visible on every route — including /unlock, which is where a
-          // cold-started ceremony lands when the vault is locked. It is
-          // mounted here (inside MaterialApp) rather than outside it so the
-          // card inherits the app Theme and MaterialLocalizations (the
-          // unlock TextField asserts without them). It gets its own Overlay
-          // because this builder sits above the Navigator's.
-          builder: (context, child) => Stack(
-            children: [
-              child ?? const SizedBox.shrink(),
-              Positioned.fill(
-                child: Overlay(
-                  initialEntries: [
-                    OverlayEntry(
-                      builder: (_) => const PasskeyCeremonyOverlay(),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
         ),
-
       ),
     );
   }

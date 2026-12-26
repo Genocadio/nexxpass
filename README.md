@@ -1,222 +1,135 @@
 # NexxPass
 
-A cross-platform password manager built with Flutter/Dart UI and a Rust security core.
+A password manager with a Rust security core, a Flutter app for Android and
+macOS, a browser extension for Chromium browsers and Firefox, and an optional
+zero-knowledge sync server ([NexxPassSync](../NexxPassSync)).
 
 **Package:** `com.nexxserve.nexxpass`
-**Target platform:** Android (iOS/desktop out of scope for now)
 
-> ⚠️ **NexxPass is not yet audited or production-ready.** It is a development
-> prototype. Do not use it to store real passwords until a security audit is
+> ⚠️ **Not yet audited or production-ready.** NexxPass is a development
+> prototype. Do not store real passwords in it until a security audit is
 > completed.
+
+## Platforms
+
+| Platform | What it does |
+|---|---|
+| Android (API 26+) | Full app; AutofillService with an opt-in accessibility fallback; passkeys through the Android 14+ credential provider; StrongBox-first biometric unlock; background sync via WorkManager |
+| macOS | Full app with menu bar quick access, Touch ID, browser native messaging host, an opt-in SSH agent for Terminal and Git ([details](docs/ssh-agent.md)) and an opt-in `nxp` command for per-project environment variables ([details](docs/cli-env.md)); native AutoFill needs a paid Apple Developer account ([details](docs/macos-no-devlicense.md)) |
+| Browser extension | Chrome, Edge, Brave, Chromium, Vivaldi, Firefox 142+: fill, save, suggest, passkeys; talks to the desktop app ([guide](docs/BROWSER_EXTENSION_INTEGRATION.md)) |
+| Sync server | Zero-knowledge, end-to-end encrypted sync with signed requests, live updates and key rotation ([plan](docs/zero-knowledge-sync-server-plan.md)) |
+
+iOS, Windows and Linux are not supported yet.
 
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                    Flutter / Dart UI Layer                       │
-│  Screens + GoRouter + Riverpod + Material 3 + Lifecycle Observer│
-│  autofill_bridge.dart (autofillMain + /autofill channel)        │
-└───────────────┬─────────────────────────────────────┬───────────┘
-                │ FFI (flutter_rust_bridge)            │ MethodChannel
-                │                                     │  /platform, /biometric,
-                │                                     │   /autofill_host
-┌───────────────▼──────────────┐  ┌───────────────────▼─────────┐
-│       Rust Core Layer        │  │    Kotlin Platform Layer     │
-│  Vault, Crypto, Database,    │  │  MainActivity.kt             │
-│  Generator, Biometric slot,  │  │  AutofillService.kt          │
-│  Autofill domain matching    │  │  BiometricPrompt + Keystore  │
-│  Argon2id + XChaCha20-Poly1305│  │  FLAG_SECURE + Clipboard    │
-└──────────────────────────────┘  └─────────────────────────────┘
+┌──────────────────────────────────────────────────────────────┐
+│ Flutter / Dart UI  (Riverpod, GoRouter, Material 3)          │
+│ lib/services/sync: sync engine, live events, key rotation    │
+└───────┬──────────────────────────────┬───────────────────────┘
+        │ FFI (flutter_rust_bridge)    │ MethodChannels
+┌───────▼──────────────────┐  ┌────────▼──────────────────────────┐
+│ Rust core (rust/src)     │  │ Platform layers                   │
+│ Argon2id, XChaCha20-     │  │ Android: autofill, passkeys,      │
+│ Poly1305, BLAKE3 manifest│  │   Keystore, WorkManager           │
+│ FIDO2 + PRF, sync merge, │  │ macOS: Touch ID, menu bar, native │
+│ importers, CXF           │  │   host, credential provider       │
+└──────────────────────────┘  └───────────────────────────────────┘
+        Browser extension ⇄ native host ⇄ app (Unix socket)
+        App ⇄ NexxPassSync (NPSSv1 signed requests, HTTPS)
 ```
 
-## Current Status
+The key that encrypts the vault never leaves Rust. Ownership boundaries and
+the file layout are described in [`CLAUDE.md`](CLAUDE.md) §2 and
+[`docs/architecture.md`](docs/architecture.md).
 
-See [`docs/status.md`](docs/status.md) for a detailed matrix of what works,
-what's supported, and what's not yet implemented.
-
-| Feature                                                                                                             | Status                                                                                                                                            |
-|---------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------|
-| Vault creation with master password                                                                                 | ✅ Working                                                                                                                                        |
-| Vault unlock with master password                                                                                   | ✅ Working                                                                                                                                        |
-| Record CRUD (add/edit/delete)                                                                                       | ✅ Working                                                                                                                                        |
-| Card & identity records (PIN, valid-from, type, billing address; DOB, passport, licence, tax ID, emergency contact) | ✅ Working                                                                                                                                        |
-| Additional record types (secure note, Wi-Fi, SSH key, database, API credential)                                     | ✅ Working (each with its own detail read view; secrets masked)                                                                                   |
-| Encrypted attachments (photos, keys, PDFs ≤ 10 MiB)                                                                 | ✅ Working (v2 vaults)                                                                                                                            |
-| Folders / categories (hierarchical)                                                                                 | ✅ Working                                                                                                                                        |
-| Favourites (starred records; the starred folder is the capture default)                                             | ✅ Working                                                                                                                                        |
-| Trash / recently deleted (30-day retention)                                                                         | ✅ Working                                                                                                                                        |
-| Expiry reminders (card / passport / licence, 30 days)                                                               | ✅ Working                                                                                                                                        |
-| Password generator                                                                                                  | ✅ Working                                                                                                                                        |
-| Password strength estimation                                                                                        | ✅ Working                                                                                                                                        |
-| Auto-lock on background/inactivity                                                                                  | ✅ Working                                                                                                                                        |
-| Clipboard auto-clear                                                                                                | ✅ Working                                                                                                                                        |
-| FLAG_SECURE (screenshot blocking)                                                                                   | ✅ Working                                                                                                                                        |
-| Biometric unlock (Keystore)                                                                                         | ✅ Working                                                                                                                                        |
-| Master password re-verification                                                                                     | ✅ Working                                                                                                                                        |
-| Change master password                                                                                              | ✅ Working                                                                                                                                        |
-| Android Autofill Service                                                                                            | ✅ Fills real credentials (native apps + Chrome); no-match responses offer "Search NexxPass" + "Generate password"; autosave verified on emulator |
-| Accessibility fill fallback (apps with no virtual views)                                                            | ✅ Working (off by default; user always picks from the vault)                                                                                     |
-| Passkeys (WebAuthn / FIDO2)                                                                                         | ⚠️ Android 14+ native and allowlisted browser origins; browser ceremonies are not yet device-validated end-to-end; unlisted builds fail closed   |
-| Unlock-attempt throttling                                                                                           | ✅ Working (exponential backoff before any KDF)                                                                                                   |
-| Import (Bitwarden, 1Password, CSV, NexxPass)                                                                        | ✅ Working (two-phase plan → apply, merges twins)                                                                                                 |
-| Export (encrypted `.nxp` + unencrypted JSON)                                                                        | ✅ Working (master password re-required)                                                                                                          |
-| Password health (weak / reused / no-2FA)                                                                            | ✅ Working (the audit never returns a password)                                                                                                   |
-| Vault sync (Zero-Knowledge Sync Protocol v1)                                                                        | ✅ Working (opt-in; encrypted records and attachments, pairing relay, outbox queue, HTTPS-only)                     |
-| Account recovery & encrypted backup                                                                                 | ✅ Working (Format v3 uses Rust-native Argon2id + AES-256-GCM; v1/v2 PBKDF2 backups remain importable)             |
-| iOS / Desktop                                                                                                       | ❌ Not implemented                                                                                                                                |
-| Autofill browser integration                                                                                        | ⚠️ Via the Android framework (domain matching, compat url-bars); Chrome needs its *use another service* opt-in                                    |
-
-## Getting Started
+## Getting started
 
 ### Prerequisites
 
-- Flutter 3.47+ with Android SDK
-- Rust toolchain (stable)
-- Android emulator or device (API 26+)
+- Flutter 3.47+ (with the Android SDK, and Xcode for macOS)
+- Rust stable and `flutter_rust_bridge_codegen` 2.13.0
+- Node.js and npm for the browser extension
 
-### Setup
+### Build and run
 
 ```bash
-# Install Flutter dependencies
 flutter pub get
-
-# Build the Rust core
-cd rust && cargo build && cd ..
-
-# Generate the Flutter-Rust bridge
-flutter_rust_bridge_codegen generate
-# NOTE: codegen rewrites lib/core/rust/api/core.dart from scratch and drops
-# the hand-patches that keep optional fields optional. Re-apply them if
-# `flutter analyze` reports `missing_required_argument` on a generated
-# constructor: Folder.favorite, IdentityData.addressLine3, NewRecord/Record
-# (tags, favorite, archived, customFields, securityQuestions, passwordHistory,
-# linkedRecords) and RecordListItem (hasTotp, favorite, archived, tags, the
-# `url` alias param + `get url`).
-
-# Run tests
-flutter test
-cd rust && cargo test && cd ..
-
-# Build APK
+flutter run -d macos            # or an Android device / emulator
 flutter build apk --debug
 ```
 
-Release APKs require a real signing keystore configured in the ignored
-`android/key.properties` file. Release builds fail when the keystore or any
-required signing property is missing; the debug key is never used for release.
+The Rust core is compiled by Cargokit during the Flutter build. Debug builds
+optimise the Rust dependencies (`rust/Cargo.toml`), so unlocking is fast even
+in development.
 
-### Project Structure
+After changing anything in `rust/src/api/`, regenerate the bindings:
 
+```bash
+flutter_rust_bridge_codegen generate
 ```
-lib/
-├── main.dart                          # Entry point
-├── app/
-│   ├── app.dart                       # Root widget + lifecycle
-│   ├── router.dart                    # GoRouter configuration
-│   ├── theme.dart                     # Material 3 theme
-│   └── lifecycle_observer.dart        # Auto-lock on background
-├── core/
-│   ├── constants/                     # App-wide constants
-│   ├── errors/                        # Vault error types
-│   └── rust/                          # FRB-generated bridge
-├── features/
-│   ├── authentication/                # Create vault + unlock screens
-│   ├── autofill/                      # Autofill bridge, settings, conflict dialogs
-│   ├── biometric/                     # Biometric unlock service + providers
-│   ├── onboarding/                    # Welcome screen
-│   ├── passkey/                       # WebAuthn ceremony engine + overlay
-│   ├── password_generator/            # Password generator screen
-│   ├── password_health/               # Weak / reused / no-2FA analytics screen
-│   ├── settings/                      # Settings, import + export dialogs
-│   └── vault/                         # Vault home, record detail/edit
-├── services/
-│   ├── vault_service.dart             # Abstract vault service (Rust bridge)
-│   ├── clipboard_service.dart         # Auto-clearing clipboard
-│   └── platform_service.dart          # FLAG_SECURE + sensitive clipboard
-└── widgets/                           # Shared widgets
 
-rust/src/
-├── api/core.rs                        # Public API (FFI boundary)
-├── vault/                             # Header, crypto, records, manifest,
-│                                      #   throttle (unlock backoff), fido2 (passkeys)
-├── database/                          # SQLite storage layer (records, folders,
-│                                      #   attachments, app_meta)
-├── generator/                         # Password generation + strength
-├── errors.rs                          # Error types
-└── tests/                             # 219 tests (crypto KATs, tamper, biometric,
-                                       #   throttle, autofill, passkeys, importers,
-                                       #   v2 format, migration)
+Never edit `lib/core/rust/frb_generated*` or the generated API by hand.
+Default values for Dart constructor parameters are declared in Rust with
+`#[frb(default = ...)]` so regeneration keeps them.
 
-android/app/src/main/kotlin/.../
-├── MainActivity.kt                    # Platform channels + BiometricPrompt
-├── autofill/
-│   ├── NexxPassAutofillService.kt     # Android AutofillService (fill, save, unlock row)
-│   ├── AutofillSearchActivity.kt      # "Search NexxPass" vault picker from the fill popup
-│   ├── AutofillAuthActivity.kt        # Unlock → rebuild the fill response
-│   ├── AccessibilityAutofillService.kt # Opt-in fallback for apps exposing no virtual views
-│   └── LoginFormParser.kt             # Form-scoped username/password field selection
-└── passkey/
-    ├── NexxPassCredentialProviderService.kt # Passkeys (Android 14+ credential provider)
-    ├── PasskeyOrigin.kt               # Origin computed once, from CallingAppInfo
-    └── PasskeyTrampolineActivity.kt   # Framework pick → MainActivity → Flutter
+Release APKs need a signing keystore in the git-ignored
+`android/key.properties`; release builds fail without it and never fall back
+to the debug key.
+
+### Checks
+
+Every change must pass the verification gate in [`CLAUDE.md`](CLAUDE.md) §7:
+Rust (`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+`cargo test`), Flutter (`flutter analyze`, `flutter test`), Android
+(`./gradlew :app:testDebugUnitTest`), the extension (`npm test`,
+`npm run typecheck`, `npm run test:e2e`), the macOS helper builds, and the
+sync server when sync code changes.
+
+An optional end-to-end test runs the sync client against a real server:
+
+```bash
+NEXXPASS_E2E_SERVER=http://127.0.0.1:18787 flutter test test/e2e/
 ```
 
 ## Security
 
-See [`docs/security.md`](docs/security.md) for full security principles.
+See [`docs/security.md`](docs/security.md) and
+[`docs/threat-model.md`](docs/threat-model.md).
 
-**Key properties:**
-- Local vault encryption and key hierarchy run in Rust (Argon2id, XChaCha20-Poly1305, BLAKE3)
-- Master password is never stored; DEK never leaves Rust
-- Sync credentials are encrypted under the vault DEK at rest and loaded only after unlock; record encryption for sync runs in Rust
-- Attachment sync uses stable random IDs and Rust-side AEAD; sync plaintext file bytes do not cross the Rust/Dart boundary
-- The sync server stores only attachment ciphertext (10 MiB/file, 50 MiB/account); file sizes and random record/attachment IDs remain visible
-- Sync pull decryption/JSON import and parts of NPSSv1 signing still run in Dart; Dart-side plaintext cannot be deterministically zeroized
-- Biometric unlock uses a separate Keystore-wrapped secret (not the DEK)
-- All records are encrypted at rest (including titles and URLs)
-- Padded record envelopes + encrypted padded manifest reduce metadata leakage (format v2); v1 vaults migrate via a verified, transactional upgrade
-- Manifest detects deletion, rollback, and tampering
-- Auto-lock clears the DEK from memory on background
+- Vault encryption runs in Rust: Argon2id key derivation, XChaCha20-Poly1305
+  records, a BLAKE3 manifest that detects deletion, rollback and tampering,
+  padded envelopes to reduce metadata leakage.
+- The master password is never stored; the vault key never crosses the FFI
+  boundary and is dropped from memory on lock.
+- Biometric unlock uses a separate secret wrapped by the Android Keystore or
+  the macOS Keychain, never the vault key. Release builds refuse to enable it
+  when the platform cannot protect the secret (macOS Debug builds keep it in
+  `UserDefaults`; see the macOS doc).
+- Sync is end-to-end encrypted: the server stores only ciphertext and
+  metadata (sizes, random IDs). Every request is signed per device; there are
+  no bearer tokens.
 
-**Not yet:**
-- Not audited by a third party
-- No iOS or desktop support
-
-## Testing
-
-| Layer                   | Count | Command                                          |
-|-------------------------|-------|--------------------------------------------------|
-| Rust unit + integration | 219   | `cd rust && cargo test`                          |
-| Flutter widget          | 294   | `flutter test`                                   |
-| Android unit            | 188   | `cd android && ./gradlew :app:testDebugUnitTest` |
-| Integration (device)    | 3     | `flutter test integration_test -d <device>`      |
-
-Run all:
-```bash
-flutter test && cd rust && cargo test
-```
-
-> ✅ `cargo fmt --check` and `cargo clippy --all-targets --all-features -- -D warnings`
-> pass cleanly with 0 warnings on `main`. `flutter analyze`, `flutter test`, `cargo test`,
-> and the Android unit tests all pass. Per-gate detail lives in
-> [`docs/status.md`](docs/status.md).
+Not yet: a third-party audit.
 
 ## Documentation
 
-| Document                                                                 | Description                               |
-|--------------------------------------------------------------------------|-------------------------------------------|
-| [`docs/architecture.md`](docs/architecture.md)                           | System architecture and layer separation  |
-| [`docs/security.md`](docs/security.md)                                   | Security principles and implementation    |
-| [`docs/vault-format.md`](docs/vault-format.md)                           | Vault binary format specification         |
-| [`docs/threat-model.md`](docs/threat-model.md)                           | Threat model and mitigations              |
-| [`docs/vault-architecture-design.md`](docs/vault-architecture-design.md) | Vault format v2 design (v2 is implemented) |
-| [`docs/status.md`](docs/status.md)                                       | Current feature status matrix             |
-| [`docs/android-performance-plan.md`](docs/android-performance-plan.md)   | Android speed, jank & stability plan      |
-| `AGENTS.md`                                                              | Task 1: Architecture setup                |
-| `AGENTS2.md`                                                             | Task 2: Vault format + cryptographic core |
-| `AGENTS-task3-biometric.md`                                              | Task 3: Biometric unlock                  |
-| `AGENTS-task4-autofill.md`                                               | Task 4: Android Autofill Service          |
+| Document | Contents |
+|---|---|
+| [`CLAUDE.md`](CLAUDE.md) | Engineering rules, ownership map, invariants, verification gate |
+| [`docs/status.md`](docs/status.md) | Feature status and test coverage |
+| [`docs/architecture.md`](docs/architecture.md) | Layers and file layout |
+| [`docs/security.md`](docs/security.md), [`docs/threat-model.md`](docs/threat-model.md) | Security principles and threat model |
+| [`docs/crypto-spec.md`](docs/crypto-spec.md), [`docs/vault-format.md`](docs/vault-format.md) | Cryptography and the on-disk format |
+| [`docs/zero-knowledge-sync-server-plan.md`](docs/zero-knowledge-sync-server-plan.md) | Sync protocol (kept aligned with the server repo) |
+| [`docs/BROWSER_EXTENSION_INTEGRATION.md`](docs/BROWSER_EXTENSION_INTEGRATION.md) | Extension, native messaging, development setup |
+| [`docs/macos-no-devlicense.md`](docs/macos-no-devlicense.md) | macOS signing, entitlements, what needs a paid account |
+| [`docs/autofill-review.md`](docs/autofill-review.md) | Android autofill and passkeys |
+| [`docs/credential-transfer.md`](docs/credential-transfer.md) | Credential exchange (CXP/CXF) |
+| [`docs/ssh-agent.md`](docs/ssh-agent.md) | macOS SSH agent, Git signing |
+| [`docs/cli-env.md`](docs/cli-env.md) | Environments (`.env` per project and stage) and the macOS `nxp` command |
 
 ## License
 
-MIT License. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).

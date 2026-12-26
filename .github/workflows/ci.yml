@@ -73,3 +73,41 @@ jobs:
       - name: Run Android Unit Tests
         working-directory: android
         run: ./gradlew :app:testDebugUnitTest
+
+  extension-check:
+    name: Browser Extension Verification
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # Unit tests need no packages: they run the extension's own files under node.
+      - name: Unit tests
+        working-directory: browser_extension
+        run: npm test
+
+      # The pure modules are type-checked from their JSDoc (tsconfig.json).
+      - name: Type check
+        working-directory: browser_extension
+        run: npx --yes -p typescript@5 tsc -p tsconfig.json
+
+      # Headless Chrome (preinstalled on the runner) drives the content script.
+      - name: Content script end-to-end
+        working-directory: browser_extension
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: npm run test:e2e
+
+      # Mozilla's linter (the one addons.mozilla.org runs) on the Firefox
+      # package as it is shipped. Fails on errors; warnings are printed.
+      - name: Lint the Firefox package
+        working-directory: browser_extension
+        run: |
+          bash build_packages.sh
+          rm -rf "$RUNNER_TEMP/firefox-pkg"
+          unzip -q dist/nexxpass-firefox.zip -d "$RUNNER_TEMP/firefox-pkg"
+          npx --yes web-ext@8 lint --source-dir "$RUNNER_TEMP/firefox-pkg"

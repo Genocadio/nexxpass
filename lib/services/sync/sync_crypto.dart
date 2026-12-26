@@ -5,10 +5,14 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as crypto_pkg;
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
+
+import 'sync_lease.dart';
+import 'sync_protocol_error.dart';
+
 import 'package:uuid/uuid.dart';
 
 import '../../core/constants/settings_store.dart';
-import '../../core/rust/api/core.dart' as rust;
+import '../../core/rust_api.dart' as rust;
 
 /// Cryptographic helper for the NexxPass Zero-Knowledge Sync Protocol (NPSSv1).
 ///
@@ -17,6 +21,21 @@ import '../../core/rust/api/core.dart' as rust;
 class SyncCrypto {
   static final SyncCrypto instance = SyncCrypto._();
   SyncCrypto._();
+
+  /// The account's current sync key version, as held in the keyring (1
+  /// until a rotation completes). [getSyncKey] serves this version and,
+  /// during a rotation, [pendingKeyVersion]; any other is refused instead
+  /// of returning the wrong key.
+  static int get activeKeyVersion => SettingsStore.syncVaultKeyVersion;
+
+  /// The rotation target key version this device holds, if a rotation is
+  /// under way.
+  static int? get pendingKeyVersion => SettingsStore.syncPendingKeyVersion;
+
+  /// The version new blobs are encrypted with: the rotation target while
+  /// one is held (so every edit also moves the sweep forward), otherwise
+  /// the active version.
+  static int get writeKeyVersion => pendingKeyVersion ?? activeKeyVersion;
 
   static final Ed25519 _ed25519 = Ed25519();
   static final X25519 _x25519 = X25519();
@@ -147,7 +166,9 @@ class SyncCrypto {
       } catch (e) {
         throw StateError('Stored sync identity private key is corrupted: $e');
       }
-    } else if (!persistToVault && _identitySeed != null && _identitySeed!.length == 32) {
+    } else if (!persistToVault &&
+        _identitySeed != null &&
+        _identitySeed!.length == 32) {
       identitySeed = _identitySeed!;
     } else {
       identitySeed = _generateRandomBytes(32);
@@ -185,7 +206,9 @@ class SyncCrypto {
       } catch (e) {
         throw StateError('Stored sync account ID is corrupted: $e');
       }
-    } else if (!persistToVault && _accountId != null && _accountId!.length == 32) {
+    } else if (!persistToVault &&
+        _accountId != null &&
+        _accountId!.length == 32) {
       // Keep the in-memory placeholder account ID until pairing completes.
     } else {
       // Generate 32 CSPRNG bytes for account ID (independent of identity public key)
@@ -210,7 +233,9 @@ class SyncCrypto {
       } catch (e) {
         throw StateError('Stored sync device private key is corrupted: $e');
       }
-    } else if (!persistToVault && _deviceSeed != null && _deviceSeed!.length == 32) {
+    } else if (!persistToVault &&
+        _deviceSeed != null &&
+        _deviceSeed!.length == 32) {
       seedBytes = _deviceSeed!;
     } else {
       seedBytes = _generateRandomBytes(32);
@@ -330,6 +355,9 @@ class SyncCrypto {
     _deviceX25519PublicKey = await _deviceX25519KeyPair!.extractPublicKey();
   }
 
+  /// A fresh 32-byte sync key (CSPRNG), for a key rotation.
+  static List<int> generateSyncKey() => _generateRandomBytes(32);
+
   static List<int> _generateRandomBytes(int length) {
     final rnd = Random.secure();
     return List<int>.generate(length, (_) => rnd.nextInt(256));
@@ -409,7 +437,8 @@ class SyncCrypto {
     final keyPair =
         overrideKeyPair ??
         (isIdentity ? _identitySigningKeyPair! : _deviceSigningKeyPair!);
-    final nowUnix = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
+    // Server time, if this device's clock is off (see SyncLease).
+    final nowUnix = SyncLease.signingTimestamp();
     final nonceBytes = _generateRandomBytes(16);
     final nonceB64u = base64UrlNoPad(nonceBytes);
     final bodyDigestHex = sha256Hex(bodyBytes);
@@ -636,6 +665,16 @@ class SyncCrypto {
     return decodedJson;
   }
 
+  /// Refuses a key version other than the one this device holds.
+  static void _requireHeldKeyVersion(int keyVersion) {
+    if (keyVersion != activeKeyVersion && keyVersion != pendingKeyVersion) {
+      throw SyncKeyRotatedError(
+        seenKeyVersion: keyVersion,
+        heldKeyVersion: activeKeyVersion,
+      );
+    }
+  }
+
   /// Retrieves the 32-byte sync encryption key K_v for the given key version.
   ///
   /// Per Protocol v1 (§8), K_v is generated independently via CSPRNG and is never
@@ -646,8 +685,12 @@ class SyncCrypto {
   ///
   /// Throws [StateError] if the key has not been initialized via [init] or
   /// [getSyncKeyAsync] to guarantee no unpersisted key is ever returned.
-  List<int> getSyncKey({int keyVersion = 1}) {
-    final storedVaultKey = SettingsStore.syncVaultKey;
+  List<int> getSyncKey({int? keyVersion}) {
+    final version = keyVersion ?? activeKeyVersion;
+    _requireHeldKeyVersion(version);
+    final storedVaultKey = version == activeKeyVersion
+        ? SettingsStore.syncVaultKey
+        : SettingsStore.syncPendingKey;
     if (storedVaultKey.isNotEmpty) {
       try {
         final keyBytes = decodeBase64Url(storedVaultKey);
@@ -673,7 +716,12 @@ class SyncCrypto {
   }
 
   /// Retrieves or generates the sync vault key K_v, ensuring secure persistence is awaited.
-  Future<List<int>> getSyncKeyAsync({int keyVersion = 1}) async {
+  Future<List<int>> getSyncKeyAsync({int? keyVersion}) async {
+    final version = keyVersion ?? activeKeyVersion;
+    _requireHeldKeyVersion(version);
+    if (version != activeKeyVersion) {
+      return getSyncKey(keyVersion: version);
+    }
     final storedVaultKey = SettingsStore.syncVaultKey;
     if (storedVaultKey.isNotEmpty) {
       try {
@@ -703,12 +751,15 @@ class SyncCrypto {
   }
 
   /// Sets the active 32-byte sync encryption key K_v (e.g. after unwrapping on paired/restored device).
-  Future<void> setSyncKey(List<int> syncKey) async {
+  Future<void> setSyncKey(List<int> syncKey, {int keyVersion = 1}) async {
     if (syncKey.length != 32) {
       throw ArgumentError('Sync key must be exactly 32 bytes');
     }
-    final ok = await SettingsStore.setSyncVaultKeySecure(
-      base64UrlNoPad(syncKey),
+    // The version travels with the key: a device paired or recovered after a
+    // rotation holds the account's current version, not 1.
+    final ok = await SettingsStore.setSyncKeyring(
+      activeKey: base64UrlNoPad(syncKey),
+      activeVersion: keyVersion,
     );
     if (!ok) {
       throw StateError('Failed to persist sync vault key to secure storage');
@@ -886,10 +937,11 @@ class SyncCrypto {
   Future<List<int>> wrapForRecovery({
     required List<int> syncKey,
     required List<int> identityX25519Pub,
-    int keyVersion = 1,
+    int? keyVersion,
     List<int>? customEphemScalar,
     List<int>? customNonce,
   }) async {
+    keyVersion ??= activeKeyVersion;
     return wrapSyncKey(
       syncKey: syncKey,
       recipientX25519Pub: identityX25519Pub,
@@ -906,10 +958,11 @@ class SyncCrypto {
     required List<int> syncKey,
     required List<int> deviceX25519Pub,
     required String deviceId,
-    int keyVersion = 1,
+    int? keyVersion,
     List<int>? customEphemScalar,
     List<int>? customNonce,
   }) async {
+    keyVersion ??= activeKeyVersion;
     return wrapSyncKey(
       syncKey: syncKey,
       recipientX25519Pub: deviceX25519Pub,
@@ -924,8 +977,9 @@ class SyncCrypto {
   /// Helper to unwrap K_v from a recovery wrap using the local identity X25519 key.
   Future<List<int>> unwrapRecoveryWrap({
     required List<int> wrapBytes,
-    int keyVersion = 1,
+    int? keyVersion,
   }) async {
+    keyVersion ??= activeKeyVersion;
     if (_identityX25519KeyPair == null) await init();
     return unwrapSyncKey(
       wrapBytes: wrapBytes,
@@ -939,9 +993,10 @@ class SyncCrypto {
   /// Helper to unwrap K_v from a device wrap using the local device X25519 key.
   Future<List<int>> unwrapDeviceWrap({
     required List<int> wrapBytes,
-    int keyVersion = 1,
+    int? keyVersion,
     List<int>? accountIdOverride,
   }) async {
+    keyVersion ??= activeKeyVersion;
     if (_deviceX25519KeyPair == null) await init(persistToVault: false);
     return unwrapSyncKey(
       wrapBytes: wrapBytes,
@@ -964,8 +1019,9 @@ class SyncCrypto {
     required List<int> jsonBytes,
     required String itemId,
     required int newItemVersion,
-    int keyVersion = 1,
+    int? keyVersion,
   }) async {
+    keyVersion ??= writeKeyVersion;
     final jsonLen = jsonBytes.length;
     final unpadded = 4 + jsonLen;
     final paddedLen = max(512, ((unpadded + 255) ~/ 256) * 256);
@@ -1017,8 +1073,9 @@ class SyncCrypto {
   Future<String> encryptRecordBlob({
     required String itemId,
     required int newItemVersion,
-    int keyVersion = 1,
+    int? keyVersion,
   }) async {
+    keyVersion ??= writeKeyVersion;
     final override = recordBlobEncryptorOverride;
     if (override != null) {
       return override(
@@ -1049,8 +1106,9 @@ class SyncCrypto {
     required String envelopeB64u,
     required String itemId,
     required int version,
-    int keyVersion = 1,
+    int? keyVersion,
   }) async {
+    keyVersion ??= activeKeyVersion;
     final envelope = decodeBase64Url(envelopeB64u);
     if (envelope.length < 552) {
       throw FormatException(

@@ -9,10 +9,11 @@
 //! 3. Several records of one export targeting the same existing record
 //!    accumulate, instead of the last merge clobbering the earlier ones.
 
-use crate::api::core::{
-    apply_import, get_record, list_records, scan_import, ImportAction, ImportFormat,
-    ImportPlanEntry,
-};
+use crate::api::import::{apply_import, scan_import, ImportAction, ImportPlanEntry};
+
+use crate::api::records::{get_record, list_records};
+
+use crate::api::types::ImportFormat;
 
 const PASS: &[u8] = b"import-update-test";
 
@@ -92,12 +93,12 @@ fn with_vault(f: impl FnOnce()) {
     let tmp = tempfile::NamedTempFile::new().expect("tmp db");
     let db = tmp.path().to_str().unwrap().to_string();
     std::fs::remove_file(&db).ok();
-    let _guard = crate::api::core::TEST_LOCK
+    let _guard = crate::api::internal::TEST_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    crate::api::core::set_db_path(db.clone());
-    crate::api::core::create_vault(db.clone(), PASS.to_vec()).expect("create vault");
-    crate::api::core::unlock_vault(db.clone(), PASS.to_vec()).expect("unlock vault");
+    crate::api::vault::set_db_path(db.clone());
+    crate::api::vault::create_vault(db.clone(), PASS.to_vec()).expect("create vault");
+    crate::api::vault::unlock_vault(db.clone(), PASS.to_vec()).expect("unlock vault");
     f();
     drop(_guard);
 }

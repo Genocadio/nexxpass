@@ -14,7 +14,8 @@ void main() {
   setUp(() async {
     fakeVault = FakeVaultService(hasVault: true);
     await fakeVault.unlockVault(
-        Uint8List.fromList('testpassword123'.codeUnits));
+      Uint8List.fromList('testpassword123'.codeUnits),
+    );
     await fakeVault.addFolder(name: 'Personal');
     VaultService.instance = fakeVault;
   });
@@ -32,21 +33,24 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('deleting a URI row leaves the remaining rows in sync',
-      (tester) async {
+  testWidgets('deleting a URI row leaves the remaining rows in sync', (
+    tester,
+  ) async {
     await pumpEditor(tester);
 
     await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
     await tester.enterText(
-        find.widgetWithText(TextFormField, 'URL or app').first,
-        'https://one.example');
+      find.widgetWithText(TextFormField, 'URL or app').first,
+      'https://one.example',
+    );
 
     await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
     await tester.enterText(
-        find.widgetWithText(TextFormField, 'URL or app').last,
-        'https://two.example');
+      find.widgetWithText(TextFormField, 'URL or app').last,
+      'https://two.example',
+    );
 
     // Delete the first row.
     await tester.tap(find.byIcon(Icons.delete_outline).first);
@@ -54,13 +58,15 @@ void main() {
 
     // The row that took its place must show the second row's URL — not the
     // deleted row's text held over in a reused field state.
-    expect(find.text('https://one.example'), findsNothing,
-        reason: 'the deleted row still owns the visible text');
+    expect(
+      find.text('https://one.example'),
+      findsNothing,
+      reason: 'the deleted row still owns the visible text',
+    );
     expect(find.text('https://two.example'), findsOneWidget);
 
     // What is on screen is what gets saved.
-    await tester.enterText(
-        find.widgetWithText(TextField, 'Title *'), 'Rows');
+    await tester.enterText(find.widgetWithText(TextField, 'Title *'), 'Rows');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
 

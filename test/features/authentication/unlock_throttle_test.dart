@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexxpass/core/errors/vault_errors.dart';
-import 'package:nexxpass/core/rust/api/core.dart' as rust;
+import 'package:nexxpass/core/rust_api.dart' as rust;
 import 'package:nexxpass/features/authentication/screens/unlock_screen.dart';
 import 'package:nexxpass/features/settings/screens/settings_screen.dart';
 import 'package:nexxpass/services/vault_service.dart';
@@ -167,7 +167,7 @@ void main() {
 
       expect(tile, findsOneWidget);
       expect(
-        find.text('Each further failure doubles the wait, up to 15 min'),
+        find.text('Each miss doubles the wait, up to 15 min'),
         findsOneWidget,
       );
     });
@@ -194,7 +194,11 @@ void main() {
       // The write went to the vault, and the other knobs were preserved.
       final stored = await fakeVault.unlockPolicy();
       expect(stored.freeAttempts, 10);
-      expect(stored.baseDelaySecs, 1, reason: 'base delay must be carried over');
+      expect(
+        stored.baseDelaySecs,
+        1,
+        reason: 'base delay must be carried over',
+      );
       expect(stored.maxDelaySecs, 300);
     });
 

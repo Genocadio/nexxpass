@@ -113,6 +113,7 @@ class FakeSyncClient extends SyncClient {
     required String deviceEd25519Pub,
     required String deviceX25519Pub,
     required String deviceLabel,
+    String? inviteId,
   }) async {
     return {
       'pairing_id': '11111111-2222-3333-4444-555555555555',

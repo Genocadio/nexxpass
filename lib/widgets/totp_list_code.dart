@@ -7,7 +7,10 @@ import '../app/tokens.dart';
 import '../features/vault/providers/vault_provider.dart';
 import '../services/clipboard_service.dart';
 import '../services/totp_service.dart';
+import '../services/usage_service.dart';
 import 'totp_code_view.dart' show formatTotpCode, totpRemainingFor;
+import 'app_toast.dart';
+import 'rounded_progress_ring.dart';
 import 'totp_ticker.dart';
 
 /// The current 2FA code for one list row, with the ring that counts it down.
@@ -122,8 +125,10 @@ class _TotpListCodeState extends ConsumerState<TotpListCode> {
     if (_period <= 0) return 1.0;
     final at = widget.now?.call() ?? DateTime.now();
     final stepMs = _period * 1000;
-    return ((stepMs - at.millisecondsSinceEpoch % stepMs) / stepMs)
-        .clamp(0.0, 1.0);
+    return ((stepMs - at.millisecondsSinceEpoch % stepMs) / stepMs).clamp(
+      0.0,
+      1.0,
+    );
   }
 
   Future<void> _generate(String stored) async {
@@ -177,20 +182,14 @@ class _TotpListCodeState extends ConsumerState<TotpListCode> {
     final code = _code;
     if (code == null) return;
     ClipboardService.instance.copyWithAutoClear(code);
+    unawaited(UsageService.instance.recordUse(widget.uuid));
     widget.onCopied?.call(code);
     setState(() => _copied = true);
     _confirmTimer?.cancel();
     _confirmTimer = Timer(const Duration(milliseconds: 1400), () {
       if (mounted) setState(() => _copied = false);
     });
-    ScaffoldMessenger.maybeOf(context)
-      ?..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(
-          content: Text('2FA code copied.'),
-          duration: Duration(seconds: 2),
-        ),
-      );
+    AppToast.success(context, '2FA code copied');
   }
 
   @override
@@ -233,35 +232,26 @@ class _TotpListCodeState extends ConsumerState<TotpListCode> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   RepaintBoundary(
-                    child: SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          CircularProgressIndicator(
-                            value: progress,
-                            strokeWidth: 2,
-                            backgroundColor: scheme.surfaceContainerHighest,
-                            valueColor: AlwaysStoppedAnimation<Color>(
-                              _copied
-                                  ? AppColors.success
-                                  : (urgent ? scheme.error : scheme.primary),
-                            ),
-                          ),
-                          // A bare arc at 20px reads as a spinner; the clock
-                          // glyph is what says "countdown", and it gives way to
-                          // the check while a copy is confirmed.
-                          if (_copied)
-                            const Icon(Icons.check, size: 12, color: AppColors.success)
-                          else
-                            Icon(
+                    child: RoundedProgressRing(
+                      value: progress,
+                      trackColor: scheme.surfaceContainerHighest,
+                      color: _copied
+                          ? AppColors.success
+                          : (urgent ? scheme.error : scheme.primary),
+                      // A bare outline reads as a frame; the clock glyph is
+                      // what says "countdown", and it gives way to the check
+                      // while a copy is confirmed.
+                      child: _copied
+                          ? const Icon(
+                              Icons.check,
+                              size: 12,
+                              color: AppColors.success,
+                            )
+                          : Icon(
                               Icons.schedule,
                               size: 10,
                               color: urgent ? scheme.error : scheme.primary,
                             ),
-                        ],
-                      ),
                     ),
                   ),
                   const SizedBox(width: 8),

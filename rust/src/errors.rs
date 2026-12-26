@@ -44,6 +44,9 @@ pub enum NexxError {
     /// was refused before any key derivation ran; `retry_after_secs` is the
     /// remaining backoff window in seconds. See `crate::vault::throttle`.
     UnlockThrottled { retry_after_secs: u64 },
+    /// The master-password slot needs this device's Secret Key, and none was
+    /// provided. Raised before any key derivation; not an unlock failure.
+    DeviceKeyMissing,
 }
 
 /// Describes the specific class of integrity failure.
@@ -92,6 +95,7 @@ impl fmt::Display for NexxError {
                 "Too many failed unlock attempts; retry in {} s",
                 retry_after_secs
             ),
+            NexxError::DeviceKeyMissing => write!(f, "This device's Secret Key is missing"),
         }
     }
 }

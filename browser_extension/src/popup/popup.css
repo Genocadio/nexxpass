@@ -1,52 +1,61 @@
-/* NexxPass Browser Extension — Liquid Glass Popup Styles
- * Matches Vaultly / NexxPass macOS Liquid Glass design system (Light & Dark)
+/* NexxPass Browser Extension — Popup Styles
+ * Matches NexxPass macOS App (lib/app/tokens.dart) & Menu Bar (MacOSMenuBarStyle.swift)
  */
 
 :root {
-  --canvas-bg: linear-gradient(160deg, #F3F6FF 0%, #F7F4FF 55%, #FDF5F2 100%);
-  --surface: rgba(255, 255, 255, 0.88);
-  --surface-hover: rgba(255, 255, 255, 0.98);
-  --surface-subtle: rgba(17, 24, 39, 0.048);
-  --surface-input: rgba(255, 255, 255, 0.92);
-  --border: rgba(17, 24, 39, 0.085);
-  --border-strong: rgba(17, 24, 39, 0.14);
-  --ink: #111827;
-  --ink-muted: rgba(17, 24, 39, 0.56);
-  --ink-faint: rgba(17, 24, 39, 0.4);
-  --accent: #0A63D6;
-  --accent-hover: #0854B8;
-  --accent-ring: rgba(10, 99, 214, 0.18);
+  /* The NexxPass palette, shared with options.css and the in-page UI
+   * (_getThemeTokens in src/content/menu.js; test/theme.test.js checks).
+   * 60% neutral surface · 30% ink, cards, borders · 10% brand (black / white). */
+  --canvas-bg: #F5F5F7;
+  --surface: #FFFFFF;
+  --surface-hover: #FAFAFB;
+  --surface-subtle: rgba(17, 17, 20, 0.05);
+  --surface-input: #FFFFFF;
+  --border: rgba(17, 17, 20, 0.1);
+  --border-strong: rgba(17, 17, 20, 0.18);
+  --ink: #111114;
+  --ink-muted: rgba(17, 17, 20, 0.58);
+  --ink-faint: rgba(17, 17, 20, 0.4);
+  --accent: #111114;
+  --accent-hover: #2C2C31;
+  --accent-ring: rgba(17, 17, 20, 0.18);
+  --on-accent: #FFFFFF;
   --green: #16A34A;
   --amber: #D97706;
   --red: #DC2626;
-  --shadow-card: 0 2px 10px rgba(17, 24, 39, 0.045), inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  --shadow-btn: 0 2px 8px rgba(17, 24, 39, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  --radius-card: 16px;
-  --radius-sheet: 22px;
-  --radius-pill: 999px;
+  --shadow-card: none;
+  --shadow-btn: none;
+  /* Mirrors AppRadius (lib/app/tokens.dart) & MenuBarRadius (MacOSMenuBarStyle.swift):
+     nested 4, badge 6, control 8, surface 10, overlay 12. */
+  --radius-nested: 4px;
+  --radius-badge: 6px;
+  --radius-control: 8px;
+  --radius-card: 10px;
+  --radius-sheet: 12px;
   --t: 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --canvas-bg: linear-gradient(160deg, #171A24 0%, #1B1C28 55%, #201A26 100%);
-    --surface: rgba(44, 48, 60, 0.72);
-    --surface-hover: rgba(56, 61, 76, 0.86);
-    --surface-subtle: rgba(255, 255, 255, 0.065);
-    --surface-input: rgba(44, 48, 60, 0.82);
-    --border: rgba(255, 255, 255, 0.09);
-    --border-strong: rgba(255, 255, 255, 0.16);
-    --ink: #F5F7FA;
-    --ink-muted: rgba(245, 247, 250, 0.58);
-    --ink-faint: rgba(245, 247, 250, 0.42);
-    --accent: #1A73FF;
-    --accent-hover: #3B89FF;
-    --accent-ring: rgba(79, 139, 255, 0.26);
+    --canvas-bg: #141416;
+    --surface: #1C1C1F;
+    --surface-hover: #242428;
+    --surface-subtle: rgba(255, 255, 255, 0.06);
+    --surface-input: #1C1C1F;
+    --border: rgba(255, 255, 255, 0.1);
+    --border-strong: rgba(255, 255, 255, 0.18);
+    --ink: #F5F5F7;
+    --ink-muted: rgba(245, 245, 247, 0.6);
+    --ink-faint: rgba(245, 245, 247, 0.42);
+    --accent: #F5F5F7;
+    --accent-hover: #FFFFFF;
+    --accent-ring: rgba(255, 255, 255, 0.28);
+    --on-accent: #111114;
     --green: #22C55E;
     --amber: #F59E0B;
     --red: #F87171;
-    --shadow-card: 0 4px 14px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-    --shadow-btn: 0 3px 10px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    --shadow-card: none;
+    --shadow-btn: none;
   }
 }
 
@@ -114,9 +123,9 @@ html, body {
 }
 
 .circle-seal {
-  inline-size: 56px;
-  block-size: 56px;
-  border-radius: 50%;
+  inline-size: 48px;
+  block-size: 48px;
+  border-radius: var(--radius-sheet);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -126,17 +135,18 @@ html, body {
 
 .circle-seal-blue {
   background: var(--accent);
-  box-shadow: 0 8px 22px rgba(10, 99, 214, 0.34);
+  color: var(--on-accent);
+  box-shadow: var(--shadow-btn);
 }
 
 .circle-seal-amber {
   background: var(--amber);
-  box-shadow: 0 8px 22px rgba(217, 119, 6, 0.3);
+  box-shadow: var(--shadow-btn);
 }
 
 .circle-seal-red {
   background: var(--red);
-  box-shadow: 0 8px 22px rgba(220, 38, 38, 0.32);
+  box-shadow: var(--shadow-btn);
 }
 
 .seal-title {
@@ -153,23 +163,23 @@ html, body {
   max-inline-size: 252px;
 }
 
-/* View 1 · Locked Master Password Pill */
+/* View 1 · Locked Master Password Bar (matches Menu Bar unlockBar) */
 .unlock-pill-wrap {
   display: flex;
   align-items: center;
   inline-size: 100%;
+  block-size: 42px;
   margin-top: 6px;
-  padding: 4px 4px 4px 16px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-input);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-card);
+  padding: 4px 4px 4px 14px;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  border: 1px solid var(--border);
   transition: border-color var(--t), box-shadow var(--t);
 }
 
 .unlock-pill-wrap:focus-within {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-ring);
+  box-shadow: 0 0 0 2px var(--accent-ring);
 }
 
 .unlock-pill-input {
@@ -193,16 +203,15 @@ html, body {
 .unlock-circle-btn {
   inline-size: 34px;
   block-size: 34px;
-  border-radius: 50%;
+  border-radius: var(--radius-badge); /* concentric: 10px bar minus 4px inset */
   border: none;
   background: var(--accent);
-  color: #FFFFFF;
+  color: var(--on-accent);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   flex: none;
-  box-shadow: 0 3px 10px rgba(10, 99, 214, 0.35);
   transition: background var(--t), transform var(--t);
 }
 
@@ -277,18 +286,17 @@ html, body {
 }
 
 .icon-circle-btn {
-  inline-size: 32px;
-  block-size: 32px;
-  border-radius: 50%;
+  inline-size: 34px;
+  block-size: 34px;
+  border-radius: var(--radius-control);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--surface-subtle);
   color: var(--ink);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   flex: none;
-  box-shadow: var(--shadow-btn);
   transition: background var(--t), border-color var(--t), transform var(--t);
 }
 
@@ -298,13 +306,13 @@ html, body {
 }
 
 .icon-circle-btn:active {
-  transform: scale(0.94);
+  transform: scale(0.95);
 }
 
 .icon-circle-btn.active {
   background: var(--accent);
   border-color: var(--accent);
-  color: #FFFFFF;
+  color: var(--on-accent);
 }
 
 .icon-circle-sm {
@@ -314,14 +322,15 @@ html, body {
   line-height: 1;
 }
 
-/* Capsule Search Pill */
+/* Search Bar (matches Menu Bar searchContainer) */
 .search-pill {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px 6px 12px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-subtle);
+  block-size: 34px;
+  padding: 0 10px 0 12px;
+  border-radius: var(--radius-control);
+  background: var(--surface);
   border: 1px solid var(--border);
   flex: none;
   transition: border-color var(--t), background var(--t), box-shadow var(--t);
@@ -330,7 +339,7 @@ html, body {
 .search-pill:focus-within {
   background: var(--surface-input);
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-ring);
+  box-shadow: 0 0 0 2px var(--accent-ring);
 }
 
 .search-icon {
@@ -387,11 +396,11 @@ html, body {
   align-items: center;
   gap: 11px;
   inline-size: 100%;
+  min-block-size: 56px;
   padding: 10px 12px;
   border-radius: var(--radius-card);
   background: var(--surface);
   border: 1px solid var(--border);
-  box-shadow: var(--shadow-card);
   cursor: pointer;
   text-align: left;
   color: var(--ink);
@@ -409,13 +418,15 @@ html, body {
 }
 
 .cred-avatar {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
   inline-size: 34px;
   block-size: 34px;
-  border-radius: 50%;
+  border-radius: 8px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #FFFFFF;
+  color: var(--ink);
   flex: none;
 }
 
@@ -445,13 +456,24 @@ html, body {
   text-overflow: ellipsis;
 }
 
+.security-badge {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: var(--radius-badge);
+  background: rgba(217, 119, 6, 0.12);
+  color: var(--amber);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
 /* Live TOTP Ring + Code */
 .totp-trigger {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 4px 6px;
-  border-radius: 10px;
+  border-radius: 8px;
   border: none;
   background: transparent;
   color: var(--ink);
@@ -521,7 +543,7 @@ html, body {
   justify-content: center;
   gap: 7px;
   padding: 9px 16px;
-  border-radius: var(--radius-pill);
+  border-radius: 8px;
   font-size: 13px;
   font-weight: 550;
   font-family: inherit;
@@ -540,8 +562,7 @@ html, body {
 
 .pill-btn-primary {
   background: var(--accent);
-  color: #FFFFFF;
-  box-shadow: 0 4px 12px rgba(10, 99, 214, 0.28);
+  color: var(--on-accent);
 }
 
 .pill-btn-primary:hover {
@@ -549,10 +570,9 @@ html, body {
 }
 
 .pill-btn-glass {
-  background: var(--surface);
+  background: var(--surface-subtle);
   color: var(--ink);
   border-color: var(--border);
-  box-shadow: var(--shadow-btn);
 }
 
 .pill-btn-glass:hover {
@@ -565,13 +585,11 @@ html, body {
   block-size: 36px;
 }
 
-/* Sheets (Generator & Add Item) */
+/* Sheets (Generator & Add Item — matches macOS app DialogThemeData) */
 .sheet-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(10, 14, 24, 0.42);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(0, 0, 0, 0.42);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -582,10 +600,10 @@ html, body {
 .sheet-card {
   inline-size: 100%;
   max-block-size: 100%;
-  background: var(--canvas-bg);
+  background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sheet);
-  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.24);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -627,7 +645,7 @@ html, body {
   align-items: center;
   gap: 8px;
   padding: 10px 10px 10px 12px;
-  border-radius: 14px;
+  border-radius: 10px;
   background: var(--surface);
   border: 1px solid var(--border);
 }
@@ -642,7 +660,7 @@ html, body {
   line-height: 1.4;
 }
 
-.gen-char-digit { color: var(--accent); }
+.gen-char-digit { color: var(--ink-muted); }
 .gen-char-symbol { color: var(--amber); }
 
 .gen-preview-actions {
@@ -693,7 +711,7 @@ html, body {
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   padding: 3px 7px;
-  border-radius: 999px;
+  border-radius: 6px;
   background: var(--surface);
   border: 1px solid var(--border);
 }
@@ -706,9 +724,9 @@ html, body {
 
 .chip-toggle {
   padding: 6px 4px;
-  border-radius: 999px;
+  border-radius: var(--radius-badge);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--surface-subtle);
   color: var(--ink-muted);
   font-size: 11.5px;
   font-weight: 600;
@@ -720,7 +738,7 @@ html, body {
 .chip-toggle.active {
   background: var(--accent);
   border-color: var(--accent);
-  color: #FFFFFF;
+  color: var(--on-accent);
 }
 
 /* New Item Form */
@@ -729,7 +747,7 @@ html, body {
   grid-template-columns: repeat(3, 1fr);
   gap: 4px;
   padding: 3px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--surface-subtle);
   border: 1px solid var(--border);
 }
@@ -737,7 +755,7 @@ html, body {
 .seg-pill {
   padding: 6px 8px;
   border: none;
-  border-radius: var(--radius-pill);
+  border-radius: 5px; /* concentric: 8px track minus 3px padding */
   background: transparent;
   color: var(--ink-muted);
   font-size: 12px;
@@ -747,9 +765,9 @@ html, body {
 }
 
 .seg-pill.active {
-  background: var(--surface-hover);
+  background: var(--surface);
   color: var(--ink);
-  box-shadow: var(--shadow-btn);
+  border: 1px solid var(--border);
 }
 
 .form-stack,
@@ -775,7 +793,7 @@ html, body {
   inline-size: 100%;
   min-inline-size: 0;
   padding: 8px 11px;
-  border-radius: 12px;
+  border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--surface-input);
   color: var(--ink);
@@ -812,9 +830,9 @@ html, body {
   inset-inline: 16px;
   inset-block-end: 14px;
   padding: 8px 14px;
-  border-radius: var(--radius-pill);
-  background: #111827;
-  color: #FFFFFF;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--on-accent);
   font-size: 12px;
   font-weight: 550;
   text-align: center;
@@ -822,9 +840,13 @@ html, body {
   z-index: 80;
 }
 
-@media (prefers-color-scheme: dark) {
-  .toast-banner {
-    background: #F5F7FA;
-    color: #111827;
-  }
-}
+
+/* Offer to turn off the browser's own password manager */
+.browser-pm-notice { margin: 0 14px 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(217, 119, 6, 0.35); background: rgba(217, 119, 6, 0.08); font-size: 12px; line-height: 1.4; }
+.browser-pm-notice p { margin: 0 0 8px; }
+.browser-pm-actions { display: flex; gap: 6px; }
+.browser-pm-actions .pill-btn { flex: 1; padding: 6px 10px; font-size: 12px; }
+
+/* No scrollbars anywhere: content still scrolls with the wheel, trackpad and keys. */
+html, body, * { scrollbar-width: none; }
+*::-webkit-scrollbar { display: none; width: 0; height: 0; }

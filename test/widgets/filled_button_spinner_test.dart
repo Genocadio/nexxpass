@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexxpass/widgets/filled_button_spinner.dart';
+import 'package:nexxpass/widgets/rounded_spinner.dart';
 
 /// WCAG relative luminance of an sRGB colour.
 double _luminance(Color color) {
@@ -39,26 +40,29 @@ void main() {
         home: const Scaffold(body: Center(child: FilledButtonSpinner())),
       ),
     );
-    return Theme.of(tester.element(find.byType(FilledButtonSpinner))).colorScheme;
+    return Theme.of(tester.element(find.byType(FilledButtonSpinner)))
+        .colorScheme;
   }
 
   /// What Material 3 paints a disabled [FilledButton]'s background with,
   /// composited over the surface behind it.
-  Color busyFilledButtonSurface(ColorScheme scheme) =>
-      Color.alphaBlend(scheme.onSurface.withValues(alpha: 0.12), scheme.surface);
+  Color busyFilledButtonSurface(ColorScheme scheme) => Color.alphaBlend(
+    scheme.onSurface.withValues(alpha: 0.12),
+    scheme.surface,
+  );
 
-  testWidgets('the arc is painted in a colour that survives the busy button',
-      (tester) async {
+  testWidgets('the arc is painted in a colour that survives the busy button', (
+    tester,
+  ) async {
     final scheme = await pumpSpinner(tester);
 
-    final spinner = tester.widget<CircularProgressIndicator>(
-      find.byType(CircularProgressIndicator),
-    );
+    final spinner = tester.widget<RoundedSpinner>(find.byType(RoundedSpinner));
     expect(spinner.color, scheme.primary);
   });
 
-  testWidgets('the arc clears 3:1 against the surface it actually sits on',
-      (tester) async {
+  testWidgets('the arc clears 3:1 against the surface it actually sits on', (
+    tester,
+  ) async {
     final scheme = await pumpSpinner(tester);
     final busySurface = busyFilledButtonSurface(scheme);
 
@@ -66,19 +70,19 @@ void main() {
     expect(
       ratio,
       greaterThanOrEqualTo(3.0),
-      reason: 'a busy filled button is disabled, so the arc sits on '
+      reason:
+          'a busy filled button is disabled, so the arc sits on '
           '$busySurface, not on primary. Got ${ratio.toStringAsFixed(2)}:1',
     );
   });
 
-  testWidgets('the arc is not painted in onPrimary, which is invisible here',
-      (tester) async {
+  testWidgets('the arc is not painted in onPrimary, which is invisible here', (
+    tester,
+  ) async {
     final scheme = await pumpSpinner(tester);
     final busySurface = busyFilledButtonSurface(scheme);
 
-    final spinner = tester.widget<CircularProgressIndicator>(
-      find.byType(CircularProgressIndicator),
-    );
+    final spinner = tester.widget<RoundedSpinner>(find.byType(RoundedSpinner));
     expect(spinner.color, isNot(scheme.onPrimary));
     expect(
       _contrast(scheme.onPrimary, busySurface),
@@ -87,9 +91,13 @@ void main() {
     );
   });
 
-  testWidgets('the default size matches the buttons it is dropped into',
-      (tester) async {
+  testWidgets('the default size matches the buttons it is dropped into', (
+    tester,
+  ) async {
     await pumpSpinner(tester);
-    expect(tester.getSize(find.byType(FilledButtonSpinner)), const Size(20, 20));
+    expect(
+      tester.getSize(find.byType(FilledButtonSpinner)),
+      const Size(20, 20),
+    );
   });
 }

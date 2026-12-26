@@ -3,8 +3,29 @@
 
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
-import 'api/core.dart';
+import 'api/attachments.dart';
+import 'api/autofill.dart';
+import 'api/biometric.dart';
+import 'api/device_key.dart';
+import 'api/env.dart';
+import 'api/export.dart';
+import 'api/fido2.dart';
+import 'api/folders.dart';
+import 'api/import.dart';
+import 'api/organization.dart';
+import 'api/passwords.dart';
+import 'api/records.dart';
+import 'api/ssh_agent.dart';
+import 'api/sync.dart';
+import 'api/sync_attachments.dart';
+import 'api/sync_local.dart';
+import 'api/sync_merge.dart';
+import 'api/sync_pull.dart';
 import 'api/totp.dart';
+import 'api/trash.dart';
+import 'api/types.dart';
+import 'api/usage.dart';
+import 'api/vault.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -57,6 +78,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DatabaseData dco_decode_box_autoadd_database_data(dynamic raw);
+
+  @protected
+  EnvironmentData dco_decode_box_autoadd_environment_data(dynamic raw);
 
   @protected
   ExistingImportMatch dco_decode_box_autoadd_existing_import_match(dynamic raw);
@@ -116,6 +140,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DatabaseData dco_decode_database_data(dynamic raw);
 
   @protected
+  DotenvImport dco_decode_dotenv_import(dynamic raw);
+
+  @protected
+  EnvDiffResult dco_decode_env_diff_result(dynamic raw);
+
+  @protected
+  EnvPair dco_decode_env_pair(dynamic raw);
+
+  @protected
+  EnvStage dco_decode_env_stage(dynamic raw);
+
+  @protected
+  EnvVar dco_decode_env_var(dynamic raw);
+
+  @protected
+  EnvironmentData dco_decode_environment_data(dynamic raw);
+
+  @protected
   ExistingImportMatch dco_decode_existing_import_match(dynamic raw);
 
   @protected
@@ -173,6 +215,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CustomField> dco_decode_list_custom_field(dynamic raw);
 
   @protected
+  List<EnvPair> dco_decode_list_env_pair(dynamic raw);
+
+  @protected
+  List<EnvStage> dco_decode_list_env_stage(dynamic raw);
+
+  @protected
+  List<EnvVar> dco_decode_list_env_var(dynamic raw);
+
+  @protected
   List<ExpiringItem> dco_decode_list_expiring_item(dynamic raw);
 
   @protected
@@ -228,7 +279,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RecordUri> dco_decode_list_record_uri(dynamic raw);
 
   @protected
+  List<RecordUsage> dco_decode_list_record_usage(dynamic raw);
+
+  @protected
   List<SecurityQuestion> dco_decode_list_security_question(dynamic raw);
+
+  @protected
+  List<SshAgentKey> dco_decode_list_ssh_agent_key(dynamic raw);
 
   @protected
   List<SyncMutationInput> dco_decode_list_sync_mutation_input(dynamic raw);
@@ -283,6 +340,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DatabaseData? dco_decode_opt_box_autoadd_database_data(dynamic raw);
+
+  @protected
+  EnvironmentData? dco_decode_opt_box_autoadd_environment_data(dynamic raw);
 
   @protected
   ExistingImportMatch? dco_decode_opt_box_autoadd_existing_import_match(
@@ -372,13 +432,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RecordUri dco_decode_record_uri(dynamic raw);
 
   @protected
+  RecordUsage dco_decode_record_usage(dynamic raw);
+
+  @protected
+  ResolvedEnv dco_decode_resolved_env(dynamic raw);
+
+  @protected
   SecureNoteData dco_decode_secure_note_data(dynamic raw);
 
   @protected
   SecurityQuestion dco_decode_security_question(dynamic raw);
 
   @protected
+  SshAgentKey dco_decode_ssh_agent_key(dynamic raw);
+
+  @protected
+  SshAgentRequest dco_decode_ssh_agent_request(dynamic raw);
+
+  @protected
+  SshAgentRequestKind dco_decode_ssh_agent_request_kind(dynamic raw);
+
+  @protected
+  SshBindStatus dco_decode_ssh_bind_status(dynamic raw);
+
+  @protected
   SshKeyData dco_decode_ssh_key_data(dynamic raw);
+
+  @protected
+  SshSignPurposeKind dco_decode_ssh_sign_purpose_kind(dynamic raw);
 
   @protected
   SyncMutationInput dco_decode_sync_mutation_input(dynamic raw);
@@ -484,6 +565,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  EnvironmentData sse_decode_box_autoadd_environment_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ExistingImportMatch sse_decode_box_autoadd_existing_import_match(
     SseDeserializer deserializer,
   );
@@ -553,6 +639,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DatabaseData sse_decode_database_data(SseDeserializer deserializer);
 
   @protected
+  DotenvImport sse_decode_dotenv_import(SseDeserializer deserializer);
+
+  @protected
+  EnvDiffResult sse_decode_env_diff_result(SseDeserializer deserializer);
+
+  @protected
+  EnvPair sse_decode_env_pair(SseDeserializer deserializer);
+
+  @protected
+  EnvStage sse_decode_env_stage(SseDeserializer deserializer);
+
+  @protected
+  EnvVar sse_decode_env_var(SseDeserializer deserializer);
+
+  @protected
+  EnvironmentData sse_decode_environment_data(SseDeserializer deserializer);
+
+  @protected
   ExistingImportMatch sse_decode_existing_import_match(
     SseDeserializer deserializer,
   );
@@ -616,6 +720,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CustomField> sse_decode_list_custom_field(SseDeserializer deserializer);
+
+  @protected
+  List<EnvPair> sse_decode_list_env_pair(SseDeserializer deserializer);
+
+  @protected
+  List<EnvStage> sse_decode_list_env_stage(SseDeserializer deserializer);
+
+  @protected
+  List<EnvVar> sse_decode_list_env_var(SseDeserializer deserializer);
 
   @protected
   List<ExpiringItem> sse_decode_list_expiring_item(
@@ -691,9 +804,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RecordUri> sse_decode_list_record_uri(SseDeserializer deserializer);
 
   @protected
+  List<RecordUsage> sse_decode_list_record_usage(SseDeserializer deserializer);
+
+  @protected
   List<SecurityQuestion> sse_decode_list_security_question(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<SshAgentKey> sse_decode_list_ssh_agent_key(SseDeserializer deserializer);
 
   @protected
   List<SyncMutationInput> sse_decode_list_sync_mutation_input(
@@ -762,6 +881,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DatabaseData? sse_decode_opt_box_autoadd_database_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  EnvironmentData? sse_decode_opt_box_autoadd_environment_data(
     SseDeserializer deserializer,
   );
 
@@ -881,13 +1005,38 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RecordUri sse_decode_record_uri(SseDeserializer deserializer);
 
   @protected
+  RecordUsage sse_decode_record_usage(SseDeserializer deserializer);
+
+  @protected
+  ResolvedEnv sse_decode_resolved_env(SseDeserializer deserializer);
+
+  @protected
   SecureNoteData sse_decode_secure_note_data(SseDeserializer deserializer);
 
   @protected
   SecurityQuestion sse_decode_security_question(SseDeserializer deserializer);
 
   @protected
+  SshAgentKey sse_decode_ssh_agent_key(SseDeserializer deserializer);
+
+  @protected
+  SshAgentRequest sse_decode_ssh_agent_request(SseDeserializer deserializer);
+
+  @protected
+  SshAgentRequestKind sse_decode_ssh_agent_request_kind(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SshBindStatus sse_decode_ssh_bind_status(SseDeserializer deserializer);
+
+  @protected
   SshKeyData sse_decode_ssh_key_data(SseDeserializer deserializer);
+
+  @protected
+  SshSignPurposeKind sse_decode_ssh_sign_purpose_kind(
+    SseDeserializer deserializer,
+  );
 
   @protected
   SyncMutationInput sse_decode_sync_mutation_input(
@@ -1023,6 +1172,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_environment_data(
+    EnvironmentData self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_existing_import_match(
     ExistingImportMatch self,
     SseSerializer serializer,
@@ -1116,6 +1271,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_database_data(DatabaseData self, SseSerializer serializer);
 
   @protected
+  void sse_encode_dotenv_import(DotenvImport self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_env_diff_result(EnvDiffResult self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_env_pair(EnvPair self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_env_stage(EnvStage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_env_var(EnvVar self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_environment_data(
+    EnvironmentData self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_existing_import_match(
     ExistingImportMatch self,
     SseSerializer serializer,
@@ -1195,6 +1371,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<CustomField> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_env_pair(List<EnvPair> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_env_stage(List<EnvStage> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_env_var(List<EnvVar> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_expiring_item(
@@ -1293,8 +1478,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_record_usage(
+    List<RecordUsage> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_security_question(
     List<SecurityQuestion> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_ssh_agent_key(
+    List<SshAgentKey> self,
     SseSerializer serializer,
   );
 
@@ -1379,6 +1576,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_database_data(
     DatabaseData? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_environment_data(
+    EnvironmentData? self,
     SseSerializer serializer,
   );
 
@@ -1533,6 +1736,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_record_uri(RecordUri self, SseSerializer serializer);
 
   @protected
+  void sse_encode_record_usage(RecordUsage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_resolved_env(ResolvedEnv self, SseSerializer serializer);
+
+  @protected
   void sse_encode_secure_note_data(
     SecureNoteData self,
     SseSerializer serializer,
@@ -1545,7 +1754,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_ssh_agent_key(SshAgentKey self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ssh_agent_request(
+    SshAgentRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ssh_agent_request_kind(
+    SshAgentRequestKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ssh_bind_status(SshBindStatus self, SseSerializer serializer);
+
+  @protected
   void sse_encode_ssh_key_data(SshKeyData self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ssh_sign_purpose_kind(
+    SshSignPurposeKind self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_sync_mutation_input(

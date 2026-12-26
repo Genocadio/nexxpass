@@ -20,7 +20,7 @@ them, it is rejected regardless of the speed gain.
   They are AAD-bound to the vault header (`rust/src/vault/crypto.rs:26-41`), so even
   changing them requires a verified DEK re-wrap migration. "Make it faster" is not a
   reason to weaken offline guessing resistance.
-- Do **not** remove or skip `verify_vault_integrity()` (`rust/src/api/core.rs:1704,6829-6855`),
+- Do **not** remove or skip `verify_vault_integrity()` (`rust/src/api/internal.rs`, called from `vault.rs` unlock),
   manifest verification (`rust/src/vault/manifest.rs:278-329`), AEAD AAD binding,
   unlock throttling (`rust/src/vault/throttle.rs`), or DEK zeroization
   (`rust/src/vault/state.rs:63-67,156-161`). Optimise *how* they run, not *whether*.
@@ -96,12 +96,12 @@ production. **Item P0-1 is therefore a prerequisite for everything else.**
   awaits `vaultExists()` again (which hits the in-memory `_vaultExistsFuture` cache in
   `VaultService`, so it does not touch disk twice, though `registerDbPath()` at `app.dart:71`
   still runs unawaited during initial route mount).
-- `app.dart:65` → `android/.../MainActivity.kt:204-248,215,225-248`:
+- `app.dart:65` → `android/.../transfer/CredentialTransferBridge.kt` (`registerCredentialExport`):
   `BitmapFactory.decodeResource` and `RegisterExportRequest.create(...)` (which bundles a
   WASM matcher from library assets) run synchronously on the **main thread** during startup
   before `ProviderEventsManager.create(...).registerExportAsync(...)` hands off to
   `cryptoExecutor`.
-- Kotlin crypto work is already offloaded via `cryptoExecutor` (`MainActivity.kt:96-127`);
+- Kotlin crypto work is already offloaded via `cryptoExecutor` (`PlatformSecurityHelper.kt`);
   the credential-export prep is the outlier.
 
 ### 3.2 Unlock
@@ -110,7 +110,7 @@ The KDF itself is **not** on the UI isolate: FRB dispatches to a Rust thread poo
 (`rust/src/frb_generated.rs:3806-3833`), with `unlock_vault` at `:3828`. Also, `argon2`
 (`v0.5.3` in `Cargo.lock`) has no `parallel`/rayon feature, so `p=4` lanes execute
 single-threaded without spawning competing worker threads on 2 GB devices. Good. But
-`rust/src/api/core.rs:1692-1733` then does:
+`rust/src/api/vault.rs` (unlock) then does:
 
 1. `verify_vault_integrity()` at `:1704` (impl `:6829-6855`) — loads all
    records/folders/attachments into memory, hashes every ciphertext with BLAKE3 against the
@@ -122,7 +122,7 @@ single-threaded without spawning competing worker threads on 2 GB devices. Good.
 2. `rust/src/vault/manifest.rs:316-321` — `db_attachments.iter().find(...)` inside a
    loop: **O(records × attachments)**. Records and folders already use `HashMap`
    lookups at `:286-287,350-351`; attachments are the omission.
-3. `warm_caches_after_unlock()` at `core.rs:1730` → `load_all_decrypted()`
+3. `warm_caches_after_unlock()` (`record_cache.rs`) → `load_all_decrypted()`
    (`:6869-6884`, `:2095-2110`) runs a **second** `SELECT rid, envelope FROM records` query
    (`load_all_envelopes`) and decrypts **every record**, despite `verify_vault_integrity()`
    having just loaded `envelopes` at `:6842` and despite the comment at `:6845-6848`
@@ -157,29 +157,32 @@ single-threaded without spawning competing worker threads on 2 GB devices. Good.
 
 ### 3.4 SQLite and device stability
 
-- `rust/src/database/mod.rs:168-190`: schema init cached per path behind a `Mutex`
+- `rust/src/database/schema.rs` (`open_db`): schema init cached per path behind a `Mutex`
   (`INITIALIZED_DATABASES`), with an early return at `:177-179` on subsequent opens;
   `journal_mode=WAL` only on first open. **No `busy_timeout` found.** Because SQLite's
   `busy_timeout` is per-connection (unlike `journal_mode=WAL`), it must be applied on
   **every** connection open before the `:177` early return (and in `open_db_v2` at `:194`).
-- Every Rust API call opens a **new connection** (`core.rs:1694,2105,2122,2172`); no pooling.
-- `database/mod.rs:521-531` — `SELECT rid, envelope FROM records`, no LIMIT/pagination.
-- `core.rs:2114-2140` — `list_records()` decrypts all records, warms caches, then
+- Every Rust API call opens a **new connection** (every `database::open` in `rust/src/api/`); no pooling.
+- `database/vault_rows.rs` (`load_all_envelopes`) — `SELECT rid, envelope FROM records`, no LIMIT/pagination.
+- `records.rs` — `list_records()` decrypts all records, warms caches, then
   **clones the entire cached `Vec<RecordListItem>`** on every call (`:2116-2119,2128-2131`).
-- v2 schema is `(rid, envelope)` only (`database/mod.rs:363-366`) — no indexes for
+- v2 schema is `(rid, envelope)` only (`database/schema.rs`, `create_v2_schema`) — no indexes for
   content filtering; all search/sort happens after decryption.
 
 ### 3.5 Autofill & sync
 
-- Up to **5 sequential blocking bridge round-trips per fill** in
-  `NexxPassAutofillService.kt`: `isUnlocked` (`:2975`), then `fillForPackage`
-  (`:575,781,866`), and then inside the dataset loop (`:630-635,740`, `:818-821`, `:901-909,969`)
-  a separate synchronous `fetchPassword` / `fetchCard` / `fetchIdentity` call for each
-  matched record (up to `MAX_DROPDOWN_DATASETS = 3`), or `generatePassword` (`:653`) when no
-  records match. Each call blocks the worker thread on a `CountDownLatch` while hopping
-  across the main looper (`queryBridgeSync` at `:485-518`).
-- One shared background engine cached and released on trim/15 min idle (`:234-265`).
-- `onTrimMemory` at `NexxPassAutofillService.kt:2316-2324` triggers at
+- Up to **5 sequential blocking bridge round-trips per fill**: `isUnlocked`
+  (`NexxPassAutofillService.handleFill`), then `fillForPackage` in the
+  `build*FillResponseForStructure` functions (`AutofillDatasetBuilder.kt`,
+  `AutofillCardDatasetBuilder.kt`, `AutofillIdentityDatasetBuilder.kt`), and then
+  inside the dataset loop a separate synchronous `fetchPassword` / `fetchCard` /
+  `fetchIdentity` call for each matched record (up to `MAX_DROPDOWN_DATASETS = 3`), or
+  `generatePassword` when no records match. Each call blocks the worker thread on a
+  `CountDownLatch` while hopping across the main looper
+  (`AutofillEngineManager.queryBridgeSync`).
+- One shared background engine cached and released on trim/15 min idle
+  (`AutofillEngineManager`).
+- `onTrimMemory` in `NexxPassAutofillService.kt` triggers at
   `level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW`, which releases the background
   engine **while the app is still running** — a source of cold-start churn on low-RAM devices.
 - Accessibility path is already capped at 512 nodes on a background worker (A6 fix).
@@ -221,19 +224,19 @@ single-threaded without spawning competing worker threads on 2 GB devices. Good.
 | P0-3 | `HashMap` for attachment lookup in manifest verification | `manifest.rs:316-321` | All tamper tests pass; unlock time improves on 200+ attachment vault |
 | P0-4 | Debounce search ≤150 ms | `vault_home_screen.dart:2060-2067` | Identical results; no perceptible lag |
 | P0-5 | Gate `_loadFolders()` to initial load, folder mutations, and remote sync deltas (preserving `_migrateRootRecords()`) | `vault_home_screen.dart:424-435,501-528,1087-1095` | Folder chips and root-record migration stay correct across create/rename/move/delete/sync |
-| P0-6 | Set per-connection SQLite `busy_timeout` before early return in `open_db` and in `open_db_v2`; test concurrent sync + UI writes | `database/mod.rs:170-207` | Applied to every connection; no "database is locked" under concurrent load on device |
+| P0-6 | Set per-connection SQLite `busy_timeout` before early return in `open_db` and in `open_db_v2`; test concurrent sync + UI writes | `database/schema.rs` (`open_db`, `open_db_v2`) | Applied to every connection; no "database is locked" under concurrent load on device |
 
 ### P1 — medium effort
 
 | # | Change | Evidence | Risk / gate |
 |---|---|---|---|
 | P1-1 | Reduce or conditionally replace large blurs on low-end | `vault_home_screen.dart:2111,3266,5341` + ~30 sites | Visual A/B before merge |
-| P1-2 | Move credential-export icon decode & `RegisterExportRequest.create` off main thread | `MainActivity.kt:215,225-248` | Framework APIs may need Looper; test API 26/28/30/34 |
+| P1-2 | Move credential-export icon decode & `RegisterExportRequest.create` off main thread | `transfer/CredentialTransferBridge.kt` | Framework APIs may need Looper; test API 26/28/30/34 |
 | P1-3 | Reuse envelopes loaded in `verify_vault_integrity()` for cache warming; avoid eager AEAD decryption of all attachment blobs at unlock (keep manifest BLAKE3 verification, verify attachment AEAD on open) | `core.rs:1704,1730,2095-2110,6842-6855` | All tamper tests pass; first autofill and `/vault` load stay under budget without double SQLite read |
-| P1-4 | Paginated/limited list API; stop cloning full cached list | `core.rs:2114-2140`, `database/mod.rs:521-531` | UI pagination design needed |
+| P1-4 | Paginated/limited list API; stop cloning full cached list | `records.rs` (`list_records`), `database/vault_rows.rs` (`load_all_envelopes`) | UI pagination design needed |
 | P1-5 | Tighten R8 keeps; add `strip="symbols"`, `lto="thin"`, `codegen-units=1` to release profile | `proguard-rules.pro:41-64`, `Cargo.toml` | Full release-device smoke test of autofill, passkeys, biometrics |
-| P1-6 | Release autofill engine only at `TRIM_MEMORY_MODERATE/COMPLETE` | `NexxPassAutofillService.kt:2316-2324` | No memory regression on 2 GB devices |
-| P1-7 | Batch autofill secret retrieval (or include top-3 dataset values in `fillForPackage`) to cut 5 sequential bridge hops down to ≤2 | `NexxPassAutofillService.kt:575,630-635,740,818-821,901-909,969` | Secrets only returned when unlocked and limited to capped top datasets; match & fill behaviour identical |
+| P1-6 | Release autofill engine only at `TRIM_MEMORY_MODERATE/COMPLETE` | `NexxPassAutofillService.onTrimMemory` | No memory regression on 2 GB devices |
+| P1-7 | Batch autofill secret retrieval (or include top-3 dataset values in `fillForPackage`) to cut 5 sequential bridge hops down to ≤2 | `AutofillDatasetBuilder.kt`, `AutofillCardDatasetBuilder.kt`, `AutofillIdentityDatasetBuilder.kt` (fill responses and datasets) | Secrets only returned when unlocked and limited to capped top datasets; match & fill behaviour identical |
 
 ### P2 — larger decisions
 

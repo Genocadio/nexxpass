@@ -116,15 +116,29 @@
         <item name="colorOutline">@color/nexxpass_unlock_outline</item>
         <item name="colorSurfaceContainerHighest">@color/nexxpass_unlock_surface_highest</item>
         <item name="android:windowBackground">@color/nexxpass_unlock_surface</item>
-        <!-- Match the app's 22dp rounded dialogs (Material ships 28dp here). -->
+        <!-- The app's overlay radius, 12dp (AppRadius.lg); Material ships 28dp. -->
         <item name="shapeAppearanceCornerExtraLarge">@style/ShapeAppearance.NexxPass.Dialog</item>
+        <!-- Material 3 dialog buttons are full pills; the app's are
+             control-radius squares. -->
+        <item name="buttonBarPositiveButtonStyle">@style/Widget.NexxPass.DialogButton</item>
+        <item name="buttonBarNegativeButtonStyle">@style/Widget.NexxPass.DialogButton</item>
+        <item name="buttonBarNeutralButtonStyle">@style/Widget.NexxPass.DialogButton</item>
         <!-- Match the app's dialogTheme title: 18sp bold, onSurface. -->
         <item name="textAppearanceHeadlineSmall">@style/TextAppearance.NexxPass.UnlockDialog.Title</item>
     </style>
 
     <style name="ShapeAppearance.NexxPass.Dialog" parent="ShapeAppearance.Material3.Corner.ExtraLarge">
         <item name="cornerFamily">rounded</item>
-        <item name="cornerSize">22dp</item>
+        <item name="cornerSize">12dp</item>
+    </style>
+
+    <style name="Widget.NexxPass.DialogButton" parent="Widget.Material3.Button.TextButton.Dialog">
+        <item name="shapeAppearance">@style/ShapeAppearance.NexxPass.Control</item>
+    </style>
+
+    <style name="ShapeAppearance.NexxPass.Control" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">8dp</item>
     </style>
 
     <style

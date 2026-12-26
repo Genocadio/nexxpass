@@ -1,37 +1,37 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nexxpass/core/rust/api/core.dart' as rust;
+import 'package:nexxpass/core/rust_api.dart' as rust;
 import 'package:nexxpass/features/vault/providers/vault_provider.dart';
 
 void main() {
   List<rust.RecordListItem> items() => [
-        rust.RecordListItem(
-          uuid: '1',
-          title: 'GitHub',
-          username: 'octocat',
-          updatedAt: 0,
-          recordType: 'login',
-          hasTotp: false,
-          attachmentCount: 0,
-          tags: const ['work'],
-          url: null,
-          notes: null,
-        ),
-        rust.RecordListItem(
-          uuid: '2',
-          title: 'Bank',
-          username: '',
-          updatedAt: 0,
-          recordType: 'login',
-          hasTotp: false,
-          attachmentCount: 0,
-          tags: const ['finance'],
-          // The site and the notes are part of the projection now: a search
-          // for either has to find this record.
-          url: 'https://vault.example.com',
-          notes: 'recovery codes are stored offline',
-        ),
-      ];
+    rust.RecordListItem(
+      uuid: '1',
+      title: 'GitHub',
+      username: 'octocat',
+      updatedAt: 0,
+      recordType: 'login',
+      hasTotp: false,
+      attachmentCount: 0,
+      tags: const ['work'],
+      primaryUri: null,
+      notes: null,
+    ),
+    rust.RecordListItem(
+      uuid: '2',
+      title: 'Bank',
+      username: '',
+      updatedAt: 0,
+      recordType: 'login',
+      hasTotp: false,
+      attachmentCount: 0,
+      tags: const ['finance'],
+      // The site and the notes are part of the projection now: a search
+      // for either has to find this record.
+      primaryUri: 'https://vault.example.com',
+      notes: 'recovery codes are stored offline',
+    ),
+  ];
 
   ProviderContainer makeContainer() {
     final container = ProviderContainer();
@@ -53,9 +53,11 @@ void main() {
     ];
     for (final (query, uuid, what) in queries) {
       container.read(searchQueryProvider.notifier).state = query;
-      expect(container.read(filteredRecordsProvider).map((r) => r.uuid),
-          contains(uuid),
-          reason: 'a query on the $what must match');
+      expect(
+        container.read(filteredRecordsProvider).map((r) => r.uuid),
+        contains(uuid),
+        reason: 'a query on the $what must match',
+      );
     }
 
     container.read(searchQueryProvider.notifier).state = 'nothing-matches';
@@ -67,11 +69,16 @@ void main() {
 
     container.read(searchQueryProvider.notifier).state = 'github';
     container.read(recordTypeFilterProvider.notifier).state = 'card';
-    expect(container.read(filteredRecordsProvider), isEmpty,
-        reason: 'a login must not appear under the Cards filter');
+    expect(
+      container.read(filteredRecordsProvider),
+      isEmpty,
+      reason: 'a login must not appear under the Cards filter',
+    );
 
     container.read(recordTypeFilterProvider.notifier).state = 'login';
-    expect(container.read(filteredRecordsProvider).map((r) => r.uuid),
-        contains('1'));
+    expect(
+      container.read(filteredRecordsProvider).map((r) => r.uuid),
+      contains('1'),
+    );
   });
 }

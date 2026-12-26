@@ -1,0 +1,245 @@
+{
+  "about": "Shared autofill matching cases (docs/autofill-review.md §10, phase 1). Each case is one request as the Android service sends it; `expect` lists record ids, best match first. Run by rust/src/tests/autofill_vectors.rs against the real matcher (fill_records_for_request).",
+  "version": 1,
+  "records": [
+    {
+      "id": "gh",
+      "type": "login",
+      "title": "GitHub",
+      "username": "ada",
+      "url": "https://github.com"
+    },
+    {
+      "id": "gh-gist",
+      "type": "login",
+      "title": "Gist",
+      "username": "ada-gist",
+      "url": "https://gist.github.com"
+    },
+    {
+      "id": "gh-pages",
+      "type": "login",
+      "title": "My pages",
+      "username": "pages",
+      "url": "https://foo.github.io"
+    },
+    {
+      "id": "router",
+      "type": "login",
+      "title": "Router",
+      "username": "admin",
+      "url": "http://router.example"
+    },
+    {
+      "id": "bank",
+      "type": "login",
+      "title": "Bank",
+      "username": "ada",
+      "url": "https://bank.example"
+    },
+    {
+      "id": "brand-uk",
+      "type": "login",
+      "title": "Brand UK",
+      "username": "ada",
+      "url": "https://brand.co.uk"
+    },
+    {
+      "id": "spotify",
+      "type": "login",
+      "title": "Spotify",
+      "username": "ada",
+      "uris": [
+        {
+          "uri": "androidapp://com.spotify.music",
+          "match": "domain"
+        }
+      ]
+    },
+    {
+      "id": "visa",
+      "type": "card",
+      "title": "Visa"
+    },
+    {
+      "id": "home",
+      "type": "identity",
+      "title": "Home address"
+    },
+    {
+      "id": "env",
+      "type": "environment",
+      "title": "github.com · development",
+      "url": "https://github.com"
+    },
+    {
+      "id": "ssh",
+      "type": "ssh_key",
+      "title": "GitHub deploy key",
+      "url": "https://github.com"
+    },
+    {
+      "id": "otp",
+      "type": "authenticator",
+      "title": "GitHub 2FA",
+      "url": "https://github.com"
+    },
+    {
+      "id": "wifi",
+      "type": "wifi",
+      "title": "github.com"
+    }
+  ],
+  "cases": [
+    {
+      "name": "a subdomain login is not offered on the parent site",
+      "query": {
+        "domain": "github.com",
+        "form": "login",
+        "scheme": "https"
+      },
+      "expect": [
+        "gh"
+      ]
+    },
+    {
+      "name": "a subdomain request still sees the parent site's login",
+      "query": {
+        "domain": "gist.github.com",
+        "form": "login",
+        "scheme": "https"
+      },
+      "expect": [
+        "gh-gist",
+        "gh"
+      ]
+    },
+    {
+      "name": "github.io sites are separate registrable domains",
+      "query": {
+        "domain": "bar.github.io",
+        "form": "login",
+        "scheme": "https"
+      },
+      "expect": []
+    },
+    {
+      "name": "a ccTLD brand does not match another ccTLD",
+      "query": {
+        "domain": "brand.de",
+        "form": "login",
+        "scheme": "https"
+      },
+      "expect": []
+    },
+    {
+      "name": "an https login is never offered on the http page",
+      "query": {
+        "domain": "bank.example",
+        "form": "login",
+        "scheme": "http"
+      },
+      "expect": []
+    },
+    {
+      "name": "an https login on its https page",
+      "query": {
+        "domain": "bank.example",
+        "form": "login",
+        "scheme": "https"
+      },
+      "expect": [
+        "bank"
+      ]
+    },
+    {
+      "name": "an http login on its http page",
+      "query": {
+        "domain": "router.example",
+        "form": "login",
+        "scheme": "http"
+      },
+      "expect": [
+        "router"
+      ]
+    },
+    {
+      "name": "no scheme (native app, old Android) allows all",
+      "query": {
+        "domain": "bank.example",
+        "form": "login",
+        "scheme": ""
+      },
+      "expect": [
+        "bank"
+      ]
+    },
+    {
+      "name": "a native app is matched by its package",
+      "query": {
+        "package": "com.spotify.music",
+        "form": "login"
+      },
+      "expect": [
+        "spotify"
+      ]
+    },
+    {
+      "name": "a website request ignores the delivering app's package",
+      "query": {
+        "domain": "example.org",
+        "package": "com.spotify.music",
+        "form": "login",
+        "scheme": "https"
+      },
+      "expect": []
+    },
+    {
+      "name": "a card form sees cards only",
+      "query": {
+        "domain": "github.com",
+        "form": "card",
+        "scheme": "https"
+      },
+      "expect": [
+        "visa"
+      ]
+    },
+    {
+      "name": "an identity form sees identities only",
+      "query": {
+        "domain": "shop.example",
+        "form": "identity",
+        "scheme": "https"
+      },
+      "expect": [
+        "home"
+      ]
+    },
+    {
+      "name": "environment, SSH key, authenticator and Wi-Fi records are never offered",
+      "query": {
+        "domain": "github.com",
+        "form": "any",
+        "scheme": "https"
+      },
+      "expect": [
+        "gh",
+        "home",
+        "visa"
+      ],
+      "unordered": true
+    },
+    {
+      "name": "an unknown form kind is read as a login form",
+      "query": {
+        "domain": "github.com",
+        "form": "password",
+        "scheme": "https"
+      },
+      "expect": [
+        "gh"
+      ]
+    }
+  ]
+}

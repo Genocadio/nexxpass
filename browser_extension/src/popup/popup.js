@@ -5,17 +5,26 @@
  * plus inline Password Generator and Add Item sheets.
  */
 
-const AVATAR_PALETTE = [
-  '#0A63D6', // cobalt blue
-  '#7C3AED', // violet
-  '#15803D', // green
-  '#B45309', // amber-brown
-  '#0D9488', // teal
-  '#DC2626', // red
-];
+/**
+ * UI text in the browser's language (_locales/<lang>/messages.json).
+ * `subs` fill the message's placeholders in order.
+ */
+const t = (key, ...subs) => chrome.i18n.getMessage(key, subs.map(String)) || key;
+
+/** Applies data-i18n, data-i18n-placeholder/-title/-aria-label attributes. */
+function localizeDocument(root = document) {
+  for (const el of root.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
+  for (const [attr, data] of [['placeholder', 'i18nPlaceholder'], ['title', 'i18nTitle'], ['aria-label', 'i18nAriaLabel']]) {
+    for (const el of root.querySelectorAll(`[data-${data.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())}]`)) {
+      el.setAttribute(attr, t(el.dataset[data]));
+    }
+  }
+  document.documentElement.lang = chrome.i18n.getUILanguage?.() || 'en';
+}
 
 const RING_RADIUS = 7.5;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+const PAUSED_DOMAINS_KEY = 'nxpPausedDomains';
 
 class PopupController {
   constructor() {
@@ -24,8 +33,10 @@ class PopupController {
     this.activeTab = null;
     this.activeDomain = '';
     this.activeOrigin = '';
+    this.activeProtocol = '';
     this.siteMatches = [];
     this.allCredentials = [];
+    this.sitePaused = false;
     this.searchMode = false;
     this.searchQuery = '';
     this.generatedValue = '';
@@ -71,6 +82,9 @@ class PopupController {
     // Unlocked (Views 2 & 3)
     this.siteDomainTitle = document.getElementById('siteDomainTitle');
     this.siteMatchSubtitle = document.getElementById('siteMatchSubtitle');
+    this.pauseSiteButton = document.getElementById('pauseSiteButton');
+    this.pauseSiteIcon = document.getElementById('pauseSiteIcon');
+    this.resumeSiteIcon = document.getElementById('resumeSiteIcon');
     this.toggleSearchButton = document.getElementById('toggleSearchButton');
     this.settingsButton = document.getElementById('settingsButton');
     this.lockButton = document.getElementById('lockButton');
@@ -139,6 +153,7 @@ class PopupController {
     this.recheckAccessButton?.addEventListener('click', () => this._initialize());
     this.settingsButton?.addEventListener('click', () => this._openSettings());
     this.lockButton?.addEventListener('click', () => this._handleLock());
+    this.pauseSiteButton?.addEventListener('click', () => this._toggleSitePause());
 
     // View 1 Locked
     this.masterPasswordInput?.addEventListener('input', () => {
@@ -299,16 +314,20 @@ class PopupController {
       const rawUrl = this.activeTab?.url || '';
       if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
         const parsed = new URL(rawUrl);
-        this.activeDomain = parsed.hostname.replace(/^www\./i, '');
+        const host = parsed.hostname.replace(/^www\./i, '');
+        this.activeDomain = parsed.port ? `${host}:${parsed.port}` : host;
         this.activeOrigin = parsed.origin;
+        this.activeProtocol = parsed.protocol;
       } else {
         this.activeDomain = '';
         this.activeOrigin = '';
+        this.activeProtocol = '';
       }
     } catch (_) {
       this.activeTab = null;
       this.activeDomain = '';
       this.activeOrigin = '';
+      this.activeProtocol = '';
     }
   }
 
@@ -326,35 +345,35 @@ class PopupController {
     this.accessError?.classList.add('hidden');
     if (this.requestAccessButton) {
       this.requestAccessButton.disabled = false;
-      this.requestAccessButton.textContent = 'Request Access';
+      this.requestAccessButton.textContent = t('requestAccess');
     }
 
     if (code === 'EXTENSION_DISABLED') {
       if (this.accessSeal) this.accessSeal.className = 'circle-seal circle-seal-amber';
-      if (this.accessTitle) this.accessTitle.textContent = 'Extension Support Off';
+      if (this.accessTitle) this.accessTitle.textContent = t('accessOffTitle');
       if (this.accessMessage) {
         this.accessMessage.textContent =
-          'Browser extension support is turned off in NexxPass Settings → Browsers.';
+          t('accessOffBody');
       }
       this.requestAccessButton?.classList.add('hidden');
       this.accessUninstallHint?.classList.remove('hidden');
     } else if (code === 'APPROVAL_REQUIRED') {
       if (this.accessSeal) this.accessSeal.className = 'circle-seal circle-seal-blue';
-      if (this.accessTitle) this.accessTitle.textContent = 'Approval Required';
+      if (this.accessTitle) this.accessTitle.textContent = t('accessApprovalTitle');
       if (this.accessMessage) {
         this.accessMessage.textContent =
-          'NexxPass is set to ask before allowing new browsers. Request access to connect.';
+          t('popupApprovalBody');
       }
       this.requestAccessButton?.classList.remove('hidden');
       this.accessUninstallHint?.classList.add('hidden');
     } else {
       // EXTENSION_REVOKED or BROWSER_NOT_ALLOWED
       if (this.accessSeal) this.accessSeal.className = 'circle-seal circle-seal-red';
-      if (this.accessTitle) this.accessTitle.textContent = 'Access Revoked';
+      if (this.accessTitle) this.accessTitle.textContent = t('accessRevokedTitle');
       if (this.accessMessage) {
         this.accessMessage.textContent =
           serverMessage ||
-          "This browser's access was removed in NexxPass settings.";
+          t('popupRevokedBody');
       }
       this.requestAccessButton?.classList.remove('hidden');
       this.accessUninstallHint?.classList.remove('hidden');
@@ -366,7 +385,7 @@ class PopupController {
   async _handleRequestAccess() {
     if (!this.requestAccessButton) return;
     this.requestAccessButton.disabled = true;
-    this.requestAccessButton.textContent = 'Waiting for approval…';
+    this.requestAccessButton.textContent = t('waitingApproval');
     this.accessError?.classList.add('hidden');
 
     try {
@@ -382,18 +401,18 @@ class PopupController {
       }
       if (this.accessError) {
         this.accessError.textContent =
-          resp?.error?.message || 'Access request was not approved.';
+          resp?.error?.message || t('accessNotApproved');
         this.accessError.classList.remove('hidden');
       }
     } catch (err) {
       if (this.accessError) {
-        this.accessError.textContent = err?.message || 'Could not reach NexxPass desktop app.';
+        this.accessError.textContent = err?.message || t('popupCannotReach');
         this.accessError.classList.remove('hidden');
       }
     } finally {
       if (this.requestAccessButton) {
         this.requestAccessButton.disabled = false;
-        this.requestAccessButton.textContent = 'Request Access';
+        this.requestAccessButton.textContent = t('requestAccess');
       }
     }
   }
@@ -474,10 +493,10 @@ class PopupController {
   async _loadUnlockedData() {
     this._showState('unlocked');
     if (this.siteDomainTitle) {
-      this.siteDomainTitle.textContent = this.activeDomain || 'NexxPass Vault';
+      this.siteDomainTitle.textContent = this.activeDomain || t('popupVaultTitle');
     }
     if (this.siteMatchSubtitle) {
-      this.siteMatchSubtitle.textContent = this.activeDomain ? 'Checking matches…' : 'All saved items';
+      this.siteMatchSubtitle.textContent = this.activeDomain ? t('popupCheckingMatches') : t('popupAllItems');
     }
 
     const [matchResp, metaResp] = await Promise.all([
@@ -500,9 +519,65 @@ class PopupController {
     this.siteMatches = matchResp?.success ? (matchResp.data?.credentials || []) : [];
     this.allCredentials = metaResp?.success ? (metaResp.data?.credentials || []) : [];
 
+    await this._loadSitePauseState();
     this._syncUnlockedChrome();
     this._renderCurrentItems();
     this._startTotpTicker();
+  }
+
+  _normalizedActiveHost() {
+    return String(this.activeDomain || '').trim().toLowerCase().replace(/:\d+$/, '').replace(/\.+$/, '').replace(/^www\./, '');
+  }
+
+  async _loadSitePauseState() {
+    const host = this._normalizedActiveHost();
+    if (!host) {
+      this.sitePaused = false;
+      this.pauseSiteButton?.classList.add('hidden');
+      return;
+    }
+    this.pauseSiteButton?.classList.remove('hidden');
+    try {
+      const res = await chrome.storage.local.get(PAUSED_DOMAINS_KEY);
+      const list = Array.isArray(res?.[PAUSED_DOMAINS_KEY]) ? res[PAUSED_DOMAINS_KEY] : [];
+      this.sitePaused = list.map((d) => String(d || '').trim().toLowerCase().replace(/^www\./, '')).includes(host);
+    } catch (_) {
+      this.sitePaused = false;
+    }
+    this._paintPauseButton();
+  }
+
+  _paintPauseButton() {
+    if (!this.pauseSiteButton) return;
+    const paused = Boolean(this.sitePaused);
+    this.pauseSiteButton.classList.toggle('active', paused);
+    this.pauseSiteButton.setAttribute('aria-pressed', paused ? 'true' : 'false');
+    const label = paused ? t('popupResumeSite') : t('popupPauseSite');
+    this.pauseSiteButton.title = label;
+    this.pauseSiteButton.setAttribute('aria-label', label);
+    this.pauseSiteIcon?.classList.toggle('hidden', paused);
+    this.resumeSiteIcon?.classList.toggle('hidden', !paused);
+  }
+
+  async _toggleSitePause() {
+    const host = this._normalizedActiveHost();
+    if (!host) return;
+    try {
+      const res = await chrome.storage.local.get(PAUSED_DOMAINS_KEY);
+      const existing = Array.isArray(res?.[PAUSED_DOMAINS_KEY]) ? res[PAUSED_DOMAINS_KEY] : [];
+      const normalized = existing.map((d) => String(d || '').trim().toLowerCase().replace(/^www\./, '')).filter(Boolean);
+      const already = normalized.includes(host);
+      const next = already ? normalized.filter((d) => d !== host) : [...normalized, host];
+      await chrome.storage.local.set({ [PAUSED_DOMAINS_KEY]: next });
+      this.sitePaused = !already;
+      this._paintPauseButton();
+      this._showToast(this.sitePaused ? t('popupSitePausedToast') : t('popupSiteResumedToast'));
+    } catch (_) {}
+  }
+
+  async _copySecret(secret) {
+    await navigator.clipboard.writeText(secret);
+    chrome.runtime.sendMessage({ type: 'scheduleClipboardClear' }).catch(() => {});
   }
 
   _isNoMatchView() {
@@ -513,11 +588,11 @@ class PopupController {
     const count = this.siteMatches.length;
     if (this.siteMatchSubtitle) {
       if (!this.activeDomain) {
-        this.siteMatchSubtitle.textContent = `${this.allCredentials.length} saved items`;
+        this.siteMatchSubtitle.textContent = t('popupSavedCount', this.allCredentials.length);
       } else if (count === 0) {
-        this.siteMatchSubtitle.textContent = 'No logins for this site';
+        this.siteMatchSubtitle.textContent = t('popupNoLoginsForSite');
       } else {
-        this.siteMatchSubtitle.textContent = count === 1 ? '1 login matches' : `${count} logins match`;
+        this.siteMatchSubtitle.textContent = count === 1 ? t('popupOneMatch') : t('popupMatchCount', count);
       }
     }
 
@@ -531,24 +606,26 @@ class PopupController {
       this.footerPlusIcon?.classList.remove('hidden');
       if (this.primaryFooterLabel) {
         this.primaryFooterLabel.textContent = this.activeDomain
-          ? 'Add login for this site'
-          : 'Add new item';
+          ? t('popupAddLoginForSite')
+          : t('popupAddNewItem');
       }
       if (this.secondaryFooterAction) {
-        this.secondaryFooterAction.title = 'Generate password';
-        this.secondaryFooterAction.setAttribute('aria-label', 'Generate password');
-        this.secondaryFooterAction.innerHTML =
-          '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>';
+        this.secondaryFooterAction.title = t('popupGeneratePassword');
+        this.secondaryFooterAction.setAttribute('aria-label', t('popupGeneratePassword'));
+        this.secondaryFooterAction.replaceChildren(this._svgShapes(15, [
+          ['path', { d: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z' }]
+        ], '2'));
       }
     } else {
       this.footerSparkleIcon?.classList.remove('hidden');
       this.footerPlusIcon?.classList.add('hidden');
-      if (this.primaryFooterLabel) this.primaryFooterLabel.textContent = 'Generate password';
+      if (this.primaryFooterLabel) this.primaryFooterLabel.textContent = t('popupGeneratePassword');
       if (this.secondaryFooterAction) {
-        this.secondaryFooterAction.title = 'Add login for this site';
-        this.secondaryFooterAction.setAttribute('aria-label', 'Add login for this site');
-        this.secondaryFooterAction.innerHTML =
-          '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>';
+        this.secondaryFooterAction.title = t('popupAddLoginForSite');
+        this.secondaryFooterAction.setAttribute('aria-label', t('popupAddLoginForSite'));
+        this.secondaryFooterAction.replaceChildren(this._svgShapes(15, [
+          ['path', { d: 'M12 5v14M5 12h14' }]
+        ], '2.2'));
       }
     }
   }
@@ -599,14 +676,14 @@ class PopupController {
   _renderList(items) {
     const list = this.itemsList;
     if (!list) return;
-    list.innerHTML = '';
+    list.textContent = '';
 
     if (!items || items.length === 0) {
       const empty = document.createElement('p');
       empty.className = 'empty-list-note';
       empty.textContent = this.searchQuery
-        ? `No items matching "${this.searchQuery}"`
-        : 'No saved items yet.';
+        ? t('popupNoMatches', this.searchQuery)
+        : t('popupNoItems');
       list.appendChild(empty);
       return;
     }
@@ -616,21 +693,41 @@ class PopupController {
     });
   }
 
-  _pickColor(cred, idx) {
-    if (cred.recordType === 'card') return '#B45309';
-    if (cred.recordType === 'identity') return '#0D9488';
-    const seed = (cred.title || cred.domain || '').split('').reduce((a, ch) => a + ch.charCodeAt(0), idx);
-    return AVATAR_PALETTE[seed % AVATAR_PALETTE.length];
+  _svgShapes(size, shapes, strokeWidth = '2', viewBox = '0 0 24 24') {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    for (const [k, v] of [
+      ['width', String(size)], ['height', String(size)], ['viewBox', viewBox],
+      ['fill', 'none'], ['stroke', 'currentColor'], ['stroke-width', String(strokeWidth)],
+      ['stroke-linecap', 'round'], ['stroke-linejoin', 'round'], ['aria-hidden', 'true']
+    ]) {
+      svg.setAttribute(k, v);
+    }
+    for (const [tag, attrs] of shapes) {
+      const el = document.createElementNS(NS, tag);
+      for (const [ak, av] of Object.entries(attrs)) el.setAttribute(ak, String(av));
+      svg.appendChild(el);
+    }
+    return svg;
   }
 
-  _avatarSvg(recordType) {
+  _buildAvatarIcon(recordType) {
     if (recordType === 'card') {
-      return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2.5"/><line x1="2" y1="10" x2="22" y2="10"/></svg>';
+      return this._svgShapes(16, [
+        ['rect', { x: '2', y: '5', width: '20', height: '14', rx: '2.5' }],
+        ['line', { x1: '2', y1: '10', x2: '22', y2: '10' }]
+      ], '2');
     }
     if (recordType === 'identity') {
-      return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>';
+      return this._svgShapes(16, [
+        ['circle', { cx: '12', cy: '8', r: '4' }],
+        ['path', { d: 'M5 20a7 7 0 0 1 14 0' }]
+      ], '2');
     }
-    return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="12" r="3.5"/><path d="M12 12h9M18 12v3M21 12v2"/></svg>';
+    return this._svgShapes(16, [
+      ['circle', { cx: '8.5', cy: '12', r: '3.5' }],
+      ['path', { d: 'M12 12h9M18 12v3M21 12v2' }]
+    ], '2.1');
   }
 
   _buildCredentialCard(cred, idx) {
@@ -641,15 +738,14 @@ class PopupController {
 
     const avatar = document.createElement('span');
     avatar.className = 'cred-avatar';
-    avatar.style.background = this._pickColor(cred, idx);
-    avatar.innerHTML = this._avatarSvg(cred.recordType);
+    avatar.appendChild(this._buildAvatarIcon(cred.recordType));
     card.appendChild(avatar);
 
     const info = document.createElement('div');
     info.className = 'cred-info';
     const titleEl = document.createElement('div');
     titleEl.className = 'cred-title';
-    titleEl.textContent = cred.title || cred.domain || 'Untitled';
+    titleEl.textContent = cred.title || cred.domain || t('popupUntitled');
     const subEl = document.createElement('div');
     subEl.className = 'cred-sub';
     subEl.textContent =
@@ -662,11 +758,35 @@ class PopupController {
     info.appendChild(subEl);
     card.appendChild(info);
 
+    // Inline Watchtower / HTTP security hint badge
+    if ((cred.recordType || 'login') === 'login') {
+      const alerts = Array.isArray(cred.securityAlerts) ? cred.securityAlerts : [];
+      let badgeLabel = '';
+      let badgeTitle = '';
+      if (this.activeProtocol === 'http:' && cred.scheme === 'https') {
+        badgeLabel = t('securityHintHttp');
+        badgeTitle = t('insecurePageWarning');
+      } else if (alerts.includes('weak')) {
+        badgeLabel = t('securityHintWeak');
+        badgeTitle = t('securityHintWeakTitle');
+      } else if (alerts.includes('reused')) {
+        badgeLabel = t('securityHintReused');
+        badgeTitle = t('securityHintReusedTitle');
+      }
+      if (badgeLabel) {
+        const badge = document.createElement('span');
+        badge.className = 'security-badge';
+        badge.textContent = badgeLabel;
+        if (badgeTitle) badge.title = badgeTitle;
+        card.appendChild(badge);
+      }
+    }
+
     if (cred.hasTotp || cred.totpCode) {
       const totpBtn = document.createElement('button');
       totpBtn.type = 'button';
       totpBtn.className = 'totp-trigger';
-      totpBtn.title = 'Copy & fill 2FA code';
+      totpBtn.title = t('popupCopyFill2fa');
       totpBtn.dataset.credId = cred.id;
       totpBtn.dataset.domain = cred.domain || this.activeDomain || '';
 
@@ -676,15 +796,29 @@ class PopupController {
         ? this._formatTotp(cred.totpCode)
         : '2FA';
 
-      totpBtn.innerHTML = `
-        <svg class="totp-ring" viewBox="0 0 20 20" aria-hidden="true">
-          <circle class="totp-ring-track" cx="10" cy="10" r="${RING_RADIUS}"/>
-          <circle class="totp-ring-progress" cx="10" cy="10" r="${RING_RADIUS}"
-            stroke-dasharray="${RING_CIRCUMFERENCE.toFixed(2)}"
-            stroke-dashoffset="${offset.toFixed(2)}"/>
-        </svg>
-        <span class="totp-code-text">${formatted}</span>
-      `;
+      const NS = 'http://www.w3.org/2000/svg';
+      const ringSvg = document.createElementNS(NS, 'svg');
+      ringSvg.setAttribute('class', 'totp-ring');
+      ringSvg.setAttribute('viewBox', '0 0 20 20');
+      ringSvg.setAttribute('aria-hidden', 'true');
+      const trackCircle = document.createElementNS(NS, 'circle');
+      trackCircle.setAttribute('class', 'totp-ring-track');
+      trackCircle.setAttribute('cx', '10');
+      trackCircle.setAttribute('cy', '10');
+      trackCircle.setAttribute('r', String(RING_RADIUS));
+      const progressCircle = document.createElementNS(NS, 'circle');
+      progressCircle.setAttribute('class', 'totp-ring-progress');
+      progressCircle.setAttribute('cx', '10');
+      progressCircle.setAttribute('cy', '10');
+      progressCircle.setAttribute('r', String(RING_RADIUS));
+      progressCircle.setAttribute('stroke-dasharray', RING_CIRCUMFERENCE.toFixed(2));
+      progressCircle.setAttribute('stroke-dashoffset', offset.toFixed(2));
+      ringSvg.append(trackCircle, progressCircle);
+      totpBtn.appendChild(ringSvg);
+      const codeText = document.createElement('span');
+      codeText.className = 'totp-code-text';
+      codeText.textContent = formatted;
+      totpBtn.appendChild(codeText);
 
       totpBtn.addEventListener('click', async (e) => {
         e.stopPropagation();
@@ -762,28 +896,34 @@ class PopupController {
       });
       const code = resp?.data?.code || cred.totpCode;
       if (!code) {
-        this._showToast('Could not generate 2FA code');
+        this._showToast(t('popupTotpFailed'));
         return;
       }
-      await navigator.clipboard.writeText(code);
+      await this._copySecret(code);
       if (this.activeTab?.id != null) {
         chrome.tabs.sendMessage(this.activeTab.id, { type: 'fillTotpCode', code }).catch(() => {});
       }
       const label = totpBtn.querySelector('.totp-code-text');
       totpBtn.classList.add('copied');
-      if (label) label.textContent = '✓ Copied';
+      if (label) label.textContent = t('copied');
       setTimeout(() => {
         totpBtn.classList.remove('copied');
         if (label) label.textContent = this._formatTotp(code);
       }, 1500);
     } catch (_) {
-      this._showToast('Could not copy 2FA code');
+      this._showToast(t('popupTotpCopyFailed'));
     }
   }
 
   async _fillOrCopyCredential(cred) {
     if (this.activeTab?.id != null && this.activeDomain) {
       try {
+        // Lets the page's content script fetch exactly this entry, briefly.
+        await chrome.runtime.sendMessage({
+          type: 'authorizeFill',
+          tabId: this.activeTab.id,
+          credentialId: cred.id
+        });
         const resp = await chrome.tabs.sendMessage(this.activeTab.id, {
           type: 'fillWithCredential',
           credentialId: cred.id,
@@ -806,13 +946,13 @@ class PopupController {
       });
       const secret = fillResp?.data?.password || fillResp?.data?.cardNumber || fillResp?.data?.username;
       if (fillResp?.success && secret) {
-        await navigator.clipboard.writeText(secret);
-        this._showToast(`✓ Copied ${cred.recordType === 'card' ? 'card number' : 'password'}`);
+        await this._copySecret(secret);
+        this._showToast(cred.recordType === 'card' ? t('popupCopiedCardNumber') : t('popupCopiedPassword'));
       } else {
-        this._showToast(fillResp?.error?.message || 'Unable to access item');
+        this._showToast(fillResp?.error?.message || t('popupCannotAccess'));
       }
     } catch (_) {
-      this._showToast('Unable to fill on this page');
+      this._showToast(t('popupCannotFill'));
     }
   }
 
@@ -856,7 +996,7 @@ class PopupController {
 
   _renderGeneratedPreview(pw) {
     if (!this.generatedPasswordPreview) return;
-    this.generatedPasswordPreview.innerHTML = '';
+    this.generatedPasswordPreview.textContent = '';
     for (const ch of pw) {
       const span = document.createElement('span');
       span.textContent = ch;
@@ -914,17 +1054,17 @@ class PopupController {
   async _copyGenerated() {
     if (!this.generatedValue) return;
     try {
-      await navigator.clipboard.writeText(this.generatedValue);
-      this._showToast('✓ Password copied');
+      await this._copySecret(this.generatedValue);
+      this._showToast(t('popupPasswordCopied'));
     } catch (_) {
-      this._showToast('Copy failed');
+      this._showToast(t('popupCopyFailed'));
     }
   }
 
   async _useGenerated() {
     if (!this.generatedValue) return;
     try {
-      await navigator.clipboard.writeText(this.generatedValue);
+      await this._copySecret(this.generatedValue);
     } catch (_) {}
 
     if (this.activeTab?.id != null) {
@@ -936,7 +1076,7 @@ class PopupController {
       } catch (_) {}
     }
     this._closeGenerator();
-    this._showToast('✓ Password copied & ready');
+    this._showToast(t('popupPasswordReady'));
   }
 
   /* ── Add Item Sheet ─────────────────────────────────────────────────── */
@@ -988,7 +1128,7 @@ class PopupController {
       const password = this.newItemPassword?.value || '';
       const totpSecret = this.newItemTotp?.value.trim() || '';
       if (!username && !password && !totpSecret) {
-        this._showNewItemError('Enter a username, password, or 2FA secret.');
+        this._showNewItemError(t('popupErrLogin'));
         return;
       }
       let domain = this.activeDomain || '';
@@ -997,7 +1137,7 @@ class PopupController {
       } catch (_) {}
       credentialData = {
         recordType: (!username && !password && totpSecret) ? 'authenticator' : 'login',
-        title: title || domain || username || 'Saved Login',
+        title: title || domain || username || t('popupSavedLogin'),
         url,
         domain,
         username,
@@ -1008,12 +1148,12 @@ class PopupController {
       const cardNumber = (this.newItemCardNumber?.value || '').replace(/\s+/g, '');
       const cardholderName = this.newItemCardHolder?.value.trim() || '';
       if (!cardNumber && !cardholderName) {
-        this._showNewItemError('Enter a card number or cardholder name.');
+        this._showNewItemError(t('popupErrCard'));
         return;
       }
       credentialData = {
         recordType: 'card',
-        title: title || (cardNumber.length >= 4 ? `Card •••• ${cardNumber.slice(-4)}` : 'Saved Card'),
+        title: title || (cardNumber.length >= 4 ? t('popupCardEnding', cardNumber.slice(-4)) : t('popupSavedCard')),
         cardholderName,
         cardNumber,
         expMonth: parseInt(this.newItemCardMonth?.value, 10) || null,
@@ -1026,12 +1166,12 @@ class PopupController {
       const phone = this.newItemPhone?.value.trim() || '';
       const streetAddress = this.newItemAddress?.value.trim() || '';
       if (!fullName && !email && !phone && !streetAddress) {
-        this._showNewItemError('Enter at least one identity field.');
+        this._showNewItemError(t('popupErrIdentity'));
         return;
       }
       credentialData = {
         recordType: 'identity',
-        title: title || fullName || email || 'Saved Identity',
+        title: title || fullName || email || t('popupSavedIdentity'),
         fullName,
         email,
         phone,
@@ -1041,7 +1181,7 @@ class PopupController {
 
     if (this.saveNewItemButton) {
       this.saveNewItemButton.disabled = true;
-      this.saveNewItemButton.textContent = 'Saving…';
+      this.saveNewItemButton.textContent = t('saving');
     }
 
     try {
@@ -1049,16 +1189,16 @@ class PopupController {
       if (resp?.success) {
         this._closeNewItem();
         await this._loadUnlockedData();
-        this._showToast('✓ Saved to NexxPass');
+        this._showToast(t('popupSaved'));
       } else {
-        this._showNewItemError(resp?.error?.message || 'Failed to save item.');
+        this._showNewItemError(resp?.error?.message || t('popupSaveItemFailed'));
       }
     } catch (err) {
-      this._showNewItemError(err?.message || 'Failed to save item.');
+      this._showNewItemError(err?.message || t('popupSaveItemFailed'));
     } finally {
       if (this.saveNewItemButton) {
         this.saveNewItemButton.disabled = false;
-        this.saveNewItemButton.textContent = 'Save';
+        this.saveNewItemButton.textContent = t('save');
       }
     }
   }
@@ -1090,6 +1230,54 @@ class PopupController {
   }
 }
 
+/**
+ * Chrome's own password manager shows its list on the same click as
+ * NexxPass's. Offer once to turn off its password saving (the privacy API
+ * the options page also uses); "Not now" hides the offer for good.
+ */
+/**
+ * Chrome's own autofill next to NexxPass means two suggestion lists. Offer
+ * to turn off what overlaps: password saving always, address and card
+ * autofill only while NexxPass suggests those itself (Chrome only; Firefox
+ * has no such settings for extensions).
+ */
+async function offerToTurnOffBrowserPasswordManager() {
+  const notice = document.getElementById('browserPmNotice');
+  const services = chrome.privacy?.services;
+  if (!notice || !services?.passwordSavingEnabled) return;
+  let toTurnOff = [];
+  try {
+    const stored = await chrome.storage.local.get([
+      'nexxpassBrowserPmNoticeDismissed', 'nexxpassSuggestCards', 'nexxpassSuggestIdentities'
+    ]);
+    if (stored.nexxpassBrowserPmNoticeDismissed) return;
+    const candidates = [services.passwordSavingEnabled];
+    if (stored.nexxpassSuggestIdentities !== false && services.autofillAddressEnabled) candidates.push(services.autofillAddressEnabled);
+    if (stored.nexxpassSuggestCards !== false && services.autofillCreditCardEnabled) candidates.push(services.autofillCreditCardEnabled);
+    for (const setting of candidates) {
+      const details = await setting.get({});
+      const canChange = ['controllable_by_this_extension', 'controlled_by_this_extension'].includes(details.levelOfControl);
+      if (details.value === true && canChange) toTurnOff.push(setting);
+    }
+  } catch (_) {
+    return;
+  }
+  if (!toTurnOff.length) return;
+  notice.classList.remove('hidden');
+  document.getElementById('browserPmTurnOff')?.addEventListener('click', async () => {
+    for (const setting of toTurnOff) {
+      try { await setting.set({ value: false }); } catch (_) {}
+    }
+    notice.classList.add('hidden');
+  });
+  document.getElementById('browserPmDismiss')?.addEventListener('click', async () => {
+    await chrome.storage.local.set({ nexxpassBrowserPmNoticeDismissed: true });
+    notice.classList.add('hidden');
+  });
+}
+
 document.addEventListener('DOMContentLoaded', () => {
+  localizeDocument();
+  offerToTurnOffBrowserPasswordManager();
   window.popupController = new PopupController();
 });

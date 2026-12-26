@@ -8,9 +8,6 @@ import CryptoKit
 class CredentialProviderViewController: ASCredentialProviderViewController {
 
     private static let appGroupIdentifier = "group.com.nexxserve.nexxpass"
-    private let ipcKeychainService = "com.nexxserve.nexxpass.autofill.ipc"
-    private let ipcRequestNotification = Notification.Name("com.nexxserve.nexxpass.autofill.request")
-    private let ipcResponseNotification = Notification.Name("com.nexxserve.nexxpass.autofill.response")
 
     /// Non-sensitive identity metadata stored in the shared App Group container.
     /// Passwords and passkey private keys are NEVER stored in this struct or on disk.
@@ -94,24 +91,7 @@ class CredentialProviderViewController: ASCredentialProviderViewController {
         return payload.identities
     }
 
-    // MARK: - Strict Host & Registrable Domain (eTLD+1) Matching (Fix D)
-
-    private static let multiPartPublicSuffixes: Set<String> = [
-        "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "net.uk",
-        "com.au", "net.au", "org.au", "edu.au", "gov.au",
-        "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp",
-        "co.nz", "org.nz", "net.nz", "govt.nz",
-        "co.za", "org.za", "gov.za",
-        "com.br", "org.br", "gov.br",
-        "com.sg", "edu.sg", "gov.sg",
-        "co.rw", "gov.rw", "ac.rw", "org.rw",
-        "co.ke", "or.ke", "go.ke",
-        "co.in", "net.in", "org.in", "gov.in",
-        "com.mx", "org.mx", "gob.mx",
-        "com.cn", "net.cn", "org.cn", "gov.cn",
-        "com.hk", "org.hk", "edu.hk", "gov.hk",
-        "com.tw", "org.tw", "edu.tw", "gov.tw"
-    ]
+    // MARK: - Strict host matching (the rule `rust/src/api/match_ranks.rs` uses)
 
     /// Normalizes a URL or domain string to a clean lowercase hostname without scheme, port, or `www.`.
     static func normalizeHost(_ raw: String) -> String {
@@ -149,51 +129,26 @@ class CredentialProviderViewController: ASCredentialProviderViewController {
         return true
     }
 
-    /// Computes the registrable domain (`eTLD+1`) for a normalized hostname.
-    /// Returns empty string if the host is a bare TLD or invalid.
-    static func registrableDomain(for normalizedHost: String) -> String {
-        guard !normalizedHost.isEmpty else { return "" }
-        if isIPv4Address(normalizedHost) || normalizedHost == "localhost" {
-            return normalizedHost
-        }
-
-        let labels = normalizedHost.split(separator: ".").map(String.init)
-        guard labels.count >= 2 else { return "" }
-
-        let lastTwo = "\(labels[labels.count - 2]).\(labels[labels.count - 1])"
-        if multiPartPublicSuffixes.contains(lastTwo) {
-            guard labels.count >= 3 else { return "" }
-            return "\(labels[labels.count - 3]).\(lastTwo)"
-        }
-        return lastTwo
-    }
-
-    /// Strict anti-phishing domain match:
-    /// Matches ONLY on exact normalized host equality or identical registrable domain (`eTLD+1`).
-    /// Never uses substring matching (`evil-github.com` and `github.com.attacker.com` are rejected).
+    /// Strict anti-phishing host match, the same rule as the app's own
+    /// autofill (`domain_match_score` in `rust/src/api/match_ranks.rs`):
+    /// the exact host, or a subdomain of the host the credential was saved on
+    /// (`example.com` covers `auth.example.com`). A credential saved on one
+    /// subdomain never covers the parent or a sibling, so a login for
+    /// `victim.github.io` is never offered on `attacker.github.io`, with no
+    /// public-suffix list to keep up to date. Never a substring match
+    /// (`evil-github.com` and `github.com.attacker.com` are rejected), and IP
+    /// addresses match only exactly.
     static func domainsMatch(credentialDomain: String, requestedIdentifier: String) -> Bool {
         let credHost = normalizeHost(credentialDomain)
         let reqHost = normalizeHost(requestedIdentifier)
         guard !credHost.isEmpty, !reqHost.isEmpty else { return false }
-
         if credHost == reqHost {
             return true
         }
-
-        // IP addresses must match exactly
         if isIPv4Address(credHost) || isIPv4Address(reqHost) {
             return false
         }
-
-        let credETLDPlus1 = registrableDomain(for: credHost)
-        let reqETLDPlus1 = registrableDomain(for: reqHost)
-        guard !credETLDPlus1.isEmpty, credETLDPlus1 == reqETLDPlus1 else {
-            return false
-        }
-
-        let credIsSubOrExact = (credHost == credETLDPlus1) || credHost.hasSuffix(".\(credETLDPlus1)")
-        let reqIsSubOrExact = (reqHost == reqETLDPlus1) || reqHost.hasSuffix(".\(reqETLDPlus1)")
-        return credIsSubOrExact && reqIsSubOrExact
+        return credHost.contains(".") && reqHost.hasSuffix(".\(credHost)")
     }
 
     private func findMatchingCredentials(
@@ -687,84 +642,27 @@ class CredentialProviderViewController: ASCredentialProviderViewController {
         }
     }
 
+    /// Asks the running, unlocked app for one secret over the App Group fill
+    /// socket (FillSocketClient). Both ends check the other's code signature,
+    /// so nothing else on the Mac can ask or answer.
     private func performEncryptedIPC(
         payload: [String: Any],
         timeoutError: String,
         onDecrypted: @escaping (String) -> Void
     ) {
-        let requestId = UUID().uuidString
-        let ephemeralKey = SymmetricKey(size: .bits256)
-        let keyData = ephemeralKey.withUnsafeBytes { Data($0) }
-
-        guard storeEphemeralIPCKey(requestId: requestId, keyData: keyData) else {
-            self.statusLabel?.stringValue = "Could not establish secure Keychain channel."
-            return
-        }
-
-        final class IPCState: @unchecked Sendable {
-            var completed = false
-            var observerToken: NSObjectProtocol?
-        }
-        let state = IPCState()
-
-        state.observerToken = DistributedNotificationCenter.default().addObserver(
-            forName: ipcResponseNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            guard let self = self,
-                  let userInfo = notification.userInfo,
-                  let respId = userInfo["requestId"] as? String,
-                  respId == requestId,
-                  !state.completed else {
-                return
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let reply = FillSocketClient.ask(payload)
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                switch reply {
+                case .value(let plaintext):
+                    onDecrypted(plaintext)
+                case .refused:
+                    self.statusLabel?.stringValue = "NexxPass vault is locked. Please unlock NexxPass first."
+                case .unreachable:
+                    self.statusLabel?.stringValue = timeoutError
+                }
             }
-            state.completed = true
-            if let token = state.observerToken {
-                DistributedNotificationCenter.default().removeObserver(token)
-                state.observerToken = nil
-            }
-            self.deleteEphemeralIPCKey(requestId: requestId)
-
-            guard let sealedBase64 = userInfo["sealed"] as? String,
-                  let combinedData = Data(base64Encoded: sealedBase64),
-                  let sealedBox = try? AES.GCM.SealedBox(combined: combinedData),
-                  var decryptedData = try? AES.GCM.open(sealedBox, using: ephemeralKey) else {
-                self.statusLabel?.stringValue = "NexxPass vault is locked. Please unlock NexxPass first."
-                return
-            }
-
-            defer {
-                decryptedData.resetBytes(in: 0..<decryptedData.count)
-            }
-
-            guard let plaintext = String(data: decryptedData, encoding: .utf8), !plaintext.isEmpty else {
-                self.statusLabel?.stringValue = "Credential unavailable."
-                return
-            }
-
-            onDecrypted(plaintext)
-        }
-
-        var userInfo = payload
-        userInfo["requestId"] = requestId
-
-        DistributedNotificationCenter.default().postNotificationName(
-            ipcRequestNotification,
-            object: nil,
-            userInfo: userInfo,
-            deliverImmediately: true
-        )
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
-            guard let self = self, !state.completed else { return }
-            state.completed = true
-            if let token = state.observerToken {
-                DistributedNotificationCenter.default().removeObserver(token)
-                state.observerToken = nil
-            }
-            self.deleteEphemeralIPCKey(requestId: requestId)
-            self.statusLabel?.stringValue = timeoutError
         }
     }
 
@@ -885,24 +783,110 @@ class CredentialProviderViewController: ASCredentialProviderViewController {
         }
     }
 
-    private func storeEphemeralIPCKey(requestId: String, keyData: Data) -> Bool {
-        deleteEphemeralIPCKey(requestId: requestId)
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: ipcKeychainService,
-            kSecAttrAccount as String: requestId,
-            kSecValueData as String: keyData,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        ]
-        return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
+}
+
+
+/// The extension's end of the fill socket. The app listens on `fill` in the
+/// App Group container (MacOSAutofillHandler in Runner/MainFlutterWindow.swift).
+/// Frames are a 4-byte little-endian length, then JSON. Before writing
+/// anything this checks, from the audit token the kernel recorded at connect,
+/// that the listener is the app this extension ships inside.
+enum FillSocketClient {
+    enum Reply {
+        case value(String)
+        /// The app answered and said no: locked, fill off, or not found.
+        case refused
+        /// No trusted app on the other end, or no answer in time.
+        case unreachable
     }
 
-    private func deleteEphemeralIPCKey(requestId: String) {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: ipcKeychainService,
-            kSecAttrAccount as String: requestId
-        ]
-        SecItemDelete(query as CFDictionary)
+    static let appGroup = "group.com.nexxserve.nexxpass"
+    static let socketName = "fill"
+    static let maxReply = 1 << 20
+    static let timeoutSeconds = 20
+
+    static func ask(_ request: [String: Any]) -> Reply {
+        guard let container = FileManager.default.containerURL(
+                forSecurityApplicationGroupIdentifier: appGroup),
+              let body = try? JSONSerialization.data(withJSONObject: request)
+        else { return .unreachable }
+        let path = container.appendingPathComponent(socketName).path
+
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return .unreachable }
+        defer { close(fd) }
+
+        var tv = timeval(tv_sec: timeoutSeconds, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        var noSigPipe: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = Array(path.utf8CString)
+        guard pathBytes.count <= MemoryLayout.size(ofValue: addr.sun_path) else { return .unreachable }
+        withUnsafeMutableBytes(of: &addr.sun_path) { raw in
+            raw.baseAddress?.copyMemory(from: pathBytes, byteCount: pathBytes.count)
+        }
+        let connected = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard connected == 0, peerIsContainingApp(fd) else { return .unreachable }
+
+        var length = UInt32(body.count).littleEndian
+        guard writeAll(fd, Data(bytes: &length, count: 4) + body),
+              let header = readExactly(fd, 4) else { return .unreachable }
+        let size = Int(header.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }.littleEndian)
+        guard size > 0, size <= maxReply, var data = readExactly(fd, size) else { return .unreachable }
+        defer { data.resetBytes(in: 0..<data.count) }
+
+        guard let reply = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return .unreachable
+        }
+        if let value = reply["value"] as? String, !value.isEmpty { return .value(value) }
+        return .refused
+    }
+
+    /// The app bundle this extension lives in: NexxPass.app/Contents/PlugIns/X.appex.
+    static var containingAppURL: URL {
+        Bundle.main.bundleURL
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+    }
+
+    static func peerIsContainingApp(_ fd: Int32) -> Bool {
+        let appURL = containingAppURL
+        guard let appId = Bundle(url: appURL)?.bundleIdentifier else { return false }
+        return FillPeer.check(fd, bundleURL: appURL, identifier: appId)
+    }
+
+    private static func writeAll(_ fd: Int32, _ data: Data) -> Bool {
+        data.withUnsafeBytes { buf in
+            var sent = 0
+            while sent < buf.count {
+                let n = write(fd, buf.baseAddress! + sent, buf.count - sent)
+                if n <= 0 { return false }
+                sent += n
+            }
+            return true
+        }
+    }
+
+    private static func readExactly(_ fd: Int32, _ count: Int) -> Data? {
+        var data = Data(count: count)
+        var got = 0
+        let ok = data.withUnsafeMutableBytes { buf -> Bool in
+            while got < count {
+                let n = read(fd, buf.baseAddress! + got, count - got)
+                if n <= 0 { return false }
+                got += n
+            }
+            return true
+        }
+        return ok ? data : nil
     }
 }

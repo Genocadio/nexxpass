@@ -1,6 +1,3 @@
-import 'dart:io';
-
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +7,7 @@ import 'package:nexxpass/features/settings/providers/settings_provider.dart';
 import 'package:nexxpass/features/settings/screens/preferences_settings_screen.dart';
 import 'package:nexxpass/services/system_theme_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:nexxpass/core/utils/platform_ui.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -59,7 +57,7 @@ void main() {
     });
 
     test('AppTheme defaults to macOS system blue on macOS and applies button styling', () {
-      final isMac = !kIsWeb && Platform.isMacOS;
+      final isMac = isMacOSUi;
       final theme = AppTheme.build(
         brightness: Brightness.light,
         accentColor: const Color(0xFF007AFF),
@@ -127,8 +125,8 @@ void main() {
         expect(find.text('System accent color'), findsOneWidget);
         expect(find.text('PALETTE SWATCHES'), findsOneWidget);
 
-        // Default setting is 'system'
-        expect(container.read(accentColorSettingProvider), 'system');
+        // Default is the NexxPass brand (black / white), not the OS accent
+        expect(container.read(accentColorSettingProvider), 'monochrome');
 
         // Tap Purple swatch
         final purpleChip = find.byTooltip('Purple');
@@ -159,8 +157,6 @@ void main() {
     testWidgets(
       'PreferencesSettingsScreen renders macOS Startup & Background controls and syncs state',
       (tester) async {
-        if (!Platform.isMacOS) return;
-
         tester.view.physicalSize = const Size(1280, 1000);
         tester.view.devicePixelRatio = 1.0;
         addTearDown(() {
@@ -212,6 +208,7 @@ void main() {
         expect(container.read(keepInBackgroundProvider), isTrue);
         expect(SettingsStore.keepInBackground, isTrue);
       },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
     );
   });
 }

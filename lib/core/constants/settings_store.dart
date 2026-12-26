@@ -6,7 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../services/secure_storage_service.dart';
 import '../../services/sync/sync_engine.dart';
-import '../rust/api/core.dart' as rust;
+import '../rust_api.dart' as rust;
 import '../rust/frb_generated.dart';
 
 /// Explicit state for the one-time local-vault-to-outbox seeding step.
@@ -30,6 +30,7 @@ class SettingsStore {
   static Future<void> Function(List<int>)? syncSecretsWriteOverride;
 
   static int get clipboardTimeout => _prefs?.getInt('clipboard_timeout') ?? 30;
+
   /// Sentinel for [autoLockTimeout]: stay unlocked until the OS/device locks.
   static const int autoLockOnDeviceLock = -2;
 
@@ -47,7 +48,7 @@ class SettingsStore {
   static bool get websiteIcons => _prefs?.getBool('website_icons') ?? false;
   static String get themeMode => _prefs?.getString('theme_mode') ?? 'system';
   static String get accentColorSetting =>
-      _prefs?.getString('accent_color_setting') ?? 'system';
+      _prefs?.getString('accent_color_setting') ?? 'monochrome';
   static bool get launchAtLogin => _prefs?.getBool('launch_at_login') ?? true;
   static bool get keepInBackground =>
       _prefs?.getBool('keep_in_background') ?? true;
@@ -58,11 +59,100 @@ class SettingsStore {
       _inMemoryDesktopSidebarCollapsed ??
       false;
 
+  // Remember which items are used (on this device only, sealed in the vault)
+  // to put the usual one first in suggestions. On by default, like the
+  // last-used ordering every password manager has; off forgets nothing by
+  // itself: "Clear usage history" does.
+  static bool get trackUsage => _prefs?.getBool('track_usage') ?? true;
+  static set trackUsage(bool v) => _prefs?.setBool('track_usage', v);
+
+  /// macOS: show vault notices as system notifications while NexxPass is in
+  /// the background.
+  static bool get systemNotices => _prefs?.getBool('system_notices') ?? true;
+  static set systemNotices(bool v) => _prefs?.setBool('system_notices', v);
+
+  // Android autofill: after a login with a 2FA key is filled, copy its
+  // current code (marked sensitive, cleared after [clipboardTimeout]), so the
+  // next screen's code box is one paste away. On by default, like Bitwarden.
+  static bool get autofillCopyTotp =>
+      _prefs?.getBool('autofill_copy_totp') ?? true;
+  static set autofillCopyTotp(bool v) =>
+      _prefs?.setBool('autofill_copy_totp', v);
+
   // Browser Extension: Default true (enabled on macOS).
   static bool get browserExtensionEnabled =>
       _prefs?.getBool('browser_extension_enabled') ?? true;
   static set browserExtensionEnabled(bool v) =>
       _prefs?.setBool('browser_extension_enabled', v);
+
+  // macOS: let a paired Apple Watch unlock the vault as well as Touch ID
+  // (useful with the lid closed). Opt-in: a Watch double-press is a weaker
+  // check than a fingerprint. Fixed into the Keychain key at enrolment.
+  static bool? _inMemoryWatchUnlock;
+  static bool get watchUnlock =>
+      _prefs?.getBool('watch_unlock') ?? _inMemoryWatchUnlock ?? false;
+  static set watchUnlock(bool v) {
+    _inMemoryWatchUnlock = v;
+    _prefs?.setBool('watch_unlock', v);
+  }
+
+  // macOS SSH agent (~/.nxp-ssh.sock). Off by default: turning it on is
+  // what lets local processes ask NexxPass to sign with the vault's SSH keys.
+  static bool? _inMemorySshAgentEnabled;
+  static bool get sshAgentEnabled =>
+      _prefs?.getBool('ssh_agent_enabled') ?? _inMemorySshAgentEnabled ?? false;
+  static set sshAgentEnabled(bool v) {
+    _inMemorySshAgentEnabled = v;
+    _prefs?.setBool('ssh_agent_enabled', v);
+  }
+
+  /// How long an approved (key, program) pair is remembered, in seconds:
+  /// `0` asks every time, `-1` remembers until the vault locks.
+  static const int sshApprovalUntilLock = -1;
+  static int? _inMemorySshApprovalSeconds;
+  static int get sshApprovalSeconds =>
+      _prefs?.getInt('ssh_approval_seconds') ??
+      _inMemorySshApprovalSeconds ??
+      300;
+  static set sshApprovalSeconds(int v) {
+    _inMemorySshApprovalSeconds = v;
+    _prefs?.setInt('ssh_approval_seconds', v);
+  }
+
+  /// The `nxp` command's socket (`~/.nxp-cli.sock`, macOS only).
+  static bool? _inMemoryCliAgentEnabled;
+  static bool get cliAgentEnabled =>
+      _prefs?.getBool('cli_agent_enabled') ?? _inMemoryCliAgentEnabled ?? false;
+  static set cliAgentEnabled(bool v) {
+    _inMemoryCliAgentEnabled = v;
+    _prefs?.setBool('cli_agent_enabled', v);
+  }
+
+  /// How long an approved (project, stage, folder, program) is remembered,
+  /// in seconds: `0` asks every time, `-1` until the vault locks. Protected
+  /// stages are never remembered.
+  static int? _inMemoryCliApprovalSeconds;
+  static int get cliApprovalSeconds =>
+      _prefs?.getInt('cli_approval_seconds') ??
+      _inMemoryCliApprovalSeconds ??
+      900;
+  static set cliApprovalSeconds(int v) {
+    _inMemoryCliApprovalSeconds = v;
+    _prefs?.setInt('cli_approval_seconds', v);
+  }
+
+  /// SSH key records the agent does not offer (record UUIDs).
+  static List<String>? _inMemorySshHiddenKeys;
+  static List<String> get sshAgentHiddenKeys => List<String>.unmodifiable(
+    _prefs?.getStringList('ssh_agent_hidden_keys') ??
+        _inMemorySshHiddenKeys ??
+        const <String>[],
+  );
+  static set sshAgentHiddenKeys(List<String> uuids) {
+    final cleaned = uuids.toSet().toList()..sort();
+    _inMemorySshHiddenKeys = cleaned;
+    _prefs?.setStringList('ssh_agent_hidden_keys', cleaned);
+  }
 
   // Browser access mode: 'off' | 'ask' | 'allow_all' | 'custom'.
   static String? _inMemoryBrowserAccessMode;
@@ -85,9 +175,7 @@ class SettingsStore {
       try {
         final decoded = jsonDecode(raw);
         if (decoded is Map) {
-          return decoded.map(
-            (k, v) => MapEntry(k.toString(), v.toString()),
-          );
+          return decoded.map((k, v) => MapEntry(k.toString(), v.toString()));
         }
       } catch (_) {}
     }
@@ -170,7 +258,15 @@ class SettingsStore {
     if (!allowInsecureCaptures && rawUrl != null) {
       final lower = rawUrl.trim().toLowerCase();
       if (lower.startsWith('http://')) {
-        return false;
+        final host = Uri.tryParse(lower)?.host ?? '';
+        final isLoopback =
+            host == 'localhost' ||
+            host == '127.0.0.1' ||
+            host == '::1' ||
+            host.endsWith('.localhost');
+        if (!isLoopback) {
+          return false;
+        }
       }
     }
     return true;
@@ -184,6 +280,14 @@ class SettingsStore {
   static String? _inMemorySyncDevicePrivateKey;
   static String? _inMemorySyncIdentityPrivateKey;
   static String? _inMemorySyncVaultKey;
+
+  /// The key version of [_inMemorySyncVaultKey] (1 until a rotation).
+  static int? _inMemorySyncVaultKeyVersion;
+
+  /// During a key rotation: the target key and its version, held next to the
+  /// active key until the rotation completes.
+  static String? _inMemorySyncPendingKey;
+  static int? _inMemorySyncPendingKeyVersion;
   static bool? _inMemorySyncRegisteredOnServer;
   static int? _inMemorySyncLastSyncedAt;
   static int? _inMemorySyncWatermarkSeq;
@@ -242,10 +346,64 @@ class SettingsStore {
   static String get syncIdentityPrivateKey =>
       _inMemorySyncIdentityPrivateKey ?? '';
   static String get syncVaultKey => _inMemorySyncVaultKey ?? '';
+  static int get syncVaultKeyVersion => _inMemorySyncVaultKeyVersion ?? 1;
+  static String get syncPendingKey => _inMemorySyncPendingKey ?? '';
+  static int? get syncPendingKeyVersion =>
+      (_inMemorySyncPendingKey ?? '').isEmpty
+      ? null
+      : _inMemorySyncPendingKeyVersion;
+
+  /// Replaces the keyring atomically: active key + version, and the pending
+  /// rotation key (or none). Rolls back in memory if the vault write fails.
+  static Future<bool> setSyncKeyring({
+    required String activeKey,
+    required int activeVersion,
+    String? pendingKey,
+    int? pendingVersion,
+  }) async {
+    final previous = (
+      _inMemorySyncVaultKey,
+      _inMemorySyncVaultKeyVersion,
+      _inMemorySyncPendingKey,
+      _inMemorySyncPendingKeyVersion,
+    );
+    _inMemorySyncVaultKey = activeKey.isEmpty ? null : activeKey;
+    _inMemorySyncVaultKeyVersion = activeVersion;
+    _inMemorySyncPendingKey = (pendingKey ?? '').isEmpty ? null : pendingKey;
+    _inMemorySyncPendingKeyVersion = _inMemorySyncPendingKey == null
+        ? null
+        : pendingVersion;
+    try {
+      await _persistSyncSecrets();
+      return true;
+    } catch (e) {
+      _inMemorySyncVaultKey = previous.$1;
+      _inMemorySyncVaultKeyVersion = previous.$2;
+      _inMemorySyncPendingKey = previous.$3;
+      _inMemorySyncPendingKeyVersion = previous.$4;
+      debugPrint('[SettingsStore] Failed to persist the sync keyring: $e');
+      return false;
+    }
+  }
+
   static bool get syncRegisteredOnServer =>
       _prefs?.getBool('sync_registered_on_server') ??
       _inMemorySyncRegisteredOnServer ??
       false;
+
+  /// When the server's last offline lease runs out (server clock, unix s).
+  static int? get syncLeaseExpiresAt => _prefs?.getInt('sync_lease_expires_at');
+  static set syncLeaseExpiresAt(int? v) => v == null
+      ? _prefs?.remove('sync_lease_expires_at')
+      : _prefs?.setInt('sync_lease_expires_at', v);
+
+  /// Server clock minus this device's clock, in seconds, from the last
+  /// signed response; signed requests add it to their timestamp.
+  static int get syncClockOffsetSeconds =>
+      _prefs?.getInt('sync_clock_offset_s') ?? 0;
+  static set syncClockOffsetSeconds(int v) =>
+      _prefs?.setInt('sync_clock_offset_s', v);
+
   static int? get syncLastSyncedAt =>
       _inMemorySyncLastSyncedAt ?? _prefs?.getInt('sync_last_synced_at');
   static int get syncWatermarkSeq =>
@@ -287,9 +445,7 @@ class SettingsStore {
   static int get syncSeedTotal =>
       _prefs?.getInt('sync_seed_total') ?? _inMemorySyncSeedTotal ?? 0;
   static int get syncPullProgress =>
-      _inMemorySyncPullProgress ??
-      _prefs?.getInt('sync_pull_progress') ??
-      0;
+      _inMemorySyncPullProgress ?? _prefs?.getInt('sync_pull_progress') ?? 0;
   static int get syncPullTotal =>
       _prefs?.getInt('sync_pull_total') ?? _inMemorySyncPullTotal ?? 0;
   static String get syncPullContinuationToken =>
@@ -326,6 +482,39 @@ class SettingsStore {
   static set syncEnabled(bool v) {
     _inMemorySyncEnabled = v;
     _prefs?.setBool('sync_enabled', v);
+    unawaited(publishLocalSyncConfig());
+  }
+
+  /// Writes whether local edits are recorded for upload, and the account
+  /// they are encrypted for, through to the vault, where Rust records puts
+  /// (`api/sync_local.rs`) with or without Dart running. Called on every
+  /// change and after unlock. An account id Rust rejects turns recording off
+  /// rather than leaving the last good one in place.
+  static Future<void> publishLocalSyncConfig() {
+    // One write at a time, each reading the values as they are when it
+    // runs: the setters fire without waiting, and two writes finishing out
+    // of order could otherwise leave Rust with the older pair.
+    return _publishChain = _publishChain
+        .catchError((_) {})
+        .then((_) => _publishLocalSyncConfigNow());
+  }
+
+  static Future<void> _publishChain = Future<void>.value();
+
+  static Future<void> _publishLocalSyncConfigNow() async {
+    if (!RustLib.instance.initialized) return;
+    final accountId = syncAccountId;
+    try {
+      await rust.syncLocalConfigSet(
+        recording: syncEnabled && accountId.isNotEmpty,
+        accountId: accountId,
+      );
+    } catch (e) {
+      debugPrint('[SettingsStore] Sync recording setting not saved: $e');
+      try {
+        await rust.syncLocalConfigSet(recording: false, accountId: '');
+      } catch (_) {}
+    }
   }
 
   static set syncServerUrl(String v) {
@@ -342,6 +531,7 @@ class SettingsStore {
   static set syncAccountId(String v) {
     _inMemorySyncAccountId = v;
     _prefs?.setString('sync_account_id', v);
+    unawaited(publishLocalSyncConfig());
   }
 
   static set syncDeviceId(String v) {
@@ -397,6 +587,17 @@ class SettingsStore {
     }
   }
 
+  /// Keyring fields, written only when they differ from a v1-only keyring
+  /// so vaults that never rotated keep their exact secrets shape.
+  static Map<String, String> _keyringSecrets() => {
+    if ((_inMemorySyncVaultKeyVersion ?? 1) != 1)
+      'vault_key_version': '${_inMemorySyncVaultKeyVersion ?? 1}',
+    if ((_inMemorySyncPendingKey ?? '').isNotEmpty) ...{
+      'pending_key': _inMemorySyncPendingKey!,
+      'pending_key_version': '${_inMemorySyncPendingKeyVersion ?? 0}',
+    },
+  };
+
   static Future<void> _persistSyncSecrets() async {
     final writeOverride = syncSecretsWriteOverride;
     if (writeOverride != null) {
@@ -404,6 +605,7 @@ class SettingsStore {
         'device_private_key': _inMemorySyncDevicePrivateKey ?? '',
         'identity_private_key': _inMemorySyncIdentityPrivateKey ?? '',
         'vault_key': _inMemorySyncVaultKey ?? '',
+        ..._keyringSecrets(),
       };
       await writeOverride(utf8.encode(jsonEncode(secrets)));
     } else if (!RustLib.instance.initialized) {
@@ -413,6 +615,7 @@ class SettingsStore {
         'device_private_key': _inMemorySyncDevicePrivateKey ?? '',
         'identity_private_key': _inMemorySyncIdentityPrivateKey ?? '',
         'vault_key': _inMemorySyncVaultKey ?? '',
+        ..._keyringSecrets(),
       };
       if (secrets.values.every((value) => value.isEmpty)) {
         await rust.syncSecretsClear();
@@ -493,13 +696,11 @@ class SettingsStore {
     syncInitialSeeded = value == SyncSeedState.done;
     if (RustLib.instance.initialized) {
       unawaited(
-        rust
-            .syncMetaSetSeedState(seedState: value.name)
-            .catchError((Object e) {
-              debugPrint(
-                '[SettingsStore] Failed to persist sync seed state to SQLite: $e',
-              );
-            }),
+        rust.syncMetaSetSeedState(seedState: value.name).catchError((Object e) {
+          debugPrint(
+            '[SettingsStore] Failed to persist sync seed state to SQLite: $e',
+          );
+        }),
       );
     }
   }
@@ -552,6 +753,14 @@ class SettingsStore {
 
   /// Load non-secret settings before [runApp]. Sync keys remain unavailable
   /// until [loadSecureKeys] is called after a successful vault unlock.
+  /// Loads the preferences only, for the autofill background engine: it
+  /// needs the person's choices (capture blocklist, usage, 2FA copy,
+  /// clipboard timeout) but must not run [init]'s sync-state migration,
+  /// which belongs to the app. No-op when already loaded.
+  static Future<void> initPrefsOnly() async {
+    _prefs ??= await SharedPreferences.getInstance();
+  }
+
   static Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
     final prefsWatermark = _prefs?.getInt('sync_watermark_seq');
@@ -583,7 +792,10 @@ class SettingsStore {
         _inMemorySyncWatermarkSeq = watermark;
         await _prefs?.setInt('sync_watermark_seq', watermark);
         _inMemorySyncPullProgress = snapshot.pullProgress.toInt();
-        await _prefs?.setInt('sync_pull_progress', snapshot.pullProgress.toInt());
+        await _prefs?.setInt(
+          'sync_pull_progress',
+          snapshot.pullProgress.toInt(),
+        );
         final token = snapshot.pullContinuationToken;
         _inMemorySyncPullContinuationToken = token.isEmpty ? null : token;
         if (token.isEmpty) {
@@ -622,6 +834,9 @@ class SettingsStore {
     _inMemorySyncDevicePrivateKey = null;
     _inMemorySyncIdentityPrivateKey = null;
     _inMemorySyncVaultKey = null;
+    _inMemorySyncVaultKeyVersion = null;
+    _inMemorySyncPendingKey = null;
+    _inMemorySyncPendingKeyVersion = null;
   }
 
   /// Loads DEK-encrypted sync secrets after vault unlock, migrating legacy
@@ -639,6 +854,14 @@ class SettingsStore {
       _inMemorySyncIdentityPrivateKey =
           payload['identity_private_key'] as String?;
       _inMemorySyncVaultKey = payload['vault_key'] as String?;
+      _inMemorySyncVaultKeyVersion = int.tryParse(
+        '${payload['vault_key_version'] ?? ''}',
+      );
+      final pending = payload['pending_key'] as String?;
+      _inMemorySyncPendingKey = (pending ?? '').isEmpty ? null : pending;
+      _inMemorySyncPendingKeyVersion = int.tryParse(
+        '${payload['pending_key_version'] ?? ''}',
+      );
       await _purgeLegacySyncSecrets();
       return;
     }
@@ -672,6 +895,9 @@ class SettingsStore {
     _inMemorySyncDevicePrivateKey = null;
     _inMemorySyncIdentityPrivateKey = null;
     _inMemorySyncVaultKey = null;
+    _inMemorySyncVaultKeyVersion = null;
+    _inMemorySyncPendingKey = null;
+    _inMemorySyncPendingKeyVersion = null;
     _inMemorySyncAccountId = null;
     _inMemorySyncDeviceId = null;
     _inMemorySyncEnabled = null;

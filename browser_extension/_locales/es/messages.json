@@ -1,0 +1,826 @@
+{
+  "extName": {
+    "message": "NexxPass"
+  },
+  "extDescription": {
+    "message": "Gestor seguro de contraseñas y llaves de acceso para Chrome y Firefox"
+  },
+  "copy2faTitle": {
+    "message": "Haz clic para copiar el código 2FA"
+  },
+  "copied": {
+    "message": "✓ Copiado"
+  },
+  "accessOffTitle": {
+    "message": "Compatibilidad desactivada"
+  },
+  "accessApprovalTitle": {
+    "message": "Se requiere aprobación"
+  },
+  "accessRevokedTitle": {
+    "message": "Acceso revocado"
+  },
+  "accessOffBody": {
+    "message": "La compatibilidad con extensiones está desactivada en NexxPass, Ajustes → Navegadores."
+  },
+  "accessApprovalBody": {
+    "message": "Este navegador necesita aprobación en NexxPass antes de autocompletar."
+  },
+  "accessRevokedBody": {
+    "message": "El acceso de este navegador se retiró en NexxPass. Vuelve a solicitar acceso o desinstala la extensión."
+  },
+  "requestAccess": {
+    "message": "Solicitar acceso"
+  },
+  "waitingApproval": {
+    "message": "Esperando aprobación…"
+  },
+  "accessNotApproved": {
+    "message": "La solicitud de acceso no fue aprobada."
+  },
+  "lockedTitle": {
+    "message": "NexxPass está bloqueado"
+  },
+  "lockedBody": {
+    "message": "Desbloquea con Touch ID o tu contraseña maestra para autocompletar."
+  },
+  "unlockNexxPass": {
+    "message": "Desbloquear NexxPass"
+  },
+  "unlocking": {
+    "message": "Desbloqueando…"
+  },
+  "finishUnlocking": {
+    "message": "Termina de desbloquear en la barra de menús de NexxPass…"
+  },
+  "stillLocked": {
+    "message": "La bóveda sigue bloqueada."
+  },
+  "useStrongPassword": {
+    "message": "Usar esta contraseña segura"
+  },
+  "passkeyFor": {
+    "message": "Llave de acceso · $ACCOUNT$",
+    "placeholders": {
+      "account": {
+        "content": "$1",
+        "example": "alex@example.com"
+      }
+    }
+  },
+  "passkey": {
+    "message": "Llave de acceso"
+  },
+  "clickToFill": {
+    "message": "Haz clic para rellenar"
+  },
+  "paymentCard": {
+    "message": "Tarjeta de pago"
+  },
+  "identity": {
+    "message": "Identidad"
+  },
+  "insecurePageWarning": {
+    "message": "Esta página no es segura (http). Haz clic otra vez para rellenar."
+  },
+  "no2faFor": {
+    "message": "No hay códigos 2FA para $SITE$.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
+  },
+  "noCards": {
+    "message": "No hay tarjetas de pago guardadas en NexxPass."
+  },
+  "noIdentities": {
+    "message": "No hay identidades guardadas en NexxPass."
+  },
+  "noLoginsFor": {
+    "message": "No hay inicios de sesión guardados para $SITE$.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
+  },
+  "unlockDesktopToAutofill": {
+    "message": "Desbloquea la aplicación NexxPass para autocompletar."
+  },
+  "searchVault": {
+    "message": "Buscar en la bóveda…"
+  },
+  "saveAttach2faTitle": {
+    "message": "¿Añadir el código 2FA?"
+  },
+  "saveUpdateTitle": {
+    "message": "¿Actualizar la contraseña guardada?"
+  },
+  "saveAuthenticatorTitle": {
+    "message": "¿Guardar el autenticador 2FA?"
+  },
+  "saveCardTitle": {
+    "message": "¿Guardar esta tarjeta?"
+  },
+  "saveIdentityTitle": {
+    "message": "¿Guardar esta identidad?"
+  },
+  "saveLoginTitle": {
+    "message": "¿Guardar este inicio de sesión?"
+  },
+  "saveFailed": {
+    "message": "No se pudo guardar en NexxPass."
+  },
+  "newLabel": {
+    "message": "Nueva"
+  },
+  "attach2fa": {
+    "message": "Añadir 2FA"
+  },
+  "update": {
+    "message": "Actualizar"
+  },
+  "saveAsNew": {
+    "message": "Guardar como nuevo"
+  },
+  "notNow": {
+    "message": "Ahora no"
+  },
+  "fieldCard": {
+    "message": "Tarjeta"
+  },
+  "fieldName": {
+    "message": "Nombre"
+  },
+  "fieldUsername": {
+    "message": "Usuario"
+  },
+  "fieldPassword": {
+    "message": "Contraseña"
+  },
+  "fieldFolder": {
+    "message": "Carpeta"
+  },
+  "folderPersonal": {
+    "message": "Personal"
+  },
+  "save": {
+    "message": "Guardar"
+  },
+  "neverForSite": {
+    "message": "Nunca para este sitio"
+  },
+  "savePasskeyFor": {
+    "message": "¿Guardar la llave de acceso para $SITE$?",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
+  },
+  "accountLabel": {
+    "message": "Cuenta: $ACCOUNT$",
+    "placeholders": {
+      "account": {
+        "content": "$1",
+        "example": "alex@example.com"
+      }
+    }
+  },
+  "useBrowser": {
+    "message": "Usar el navegador"
+  },
+  "saveInNexxPass": {
+    "message": "Guardar en NexxPass"
+  },
+  "saving": {
+    "message": "Guardando…"
+  },
+  "passkeySaveFailed": {
+    "message": "No se pudo guardar la llave de acceso."
+  },
+  "signInWithPasskey": {
+    "message": "Iniciar sesión con llave de acceso ($SITE$)",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
+  },
+  "unlockToViewPasskeys": {
+    "message": "Desbloquea NexxPass para ver las llaves de acceso"
+  },
+  "useBrowserDevice": {
+    "message": "Usar navegador / dispositivo"
+  },
+  "iconLocked": {
+    "message": "NexxPass (bóveda bloqueada — haz clic para desbloquear)"
+  },
+  "iconLabel": {
+    "message": "Autocompletar con NexxPass"
+  },
+  "extensionReloaded": {
+    "message": "La extensión NexxPass se recargó. Actualiza esta página."
+  },
+  "openDesktopApp": {
+    "message": "Abre la aplicación NexxPass para continuar."
+  },
+  "reconnecting": {
+    "message": "La extensión NexxPass se está reconectando. Inténtalo de nuevo."
+  },
+  "menuLabel": {
+    "message": "Sugerencias de NexxPass"
+  },
+  "menuAnnouncement": {
+    "message": "NexxPass: $COUNT$ sugerencias. Pulsa la flecha abajo para elegir.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "popupOneMatch": {
+    "message": "1 inicio de sesión coincide"
+  },
+  "popupMatchCount": {
+    "message": "$COUNT$ inicios de sesión coinciden",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "popupCopiedCardNumber": {
+    "message": "✓ Número de tarjeta copiado"
+  },
+  "popupCopiedPassword": {
+    "message": "✓ Contraseña copiada"
+  },
+  "popupApprovalBody": {
+    "message": "NexxPass pide permiso antes de aceptar navegadores nuevos. Solicita acceso para conectar."
+  },
+  "popupRevokedBody": {
+    "message": "El acceso de este navegador se retiró en los ajustes de NexxPass."
+  },
+  "popupCannotReach": {
+    "message": "No se pudo conectar con la aplicación NexxPass."
+  },
+  "popupVaultTitle": {
+    "message": "Bóveda de NexxPass"
+  },
+  "popupCheckingMatches": {
+    "message": "Buscando coincidencias…"
+  },
+  "popupAllItems": {
+    "message": "Todos los elementos guardados"
+  },
+  "popupSavedCount": {
+    "message": "$COUNT$ elementos guardados",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "popupNoLoginsForSite": {
+    "message": "No hay inicios de sesión para este sitio"
+  },
+  "popupAddLoginForSite": {
+    "message": "Añadir inicio de sesión para este sitio"
+  },
+  "popupAddNewItem": {
+    "message": "Añadir elemento"
+  },
+  "popupGeneratePassword": {
+    "message": "Generar contraseña"
+  },
+  "popupNoMatches": {
+    "message": "No hay elementos que coincidan con «$QUERY$»",
+    "placeholders": {
+      "query": {
+        "content": "$1",
+        "example": "github"
+      }
+    }
+  },
+  "popupNoItems": {
+    "message": "Aún no hay elementos guardados."
+  },
+  "popupUntitled": {
+    "message": "Sin título"
+  },
+  "popupCopyFill2fa": {
+    "message": "Copiar y rellenar el código 2FA"
+  },
+  "popupTotpFailed": {
+    "message": "No se pudo generar el código 2FA"
+  },
+  "popupTotpCopyFailed": {
+    "message": "No se pudo copiar el código 2FA"
+  },
+  "popupCannotAccess": {
+    "message": "No se puede acceder al elemento"
+  },
+  "popupCannotFill": {
+    "message": "No se puede rellenar en esta página"
+  },
+  "popupPasswordReady": {
+    "message": "✓ Contraseña copiada y lista"
+  },
+  "popupPasswordCopied": {
+    "message": "✓ Contraseña copiada"
+  },
+  "popupCopyFailed": {
+    "message": "Error al copiar"
+  },
+  "popupSavedLogin": {
+    "message": "Inicio de sesión guardado"
+  },
+  "popupCardEnding": {
+    "message": "Tarjeta •••• $LAST4$",
+    "placeholders": {
+      "last4": {
+        "content": "$1",
+        "example": "4242"
+      }
+    }
+  },
+  "popupSavedCard": {
+    "message": "Tarjeta guardada"
+  },
+  "popupSavedIdentity": {
+    "message": "Identidad guardada"
+  },
+  "popupSaved": {
+    "message": "✓ Guardado en NexxPass"
+  },
+  "popupErrLogin": {
+    "message": "Introduce un usuario, una contraseña o un secreto 2FA."
+  },
+  "popupErrCard": {
+    "message": "Introduce un número de tarjeta o el nombre del titular."
+  },
+  "popupErrIdentity": {
+    "message": "Rellena al menos un campo de identidad."
+  },
+  "popupSaveItemFailed": {
+    "message": "No se pudo guardar el elemento."
+  },
+  "popupConnecting": {
+    "message": "Conectando con NexxPass…"
+  },
+  "popupNotRunningTitle": {
+    "message": "NexxPass no se está ejecutando"
+  },
+  "popupNotRunningBody": {
+    "message": "Abre la aplicación NexxPass para conectar tu bóveda."
+  },
+  "popupRetry": {
+    "message": "Reintentar conexión"
+  },
+  "popupSettings": {
+    "message": "Ajustes"
+  },
+  "popupCheckAgain": {
+    "message": "Comprobar de nuevo"
+  },
+  "popupMasterPassword": {
+    "message": "Contraseña maestra"
+  },
+  "popupUnlockTitle": {
+    "message": "Desbloquear con Touch ID o la contraseña maestra"
+  },
+  "popupTouchIdHint": {
+    "message": "Campo vacío: Touch ID"
+  },
+  "popupCheckingSite": {
+    "message": "Comprobando el sitio…"
+  },
+  "popupSearchVaultLabel": {
+    "message": "Buscar en la bóveda"
+  },
+  "popupExtensionSettings": {
+    "message": "Ajustes de la extensión"
+  },
+  "popupLockVault": {
+    "message": "Bloquear la bóveda"
+  },
+  "popupClearSearch": {
+    "message": "Borrar búsqueda"
+  },
+  "popupGeneratorTitle": {
+    "message": "Generador de contraseñas"
+  },
+  "popupClose": {
+    "message": "Cerrar"
+  },
+  "popupRegenerate": {
+    "message": "Regenerar"
+  },
+  "popupRegeneratePassword": {
+    "message": "Regenerar contraseña"
+  },
+  "popupCopyPassword": {
+    "message": "Copiar contraseña"
+  },
+  "popupLength": {
+    "message": "Longitud"
+  },
+  "popupFillCopy": {
+    "message": "Rellenar y copiar"
+  },
+  "popupAddItem": {
+    "message": "Añadir elemento"
+  },
+  "popupItemType": {
+    "message": "Tipo de elemento"
+  },
+  "popupTypeLogin": {
+    "message": "Inicio de sesión"
+  },
+  "popupFieldTitle": {
+    "message": "Título"
+  },
+  "popupFieldWebsite": {
+    "message": "Sitio web"
+  },
+  "popupFieldUsernameOrEmail": {
+    "message": "Usuario o correo electrónico"
+  },
+  "popupFieldTotp": {
+    "message": "Secreto 2FA (opcional)"
+  },
+  "popupFieldCardholder": {
+    "message": "Titular de la tarjeta"
+  },
+  "popupFieldCardNumber": {
+    "message": "Número de tarjeta"
+  },
+  "popupFieldMonth": {
+    "message": "Mes"
+  },
+  "popupFieldYear": {
+    "message": "Año"
+  },
+  "popupFieldFullName": {
+    "message": "Nombre completo"
+  },
+  "popupFieldEmail": {
+    "message": "Correo electrónico"
+  },
+  "popupFieldPhone": {
+    "message": "Teléfono"
+  },
+  "popupFieldStreet": {
+    "message": "Dirección"
+  },
+  "popupTitleExample": {
+    "message": "p. ej. GitHub"
+  },
+  "popupEnterPassword": {
+    "message": "Introduce la contraseña"
+  },
+  "popupShowHide": {
+    "message": "Mostrar u ocultar contraseña"
+  },
+  "popupTotpPlaceholder": {
+    "message": "Secreto Base32 o URI otpauth://"
+  },
+  "popupCardholderPlaceholder": {
+    "message": "Nombre completo en la tarjeta"
+  },
+  "popupCancel": {
+    "message": "Cancelar"
+  },
+  "ctxShowSuggestions": {
+    "message": "Mostrar sugerencias de NexxPass"
+  },
+  "ctxUseAsUsername": {
+    "message": "Usar como campo de usuario en este sitio"
+  },
+  "ctxUseAsPassword": {
+    "message": "Usar como campo de contraseña en este sitio"
+  },
+  "ctxForgetFields": {
+    "message": "Olvidar los campos elegidos para este sitio"
+  },
+  "cmdFillDescription": {
+    "message": "Mostrar sugerencias de NexxPass para el campo activo"
+  },
+  "fieldRemembered": {
+    "message": "NexxPass usará este campo en este sitio a partir de ahora."
+  },
+  "fieldChosenForPage": {
+    "message": "NexxPass usará este campo en esta página."
+  },
+  "fieldsForgotten": {
+    "message": "NexxPass olvidó los campos elegidos para este sitio."
+  },
+  "genNewSuggestion": {
+    "message": "Nueva sugerencia"
+  },
+  "genOptions": {
+    "message": "Opciones de contraseña"
+  },
+  "genLength": {
+    "message": "Longitud"
+  },
+  "genUppercase": {
+    "message": "Mayúsculas"
+  },
+  "genDigits": {
+    "message": "Dígitos"
+  },
+  "genSymbols": {
+    "message": "Símbolos"
+  },
+  "optSuggestionsTitle": {
+    "message": "Mostrar sugerencias"
+  },
+  "optSuggestionsBody": {
+    "message": "Cuándo NexxPass muestra su lista de inicios de sesión y contraseñas sugeridas en una página."
+  },
+  "optTriggerClick": {
+    "message": "Cuando hago clic o escribo en un campo"
+  },
+  "optTriggerClickHint": {
+    "message": "Se reduce mientras escribes. También se abre con la flecha abajo. Se queda cerrado si nada coincide."
+  },
+  "optTriggerIcon": {
+    "message": "Solo al hacer clic en el icono de NexxPass"
+  },
+  "optTriggerIconHint": {
+    "message": "El icono del campo abre la lista."
+  },
+  "optTriggerOff": {
+    "message": "Desactivado"
+  },
+  "optTriggerOffHint": {
+    "message": "Sin iconos en los campos. Haz clic derecho en un campo o usa el atajo de teclado."
+  },
+  "browserPmNotice": {
+    "message": "El autocompletado de Chrome también está activado (contraseñas, direcciones o tarjetas), así que podrías ver dos listas de sugerencias. ¿Desactivarlo?"
+  },
+  "browserPmTurnOff": {
+    "message": "Desactivar"
+  },
+  "browserPmDismiss": {
+    "message": "Ahora no"
+  },
+  "suggestionsCount": {
+    "message": "$COUNT$ sugerencias",
+    "description": "Number of suggestions left while typing",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "fillsFields": {
+    "message": "Rellena: $LIST$",
+    "description": "Under an address or card: what a pick fills",
+    "placeholders": {
+      "list": {
+        "content": "$1"
+      }
+    }
+  },
+  "fillName": {
+    "message": "nombre"
+  },
+  "fillEmail": {
+    "message": "correo"
+  },
+  "fillPhone": {
+    "message": "teléfono"
+  },
+  "fillAddress": {
+    "message": "dirección"
+  },
+  "fillCompany": {
+    "message": "empresa"
+  },
+  "fillCardNumber": {
+    "message": "número de tarjeta"
+  },
+  "fillExpiry": {
+    "message": "caducidad"
+  },
+  "fillCardName": {
+    "message": "nombre en la tarjeta"
+  },
+  "fillSecurityCode": {
+    "message": "código de seguridad"
+  },
+  "useThisEmail": {
+    "message": "Usar este correo"
+  },
+  "optKindsTitle": {
+    "message": "Sugerir también"
+  },
+  "optKindsBody": {
+    "message": "Además de los inicios de sesión, en formularios que los piden claramente. El clic derecho funciona igualmente."
+  },
+  "optKindCards": {
+    "message": "Tarjetas de pago"
+  },
+  "optKindCardsHint": {
+    "message": "En los campos de número de tarjeta, caducidad y código de seguridad."
+  },
+  "optKindIdentities": {
+    "message": "Direcciones y datos de contacto"
+  },
+  "optKindIdentitiesHint": {
+    "message": "En formularios de dirección y contacto, y tu correo guardado al registrarte. Nunca en un campo de correo o teléfono suelto."
+  },
+  "genRandom": {
+    "message": "Aleatoria"
+  },
+  "genMemorable": {
+    "message": "Memorable"
+  },
+  "genWords": {
+    "message": "Palabras"
+  },
+  "genStrengthStrong": {
+    "message": "Segura"
+  },
+  "genStrengthGood": {
+    "message": "Buena"
+  },
+  "genStrengthFair": {
+    "message": "Aceptable"
+  },
+  "genCopy": {
+    "message": "Copiar contraseña"
+  },
+  "filledNotice": {
+    "message": "Rellenado"
+  },
+  "filledWith2faNotice": {
+    "message": "Rellenado · Código 2FA copiado"
+  },
+  "undoFill": {
+    "message": "Deshacer"
+  },
+  "lastUsedBadge": {
+    "message": "Reciente"
+  },
+  "has2faBadge": {
+    "message": "2FA"
+  },
+  "suggestPasswordAction": {
+    "message": "Sugerir contraseña segura"
+  },
+  "signingInPasskey": {
+    "message": "Iniciando sesión…"
+  },
+  "passkeyAuthFailed": {
+    "message": "No se pudo iniciar sesión con la llave de acceso."
+  },
+  "updateAccountLabel": {
+    "message": "Cuenta"
+  },
+  "editBeforeSave": {
+    "message": "Editar"
+  },
+  "inlineSearchBack": {
+    "message": "Volver a las sugerencias"
+  },
+  "inlineSearchHint": {
+    "message": "Escribe para buscar inicios de sesión, tarjetas e identidades"
+  },
+  "passkeyAttachDestination": {
+    "message": "Destino"
+  },
+  "attachPasskeyToLogin": {
+    "message": "Adjuntar a $ACCOUNT$",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "saveAsNewPasskey": {
+    "message": "Guardar como nueva llave de acceso"
+  },
+  "attachPasskey": {
+    "message": "Adjuntar llave"
+  },
+  "rowQuickActions": {
+    "message": "Más acciones"
+  },
+  "quickCopyUsername": {
+    "message": "Copiar usuario"
+  },
+  "quickCopyPassword": {
+    "message": "Copiar contraseña"
+  },
+  "quickCopy2fa": {
+    "message": "Copiar 2FA"
+  },
+  "popupPauseSite": {
+    "message": "Pausar autocompletado en este sitio"
+  },
+  "popupResumeSite": {
+    "message": "Reanudar autocompletado en este sitio"
+  },
+  "popupSitePausedToast": {
+    "message": "Autocompletado pausado en este sitio"
+  },
+  "popupSiteResumedToast": {
+    "message": "Autocompletado reanudado en este sitio"
+  },
+  "optClipboardTitle": {
+    "message": "Borrar secretos copiados"
+  },
+  "optClipboardBody": {
+    "message": "Borra automáticamente del portapapeles las contraseñas y códigos 2FA copiados por NexxPass."
+  },
+  "optClipboard30s": {
+    "message": "Después de 30 segundos"
+  },
+  "optClipboard30sHint": {
+    "message": "Igual que el valor predeterminado de la app NexxPass."
+  },
+  "optClipboard60s": {
+    "message": "Después de 60 segundos"
+  },
+  "optClipboard60sHint": {
+    "message": "Más tiempo para formularios en dos pasos."
+  },
+  "optClipboardNever": {
+    "message": "Nunca"
+  },
+  "optClipboardNeverHint": {
+    "message": "Mantener los secretos en el portapapeles hasta sobrescribirlos."
+  },
+  "optPausedSitesTitle": {
+    "message": "Sitios pausados"
+  },
+  "optPausedSitesBody": {
+    "message": "Sitios donde los iconos y sugerencias automáticas están pausados. El clic derecho y el atajo de teclado siguen funcionando."
+  },
+  "optNoPausedSites": {
+    "message": "Aún no hay sitios pausados."
+  },
+  "optResumeSite": {
+    "message": "Reanudar"
+  },
+  "securityHintHttp": {
+    "message": "HTTP"
+  },
+  "securityHintWeak": {
+    "message": "Débil"
+  },
+  "securityHintWeakTitle": {
+    "message": "Contraseña débil — considera actualizarla en NexxPass"
+  },
+  "securityHintReused": {
+    "message": "Reutilizada"
+  },
+  "securityHintReusedTitle": {
+    "message": "Usada en varias cuentas — considera hacerla única"
+  },
+  "createMaskedEmail": {
+    "message": "Crear correo enmascarado"
+  },
+  "creatingMaskedEmail": {
+    "message": "Creando correo enmascarado…"
+  },
+  "maskedEmailFailed": {
+    "message": "No se pudo crear el correo enmascarado"
+  },
+  "aliasProviderCustom": {
+    "message": "Dominio personalizado"
+  },
+  "optAliasTitle": {
+    "message": "Correos enmascarados / Alias"
+  },
+  "optAliasBody": {
+    "message": "Ofrece un generador de alias con un clic junto a tus correos guardados en formularios de registro."
+  },
+  "optAliasProvider": {
+    "message": "Proveedor"
+  },
+  "optAliasOff": {
+    "message": "Desactivado"
+  },
+  "optAliasDomain": {
+    "message": "Dominio catch-all"
+  },
+  "optAliasApiKey": {
+    "message": "Clave / token de API"
+  },
+  "optAliasSaved": {
+    "message": "Guardado"
+  }
+}

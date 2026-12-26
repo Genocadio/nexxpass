@@ -29,6 +29,13 @@ sha2 = "0.10"
 p256 = { version = "0.13", features = ["ecdsa"] }
 base64 = "0.22"
 
+# SSH agent (macOS): OpenSSH key parsing (incl. passphrase-encrypted keys),
+# Ed25519 / ECDSA (P-256, P-384, P-521) signing and verification, and the wire
+# encoding of keys and signatures. RSA is left out on purpose: the `rsa` crate
+# carries RUSTSEC-2023-0071.
+ssh-key = { version = "0.6", default-features = false, features = ["std", "ed25519", "p256", "p384", "p521", "encryption", "rand_core"] }
+signature = "2"
+
 # Identity & Serialisation
 uuid = { version = "1", features = ["v4"] }
 serde = { version = "1", features = ["derive"] }
@@ -36,7 +43,6 @@ serde_json = "1"
 
 # Storage
 rusqlite = { version = "0.31", features = ["bundled"] }
-psl = "2.1.238"
 
 # URI match modes (`regex` URI entries)
 regex = "1"
@@ -46,8 +52,17 @@ csv = "1.3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 zxcvbn = "3.1.1"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 tempfile = "3"
+
+# Debug builds (`flutter run`, `cargo test`) optimise the dependencies only:
+# Argon2id and the ciphers are ~9x slower unoptimised, which made every
+# master-password check take over a second. This crate stays debuggable.
+[profile.dev.package."*"]
+opt-level = 3
 
 [profile.release]
 lto = "thin"

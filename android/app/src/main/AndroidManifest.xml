@@ -63,6 +63,18 @@
             android:launchMode="singleTop"
             android:finishOnTaskLaunch="true"
             android:noHistory="true" />
+        <!-- A picked suggestion: decrypts that one record, notes the use and
+             returns the filled dataset (AutofillPickActivity). Exported so the
+             framework's authentication IntentSender can reach it; a launch is
+             only honoured with a token AutofillPickGuard issued for one row. -->
+        <activity
+            android:name=".autofill.AutofillPickActivity"
+            android:theme="@style/Theme.NexxPass.Translucent"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="standard"
+            android:finishOnTaskLaunch="true"
+            android:noHistory="true" />
         <!-- Vault search reached from the fill popup's "Search NexxPass" row
              (and its inline keyboard chip). The framework delivers the
              AssistStructure through the authentication IntentSender, and the

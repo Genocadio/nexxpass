@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
 
 import 'desktop_title_bar.dart';
+import '../app/tokens.dart';
 
 class DesktopSidebarSurface extends StatelessWidget {
   final double width;
@@ -27,8 +28,8 @@ class DesktopSidebarSurface extends StatelessWidget {
           width: width,
           decoration: BoxDecoration(
             color: isDark
-                ? const Color(0xFF14141E).withValues(alpha: 0.70)
-                : const Color(0xFFF6F6F8).withValues(alpha: 0.75),
+                ? AppPalette.surfaceDark.withValues(alpha: 0.70)
+                : AppPalette.canvasLight.withValues(alpha: 0.75),
             border: Border(
               right: BorderSide(
                 color: isDark

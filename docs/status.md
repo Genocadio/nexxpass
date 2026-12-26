@@ -241,7 +241,10 @@ payload (`InvalidRecord` otherwise), so a record cannot be half-typed:
   background window is a timer that survives process suspension (a wall-clock
   check on resume covers the race where the resumed lifecycle event runs
   first). *Never* disables it entirely; the observer also clears the
-  clipboard and resets the type filter on lock
+  clipboard and resets the type filter on lock. Rust owns the decision
+  (`rust/src/vault/lock_policy.rs`, `docs/autofill-review.md` §10 phase 3):
+  the observer pushes the policy and reports activity and lifecycle, and every
+  vault access drops a session past its deadline on a sleep-inclusive clock
 - **Auto-lock never destroys an editor mid-edit** — the foreground expiry's
   redirect to `/unlock` unmounts the editor and discards every keystroke without
   a word, so the timer now asks the mounted editor whether it holds unsaved work
@@ -430,15 +433,26 @@ payload (`InvalidRecord` otherwise), so a record cannot be half-typed:
   framework calls in, NexxPass answers with entries, an unlock action, or a
   create entry, and the user's pick fires a `PendingIntent` back through
   `PasskeyTrampolineActivity` (not exported) into Flutter
-- **Nothing is saved without a screen lock** — `onBeginCreateCredentialRequest`
-  refuses when `KeyguardManager.isDeviceSecure` is false: a passkey's
-  user-verification guarantee has nothing to bind to on a device with no
-  PIN / pattern / password / biometrics, so the provider contributes no
-  entries and never appears as a save target. Assertion is deliberately
-  ungated — reading an existing passkey mints no new capability. Verified on
-  a lock-less device: Create logs `device has no screen lock / auth set` and
-  the picker receives `No data for UI from` the provider; assertion still
-  offers the unlock action as usual.
+- **One prompt for a locked-vault sign-in** — the unlock action unlocks the
+  vault and returns the passkey list; picking a passkey would then ask again
+  to prove user verification. `PasskeyCeremonySlot` lets that one assertion
+  reuse the unlock: it is recorded only after a real unlock that found
+  passkeys, and matches only the same calling app, RP id, normalised origin
+  and WebAuthn challenge (and client-data hash when both steps carry one),
+  once, within 60 s on the monotonic clock. A new request from the same site
+  (a "confirm it's you" step), a lock, a cancel or a killed process means the
+  usual prompt. The unlock opens `AutofillSession`'s 2-minute flow window, so
+  even "lock immediately" keeps the vault open between the two steps.
+  Android 15 `BiometricPromptData` stays unused: without a Keystore
+  `CryptoObject` it is an unauthenticated flag on a mutable `PendingIntent`
+- **A phone without a screen lock asks for the master password** — passkeys
+  can be saved and used on a phone with no PIN / pattern / password. There is
+  then no biometric key, so the unlock cascade proves user verification with
+  the master password, and on such a phone it asks for every create and
+  sign-in, even when the site sends `userVerification: "discouraged"`: an
+  open vault on a phone anyone can pick up never creates or signs silently.
+  (Saving used to be refused outright, which left Android showing only its
+  "create on another device" QR sheet with no explanation.)
 - **Origin is computed exactly once, in Kotlin** — from `CallingAppInfo` via
   `PasskeyOrigin`, then carried through the `PendingIntent` to Flutter and into
   the Rust core, which never derives an origin itself. A ceremony whose origin
@@ -690,12 +704,15 @@ These features have code in place but need further integration or testing.
 
 ---
 
-## ❌ Not Implemented
-
-These features are designed but not yet built.
+## Sync, recovery, extension and desktop
 
 ### Vault Sync (Protocol v1 — Implemented)
 - Zero-Knowledge End-to-End Encrypted sync engine (`SyncEngine`, `SyncClient`, `SyncCrypto`)
+- Live sync over `GET /v1/sync/events` (`SyncLiveEvents`) while the app is open and unlocked: debounced, catch-up sync on reconnect, 45 s silence = dead connection, polling slowed to 15 min while connected
+- Server rate limits honoured (`429` → wait `retry_after_s`); offline lease and server-clock correction (`SyncLease`), warning after 7 days without contact
+- Sync key rotation (`SyncRotation`, "Change sync key" in Sync settings): follow from other devices, start/sweep/complete from this one; `master_password_change` mode not used by the client (see the sync plan §11.3)
+- Android background sync (`BackgroundSync`, WorkManager every 30 min + after leaving the app with unsent edits); it only wakes a running, unlocked engine and never touches storage when locked
+- Pairing confirmation by matching: the new device shows one number (0–99) or one emoji, decided by the pairing code so both devices agree; the approving device taps it among three of the same kind
 - Protocol v1 specification: per-device Ed25519 request signing, X25519 key wraps, outbox mutation queue
 - Enforces TLS/HTTPS for remote sync endpoints
 - Sync credentials are encrypted under the vault DEK; migration from legacy Keystore/preferences storage occurs after unlock
@@ -707,27 +724,30 @@ These features are designed but not yet built.
 - Legacy Format Versions 1 and 2 use PBKDF2-HMAC-SHA256 and remain importable
 - Size-bounded import guard (10 MiB limit)
 
-### Autofill Browser Integration
-- No browser extension (WebExtension) and no desktop support
-- Android AutofillService handles browsers through the framework: URL-domain
-  matching in the bridge, compat packages (`maxLongVersionCode`) for
-  Edge/Samsung/Opera/Brave/Firefox/Chrome url-bars, and a "Search NexxPass" row
-  that always leads into the vault
-- **Chrome 149 verified on the emulator**: the third-party opt-in
-  (*Chrome → Settings → Passwords and Autofill → Autofill settings →
-  Autofill using another service*, which restarts Chrome) was enabled by hand
-  and fill / save were then driven end-to-end
-- **`/autofill` settings screen exists** — it reports the OS-level provider
-  status with a jump into Android's own autofill settings, the in-app "suggest
-  credentials in other apps" toggle, the Keyboard / Below-field suggestion-style
-  switcher, and a "how matching works" explainer (**Still missing:** the
-  onboarding card that walks the user through Chrome's third-party toggle, and
-  the Bitwarden-style health check — review P1-3 / P1-7)
+### Browser extension and desktop (Implemented)
+- Browser extension for Chromium browsers and Firefox 142+: fill, save,
+  suggestions (logins, identities, cards), password generation on sign-up,
+  passkeys through a page-world WebAuthn hook; talks to the macOS app through
+  the native messaging host (`docs/BROWSER_EXTENSION_INTEGRATION.md`)
+- macOS app: menu bar quick access, Touch ID (opt-in Apple Watch approval for
+  a closed lid), concealed clipboard; native
+  AutoFill needs a paid Apple Developer account (`docs/macos-no-devlicense.md`)
+- Device Secret Key (opt-in, macOS and Android): a random key kept in the
+  Keychain / Keystore is mixed into the master password's key, so a copied
+  vault file cannot be opened by guessing the password (`docs/vault-format.md` §10)
+- macOS SSH agent (opt-in): `~/.nxp-ssh.sock` serves the vault's Ed25519 /
+  ECDSA SSH keys to `ssh`, `git` and other Terminal tools, with Touch ID
+  approval per use and Git commit signing (`docs/ssh-agent.md`)
+- Environments: per-project, per-stage environment variables with `.env`
+  paste/copy and per-variable sync merge; on macOS the opt-in `nxp` command
+  runs programs with a stage's variables after Touch ID (`docs/cli-env.md`)
+- Android browsers keep working through the framework: URL-domain matching,
+  compat packages for url-bars, Chrome's *Autofill using another service*
+  opt-in
 
-### iOS / Desktop
-- Android only
-- Flutter code is structured for future platform additions
-- BiometricUnlockService has an abstract interface for future iOS implementation
+### Not implemented
+- iOS, Windows and Linux apps
+- macOS native AutoFill without a developer account (see above)
 
 ---
 
@@ -751,16 +771,16 @@ These features are designed but not yet built.
 | Export / `.nxp` round-trip (`export_tests.rs`) | 3 | ✅ All pass |
 | Import fixtures — 1PUX, Bitwarden JSON, CSV, 1Password JSON (`import_fixture_tests.rs`) | 4 | ✅ All pass |
 | Import updates — renamed titles / URL variants pair as duplicates, merges fold in new fields, chained merges accumulate (`import_update_tests.rs`) | 3 | ✅ All pass |
-| Importer units (`vault/importers.rs`) | 27 | ✅ All pass |
-| Credential transfer — CXF parse/build, composition, round-trip (`vault/cxf.rs`) | 14 | ✅ All pass |
+| Importer units (`vault/importers/tests/`) | 28 | ✅ All pass |
+| Credential transfer — CXF parse/build, composition, round-trip (`vault/cxf/`) | 14 | ✅ All pass |
 | Cache invalidation (`cache_invalidation_tests.rs`) | 6 | ✅ All pass |
 | Password health — weak/reuse/2FA, no secret crosses the bridge (`health_tests.rs`) | 3 | ✅ All pass |
-| Public API units (`api/core.rs`) | 8 | ✅ All pass |
+| Public API units (`api/tests.rs`, `api/sync_attachments.rs`) | 13 | ✅ All pass |
 | Star writes — narrow `update_record_tags` keeps every other field (`update_record_tags_tests.rs`) | 7 | ✅ All pass |
 | State mutex recovery (`vault/state.rs`) | 1 | ✅ All pass |
 
 Counts are per test file (`grep -c '#\[test\]'`), plus the in-module tests at the
-bottom of `api/core.rs`, `vault/importers.rs`, and `vault/state.rs`; they total exactly what
+bottom of `api/sync_attachments.rs` and `vault/state.rs`, and in `api/tests.rs` and `vault/importers/tests/`; they total exactly what
 `cargo test` reports.
 
 ### Flutter (307 tests)
@@ -773,7 +793,7 @@ bottom of `api/core.rs`, `vault/importers.rs`, and `vault/state.rs`; they total 
 | Vault list — search, favourites (starred-first), dashboard scopes + recent strip, organization | 37 | ✅ All pass |
 | Record editor — card, identity, authenticator + QR/link flow, URI rows, move to folder | 31 | ✅ All pass |
 | Authenticator display — detail code tile, list clock-ring copy, code widget countdown | 17 | ✅ All pass |
-| Passkeys — ceremony engine, overlay, flow, vault scope, detail, editor | 46 | ✅ All pass |
+| Passkeys — vault scope, detail, editor | 9 | ✅ All pass |
 | Autofill — save, identity save, card conflict, conflict dialog, generate-password, settings | 41 | ✅ All pass |
 | Settings — export dialog and import (dialog + pasted text + credential transfer) | 24 | ✅ All pass |
 | Password health screen — weak/reuse/2FA + empty states | 4 | ✅ All pass |
@@ -815,10 +835,9 @@ Run: `cd android && ./gradlew :app:testDebugUnitTest`
 | Rust bridge end-to-end round-trip + branding (`app_test.dart`) | 1 | ✅ Pass |
 | Autofill seed: creates the vault and seeds 4 logins for manual fill testing (`autofill_seed_test.dart`) | 1 | ✅ Pass |
 | Folder flow — create folders and file records through the folder pill (`folder_flow_test.dart`) | 1 | ⚠️ Not re-run |
-| Passkey ceremony end-to-end through the ceremony engine (`passkey_flow_test.dart`) | 1 | ⚠️ Not re-run |
 
-The last two require a connected device and have not been re-verified; they are
-listed because they exist in `integration_test/`, not because this pass saw them
+The last one requires a connected device and has not been re-verified; it is
+listed because it exists in `integration_test/`, not because this pass saw it
 pass.
 
 Run on a connected device/emulator:
@@ -841,9 +860,12 @@ flutter test integration_test -d <device-id> --no-uninstall
 ## 📋 Verification Commands
 
 ```bash
+# The full gate (including the extension, macOS helpers and the sync
+# server) is listed in CLAUDE.md §7.
 # Flutter
 flutter analyze          # 0 issues
-flutter test             # 298 pass
+flutter test             # all pass
+NEXXPASS_E2E_SERVER=http://127.0.0.1:18787 flutter test test/e2e/  # opt-in, needs a running sync server
 flutter build apk --debug
 flutter build apk --release
 
@@ -874,6 +896,8 @@ cd rust && cargo clippy --all-targets --all-features -- -D warnings  # 0 lints, 
 | Unlock throttling | ✅ Implemented | Exponential backoff before any KDF; one counter across every verification path |
 | Passkeys (WebAuthn) | ✅ Implemented | Software ES256 authenticator via the Android 14+ credential provider |
 | Accessibility fill fallback | ✅ Implemented (opt-in) | Off by default; user always picks from the vault, never auto-fills |
+| SSH agent (macOS) | ✅ Implemented (opt-in) | Keys never leave Rust; same-user peers only; Touch ID per signature or a short approval window; forwarded agents sign logins only; read-only; RSA user keys not supported |
+| Environments + `nxp` (macOS) | ✅ Implemented (opt-in CLI) | One record per project and stage; `.env` import/export; `${VAR}` expansion within a stage; per-variable sync merge; never autofilled; values need Touch ID, protected stages every time |
 | Wi-Fi / SSH / database / API records | ✅ Implemented | Same encrypted envelope as every other record; each has its own detail read view |
 | Record detail read view | ✅ Implemented | Every record kind has its own layout; secrets are masked with a per-field reveal |
 | Autofill type gating | ✅ Implemented | An allow-list: only login / card / identity reach a form; every other kind is skipped before matching |

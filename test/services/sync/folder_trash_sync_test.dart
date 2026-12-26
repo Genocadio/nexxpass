@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexxpass/core/constants/settings_store.dart';
-import 'package:nexxpass/core/rust/api/core.dart' as rust;
+import 'package:nexxpass/core/rust_api.dart' as rust;
 import 'package:nexxpass/services/sync/sync_crypto.dart';
 import 'package:nexxpass/services/sync/sync_engine.dart';
 import 'package:nexxpass/services/sync/sync_outbox.dart';
@@ -28,11 +28,18 @@ void main() {
 
     await SyncOutbox.instance.clear();
     await SyncCrypto.instance.init();
-    SyncCrypto.instance.recordBlobEncryptorOverride = ({
-      required String itemId,
-      required int newItemVersion,
-      required int keyVersion,
-    }) async => 'test-encrypted-blob';
+    // Rust records puts and deletes (api/sync_local.rs, covered by its own
+    // tests); here a stand-in queues the row it would.
+    SyncEngine.instance.localRecorderOverride =
+        (itemId, {required bool deleted}) async {
+          await SyncOutbox.instance.enqueue(
+            op: deleted ? 'delete' : 'put',
+            itemId: itemId,
+            baseVersion: 0,
+            blob: deleted ? null : 'test-encrypted-blob',
+          );
+          return true;
+        };
 
     fakeVault = FakeVaultService(hasVault: true);
     await fakeVault.unlockVault(
@@ -44,7 +51,7 @@ void main() {
   tearDown(() {
     SettingsStore.syncSecretsReadOverride = null;
     SettingsStore.syncSecretsWriteOverride = null;
-    SyncCrypto.instance.recordBlobEncryptorOverride = null;
+    SyncEngine.instance.localRecorderOverride = null;
   });
 
   group('Folder & Trash Delta Sync Tests', () {

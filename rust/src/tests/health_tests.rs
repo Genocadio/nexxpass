@@ -5,7 +5,7 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::api::core::*;
+    use crate::api::{passwords::*, records::*, types::*, vault::*};
     use crate::errors::NexxError;
     use tempfile::NamedTempFile;
 
@@ -17,7 +17,7 @@ mod tests {
     }
 
     fn lock_and_set_path(path: &str) -> std::sync::MutexGuard<'static, ()> {
-        let guard = crate::api::core::TEST_LOCK
+        let guard = crate::api::internal::TEST_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         set_db_path(path.to_string());
@@ -61,7 +61,7 @@ mod tests {
         add_record(NewRecord {
             title: "Card".to_string(),
             record_type: RecordType::Card,
-            card: Some(crate::api::core::CardData {
+            card: Some(crate::api::types::CardData {
                 number: "4111111111111111".to_string(),
                 ..Default::default()
             }),

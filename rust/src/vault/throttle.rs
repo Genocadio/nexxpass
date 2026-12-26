@@ -37,7 +37,7 @@
 //!
 //! Everything in this module is policy, not cryptography. The values are stored
 //! per-vault in `app_meta` and are tunable at runtime through
-//! [`crate::api::core::set_unlock_policy`], which requires an unlocked session.
+//! [`crate::api::vault::set_unlock_policy`], which requires an unlocked session.
 //! [`UnlockPolicy::normalized`] is the single place a policy becomes valid, so
 //! neither a UI-supplied value nor a hand-edited DB row can disable the
 //! throttle by introducing a zero delay.

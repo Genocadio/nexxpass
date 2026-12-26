@@ -46,6 +46,28 @@ class FakeAutofillPlatformService extends AutofillPlatformService {
     fillEnabled = enabled;
   }
 
+  bool saveOffers = true;
+
+  List<BrowserAutofillMode> browsers = const [];
+  final List<String> openedBrowsers = [];
+
+  @override
+  Future<List<BrowserAutofillMode>> browserAutofillStatus() async => browsers;
+
+  @override
+  Future<bool> openBrowserAutofillSettings(String packageName) async {
+    openedBrowsers.add(packageName);
+    return true;
+  }
+
+  @override
+  Future<bool> isSaveOffersEnabled() async => saveOffers;
+
+  @override
+  Future<void> setSaveOffersEnabled(bool enabled) async {
+    saveOffers = enabled;
+  }
+
   @override
   Future<bool> isInlineSuggestions() async => inlineSuggestions;
 
@@ -60,12 +82,13 @@ class FakeAutofillPlatformService extends AutofillPlatformService {
 
   @override
   Future<List<String>> setExcludedPackages(List<String> packages) async {
-    excludedPackages = packages
-        .map((p) => p.trim().toLowerCase())
-        .where((p) => p.isNotEmpty)
-        .toSet()
-        .toList()
-      ..sort();
+    excludedPackages =
+        packages
+            .map((p) => p.trim().toLowerCase())
+            .where((p) => p.isNotEmpty)
+            .toSet()
+            .toList()
+          ..sort();
     return List<String>.from(excludedPackages);
   }
 

@@ -1,11 +1,9 @@
-import 'dart:io';
-
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'tokens.dart';
+import '../core/utils/platform_ui.dart';
 
 /// NexxPass application theme definitions using Material 3.
 ///
@@ -24,17 +22,12 @@ class AppTheme {
   static ThemeData get lightTheme => build(brightness: Brightness.light);
   static ThemeData get darkTheme => build(brightness: Brightness.dark);
 
-  static ThemeData build({
-    required Brightness brightness,
-    Color? accentColor,
-  }) {
+  static ThemeData build({required Brightness brightness, Color? accentColor}) {
     final isDark = brightness == Brightness.dark;
-    final isMacOS = !kIsWeb && Platform.isMacOS;
+    final isMacOS = isMacOSUi;
 
-    // Resolve effective accent color:
-    // If on macOS, default to macOS System Blue (0xFF007AFF) if none passed.
-    final effectiveAccent = accentColor ??
-        (isMacOS ? const Color(0xFF007AFF) : _seedColor);
+    // The brand (black / white) is the accent unless the user picked one.
+    final effectiveAccent = accentColor ?? _seedColor;
     final isMonochrome =
         effectiveAccent.toARGB32() == const Color(0xFF111114).toARGB32();
 
@@ -42,18 +35,57 @@ class AppTheme {
       seedColor: effectiveAccent,
       brightness: brightness,
     );
+    // 60-30-10: surfaces and ink are always the neutral NexxPass palette,
+    // whatever the accent; only the accent (the 10%) changes.
+    final neutralScheme = baseScheme.copyWith(
+      surface: AppPalette.surface(isDark),
+      onSurface: AppPalette.ink(isDark),
+      onSurfaceVariant: AppPalette.inkMuted(isDark),
+      surfaceContainerLowest: isDark
+          ? AppPalette.canvasDark
+          : AppPalette.surfaceLight,
+      surfaceContainerLow: AppPalette.surface(isDark),
+      surfaceContainer: isDark ? AppPalette.raisedDark : AppPalette.canvasLight,
+      surfaceContainerHigh: isDark
+          ? const Color(0xFF2C2C31)
+          : const Color(0xFFEDEDF0),
+      surfaceContainerHighest: isDark
+          ? const Color(0xFF36363B)
+          : const Color(0xFFE5E5EA),
+      surfaceTint: Colors.transparent,
+      outline: isDark
+          ? Colors.white.withValues(alpha: 0.24)
+          : AppPalette.inkLight.withValues(alpha: 0.24),
+      outlineVariant: AppPalette.border(isDark),
+      secondary: AppPalette.ink(isDark),
+      onSecondary: AppPalette.onAccent(isDark),
+      secondaryContainer: AppPalette.subtle(isDark),
+      onSecondaryContainer: AppPalette.ink(isDark),
+      tertiary: AppPalette.ink(isDark),
+      onTertiary: AppPalette.onAccent(isDark),
+      tertiaryContainer: AppPalette.subtle(isDark),
+      onTertiaryContainer: AppPalette.ink(isDark),
+      error: AppPalette.red(isDark),
+      // White on the dark-mode red (#F87171) is under 3:1; ink reads.
+      onError: isDark ? AppPalette.inkLight : Colors.white,
+      inverseSurface: AppPalette.ink(isDark),
+      onInverseSurface: AppPalette.onAccent(isDark),
+    );
     final scheme = isMonochrome
-        ? baseScheme.copyWith(
-            primary: isDark ? Colors.white : const Color(0xFF111114),
-            onPrimary: isDark ? const Color(0xFF111114) : Colors.white,
+        ? neutralScheme.copyWith(
+            primary: AppPalette.accent(isDark),
+            onPrimary: AppPalette.onAccent(isDark),
+            primaryContainer: AppPalette.subtle(isDark),
+            onPrimaryContainer: AppPalette.ink(isDark),
           )
-        : baseScheme.copyWith(
+        : neutralScheme.copyWith(
             primary: effectiveAccent,
             onPrimary: effectiveAccent.computeLuminance() > 0.55
                 ? const Color(0xFF111114)
                 : Colors.white,
-            primaryContainer:
-                effectiveAccent.withValues(alpha: isDark ? 0.25 : 0.15),
+            primaryContainer: effectiveAccent.withValues(
+              alpha: isDark ? 0.25 : 0.15,
+            ),
             onPrimaryContainer: isDark ? Colors.white : effectiveAccent,
           );
 
@@ -72,18 +104,17 @@ class AppTheme {
           : null,
       textTheme: isMacOS
           ? (isDark
-                  ? Typography.material2021(platform: TargetPlatform.macOS)
-                      .white
-                  : Typography.material2021(platform: TargetPlatform.macOS)
-                      .black)
-              .apply(
-                fontFamily: AppFonts.macOsSystemFont,
-                fontFamilyFallback: AppFonts.macOsSystemFontFallback,
-              )
+                    ? Typography.material2021(platform: TargetPlatform.macOS)
+                          .white
+                    : Typography.material2021(platform: TargetPlatform.macOS)
+                          .black)
+                .apply(
+                  fontFamily: AppFonts.macOsSystemFont,
+                  fontFamilyFallback: AppFonts.macOsSystemFontFallback,
+                )
           : null,
       colorScheme: scheme,
-      scaffoldBackgroundColor:
-          isDark ? const Color(0xFF0D0D10) : const Color(0xFFF7F7F8),
+      scaffoldBackgroundColor: AppPalette.canvas(isDark),
 
       appBarTheme: AppBarTheme(
         centerTitle: true,
@@ -96,22 +127,17 @@ class AppTheme {
           statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
           statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
           systemNavigationBarColor: Colors.transparent,
-          systemNavigationBarIconBrightness:
-              isDark ? Brightness.light : Brightness.dark,
+          systemNavigationBarIconBrightness: isDark
+              ? Brightness.light
+              : Brightness.dark,
         ),
-        iconTheme: IconThemeData(
-          color: scheme.onSurface,
-          size: 24,
-        ),
-        actionsIconTheme: IconThemeData(
-          color: scheme.onSurface,
-          size: 24,
-        ),
+        iconTheme: IconThemeData(color: scheme.onSurface, size: 24),
+        actionsIconTheme: IconThemeData(color: scheme.onSurface, size: 24),
       ),
 
       dialogTheme: DialogThemeData(
         backgroundColor: isDark
-            ? const Color(0xFF181C2C).withValues(alpha: 0.96)
+            ? AppPalette.surfaceDark.withValues(alpha: 0.96)
             : Colors.white.withValues(alpha: 0.96),
         barrierColor: Colors.black.withValues(alpha: isDark ? 0.42 : 0.20),
         elevation: isDark ? 0 : 14,
@@ -119,7 +145,7 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(28),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
           side: BorderSide(
             color: isDark
                 ? Colors.white.withValues(alpha: 0.14)
@@ -144,13 +170,15 @@ class AppTheme {
         color: scheme.surfaceContainerLow,
         surfaceTintColor: Colors.transparent,
         shape: isMacOS
-            ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))
+            ? RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(AppRadius.md),
+              )
             : AppShapes.card,
         clipBehavior: Clip.antiAlias,
       ),
 
-      // Inputs: soft pill-rounded `xl` (20) on mobile matching the dashboard
-      // and dock; on macOS, 14px rounded Liquid Glass inputs.
+      // Inputs are controls: the control radius (`sm`, 8) on every platform,
+      // like buttons, search fields and switches.
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: isMacOS
@@ -162,11 +190,11 @@ class AppTheme {
             ? const EdgeInsets.symmetric(horizontal: 14, vertical: 13)
             : const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
         border: isMacOS
-            ? OutlineInputBorder(borderRadius: BorderRadius.circular(14))
+            ? OutlineInputBorder(borderRadius: AppRadius.radiusSm)
             : AppShapes.input,
         enabledBorder: isMacOS
             ? OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: AppRadius.radiusSm,
                 borderSide: BorderSide(
                   color: isDark
                       ? Colors.white.withValues(alpha: 0.12)
@@ -174,7 +202,7 @@ class AppTheme {
                 ),
               )
             : OutlineInputBorder(
-                borderRadius: AppRadius.radiusXl,
+                borderRadius: AppRadius.radiusSm,
                 borderSide: BorderSide(
                   color: isDark
                       ? Colors.white.withValues(alpha: 0.16)
@@ -182,28 +210,24 @@ class AppTheme {
                 ),
               ),
         focusedBorder: OutlineInputBorder(
-          borderRadius:
-              isMacOS ? BorderRadius.circular(14) : AppRadius.radiusXl,
-          borderSide: BorderSide(
-            color: scheme.primary,
-            width: isMacOS ? 1.8 : 1.8,
-          ),
+          borderRadius: AppRadius.radiusSm,
+          borderSide: BorderSide(color: scheme.primary, width: 1.8),
         ),
         errorBorder: isMacOS
             ? OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: AppRadius.radiusSm,
                 borderSide: BorderSide(color: scheme.error),
               )
             : AppShapes.inputError(scheme),
         focusedErrorBorder: isMacOS
             ? OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: AppRadius.radiusSm,
                 borderSide: BorderSide(color: scheme.error, width: 1.8),
               )
             : AppShapes.inputErrorFocused(scheme),
         disabledBorder: isMacOS
             ? OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: AppRadius.radiusSm,
                 borderSide: BorderSide(
                   color: scheme.onSurface.withValues(alpha: 0.10),
                 ),
@@ -211,10 +235,12 @@ class AppTheme {
             : AppShapes.inputDisabled(scheme),
       ),
 
-      // Buttons: stadium capsule pills on both macOS Liquid Glass and mobile.
+      // Buttons: the control radius (`sm`) everywhere.
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          shape: isMacOS ? const StadiumBorder() : AppShapes.button,
+          shape: isMacOS
+              ? const RoundedRectangleBorder(borderRadius: AppRadius.radiusSm)
+              : AppShapes.button,
           backgroundColor: scheme.primary,
           foregroundColor: scheme.onPrimary,
           padding: isMacOS
@@ -225,7 +251,9 @@ class AppTheme {
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          shape: isMacOS ? const StadiumBorder() : AppShapes.button,
+          shape: isMacOS
+              ? const RoundedRectangleBorder(borderRadius: AppRadius.radiusSm)
+              : AppShapes.button,
           backgroundColor: scheme.primary,
           foregroundColor: scheme.onPrimary,
           padding: isMacOS
@@ -236,7 +264,9 @@ class AppTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          shape: isMacOS ? const StadiumBorder() : AppShapes.button,
+          shape: isMacOS
+              ? const RoundedRectangleBorder(borderRadius: AppRadius.radiusSm)
+              : AppShapes.button,
           foregroundColor: scheme.primary,
           padding: isMacOS
               ? const EdgeInsets.symmetric(horizontal: 18, vertical: 11)
@@ -244,15 +274,17 @@ class AppTheme {
           side: BorderSide(
             color: isMonochrome
                 ? (isDark
-                    ? Colors.white.withValues(alpha: 0.35)
-                    : const Color(0xFF111114).withValues(alpha: 0.25))
+                      ? Colors.white.withValues(alpha: 0.35)
+                      : const Color(0xFF111114).withValues(alpha: 0.25))
                 : scheme.primary.withValues(alpha: isDark ? 0.40 : 0.28),
           ),
         ),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          shape: isMacOS ? const StadiumBorder() : AppShapes.button,
+          shape: isMacOS
+              ? const RoundedRectangleBorder(borderRadius: AppRadius.radiusSm)
+              : AppShapes.button,
           foregroundColor: scheme.primary,
           padding: isMacOS
               ? const EdgeInsets.symmetric(horizontal: 16, vertical: 10)
@@ -260,7 +292,7 @@ class AppTheme {
         ),
       ),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
-        shape: const CircleBorder(),
+        shape: const RoundedRectangleBorder(borderRadius: AppRadius.radiusSm),
         backgroundColor: scheme.primary,
         foregroundColor: scheme.onPrimary,
       ),
@@ -302,14 +334,12 @@ class AppTheme {
           return null;
         }),
       ),
-      progressIndicatorTheme: ProgressIndicatorThemeData(
-        color: scheme.primary,
-      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(color: scheme.primary),
 
       // Overlays: dialogs, menus and sheets use rounded Liquid Glass surfaces.
       popupMenuTheme: PopupMenuThemeData(
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: AppRadius.radiusLg,
           side: BorderSide(
             color: isDark
                 ? Colors.white.withValues(alpha: 0.14)
@@ -317,7 +347,7 @@ class AppTheme {
           ),
         ),
         color: isDark
-            ? const Color(0xFF181C2C).withValues(alpha: 0.96)
+            ? AppPalette.surfaceDark.withValues(alpha: 0.96)
             : Colors.white.withValues(alpha: 0.96),
         surfaceTintColor: Colors.transparent,
         elevation: isDark ? 8 : 10,
@@ -328,7 +358,7 @@ class AppTheme {
         style: MenuStyle(
           backgroundColor: WidgetStatePropertyAll(
             isDark
-                ? const Color(0xFF181C2C).withValues(alpha: 0.96)
+                ? AppPalette.surfaceDark.withValues(alpha: 0.96)
                 : Colors.white.withValues(alpha: 0.96),
           ),
           surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
@@ -338,7 +368,7 @@ class AppTheme {
           ),
           shape: WidgetStatePropertyAll(
             RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: AppRadius.radiusLg,
               side: BorderSide(
                 color: isDark
                     ? Colors.white.withValues(alpha: 0.14)
@@ -352,13 +382,13 @@ class AppTheme {
         menuStyle: MenuStyle(
           backgroundColor: WidgetStatePropertyAll(
             isDark
-                ? const Color(0xFF181C2C).withValues(alpha: 0.96)
+                ? AppPalette.surfaceDark.withValues(alpha: 0.96)
                 : Colors.white.withValues(alpha: 0.96),
           ),
           surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
           shape: WidgetStatePropertyAll(
             RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: AppRadius.radiusLg,
               side: BorderSide(
                 color: isDark
                     ? Colors.white.withValues(alpha: 0.14)
@@ -372,7 +402,45 @@ class AppTheme {
         backgroundColor: Colors.transparent,
         elevation: 0,
       ),
+      // Chips are small controls; tooltips are badges.
+      chipTheme: const ChipThemeData(
+        shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusSm),
+      ),
+      // Material's tooltip text defaults to onInverseSurface, which is dark in
+      // dark mode: on this dark badge it was black on black. Set both sides.
+      tooltipTheme: TooltipThemeData(
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xF23A3A40) : const Color(0xE6111114),
+          borderRadius: AppRadius.radiusXs,
+          border: isDark
+              ? Border.all(color: Colors.white.withValues(alpha: 0.14))
+              : null,
+        ),
+        textStyle: const TextStyle(
+          color: AppPalette.inkDark,
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          shape: const WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: AppRadius.radiusSm),
+          ),
+          side: WidgetStatePropertyAll(
+            BorderSide(color: scheme.outlineVariant),
+          ),
+        ),
+      ),
+      searchBarTheme: const SearchBarThemeData(
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(borderRadius: AppRadius.radiusSm),
+        ),
+      ),
       navigationBarTheme: const NavigationBarThemeData(
+        indicatorShape: RoundedRectangleBorder(
+          borderRadius: AppRadius.radiusSm,
+        ),
         backgroundColor: Colors.transparent,
         elevation: 0,
       ),
@@ -385,19 +453,22 @@ class AppTheme {
       snackBarTheme: const SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         shape: AppShapes.snackbar,
-        backgroundColor: Color(0xFF111114),
-        contentTextStyle: TextStyle(color: Colors.white),
+        backgroundColor: AppPalette.inkLight,
+        contentTextStyle: TextStyle(color: AppPalette.surfaceLight),
       ),
 
       // List tiles and chips inherit the surface they sit on; give selected
       // states the same `md` rounding as the card behind them.
       listTileTheme: ListTileThemeData(
         shape: isMacOS
-            ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))
+            ? RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(AppRadius.sm),
+              )
             : AppShapes.card,
         selectedColor: scheme.primary,
-        selectedTileColor:
-            scheme.primary.withValues(alpha: isDark ? 0.22 : 0.12),
+        selectedTileColor: scheme.primary.withValues(
+          alpha: isDark ? 0.22 : 0.12,
+        ),
       ),
       dividerTheme: DividerThemeData(
         color: scheme.outlineVariant,

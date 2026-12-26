@@ -2,10 +2,11 @@
 //! real export file on disk. Opt-in: set `NEXXPASS_IMPORT_FIXTURE` to the path
 //! of a `.1pux` / `.json` / `.csv` export. Skipped when unset so CI stays hermetic.
 
-use crate::api::core::{
-    apply_import, import_vault_records, scan_import, ImportAction, ImportFormat, ImportPlanEntry,
-    ImportResult,
+use crate::api::import::{
+    apply_import, import_vault_records, scan_import, ImportAction, ImportPlanEntry,
 };
+
+use crate::api::types::{ImportFormat, ImportResult};
 use crate::vault::importers;
 
 #[test]
@@ -29,7 +30,7 @@ fn test_real_export_fixture_end_to_end() {
     // Mirror what import_vault_records does for each record, then validate.
     let mut failures: Vec<String> = Vec::new();
     for rec in &parsed {
-        let login = crate::api::core::build_import_login(rec);
+        let login = crate::api::internal::build_import_login(rec);
         let pt = crate::vault::records::RecordPlaintext {
             schema_version: crate::vault::records::RECORD_SCHEMA_VERSION,
             uuid: uuid::Uuid::new_v4().to_string(),
@@ -51,6 +52,7 @@ fn test_real_export_fixture_end_to_end() {
             wifi: rec.wifi.clone(),
             database: rec.database.clone(),
             api_credential: rec.api_credential.clone(),
+            environment: rec.environment.clone(),
             passkey: rec.passkey.clone(),
             custom_fields: rec.custom_fields.clone(),
             security_questions: rec.security_questions.clone(),
@@ -60,7 +62,7 @@ fn test_real_export_fixture_end_to_end() {
             attachments: Vec::new(),
             trashed_at: None,
         };
-        if let Err(e) = crate::api::core::validate_record_payload(&pt) {
+        if let Err(e) = crate::api::convert::validate_record_payload(&pt) {
             failures.push(format!(
                 "{:?} | type={:?} | {e}",
                 pt.title.chars().take(40).collect::<String>(),
@@ -123,14 +125,14 @@ fn test_repeated_import_duplicates_every_record() {
     let db = f.path().to_str().unwrap().to_string();
     std::fs::remove_file(&db).ok();
 
-    let guard = crate::api::core::TEST_LOCK
+    let guard = crate::api::internal::TEST_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    crate::api::core::set_db_path(db.clone());
-    crate::api::core::create_vault(db.clone(), b"dup-test-pass".to_vec()).expect("create vault");
-    crate::api::core::unlock_vault(db.clone(), b"dup-test-pass".to_vec()).expect("unlock vault");
+    crate::api::vault::set_db_path(db.clone());
+    crate::api::vault::create_vault(db.clone(), b"dup-test-pass".to_vec()).expect("create vault");
+    crate::api::vault::unlock_vault(db.clone(), b"dup-test-pass".to_vec()).expect("unlock vault");
 
-    let plan_for = |scan: &crate::api::core::ImportScan, action| -> Vec<ImportPlanEntry> {
+    let plan_for = |scan: &crate::api::import::ImportScan, action| -> Vec<ImportPlanEntry> {
         scan.candidates
             .iter()
             .map(|c| ImportPlanEntry {
@@ -147,7 +149,7 @@ fn test_repeated_import_duplicates_every_record() {
 
     // Round 1 — legacy path: everything inserted under a fresh uuid.
     let first = import_vault_records(payload.clone(), ImportFormat::AutoDetect).expect("import");
-    let after_first = crate::api::core::list_records().expect("list").len();
+    let after_first = crate::api::records::list_records().expect("list").len();
     eprintln!(
         "[dup] import #1: found={} imported={} -> vault total={after_first}",
         first.total_found, first.imported_count
@@ -183,7 +185,7 @@ fn test_repeated_import_duplicates_every_record() {
         true,
     )
     .expect("skip plan");
-    let after_skip = crate::api::core::list_records().expect("list").len();
+    let after_skip = crate::api::records::list_records().expect("list").len();
     eprintln!(
         "[dup] apply(skip): imported={} merged={} skipped={} -> vault total={after_skip}",
         skipped.imported_count, skipped.merged_count, skipped.skipped_count
@@ -202,7 +204,7 @@ fn test_repeated_import_duplicates_every_record() {
         true,
     )
     .expect("merge plan");
-    let after_merge = crate::api::core::list_records().expect("list").len();
+    let after_merge = crate::api::records::list_records().expect("list").len();
     eprintln!(
         "[dup] apply(merge): imported={} merged={} skipped={} -> vault total={after_merge}",
         merged.imported_count, merged.merged_count, merged.skipped_count
@@ -221,7 +223,7 @@ fn test_repeated_import_duplicates_every_record() {
     let titles: std::collections::HashMap<(String, String), usize> = {
         let mut m: std::collections::HashMap<(String, String), usize> =
             std::collections::HashMap::new();
-        for r in crate::api::core::list_records().expect("list") {
+        for r in crate::api::records::list_records().expect("list") {
             *m.entry((r.title.clone(), r.username.clone())).or_insert(0) += 1;
         }
         m
@@ -276,14 +278,16 @@ fn test_apply_import_files_records_into_the_chosen_folder() {
     let db = f.path().to_str().unwrap().to_string();
     std::fs::remove_file(&db).ok();
 
-    let guard = crate::api::core::TEST_LOCK
+    let guard = crate::api::internal::TEST_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    crate::api::core::set_db_path(db.clone());
-    crate::api::core::create_vault(db.clone(), b"folder-test-pass".to_vec()).expect("create vault");
-    crate::api::core::unlock_vault(db.clone(), b"folder-test-pass".to_vec()).expect("unlock vault");
+    crate::api::vault::set_db_path(db.clone());
+    crate::api::vault::create_vault(db.clone(), b"folder-test-pass".to_vec())
+        .expect("create vault");
+    crate::api::vault::unlock_vault(db.clone(), b"folder-test-pass".to_vec())
+        .expect("unlock vault");
 
-    let chosen = crate::api::core::add_folder("Chosen".to_string(), None).expect("folder");
+    let chosen = crate::api::folders::add_folder("Chosen".to_string(), None).expect("folder");
 
     // Round 1 — a real destination: both records go there, no folder invented.
     let first = apply_import(
@@ -296,7 +300,7 @@ fn test_apply_import_files_records_into_the_chosen_folder() {
     .expect("apply with destination");
     assert_eq!(first.imported_count, 2, "{first:?}");
 
-    let into_chosen: Vec<_> = crate::api::core::list_records()
+    let into_chosen: Vec<_> = crate::api::records::list_records()
         .expect("list")
         .into_iter()
         .filter(|r| r.folder_uuid.as_deref() == Some(chosen.as_str()))
@@ -335,7 +339,7 @@ fn test_apply_import_files_records_into_the_chosen_folder() {
 }
 
 fn folder_names() -> Vec<String> {
-    crate::api::core::list_folders()
+    crate::api::folders::list_folders()
         .expect("list folders")
         .into_iter()
         .map(|f| f.name)
@@ -352,14 +356,16 @@ fn test_apply_import_can_match_the_exports_folders() {
     let db = f.path().to_str().unwrap().to_string();
     std::fs::remove_file(&db).ok();
 
-    let guard = crate::api::core::TEST_LOCK
+    let guard = crate::api::internal::TEST_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    crate::api::core::set_db_path(db.clone());
-    crate::api::core::create_vault(db.clone(), b"folder-test-pass".to_vec()).expect("create vault");
-    crate::api::core::unlock_vault(db.clone(), b"folder-test-pass".to_vec()).expect("unlock vault");
+    crate::api::vault::set_db_path(db.clone());
+    crate::api::vault::create_vault(db.clone(), b"folder-test-pass".to_vec())
+        .expect("create vault");
+    crate::api::vault::unlock_vault(db.clone(), b"folder-test-pass".to_vec())
+        .expect("unlock vault");
 
-    let personal = crate::api::core::add_folder("Personal".to_string(), None).expect("folder");
+    let personal = crate::api::folders::add_folder("Personal".to_string(), None).expect("folder");
 
     let res = apply_import(
         payload.clone(),
@@ -380,14 +386,14 @@ fn test_apply_import_can_match_the_exports_folders() {
 
     // …the record it filed went there, and the one it left loose went to the
     // default folder instead of the root.
-    let folders = crate::api::core::list_folders().expect("list folders");
+    let folders = crate::api::folders::list_folders().expect("list folders");
     let export_uuid = folders
         .iter()
         .find(|f| f.name == "From Export")
         .map(|f| f.uuid.clone())
         .expect("export folder");
 
-    let records = crate::api::core::list_records().expect("list");
+    let records = crate::api::records::list_records().expect("list");
     let filed: Vec<_> = records
         .iter()
         .filter(|r| r.folder_uuid.as_deref() == Some(export_uuid.as_str()))

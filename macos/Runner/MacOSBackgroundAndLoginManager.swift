@@ -321,6 +321,8 @@ class MacOSBackgroundAndLoginManager {
     for link in [".nxp-ssh.sock", ".nxp-cli.sock"] {
       try? fm.removeItem(atPath: (realHome as NSString).appendingPathComponent(link))
     }
+    // 6c. The `nxp` command link, only when it points into NexxPass.app.
+    MacOSNxpInstaller.removeOwnLink()
     if deleteVaultData {
       // Wipe vault database (nexxpass.vault.db, -wal, -shm) and attachments in Documents
       if let docsDir = fm.urls(for: .documentDirectory, in: .userDomainMask).first {

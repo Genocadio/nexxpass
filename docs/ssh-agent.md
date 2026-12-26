@@ -4,7 +4,7 @@ NexxPass on macOS can act as an OpenSSH agent, so `ssh`, `git`, `scp`,
 `rsync`, `ssh-add` and anything else that speaks the agent protocol can use
 the SSH Key items in the vault: from Terminal, iTerm, VS Code's terminal, or
 an SSH session that forwards the agent. It is off until the user turns it on
-in **Settings › SSH Agent**.
+in **Settings › Developer** (with the `nxp` command line).
 
 ## Using it
 

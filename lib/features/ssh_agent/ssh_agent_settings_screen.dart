@@ -8,15 +8,24 @@ import '../../widgets/app_switch.dart';
 import '../../widgets/app_toast.dart';
 import '../../widgets/macos_ui_ref_kit.dart';
 import 'ssh_agent_service.dart';
+import '../settings/widgets/developer_settings_screen.dart';
 
 /// macOS settings pane for the SSH agent: turn it on, see the socket, pick
 /// how long approvals last, choose which keys are offered and copy the
 /// Terminal and Git setup lines.
 class SshAgentSettingsScreen extends StatefulWidget {
-  const SshAgentSettingsScreen({super.key, this.service});
+  const SshAgentSettingsScreen({
+    super.key,
+    this.service,
+    this.embedded = false,
+  });
 
   /// Defaults to [SshAgentService.instance]; tests pass their own.
   final SshAgentService? service;
+
+  /// Drawn inside the Developer pane: no scroll view of its own, and the
+  /// title as a group heading.
+  final bool embedded;
 
   @override
   State<SshAgentSettingsScreen> createState() => _SshAgentSettingsScreenState();
@@ -105,118 +114,107 @@ class _SshAgentSettingsScreenState extends State<SshAgentSettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final accent = MacosUiTokens.accentOf(context);
     final offered = _keys
         .where((k) => k.usable && !_hidden.contains(k.recordUuid))
         .toList();
     final signingKey = offered.firstOrNull;
 
-    return Material(
-      color: Colors.transparent,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(36, 16, 36, 28),
-        children: [
-          Text(
-            'SSH Agent',
-            style: theme.textTheme.headlineSmall?.copyWith(
-              fontSize: 24,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.3,
+    return SettingsPaneBody(
+      embedded: widget.embedded,
+      title: 'SSH Agent',
+      children: [
+        const MacosSectionLabel('Agent'),
+        MacosSettingsCard(
+          children: [
+            MacosSettingsRow(
+              title: 'Use SSH keys from NexxPass',
+              subtitle:
+                  'ssh, git and other Terminal tools can ask to use your '
+                  'SSH keys; each use needs Touch ID or your password',
+              trailing: Semantics(
+                label: 'Use SSH keys from NexxPass',
+                child: AppSwitch(
+                  value: _enabled,
+                  activeTrackColor: accent,
+                  onChanged: _setEnabled,
+                ),
+              ),
             ),
-          ),
-          const MacosSectionLabel('Agent'),
-          MacosSettingsCard(
-            children: [
-              MacosSettingsRow(
-                title: 'Use SSH keys from NexxPass',
-                subtitle:
-                    'ssh, git and other Terminal tools can ask to use your '
-                    'SSH keys; each use needs Touch ID or your password',
-                trailing: Semantics(
-                  label: 'Use SSH keys from NexxPass',
-                  child: AppSwitch(
-                    value: _enabled,
-                    activeTrackColor: accent,
-                    onChanged: _setEnabled,
-                  ),
-                ),
-              ),
-              MacosSettingsRow(
-                title: 'Status',
-                subtitle: _statusText,
-                isLast: true,
-              ),
-            ],
-          ),
-          if (_enabled) ...[
-            const MacosSectionLabel('Use it from Terminal'),
-            MacosSettingsCard(
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
-              children: [
-                const _Hint('For this shell (add it to ~/.zshrc to keep it):'),
-                _CommandBlock(
-                  text: 'export SSH_AUTH_SOCK=$_agentPath',
-                  onCopy: _copy,
-                ),
-                const SizedBox(height: 12),
-                const _Hint('Or for ssh and git only, in ~/.ssh/config:'),
-                _CommandBlock(
-                  text: 'Host *\n  IdentityAgent "$_agentPath"',
-                  onCopy: _copy,
-                ),
-              ],
+            MacosSettingsRow(
+              title: 'Status',
+              subtitle: _statusText,
+              isLast: true,
             ),
           ],
-          const MacosSectionLabel('Ask again'),
+        ),
+        if (_enabled) ...[
+          const MacosSectionLabel('Use it from Terminal'),
           MacosSettingsCard(
             padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
             children: [
-              const _Hint(
-                'After you approve a key for a program, how long it can use '
-                'that key without asking. Forwarded connections always ask.',
+              const _Hint('For this shell (add it to ~/.zshrc to keep it):'),
+              _CommandBlock(
+                text: 'export SSH_AUTH_SOCK=$_agentPath',
+                onCopy: _copy,
               ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final (seconds, label) in _approvalChoices)
-                    MacosChoiceChip(
-                      label: label,
-                      selected: _approvalSeconds == seconds,
-                      onTap: () => _setApproval(seconds),
-                    ),
-                ],
+              const SizedBox(height: 12),
+              const _Hint('Or for ssh and git only, in ~/.ssh/config:'),
+              _CommandBlock(
+                text: 'Host *\n  IdentityAgent "$_agentPath"',
+                onCopy: _copy,
               ),
             ],
           ),
-          const MacosSectionLabel('Keys'),
-          MacosSettingsCard(children: _keyRows(accent)),
-          if (signingKey != null) ...[
-            const MacosSectionLabel('Sign Git commits'),
-            MacosSettingsCard(
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+        ],
+        const MacosSectionLabel('Ask again'),
+        MacosSettingsCard(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+          children: [
+            const _Hint(
+              'After you approve a key for a program, how long it can use '
+              'that key without asking. Forwarded connections always ask.',
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
               children: [
-                _Hint(
-                  'Signs every commit and tag with “${signingKey.title}”. '
-                  'Add the same public key to GitHub or GitLab as a '
-                  'signing key.',
-                ),
-                _CommandBlock(
-                  text:
-                      'git config --global gpg.format ssh\n'
-                      'git config --global user.signingkey '
-                      '"key::${signingKey.publicKey}"\n'
-                      'git config --global commit.gpgsign true\n'
-                      'git config --global tag.gpgsign true',
-                  onCopy: _copy,
-                ),
+                for (final (seconds, label) in _approvalChoices)
+                  MacosChoiceChip(
+                    label: label,
+                    selected: _approvalSeconds == seconds,
+                    onTap: () => _setApproval(seconds),
+                  ),
               ],
             ),
           ],
+        ),
+        const MacosSectionLabel('Keys'),
+        MacosSettingsCard(children: _keyRows(accent)),
+        if (signingKey != null) ...[
+          const MacosSectionLabel('Sign Git commits'),
+          MacosSettingsCard(
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+            children: [
+              _Hint(
+                'Signs every commit and tag with “${signingKey.title}”. '
+                'Add the same public key to GitHub or GitLab as a '
+                'signing key.',
+              ),
+              _CommandBlock(
+                text:
+                    'git config --global gpg.format ssh\n'
+                    'git config --global user.signingkey '
+                    '"key::${signingKey.publicKey}"\n'
+                    'git config --global commit.gpgsign true\n'
+                    'git config --global tag.gpgsign true',
+                onCopy: _copy,
+              ),
+            ],
+          ),
         ],
-      ),
+      ],
     );
   }
 

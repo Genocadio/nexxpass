@@ -23,6 +23,10 @@ import 'dart:typed_data';
 import 'package:nexxpass/core/constants/settings_store.dart';
 import 'package:nexxpass/core/rust_api.dart' as rust;
 import 'package:nexxpass/widgets/app_toast.dart';
+import 'package:nexxpass/features/cli_agent/nxp_installer.dart';
+import 'package:nexxpass/features/settings/widgets/developer_settings_screen.dart';
+
+import '../helpers/fake_nxp_installer.dart';
 
 import '../helpers/vault_service_fake.dart';
 
@@ -78,8 +82,16 @@ final contrastScreens = <ContrastScreen>[
     // Turned on, so the install and usage blocks render too.
     SettingsStore.cliAgentEnabled = true;
     return const Scaffold(
-      body: CliAgentSettingsScreen(nxpPath: '/Applications/NexxPass.app/nxp'),
+      body: CliAgentSettingsScreen(
+        nxpPath: '/Applications/NexxPass.app/nxp',
+        installer: FakeNxpInstaller(NxpLinkState.absent),
+      ),
     );
+  }),
+  ContrastScreen('Developer', (_) {
+    SettingsStore.sshAgentEnabled = true;
+    SettingsStore.cliAgentEnabled = true;
+    return const Scaffold(body: DeveloperSettingsScreen());
   }),
   ContrastScreen('Sync settings', (_) => const SyncSettingsScreen()),
   ContrastScreen('Sync setup', (_) => const SyncSetupWizardScreen()),

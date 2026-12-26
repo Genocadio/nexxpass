@@ -80,11 +80,27 @@ to nothing and is reported; a loop, or nesting deeper than 16, is refused.
 
 ## The `nxp` command (macOS)
 
-Turned on in **Settings → Command Line** (off by default). The app then
-listens on `~/.nxp-cli.sock`, a link to a socket in its container (the same
-arrangement as the SSH agent, `docs/ssh-agent.md`). `nxp` ships inside the
-app at `NexxPass.app/Contents/MacOS/nxp`; the settings pane shows the line
-that links it into `~/.local/bin`.
+Turned on in **Settings → Developer** (off by default; the SSH agent shares
+the pane). The app then listens on `~/.nxp-cli.sock`, a link to a socket in
+its container (the same arrangement as the SSH agent, `docs/ssh-agent.md`).
+`nxp` ships inside the app at `NexxPass.app/Contents/MacOS/nxp`.
+
+**Install nxp** makes `~/.local/bin/nxp` a link to it
+(`MacOSNxpInstaller` in `MacOSCliAgent.swift`). The sandbox grants exactly
+that one file (`/.local/bin/nxp` in both entitlements files), so:
+
+- `~/.local/bin` must exist; if not, the pane shows the `mkdir … && ln -s`
+  line to run instead.
+- The app replaces only its own link: one to another copy of NexxPass shows
+  **Repair**. A file or link it did not make is left alone, with no command
+  offered to run over it.
+- An app still running from App Translocation (not yet moved to
+  Applications) is asked to move first; a link into that copy would break.
+- The `export PATH=…` line for `~/.zshrc` is always shown with a copy
+  button.
+
+Uninstalling removes `~/.local/bin/nxp` only when it is a link into
+`NexxPass.app`, never a regular file or someone else's link.
 
 ```
 nxp init -p billing-api -s development   # writes .nxp.yml (names only)

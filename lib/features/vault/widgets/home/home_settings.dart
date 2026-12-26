@@ -93,17 +93,10 @@ extension _VaultHomeSettings on _VaultHomeScreenState {
         scheme: scheme,
       ),
       _buildSettingsSidebarItem(
-        category: SettingsCategory.sshAgent,
+        category: SettingsCategory.developer,
         icon: CupertinoIcons.chevron_left_slash_chevron_right,
         badgeColor: scheme.onSurface,
-        title: 'SSH Agent',
-        scheme: scheme,
-      ),
-      _buildSettingsSidebarItem(
-        category: SettingsCategory.cliAgent,
-        icon: CupertinoIcons.command,
-        badgeColor: scheme.onSurface,
-        title: 'Command Line',
+        title: 'Developer',
         scheme: scheme,
       ),
       _buildSettingsSidebarItem(
@@ -307,8 +300,7 @@ extension _VaultHomeSettings on _VaultHomeScreenState {
       SettingsCategory.browserExtension => const BrowserExtensionSettingsScreen(
         showAppBar: false,
       ),
-      SettingsCategory.sshAgent => const SshAgentSettingsScreen(),
-      SettingsCategory.cliAgent => const CliAgentSettingsScreen(),
+      SettingsCategory.developer => const DeveloperSettingsScreen(),
       SettingsCategory.about => const AboutSettingsScreen(showAppBar: false),
     };
 

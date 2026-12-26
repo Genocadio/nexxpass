@@ -746,7 +746,9 @@ These features have code in place but need further integration or testing.
   **Uninstall App Only (Keep Vault Data)** first; **Delete Everything** warns
   about unsynced changes, offers a backup, needs the master password, signs a
   synced Mac out of the server, and removes the `~/.nxp-ssh.sock` and
-  `~/.nxp-cli.sock` links; native
+  `~/.nxp-cli.sock` links and a `~/.local/bin/nxp` link into the app;
+  **Settings › Developer** holds the SSH agent and the `nxp` command line,
+  with one-click **Install nxp** (`docs/cli-env.md`); native
   AutoFill needs a paid Apple Developer account (`docs/macos-no-devlicense.md`)
 - Device Secret Key (opt-in, macOS and Android): a random key kept in the
   Keychain / Keystore is mixed into the master password's key, so a copied

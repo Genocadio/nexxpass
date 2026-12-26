@@ -281,8 +281,8 @@ void main() {
         expect(find.text('Turn Off Sync'), findsOneWidget);
         await tester.tap(find.text('Turn Off Sync'));
         await tester.pumpAndSettle();
-        expect(find.text('Turn Off Cloud Sync?'), findsOneWidget);
-        await tester.tap(find.widgetWithText(FilledButton, 'Turn Off Sync'));
+        expect(find.text('Stop syncing on this device?'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('leave_sync_keep')));
         await tester.pumpAndSettle();
         expect(SettingsStore.syncEnabled, isFalse);
       },

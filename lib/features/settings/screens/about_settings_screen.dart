@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/vault_lock.dart';
@@ -5,7 +7,10 @@ import '../../../services/platform_service.dart';
 import '../../../services/vault_service.dart';
 import '../../../widgets/app_logo.dart';
 import '../../../widgets/macos_ui_ref_kit.dart';
+import '../widgets/offboarding_dialogs.dart';
 import '../widgets/settings_frosted_widgets.dart';
+import '../../../core/constants/settings_store.dart';
+import '../../../services/offboarding_service.dart';
 import '../../../core/utils/platform_ui.dart';
 import '../../../app/tokens.dart';
 
@@ -112,6 +117,31 @@ class _AboutSettingsScreenState extends State<AboutSettingsScreen> {
                   title: 'Zero-Knowledge Vault',
                   subtitle: 'Encrypted on this device',
                   isLast: true,
+                ),
+              ],
+            ),
+            const MacosSectionLabel('App'),
+            MacosSettingsCard(
+              children: [
+                MacosSettingsRow(
+                  title: 'Quit NexxPass',
+                  subtitle: 'Close NexxPass and stop the Menu Bar helper',
+                  trailing: MacosGlassPillButton(
+                    label: 'Quit',
+                    onPressed: () => PlatformService.quitApp(),
+                  ),
+                ),
+                MacosSettingsRow(
+                  title: 'Uninstall NexxPass',
+                  subtitle:
+                      'Remove login items, browser links and keychain '
+                      'entries; keep or delete the vault',
+                  isLast: true,
+                  trailing: MacosGlassPillButton(
+                    key: const Key('about_uninstall'),
+                    label: 'Uninstall…',
+                    onPressed: () => _showUninstallDialog(context),
+                  ),
                 ),
               ],
             ),
@@ -315,6 +345,35 @@ class _AboutSettingsScreenState extends State<AboutSettingsScreen> {
     );
   }
 
+  /// Deletes the vault and uninstalls: unsynced changes are warned about,
+  /// a backup is offered, then the master password; a synced Mac signs out
+  /// of sync first so no session is left behind on the server.
+  Future<void> _deleteEverythingAndUninstall(BuildContext context) async {
+    if (!await confirmUnsyncedChanges(context, erasing: true)) return;
+    if (!context.mounted) return;
+    if (!await confirmErase(
+      context,
+      passwordReason:
+          'Enter your master password to delete everything and uninstall.',
+    )) {
+      return;
+    }
+    if (SettingsStore.syncEnabled) {
+      final client = OffboardingService.instance.newClient();
+      try {
+        await OffboardingService.instance.revokeThisDevice(client);
+      } finally {
+        client.close();
+      }
+    }
+    await closeVaultSession();
+    await PlatformService.performUninstallCleanup(
+      deleteVaultData: true,
+      moveAppToTrash: true,
+      quitAfter: true,
+    );
+  }
+
   Future<void> _showUninstallDialog(BuildContext context) async {
     final theme = Theme.of(context);
     await showDialog<void>(
@@ -335,36 +394,12 @@ class _AboutSettingsScreenState extends State<AboutSettingsScreen> {
               style: TextStyle(fontSize: 13, height: 1.45),
             ),
             const SizedBox(height: 20),
+            // Keeping the vault is the first, safe choice; deleting it is
+            // second and asks for the master password.
             FilledButton.icon(
-              icon: const Icon(Icons.delete_forever_outlined, size: 18),
-              style: FilledButton.styleFrom(
-                backgroundColor: theme.colorScheme.error,
-                foregroundColor: theme.colorScheme.onError,
-                minimumSize: const Size(double.infinity, 42),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 12,
-                ),
-                alignment: Alignment.center,
-              ),
-              onPressed: () async {
-                Navigator.of(ctx).pop();
-                await closeVaultSession();
-                await PlatformService.performUninstallCleanup(
-                  deleteVaultData: true,
-                  moveAppToTrash: true,
-                  quitAfter: true,
-                );
-              },
-              label: const Text(
-                'Delete Everything & Uninstall App',
-                style: TextStyle(fontWeight: FontWeight.w600),
-              ),
-            ),
-            const SizedBox(height: 10),
-            OutlinedButton.icon(
+              key: const Key('uninstall_keep_data'),
               icon: const Icon(Icons.cleaning_services_outlined, size: 18),
-              style: OutlinedButton.styleFrom(
+              style: FilledButton.styleFrom(
                 minimumSize: const Size(double.infinity, 42),
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,
@@ -382,6 +417,28 @@ class _AboutSettingsScreenState extends State<AboutSettingsScreen> {
               },
               label: const Text(
                 'Uninstall App Only (Keep Vault Data)',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              key: const Key('uninstall_delete_everything'),
+              icon: const Icon(Icons.delete_forever_outlined, size: 18),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: theme.colorScheme.error,
+                minimumSize: const Size(double.infinity, 42),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
+                alignment: Alignment.center,
+              ),
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                unawaited(_deleteEverythingAndUninstall(context));
+              },
+              label: const Text(
+                'Delete Everything & Uninstall App',
                 style: TextStyle(fontWeight: FontWeight.w600),
               ),
             ),

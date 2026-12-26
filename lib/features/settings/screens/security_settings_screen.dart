@@ -20,12 +20,14 @@ import '../../biometric/biometric_unlock_service.dart';
 import '../../biometric/providers/biometric_providers.dart';
 import '../providers/settings_provider.dart';
 import '../widgets/device_key_setting.dart';
+import '../widgets/master_password_reentry_dialog.dart';
+import '../widgets/offboarding_dialogs.dart';
+import '../../../services/offboarding_service.dart';
 import '../widgets/settings_frosted_widgets.dart';
 import '../../../core/utils/platform_ui.dart';
 import '../../../app/tokens.dart';
 import '../../../widgets/app_toast.dart';
 import '../../../widgets/app_switch.dart';
-import '../../../widgets/rounded_spinner.dart';
 
 class SecuritySettingsScreen extends ConsumerStatefulWidget {
   final bool showAppBar;
@@ -171,7 +173,8 @@ class _SecuritySettingsScreenState
     return showDialog<List<int>>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => _MasterPasswordReentryDialog(
+      builder: (ctx) => MasterPasswordReentryDialog(
+        subtitle: 'Enter your master password to set up quick unlock.',
         verify: (password) async {
           final bytes = encodeMasterPassword(password);
           try {
@@ -534,9 +537,44 @@ class _SecuritySettingsScreenState
               ),
             ],
           ),
+          const MacosSectionLabel('This Mac'),
+          MacosSettingsCard(
+            children: [
+              MacosSettingsRow(
+                title: 'Erase vault on this Mac',
+                subtitle: 'Deletes every item here; asks for your password',
+                isLast: true,
+                trailing: MacosGlassPillButton(
+                  key: const Key('security_erase_vault'),
+                  label: 'Erase…',
+                  onPressed: _eraseThisDevice,
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
+  }
+
+  /// Erases the vault on this device, synced or not: unsynced changes are
+  /// warned about first, a backup is offered, then the master password.
+  /// The app returns to setup afterwards.
+  Future<void> _eraseThisDevice() async {
+    if (!await confirmUnsyncedChanges(context, erasing: true)) return;
+    if (!mounted) return;
+    if (!await confirmErase(
+      context,
+      passwordReason: 'Enter your master password to erase this device.',
+    )) {
+      return;
+    }
+    final client = OffboardingService.instance.newClient();
+    try {
+      await OffboardingService.instance.eraseThisDevice(client: client);
+    } finally {
+      client.close();
+    }
   }
 
   @override
@@ -1090,6 +1128,28 @@ class _SecuritySettingsScreenState
             ],
           ),
         ),
+        const SettingsSectionHeader(title: 'THIS DEVICE'),
+        FrostedSettingsCard(
+          child: ListTile(
+            key: const Key('security_erase_vault'),
+            contentPadding: EdgeInsets.zero,
+            leading: SettingsIconBadge(
+              icon: Icons.delete_forever_outlined,
+              color: Theme.of(context).colorScheme.error,
+            ),
+            title: Text(
+              'Erase vault on this device',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: Theme.of(context).colorScheme.error,
+              ),
+            ),
+            subtitle: const Text(
+              'Deletes every item here; asks for your password',
+            ),
+            onTap: _eraseThisDevice,
+          ),
+        ),
       ],
     );
 
@@ -1265,109 +1325,6 @@ class _SecuritySettingsScreenState
     showDialog(
       context: context,
       builder: (ctx) => const _ChangePasswordDialog(),
-    );
-  }
-}
-
-class _MasterPasswordReentryDialog extends ConsumerStatefulWidget {
-  const _MasterPasswordReentryDialog({required this.verify});
-
-  /// Checks the password and returns the result the dialog closes with.
-  final Future<List<int>> Function(String password) verify;
-
-  @override
-  ConsumerState<_MasterPasswordReentryDialog> createState() =>
-      _MasterPasswordReentryDialogState();
-}
-
-class _MasterPasswordReentryDialogState
-    extends ConsumerState<_MasterPasswordReentryDialog> {
-  final _passwordCtrl = TextEditingController();
-  bool _obscure = true;
-  bool _checking = false;
-  String? _error;
-
-  @override
-  void dispose() {
-    _passwordCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _submit() async {
-    final password = _passwordCtrl.text;
-    if (password.isEmpty || _checking) return;
-    setState(() {
-      _checking = true;
-      _error = null;
-    });
-    try {
-      final result = await widget.verify(password);
-      if (mounted) {
-        Navigator.of(context).pop(result);
-      } else {
-        result.fillRange(0, result.length, 0);
-      }
-    } on VaultError catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _checking = false;
-        _error = e.userMessage;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _checking = false;
-        _error = 'Could not check the password.';
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return MacosGlassDialog(
-      title: 'Confirm Master Password',
-      subtitle: 'Enter your master password to set up quick unlock.',
-      icon: CupertinoIcons.lock_fill,
-      maxWidth: 400,
-      actions: [
-        MacosGlassPillButton(
-          label: 'Cancel',
-          onPressed: _checking ? null : () => Navigator.of(context).pop(),
-        ),
-        MacosGlassPillButton(
-          label: _checking ? 'Checking…' : 'Confirm',
-          primary: true,
-          onPressed: _checking ? null : _submit,
-        ),
-      ],
-      child: TextField(
-        controller: _passwordCtrl,
-        obscureText: _obscure,
-        autofocus: true,
-        enabled: !_checking,
-        onSubmitted: (_) => _submit(),
-        decoration: InputDecoration(
-          labelText: 'Master password',
-          errorText: _error,
-          prefixIcon: const Icon(CupertinoIcons.lock, size: 18),
-          suffixIcon: _checking
-              ? const Padding(
-                  padding: EdgeInsets.all(14),
-                  child: SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: RoundedSpinner(strokeWidth: 2),
-                  ),
-                )
-              : IconButton(
-                  icon: Icon(
-                    _obscure ? CupertinoIcons.eye : CupertinoIcons.eye_slash,
-                    size: 18,
-                  ),
-                  onPressed: () => setState(() => _obscure = !_obscure),
-                ),
-        ),
-      ),
     );
   }
 }

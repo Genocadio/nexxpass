@@ -109,6 +109,35 @@ pub fn three_way_merge(
     })
 }
 
+/// Whether `merged` holds nothing `remote` lacks, apart from when things
+/// happened: `updated_at`, `login.password_changed_at` and the times in
+/// `password_history`. Two devices that save the same password a second apart
+/// stamp different times; that alone is no reason to push the record again.
+pub fn adds_nothing_to(
+    merged: &RecordPlaintext,
+    remote: &RecordPlaintext,
+) -> Result<bool, NexxError> {
+    Ok(without_times(merged)? == without_times(remote)?)
+}
+
+fn without_times(pt: &RecordPlaintext) -> Result<Map<String, Value>, NexxError> {
+    let mut obj = to_object(pt)?;
+    obj.remove("updated_at");
+    if let Some(Value::Object(login)) = obj.get_mut("login") {
+        login.remove("password_changed_at");
+    }
+    if let Some(Value::Array(history)) = obj.get_mut("password_history") {
+        let mut passwords: Vec<Value> = history
+            .iter()
+            .filter_map(|e| e.get("password").cloned())
+            .collect();
+        passwords.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+        passwords.dedup();
+        *history = passwords;
+    }
+    Ok(obj)
+}
+
 fn to_object(pt: &RecordPlaintext) -> Result<Map<String, Value>, NexxError> {
     match serde_json::to_value(pt)? {
         Value::Object(map) => Ok(map),
@@ -388,7 +417,7 @@ fn keep_superseded_password(merged: &mut RecordPlaintext, remote: &RecordPlainte
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault::records::{LoginData, RecordPlaintext};
+    use crate::vault::records::{LoginData, PasswordHistoryEntry, RecordPlaintext};
 
     fn rec(title: &str, user: &str, pass: &str) -> RecordPlaintext {
         let mut login = LoginData::default();
@@ -401,6 +430,40 @@ mod tests {
         r.updated_at = 100;
         r.login = Some(login);
         r
+    }
+
+    #[test]
+    fn a_merge_differing_only_in_times_adds_nothing() {
+        let mut remote = rec("Mail", "me", "same");
+        remote.updated_at = 1_000;
+        remote.login.as_mut().unwrap().password_changed_at = Some(1_000);
+        remote.password_history = vec![PasswordHistoryEntry {
+            password: "old".into(),
+            changed_at: 1_000,
+        }];
+        let mut merged = remote.clone();
+        merged.updated_at = 1_001;
+        merged.login.as_mut().unwrap().password_changed_at = Some(1_001);
+        merged.password_history.insert(
+            0,
+            PasswordHistoryEntry {
+                password: "old".into(),
+                changed_at: 1_001,
+            },
+        );
+        assert!(adds_nothing_to(&merged, &remote).unwrap());
+
+        merged.password_history.push(PasswordHistoryEntry {
+            password: "older".into(),
+            changed_at: 900,
+        });
+        assert!(
+            !adds_nothing_to(&merged, &remote).unwrap(),
+            "a password only this device knew"
+        );
+        merged.password_history.pop();
+        merged.notes = Some("local note".into());
+        assert!(!adds_nothing_to(&merged, &remote).unwrap());
     }
 
     #[test]

@@ -589,7 +589,10 @@ payload (`InvalidRecord` otherwise), so a record cannot be half-typed:
   change during a running audit queues exactly one re-run rather than dropping it
 
 ### Navigation & UI
-- **GoRouter** — onboarding → create vault → unlock → vault home → record
+- **GoRouter** — onboarding → create vault → setup step (`/setup`,
+  `QuickSetupScreen`: quick unlock with the password just typed, held once in
+  `SetupPasswordHold` and zeroed on use or exit; autofill or the browser
+  extension; import; sync, each optional) → vault home; unlock → vault home → record
   detail/edit; the guard redirect answers **synchronously** from a provider
   seeded once at bootstrap (it used to await a disk probe on every navigation)
 - **Riverpod** — feature-scoped providers, no god-provider
@@ -727,6 +730,7 @@ These features have code in place but need further integration or testing.
 - **Erase vault on this device** (Security, phone and Mac): the same checks, synced or not; a synced device signs out of the server first, then the app returns to setup
 
 ### Account Recovery & Encrypted Backup (Implemented)
+- After the sync wizard turns sync on it offers **Save a recovery file** and **Add another device** (Sync settings opens straight onto the pairing code, `openAddDevice`). Sync settings shows when the file was saved, or warns "Not saved yet" (`SettingsStore.recoveryFileSavedAt`); a new sync key (rotation, another account, leaving sync) clears it, since an older file no longer opens that account; restoring from a file sets it
 - Master-password-gated encrypted backup (`AccountRecoveryService`, Format Version 3)
 - Version 3 Argon2id (64 MiB, 3 iterations, parallelism 1) and AES-GCM run in Rust; the derived key never crosses the Flutter bridge
 - Legacy Format Versions 1 and 2 use PBKDF2-HMAC-SHA256 and remain importable

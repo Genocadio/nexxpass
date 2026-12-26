@@ -138,7 +138,7 @@ class _SecuritySettingsScreenState
     }
 
     try {
-      await _enrollBiometric(slotSecret);
+      await enrollQuickUnlock(ref, slotSecret);
       if (!mounted) return;
       await refreshBiometricState(ref);
       if (mounted) {
@@ -213,7 +213,7 @@ class _SecuritySettingsScreenState
       return;
     }
     try {
-      await _enrollBiometric(slotSecret, allowWatch: enabled);
+      await enrollQuickUnlock(ref, slotSecret, allowWatch: enabled);
       _saveWatchUnlock(enabled);
       if (mounted) {
         _showSnack(
@@ -245,32 +245,6 @@ class _SecuritySettingsScreenState
   void _saveWatchUnlock(bool enabled) {
     SettingsStore.watchUnlock = enabled;
     ref.read(watchUnlockEnabledProvider.notifier).state = enabled;
-  }
-
-  /// Seals the slot secret [s] (from a verified password) behind the
-  /// platform's biometric prompt and stores the sealed blob.
-  Future<void> _enrollBiometric(List<int> s, {bool? allowWatch}) async {
-    final pinFallback = ref.read(pinFallbackEnabledProvider);
-    final service = ref.read(biometricUnlockServiceProvider);
-    final secret = Uint8List.fromList(s);
-    try {
-      final seal = await service.enroll(
-        secret: secret,
-        allowDeviceCredential: pinFallback,
-        allowWatch:
-            isMacOSUi && (allowWatch ?? ref.read(watchUnlockEnabledProvider)),
-      );
-      await VaultService.instance.saveBiometricMeta(
-        keyAlias: seal.keyAlias,
-        gcmIv: seal.iv,
-        wrappedSecret: seal.wrappedSecret,
-        enrolledAt: seal.enrolledAt,
-        backing: seal.backing,
-      );
-    } finally {
-      secret.fillRange(0, secret.length, 0);
-      s.fillRange(0, s.length, 0);
-    }
   }
 
   Widget _buildMacosUiRefSecurity(

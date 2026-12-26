@@ -68,6 +68,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(createButton);
 
+    // The setup step comes first once creation + unlock complete.
+    final done = find.byKey(const Key('quick_setup_done'));
+    await pumpUntilFound(tester, done);
+    await tester.tap(done);
+
     // Vault home appears once creation + unlock complete. The default
     // "Personal" folder is seeded at creation, so the empty dashboard is
     // the folder pill plus the centered add action.

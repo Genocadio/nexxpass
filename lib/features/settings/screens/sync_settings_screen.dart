@@ -44,10 +44,15 @@ class SyncSettingsScreen extends ConsumerStatefulWidget {
   final SyncClient? syncClient;
   final bool showAppBar;
 
+  /// Opens "Add device" (the invite code) once the screen is up: the sync
+  /// wizard's next step.
+  final bool openAddDevice;
+
   const SyncSettingsScreen({
     super.key,
     this.syncClient,
     this.showAppBar = true,
+    this.openAddDevice = false,
   });
 
   @override
@@ -95,6 +100,22 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
       (_) => unawaited(_loadDevices(quiet: true)),
     );
     _loadDevices();
+    if (widget.openAddDevice) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_showPairingInviteQrDialog());
+      });
+    }
+  }
+
+  /// The recovery file row's subtitle: when it was saved, or a warning.
+  String get _recoveryFileStatus {
+    final saved = SettingsStore.recoveryFileSavedAt;
+    if (saved == null) {
+      return 'Not saved yet. Without it, losing every device loses this vault.';
+    }
+    final date = MaterialLocalizations.of(context).formatShortDate(saved);
+    return 'Saved $date. Encrypted with your '
+        'master password';
   }
 
   @override
@@ -345,9 +366,19 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                   'Export Account Recovery',
                   style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
                 ),
-                subtitle: const Text(
-                  'Encrypted backup file protected by master password',
-                  style: TextStyle(fontSize: 12),
+                subtitle: Text(
+                  _recoveryFileStatus,
+                  key: const Key('sync_recovery_status'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: SettingsStore.recoveryFileSavedAt == null
+                        ? AppColors.stateText(
+                            AppColors.warningStrong,
+                            isDark:
+                                Theme.of(context).brightness == Brightness.dark,
+                          )
+                        : null,
+                  ),
                 ),
                 trailing: const Icon(Icons.chevron_right, size: 20),
                 onTap: _showExportRecoveryDialog,
@@ -462,7 +493,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
               ),
               MacosSettingsRow(
                 title: 'Export recovery file',
-                subtitle: 'Encrypted backup file protected by master password',
+                subtitle: _recoveryFileStatus,
                 trailing: MacosGlassPillButton(
                   label: 'Export…',
                   onPressed: _showExportRecoveryDialog,

@@ -24,6 +24,7 @@ import 'helpers/autofill_platform_service_fake.dart';
 import 'helpers/vault_service_fake.dart';
 
 import 'package:nexxpass/core/utils/platform_ui.dart';
+import 'package:nexxpass/features/onboarding/screens/quick_setup_screen.dart';
 
 /// SecuritySettingsScreen calls the quick-unlock switch "Touch ID" on macOS.
 String get _quickUnlockLabel =>
@@ -249,6 +250,12 @@ void main() {
       await tester.tap(find.byType(FilledButton));
       await tester.pumpAndSettle();
 
+      // Create → the setup step → the vault.
+      expect(find.byType(QuickSetupScreen), findsOneWidget);
+      expect(find.text('Your vault is ready'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('quick_setup_done')));
+      await tester.pumpAndSettle();
+
       // Landed on the vault home screen, empty vault.
       expect(find.byType(VaultHomeScreen), findsOneWidget);
       // …and the vault starts with its default folder.
@@ -297,6 +304,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.byType(FilledButton));
       await tester.tap(find.byType(FilledButton));
+      await tester.pumpAndSettle();
+      // The setup step comes first; its last button opens the vault.
+      expect(find.byType(QuickSetupScreen), findsOneWidget);
+      await tester.tap(find.byKey(const Key('quick_setup_done')));
       await tester.pumpAndSettle();
       expect(find.byType(VaultHomeScreen), findsOneWidget);
 
@@ -420,6 +431,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.byType(FilledButton));
       await tester.tap(find.byType(FilledButton));
+      await tester.pumpAndSettle();
+      // The setup step comes first; its last button opens the vault.
+      expect(find.byType(QuickSetupScreen), findsOneWidget);
+      await tester.tap(find.byKey(const Key('quick_setup_done')));
       await tester.pumpAndSettle();
       expect(find.byType(VaultHomeScreen), findsOneWidget);
 

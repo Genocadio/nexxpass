@@ -79,8 +79,8 @@ class _CardDetailTileState extends State<_CardDetailTile> {
                       vertical: 2,
                     ),
                     decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.primaryContainer
-                          .withValues(alpha: 0.5),
+                      color: Theme.of(context).colorScheme.primary
+                          .withValues(alpha: 0.12),
                       borderRadius: AppRadius.radiusXs,
                     ),
                     child: Text(

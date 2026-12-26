@@ -114,7 +114,7 @@ extension _ImportFolderChoice on _ImportDataDialogState {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
           color: selected
-              ? colorScheme.primaryContainer.withValues(alpha: 0.55)
+              ? colorScheme.primary.withValues(alpha: 0.12)
               : colorScheme.surfaceContainerLow,
           borderRadius: AppRadius.radiusSm,
           border: Border.all(

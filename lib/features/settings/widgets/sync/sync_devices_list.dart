@@ -101,12 +101,15 @@ extension _SyncDevicesList on _SyncSettingsScreenState {
             color: AppColors.success.withValues(alpha: 0.15),
             borderRadius: BorderRadius.circular(AppRadius.sm),
           ),
-          child: const Text(
+          child: Text(
             'Current',
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.bold,
-              color: AppColors.success,
+              color: AppColors.stateText(
+                AppColors.success,
+                isDark: Theme.of(context).brightness == Brightness.dark,
+              ),
             ),
           ),
         ),

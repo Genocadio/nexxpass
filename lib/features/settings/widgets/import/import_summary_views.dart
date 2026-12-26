@@ -85,7 +85,7 @@ extension _ImportSummaryViews on _ImportDataDialogState {
                   width: 1.5,
                 ),
                 borderRadius: AppRadius.radiusMd,
-                color: colorScheme.primaryContainer.withValues(alpha: 0.3),
+                color: colorScheme.primary.withValues(alpha: 0.08),
               ),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,

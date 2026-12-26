@@ -132,11 +132,7 @@ extension _ImportDialogBody on _ImportDataDialogState {
             style: primaryBtnStyle,
             onPressed: _loading || _pickerOpening ? null : _onImportFromFile,
             icon: _loading
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: RoundedSpinner(strokeWidth: 2, color: Colors.white),
-                  )
+                ? const FilledButtonSpinner(size: 16)
                 : const Icon(Icons.file_download, size: 18),
             label: Text(_loading ? 'Importing…' : 'Import Vault'),
           ),

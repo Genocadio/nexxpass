@@ -261,8 +261,8 @@ extension _RecordEditIdentityFields on _RecordEditScreenState {
                         vertical: 2,
                       ),
                       decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.primaryContainer
-                            .withValues(alpha: 0.5),
+                        color: Theme.of(context).colorScheme.primary
+                            .withValues(alpha: 0.12),
                         borderRadius: AppRadius.radiusSm,
                       ),
                       child: Text(

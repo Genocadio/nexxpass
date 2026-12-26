@@ -157,7 +157,7 @@ class _ExportAccountRecoveryDialogState
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: scheme.primaryContainer.withValues(alpha: 0.35),
+              color: scheme.primary.withValues(alpha: 0.08),
               borderRadius: BorderRadius.circular(AppRadius.md),
               border: Border.all(color: scheme.primary.withValues(alpha: 0.2)),
             ),

@@ -7,7 +7,10 @@ import 'package:nexxpass/features/cli_agent/cli_agent_settings_screen.dart';
 import 'package:nexxpass/features/onboarding/screens/onboarding_screen.dart';
 import 'package:nexxpass/features/password_generator/screens/password_generator_screen.dart';
 import 'package:nexxpass/features/password_health/screens/password_health_screen.dart';
+import 'package:nexxpass/features/onboarding/screens/link_account_screen.dart';
 import 'package:nexxpass/features/settings/screens/settings_screen.dart';
+import 'package:nexxpass/features/settings/widgets/export_vault_dialog.dart';
+import 'package:nexxpass/features/settings/widgets/import_data_dialog.dart';
 import 'package:nexxpass/features/ssh_agent/ssh_agent_service.dart';
 import 'package:nexxpass/features/ssh_agent/ssh_agent_settings_screen.dart';
 import 'package:nexxpass/features/vault/screens/record_detail_screen.dart';
@@ -78,6 +81,32 @@ final contrastScreens = <ContrastScreen>[
       body: CliAgentSettingsScreen(nxpPath: '/Applications/NexxPass.app/nxp'),
     );
   }),
+  ContrastScreen('Sync settings', (_) => const SyncSettingsScreen()),
+  ContrastScreen('Sync setup', (_) => const SyncSetupWizardScreen()),
+  ContrastScreen(
+    'Link account',
+    (_) => const LinkAccountScreen(enablePolling: false),
+  ),
+  ContrastScreen(
+    'Import dialog',
+    (_) => const Scaffold(body: Center(child: ImportDataDialog())),
+  ),
+  // Filled in, as the user sees it before tapping Export (a disabled
+  // button is exempt from the contrast minimum).
+  ContrastScreen(
+    'Export dialog',
+    (_) => const Scaffold(body: Center(child: ExportVaultDialog())),
+    drive: (t, _) async {
+      for (final key in [
+        'export_password_field',
+        'export_confirm_password_field',
+        'export_master_password_field',
+      ]) {
+        await t.enterText(find.byKey(Key(key)), 'correct horse');
+      }
+      await t.pump();
+    },
+  ),
   ContrastScreen('Unlock', (_) => const UnlockScreen()),
   ContrastScreen('Create vault', (_) => const CreateVaultScreen()),
   ContrastScreen('Onboarding', (_) => const OnboardingScreen()),

@@ -53,6 +53,8 @@ extension _VaultHomeSettings on _VaultHomeScreenState {
     ColorScheme scheme,
   ) {
     final compact = _isCompactDesktopSidebar(context);
+    // Without an Apple certificate macOS has no system AutoFill to set up.
+    final showAutofill = ref.watch(systemAutofillAvailableProvider);
     final settingsItems = [
       _buildSettingsSidebarItem(
         category: SettingsCategory.preferences,
@@ -75,13 +77,14 @@ extension _VaultHomeSettings on _VaultHomeScreenState {
         title: 'Sync',
         scheme: scheme,
       ),
-      _buildSettingsSidebarItem(
-        category: SettingsCategory.autofill,
-        icon: CupertinoIcons.doc_plaintext,
-        badgeColor: scheme.onSurface,
-        title: 'AutoFill',
-        scheme: scheme,
-      ),
+      if (showAutofill)
+        _buildSettingsSidebarItem(
+          category: SettingsCategory.autofill,
+          icon: CupertinoIcons.doc_plaintext,
+          badgeColor: scheme.onSurface,
+          title: 'AutoFill',
+          scheme: scheme,
+        ),
       _buildSettingsSidebarItem(
         category: SettingsCategory.browserExtension,
         icon: CupertinoIcons.globe,
@@ -121,7 +124,7 @@ extension _VaultHomeSettings on _VaultHomeScreenState {
 
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final accent = MacosUiTokens.accent(isDark);
+    final accent = MacosUiTokens.accentOf(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -202,7 +205,7 @@ extension _VaultHomeSettings on _VaultHomeScreenState {
   }) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final accent = MacosUiTokens.accent(isDark);
+    final accent = MacosUiTokens.accentOf(context);
     final isSelected = _desktopSettingsCategory == category;
     final compact = _isCompactDesktopSidebar(context);
 
@@ -226,7 +229,7 @@ extension _VaultHomeSettings on _VaultHomeScreenState {
             ),
             decoration: BoxDecoration(
               color: isSelected
-                  ? MacosUiTokens.selectedPillFill(isDark)
+                  ? MacosUiTokens.selectedPillFillOf(context)
                   : Colors.transparent,
               borderRadius: BorderRadius.circular(AppRadius.sm),
             ),
@@ -295,9 +298,12 @@ extension _VaultHomeSettings on _VaultHomeScreenState {
       SettingsCategory.importExport => const ImportExportSettingsScreen(
         showAppBar: false,
       ),
-      SettingsCategory.autofill => const AutofillSettingsScreen(
-        showAppBar: false,
-      ),
+      // A menu command or saved state can still ask for AutoFill on a copy
+      // that hides it: the Browsers page is where filling is set up there.
+      SettingsCategory.autofill =>
+        ref.watch(systemAutofillAvailableProvider)
+            ? const AutofillSettingsScreen(showAppBar: false)
+            : const BrowserExtensionSettingsScreen(showAppBar: false),
       SettingsCategory.browserExtension => const BrowserExtensionSettingsScreen(
         showAppBar: false,
       ),

@@ -726,26 +726,27 @@ nexxpassMixin(class FormDetectorMenu {
     return svg;
   }
 
-  _buildCircleAvatar(color, kind = 'login') {
+  _buildCircleAvatar(color, kind = 'login', size = 28) {
     const badge = document.createElement('span');
     const theme = this._getThemeTokens();
-    badge.style.cssText = `display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 6px; background: ${color || theme.secondaryBg}; color: ${color ? theme.primaryText : theme.text}; border: 1px solid ${theme.border}; box-sizing: border-box; flex: none;`;
+    const iconSize = size <= 28 ? 14 : 15;
+    badge.style.cssText = `display: inline-flex; align-items: center; justify-content: center; width: ${size}px; height: ${size}px; border-radius: 6px; background: ${color || theme.secondaryBg}; color: ${color ? theme.primaryText : theme.text}; border: 1px solid ${theme.border}; box-sizing: border-box; flex: none;`;
     if (kind === 'sparkle') {
-      badge.appendChild(this._svgShapes(15, [
+      badge.appendChild(this._svgShapes(iconSize, [
         ['path', { d: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z' }]
       ], '2.1'));
     } else if (kind === 'card') {
-      badge.appendChild(this._svgShapes(15, [
+      badge.appendChild(this._svgShapes(iconSize, [
         ['rect', { x: '2', y: '5', width: '20', height: '14', rx: '2.5' }],
         ['line', { x1: '2', y1: '10', x2: '22', y2: '10' }]
       ], '2'));
     } else if (kind === 'identity') {
-      badge.appendChild(this._svgShapes(15, [
+      badge.appendChild(this._svgShapes(iconSize, [
         ['circle', { cx: '12', cy: '8', r: '4' }],
         ['path', { d: 'M5 20a7 7 0 0 1 14 0' }]
       ], '2'));
     } else {
-      badge.appendChild(this._svgShapes(15, [
+      badge.appendChild(this._svgShapes(iconSize, [
         ['circle', { cx: '8.5', cy: '12', r: '3.5' }],
         ['path', { d: 'M12 12h9M18 12v3M21 12v2' }]
       ], '2.2'));
@@ -890,7 +891,7 @@ nexxpassMixin(class FormDetectorMenu {
     ].join('; ') + ';';
 
     const body = document.createElement('div');
-    body.style.cssText = 'padding: 8px; max-height: 280px; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 6px;';
+    body.style.cssText = 'padding: 6px; max-height: 280px; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 4px;';
 
     // 0. Access Blocked State (Revoked / Approval Required / Disabled)
     const accessCode = response?.error?.code || '';
@@ -1105,22 +1106,30 @@ nexxpassMixin(class FormDetectorMenu {
 
         const item = document.createElement('button');
         item.type = 'button';
-        item.style.cssText = `all: initial; display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; padding: 9px 10px; border-radius: 8px; background: ${theme.card}; border: 1px solid ${theme.border}; cursor: pointer; color: ${theme.text}; font-family: inherit;`;
+        const isLogin = kind === 'login';
+        item.style.cssText = isLogin
+          ? `all: initial; display: flex; align-items: center; gap: 9px; flex: 1; min-width: 0; box-sizing: border-box; padding: 5px 4px 5px 6px; border-radius: 6px; background: transparent; cursor: pointer; color: ${theme.text}; font-family: inherit;`
+          : `all: initial; display: flex; align-items: center; gap: 9px; width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 8px; background: ${theme.card}; border: 1px solid ${theme.border}; cursor: pointer; color: ${theme.text}; font-family: inherit;`;
         const rowPreview = this._previewTargetsFor(kind, fields, anchor);
         item._nexxpassPreviewTargets = rowPreview;
-        item.addEventListener('mouseenter', () => {
-          item.style.background = theme.cardHover;
-          this._showFillPreview(rowPreview);
-        });
-        item.addEventListener('mouseleave', () => {
-          item.style.background = theme.card;
-          this._clearFillPreview();
-        });
+        if (!isLogin) {
+          item.addEventListener('mouseenter', () => {
+            item.style.background = theme.cardHover;
+            this._showFillPreview(rowPreview);
+          });
+          item.addEventListener('mouseleave', () => {
+            item.style.background = theme.card;
+            this._clearFillPreview();
+          });
+        } else {
+          item.addEventListener('mouseenter', () => this._showFillPreview(rowPreview));
+          item.addEventListener('mouseleave', () => this._clearFillPreview());
+        }
 
         item.appendChild(this._buildCircleAvatar(this._pickAvatarColor(cred.title || cred.domain, idx, kind), kind));
 
         const left = document.createElement('div');
-        left.style.cssText = 'display: flex; flex-direction: column; overflow: hidden; flex: 1;';
+        left.style.cssText = 'display: flex; flex-direction: column; gap: 1px; overflow: hidden; min-width: 0; flex: 1;';
 
         const primary = document.createElement('span');
         const secondary = document.createElement('span');
@@ -1143,24 +1152,17 @@ nexxpassMixin(class FormDetectorMenu {
           secondary.textContent = [email !== primary.textContent ? email : '', fills].filter(Boolean).join(' · ') ||
             nexxpassT('identity');
         } else {
-          // Login row matches Browser extension · Chrome & Firefox.png (username bold, Site · Folder below)
+          // Login row: username bold on line 1, site · folder + compact pills on line 2
           primary.textContent = cred.username || cred.title || cred.domain || window.location.hostname;
           const siteLabel = cred.title || cred.domain || window.location.hostname;
           secondary.textContent = cred.folderName ? `${siteLabel} · ${cred.folderName}` : siteLabel;
         }
 
-        primary.style.cssText = `font-size: 13px; font-weight: 600; color: ${theme.text}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;`;
-        secondary.style.cssText = `font-size: 11px; color: ${theme.muted}; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;`;
+        primary.style.cssText = `font-size: 12.5px; font-weight: 600; line-height: 1.25; color: ${theme.text}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;`;
+        secondary.style.cssText = `font-size: 11px; line-height: 1.25; color: ${theme.muted}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;`;
 
         left.appendChild(primary);
-        if (secondary.textContent) left.appendChild(secondary);
-        item.appendChild(left);
-        if (kind !== 'totp') {
-          item._nexxpassFilter = { values: this._filterValuesOf(cred), primaryEl: primary, primaryText: primary.textContent };
-        }
-
-        // Compact 1Password-style right-side badges: Watchtower security hint, 2FA, or Last used
-        if (kind === 'login') {
+        if (isLogin) {
           const pills = [];
           const alerts = Array.isArray(cred.securityAlerts) ? cred.securityAlerts : [];
           if (window.location.protocol === 'http:' && cred.scheme === 'https') {
@@ -1172,9 +1174,11 @@ nexxpassMixin(class FormDetectorMenu {
           }
           if (cred.hasTotp || cred.totpCode) pills.push({ label: nexxpassT('has2faBadge'), warn: false });
           if (credentials.length > 1 && cred.lastUsed) pills.push({ label: nexxpassT('lastUsedBadge'), warn: false });
-          if (pills.length) {
-            const pillWrap = document.createElement('span');
-            pillWrap.style.cssText = 'display: inline-flex; align-items: center; gap: 4px; flex: none;';
+
+          if (secondary.textContent || pills.length) {
+            const subLine = document.createElement('div');
+            subLine.style.cssText = 'display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden;';
+            if (secondary.textContent) subLine.appendChild(secondary);
             for (const p of pills) {
               const pill = document.createElement('span');
               pill.textContent = p.label;
@@ -1182,14 +1186,20 @@ nexxpassMixin(class FormDetectorMenu {
                 pill.dataset.nexxpassSecurityHint = '1';
                 if (p.title) pill.title = p.title;
                 const warnBg = theme.isDark ? 'rgba(217, 119, 6, 0.18)' : 'rgba(217, 119, 6, 0.12)';
-                pill.style.cssText = `font-size: 10px; font-weight: 600; padding: 2px 6px; border-radius: 6px; background: ${warnBg}; color: ${theme.amber}; flex: none;`;
+                pill.style.cssText = `font-size: 9.5px; font-weight: 600; line-height: 1.2; padding: 1px 5px; border-radius: 4px; background: ${warnBg}; color: ${theme.amber}; flex: none;`;
               } else {
-                pill.style.cssText = `font-size: 10px; font-weight: 600; padding: 2px 6px; border-radius: 6px; background: ${theme.accentSoft}; color: ${theme.accentText}; flex: none;`;
+                pill.style.cssText = `font-size: 9.5px; font-weight: 600; line-height: 1.2; padding: 1px 5px; border-radius: 4px; background: ${theme.accentSoft}; color: ${theme.accentText}; flex: none;`;
               }
-              pillWrap.appendChild(pill);
+              subLine.appendChild(pill);
             }
-            item.appendChild(pillWrap);
+            left.appendChild(subLine);
           }
+        } else if (secondary.textContent) {
+          left.appendChild(secondary);
+        }
+        item.appendChild(left);
+        if (kind !== 'totp') {
+          item._nexxpassFilter = { values: this._filterValuesOf(cred), primaryEl: primary, primaryText: primary.textContent };
         }
 
         if (cred.totpCode && fields.formKind === 'totp') {
@@ -1233,15 +1243,14 @@ nexxpassMixin(class FormDetectorMenu {
             this._fillFormWithCredential(fields, cred.id);
           }
         });
-        if (kind === 'login') {
+        if (isLogin) {
           const rowWrap = document.createElement('div');
           rowWrap.style.cssText = 'display: flex; flex-direction: column; gap: 4px; width: 100%;';
 
           const rowLine = document.createElement('div');
-          rowLine.style.cssText = 'display: flex; align-items: stretch; gap: 4px; width: 100%;';
-          item.style.flex = '1';
-          item.style.minWidth = '0';
-          item.style.width = 'auto';
+          rowLine.style.cssText = `display: flex; align-items: center; gap: 2px; width: 100%; box-sizing: border-box; padding: 2px 4px 2px 2px; border-radius: 8px; background: ${theme.card}; border: 1px solid ${theme.border};`;
+          rowLine.addEventListener('mouseenter', () => { rowLine.style.background = theme.cardHover; });
+          rowLine.addEventListener('mouseleave', () => { rowLine.style.background = theme.card; });
 
           const moreBtn = document.createElement('button');
           moreBtn.type = 'button';
@@ -1250,10 +1259,10 @@ nexxpassMixin(class FormDetectorMenu {
           moreBtn.setAttribute('aria-label', nexxpassT('rowQuickActions'));
           moreBtn.setAttribute('aria-expanded', 'false');
           moreBtn.title = nexxpassT('rowQuickActions');
-          moreBtn.style.cssText = `all: initial; flex: none; width: 30px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; background: ${theme.card}; border: 1px solid ${theme.border}; color: ${theme.muted}; cursor: pointer;`;
+          moreBtn.style.cssText = `all: initial; flex: none; width: 26px; height: 26px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; background: transparent; color: ${theme.muted}; cursor: pointer;`;
           moreBtn.appendChild(this._svgIcon(['M5 12h.01', 'M12 12h.01', 'M19 12h.01']));
-          moreBtn.addEventListener('mouseenter', () => { moreBtn.style.background = theme.cardHover; moreBtn.style.color = theme.text; });
-          moreBtn.addEventListener('mouseleave', () => { moreBtn.style.background = theme.card; moreBtn.style.color = theme.muted; });
+          moreBtn.addEventListener('mouseenter', () => { moreBtn.style.background = theme.accentSoft; moreBtn.style.color = theme.text; });
+          moreBtn.addEventListener('mouseleave', () => { moreBtn.style.background = 'transparent'; moreBtn.style.color = theme.muted; });
 
           const quickTray = document.createElement('div');
           quickTray.dataset.nexxpassQuickTray = '1';
@@ -1531,10 +1540,16 @@ nexxpassMixin(class FormDetectorMenu {
       const search = document.createElement('button');
       search.type = 'button';
       search.dataset.nexxpassOpenInlineSearch = '1';
-      search.textContent = nexxpassT('searchVault');
-      search.style.cssText = `all: initial; display: block; width: 100%; box-sizing: border-box; padding: 8px 10px; margin-top: 2px; border-radius: 8px; font-family: inherit; font-size: 12px; font-weight: 600; color: ${theme.muted}; cursor: pointer; text-align: center;`;
-      search.addEventListener('mouseenter', () => { search.style.background = theme.cardHover; });
-      search.addEventListener('mouseleave', () => { search.style.background = 'transparent'; });
+      search.style.cssText = `all: initial; display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; box-sizing: border-box; padding: 6px 8px; margin-top: 2px; border-top: 1px solid ${theme.border}; border-radius: 0 0 6px 6px; font-family: inherit; font-size: 11.5px; font-weight: 550; color: ${theme.muted}; cursor: pointer;`;
+      search.appendChild(this._svgShapes(12, [
+        ['circle', { cx: '11', cy: '11', r: '7.5' }],
+        ['path', { d: 'm20 20-4.2-4.2' }]
+      ], '2.2'));
+      const searchLabel = document.createElement('span');
+      searchLabel.textContent = nexxpassT('searchVault');
+      search.appendChild(searchLabel);
+      search.addEventListener('mouseenter', () => { search.style.background = theme.cardHover; search.style.color = theme.text; });
+      search.addEventListener('mouseleave', () => { search.style.background = 'transparent'; search.style.color = theme.muted; });
       this._onTrustedClick(search, () => {
         this._enterInlineVaultSearch(popover, body, anchor, fields, theme);
       });

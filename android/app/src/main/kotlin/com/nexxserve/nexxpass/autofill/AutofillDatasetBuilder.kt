@@ -159,6 +159,10 @@ internal object AutofillDatasetBuilder {
             "fillForPackage",
             mapOf<String, Any?>("domain" to domain, "package" to matchTarget, "scheme" to scheme)
         )
+        // A blocked site or app gets nothing from NexxPass: no rows, no
+        // save prompt.
+        val policy = AutofillSitePolicy.from(raw)
+        if (policy.blocked) return null
 
         // Rust returns best-match-first: exact host, then subdomain, then
         // registrable domain, then title/notes heuristics. Before the cap
@@ -264,14 +268,21 @@ internal object AutofillDatasetBuilder {
             responseBuilder.setIgnoredIds(*login.ignoredIds.toTypedArray())
         }
 
-        if (saveOffersEnabled(context) && !AutofillSkipList.shouldSkipSave(
+        if (policy.saveAllowed && saveOffersEnabled(context) && !AutofillSkipList.shouldSkipSave(
                 packageName,
                 structure.activityComponent?.className,
                 LOGIN_RECORD_TYPE,
                 excludedPackages(context)
             )
         ) {
-            attachSaveInfo(responseBuilder, distinctUsernames, distinctPasswords, isCompatMode)
+            attachSaveInfo(
+                responseBuilder,
+                distinctUsernames,
+                distinctPasswords,
+                isCompatMode,
+                context,
+                SaveSite(domain.ifEmpty { packageName }, policy.insecure),
+            )
         }
 
         return responseBuilder.build()

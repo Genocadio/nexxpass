@@ -1,11 +1,15 @@
 package com.nexxserve.nexxpass.autofill
 
+import android.content.Context
 import android.os.Build
+import android.service.autofill.CustomDescription
 import android.service.autofill.FillResponse
 import android.service.autofill.SaveInfo
 import android.util.Log
 import android.view.autofill.AutofillId
+import android.widget.RemoteViews
 import androidx.annotation.RequiresApi
+import com.nexxserve.nexxpass.R
 import com.nexxserve.nexxpass.autofill.NexxPassAutofillService.Companion.isCompatMode
 
 /**
@@ -29,7 +33,9 @@ internal object AutofillSaveInfoBuilder {
         responseBuilder: FillResponse.Builder,
         usernameIds: List<AutofillId>,
         passwordIds: List<AutofillId>,
-        isCompatMode: Boolean = false
+        isCompatMode: Boolean = false,
+        context: Context? = null,
+        site: SaveSite? = null,
     ): Boolean {
         // Compatibility mode gets no SaveInfo, and the reason is
         // twofold.  Password values in a legacy/compat structure can arrive
@@ -61,6 +67,7 @@ internal object AutofillSaveInfoBuilder {
         if (plan.optional.isNotEmpty()) {
             saveInfoBuilder.setOptionalIds(plan.optional.toTypedArray())
         }
+        decorate(saveInfoBuilder, context, site)
         responseBuilder.setSaveInfo(saveInfoBuilder.build())
         return true
     }
@@ -80,7 +87,9 @@ internal object AutofillSaveInfoBuilder {
     fun attachCardSaveInfo(
         responseBuilder: FillResponse.Builder,
         card: ParsedCard,
-        isCompatMode: Boolean = false
+        isCompatMode: Boolean = false,
+        context: Context? = null,
+        site: SaveSite? = null,
     ): Boolean {
         if (isCompatMode) {
             Log.i(TAG, "attachCardSaveInfo: skipped (compatibility mode)")
@@ -96,6 +105,7 @@ internal object AutofillSaveInfoBuilder {
         if (optional.isNotEmpty()) {
             saveInfoBuilder.setOptionalIds(optional.toTypedArray())
         }
+        decorate(saveInfoBuilder, context, site)
         responseBuilder.setSaveInfo(saveInfoBuilder.build())
         Log.i(
             TAG,
@@ -123,7 +133,9 @@ internal object AutofillSaveInfoBuilder {
     fun attachIdentitySaveInfo(
         responseBuilder: FillResponse.Builder,
         identity: ParsedIdentity,
-        isCompatMode: Boolean = false
+        isCompatMode: Boolean = false,
+        context: Context? = null,
+        site: SaveSite? = null,
     ): Boolean {
         if (isCompatMode) {
             Log.i(TAG, "attachIdentitySaveInfo: skipped (compatibility mode)")
@@ -145,11 +157,35 @@ internal object AutofillSaveInfoBuilder {
         if (rest.isNotEmpty()) {
             saveInfoBuilder.setOptionalIds(rest.toTypedArray())
         }
+        decorate(saveInfoBuilder, context, site)
         responseBuilder.setSaveInfo(saveInfoBuilder.build())
         Log.i(
             TAG,
             "attachIdentitySaveInfo: optional=${optional.size}"
         )
         return true
+    }
+
+    /**
+     * What every save prompt from a known site carries: on a plain-http page
+     * a warning line with an icon, and on Android 11+ a "Never" button that
+     * puts the site (or app) on the blocklist ([SaveNeverReceiver]).
+     */
+    private fun decorate(builder: SaveInfo.Builder, context: Context?, site: SaveSite?) {
+        if (context == null || site == null) return
+        if (site.insecure) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                val note = RemoteViews(context.packageName, R.layout.autofill_save_insecure)
+                builder.setCustomDescription(CustomDescription.Builder(note).build())
+            } else {
+                builder.setDescription(context.getString(R.string.autofill_save_insecure))
+            }
+        }
+        if (site.site.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            builder.setNegativeAction(
+                SaveInfo.NEGATIVE_BUTTON_STYLE_NEVER,
+                SaveNeverReceiver.sender(context, site.site),
+            )
+        }
     }
 }

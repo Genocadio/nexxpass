@@ -339,8 +339,10 @@ nexxpassMixin(class FormDetectorInlineMenu {
     for (const row of rows) {
       const visible = shown.has(row);
       const wrap = row._nexxpassRowWrap || row;
-      row.style.display = visible ? '' : 'none';
-      if (wrap !== row) wrap.style.display = visible ? '' : 'none';
+      // Never clear `style.display = ''`: rows use `all: initial; display: flex`,
+      // so clearing `display` resets to `inline` and stacks flex children vertically.
+      row.style.display = visible ? 'flex' : 'none';
+      if (wrap !== row) wrap.style.display = visible ? 'flex' : 'none';
       if (!visible && row._nexxpassQuickTray) row._nexxpassQuickTray.style.display = 'none';
       if (!visible && row === this._menuHighlight) this._menuHighlight = null;
     }
@@ -374,8 +376,9 @@ nexxpassMixin(class FormDetectorInlineMenu {
     }
     const len = Array.from(query.trim()).length;
     const chars = Array.from(text);
+    const theme = this._getThemeTokens();
     const strong = document.createElement('span');
-    strong.style.cssText = 'all: unset; font-weight: 800; text-decoration: underline; text-underline-offset: 2px;';
+    strong.style.cssText = `all: unset; font-weight: 750; background: ${theme.accentSoft}; border-radius: 3px; padding: 0 1px;`;
     strong.textContent = chars.slice(at.start, at.start + len).join('');
     el.append(chars.slice(0, at.start).join(''), strong, chars.slice(at.start + len).join(''));
   }

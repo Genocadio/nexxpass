@@ -14,7 +14,7 @@ extension _VaultHomeDesktopSidebar on _VaultHomeScreenState {
 
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final accent = MacosUiTokens.accent(isDark);
+    final accent = MacosUiTokens.accentOf(context);
     final allRecords = ref.watch(recordsProvider);
     final favoriteCount = allRecords.where((r) => r.favorite).length;
     final syncState = SyncEngine.instance.stateNotifier.value;
@@ -66,7 +66,7 @@ extension _VaultHomeDesktopSidebar on _VaultHomeScreenState {
                         decoration: BoxDecoration(
                           borderRadius: AppRadius.radiusSm,
                           color: selected
-                              ? MacosUiTokens.selectedPillFill(isDark)
+                              ? MacosUiTokens.selectedPillFillOf(context)
                               : Colors.transparent,
                         ),
                         child: Stack(
@@ -107,7 +107,7 @@ extension _VaultHomeDesktopSidebar on _VaultHomeScreenState {
                     ),
                     decoration: BoxDecoration(
                       color: selected
-                          ? MacosUiTokens.selectedPillFill(isDark)
+                          ? MacosUiTokens.selectedPillFillOf(context)
                           : Colors.transparent,
                       borderRadius: BorderRadius.circular(AppRadius.sm),
                     ),
@@ -509,7 +509,9 @@ extension _VaultHomeDesktopSidebar on _VaultHomeScreenState {
                         for (final (type, label, icon) in items)
                           InkWell(
                             borderRadius: BorderRadius.circular(AppRadius.md),
-                            hoverColor: MacosUiTokens.selectedPillFill(isDark),
+                            hoverColor: MacosUiTokens.selectedPillFillOf(
+                              context,
+                            ),
                             onTap: () {
                               Navigator.of(dialogContext).pop();
                               _setState(() {

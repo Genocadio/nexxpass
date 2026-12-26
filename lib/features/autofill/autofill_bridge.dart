@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -57,6 +58,26 @@ Future<void> runAutofillBridge() async {
 ///
 /// Called from [autofillMain] (background engine) and from `main()` (main
 /// engine, which the AutofillService reaches via the cached engine).
+bool _followingBlocklist = false;
+
+/// Keeps the Android autofill service's copy of the blocklist current: the
+/// whole list now, then every change. The service reads its copy before it
+/// asks this bridge anything, so a blocked site gets nothing even while the
+/// vault is locked. Called once by the main engine's bootstrap; off Android
+/// the platform call does nothing.
+void followBlocklistOnAndroid() {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+  if (_followingBlocklist) return;
+  _followingBlocklist = true;
+  void push() => unawaited(
+    AutofillPlatformService.instance.setBlockedSites(
+      SettingsStore.captureBlacklist,
+    ),
+  );
+  push();
+  SettingsStore.captureBlacklistChanges.addListener(push);
+}
+
 void registerAutofillBridgeHandler() {
   kAutofillBridgeChannel.setMethodCallHandler(_handleAutofillCall);
   // The AutofillService treats a silent bridge as a locked vault, so this line
@@ -86,6 +107,14 @@ Future<Object?> _handleAutofillCall(MethodCall call) async {
         ExternalLock.onLocked?.call();
       }
       return locked;
+    case 'blockCaptureSite':
+      // A save prompt's "Never": keep NexxPass out of this site from now on.
+      // Answers the entry stored (empty when the site was not usable), which
+      // the service also keeps in its own copy of the list.
+      final entry = SettingsStore.normalizeBlacklistEntry(
+        _argString(call.arguments, 'site'),
+      );
+      return SettingsStore.blockCaptureSite(entry) ? entry : '';
     case 'fillForPackage':
       return _recordsForPackage(call.arguments);
     case 'listRecords':
@@ -184,18 +213,34 @@ Future<Object?> _handleAutofillCall(MethodCall call) async {
 /// record may be offered, and `scheme` is the page's scheme.
 /// Returns:
 /// `{'unlocked': bool, 'records': [{'uuid', 'title', 'username',
-/// 'recordType', 'cardBrand'}, ...]}`.
+/// 'recordType', 'cardBrand'}, ...], ...savePolicy}`, where the save policy
+/// ([autofillSitePolicy]) says whether the site is blocked, whether the page
+/// is plain http, and whether a save there would be kept.
+@visibleForTesting
+Future<Map<String, Object?>> recordsForPackageForTest(Object? arguments) =>
+    _recordsForPackage(arguments);
+
 Future<Map<String, Object?>> _recordsForPackage(Object? arguments) async {
+  final domain = _argString(arguments, 'domain');
+  final package = _argString(arguments, 'package');
+  final policy = autofillSitePolicy(
+    domain: domain,
+    package: package,
+    scheme: _argString(arguments, 'scheme'),
+  );
   final unlocked = await VaultService.instance.isUnlockedAsync();
-  if (!unlocked) {
-    return const {'unlocked': false, 'records': <Map<String, Object?>>[]};
+  // A blocked site is offered nothing, locked or not.
+  if (!unlocked || policy['blocked'] == true) {
+    return {
+      'unlocked': unlocked,
+      'records': const <Map<String, Object?>>[],
+      ...policy,
+    };
   }
 
   // The request goes to Rust as the service sent it: which record types the
   // form may see and the https-on-http refusal are decided there
   // (`vault/autofill_match.rs`), the one matcher every path shares.
-  final domain = _argString(arguments, 'domain');
-  final package = _argString(arguments, 'package');
   List<rust.AutofillRecord> matches = [];
   if (domain.isNotEmpty || package.isNotEmpty) {
     try {
@@ -224,6 +269,32 @@ Future<Map<String, Object?>> _recordsForPackage(Object? arguments) async {
           'favorite': record.favorite,
         },
     ],
+    ...policy,
+  };
+}
+
+/// What the blocklist and the http rule allow for one autofill request:
+/// `blocked` (the site or app is on the blocklist: no suggestions, no save
+/// prompt), `insecure` (a plain-http page off this machine: the save prompt
+/// warns) and `saveAllowed` (a save here would be kept, see
+/// [SettingsStore.isUrlAllowedForCapture]).
+@visibleForTesting
+Map<String, Object?> autofillSitePolicy({
+  required String domain,
+  required String package,
+  required String scheme,
+}) {
+  final blocked =
+      SettingsStore.isDomainBlacklisted(domain) ||
+      SettingsStore.isDomainBlacklisted(package);
+  final url = domain.isEmpty
+      ? ''
+      : (scheme.isEmpty ? domain : '$scheme://$domain');
+  return {
+    'blocked': blocked,
+    'insecure': SettingsStore.isInsecureUrl(url),
+    'saveAllowed':
+        !blocked && SettingsStore.isUrlAllowedForCapture(url, domain: package),
   };
 }
 

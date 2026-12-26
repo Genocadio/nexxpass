@@ -22,10 +22,16 @@ class MacosUiTokens {
   static const Color accentLight = AppPalette.inkLight;
   static const Color accentDark = AppPalette.inkDark;
 
-  static Color accent(bool isDark) => isDark ? accentDark : accentLight;
+  /// The accent the user picked (Settings › General › Accent color), from
+  /// the theme. With the default NexxPass accent this is [accentLight] or
+  /// [accentDark], the brand ink.
+  static Color accentOf(BuildContext context) =>
+      Theme.of(context).colorScheme.primary;
 
-  /// Text or icon colour on an [accent] background.
-  static Color onAccent(bool isDark) => AppPalette.onAccent(isDark);
+  /// Text or icon colour on an [accentOf] background: readable on any
+  /// accent, the brand's own on the default.
+  static Color onAccentOf(BuildContext context) =>
+      Theme.of(context).colorScheme.onPrimary;
 
   /// Flat neutral canvas (kept as a gradient for existing callers).
   static LinearGradient windowBackdropGradient(bool isDark) => LinearGradient(
@@ -54,8 +60,11 @@ class MacosUiTokens {
 
   static Color pillFill(bool isDark) => AppPalette.subtle(isDark);
 
-  static Color selectedPillFill(bool isDark) =>
-      accent(isDark).withValues(alpha: isDark ? 0.14 : 0.08);
+  /// Tint behind a selected row or pill, from the chosen accent.
+  static Color selectedPillFillOf(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return accentOf(context).withValues(alpha: isDark ? 0.14 : 0.08);
+  }
 
   // State colours. Purple and teal are neutral now: a chart still tells
   // five categories apart (red, amber, ink, grey, green) without new hues.
@@ -81,7 +90,7 @@ class MacosStepProgressBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final activeColor = MacosUiTokens.accent(isDark);
+    final activeColor = MacosUiTokens.accentOf(context);
     final trackColor = isDark
         ? Colors.white.withValues(alpha: 0.12)
         : Colors.black.withValues(alpha: 0.10);
@@ -142,7 +151,7 @@ class MacosSelectionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final accent = MacosUiTokens.accent(isDark);
+    final accent = MacosUiTokens.accentOf(context);
 
     return Material(
       color: Colors.transparent,
@@ -184,7 +193,7 @@ class MacosSelectionCard extends StatelessWidget {
                 child: Icon(
                   icon,
                   color: selected
-                      ? MacosUiTokens.onAccent(isDark)
+                      ? MacosUiTokens.onAccentOf(context)
                       : Colors.white,
                   size: 20,
                 ),
@@ -590,7 +599,7 @@ class MacosChoiceChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = MacosUiTokens.accent(isDark);
+    final accent = MacosUiTokens.accentOf(context);
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -601,7 +610,7 @@ class MacosChoiceChip extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
           decoration: BoxDecoration(
             color: selected
-                ? MacosUiTokens.selectedPillFill(isDark)
+                ? MacosUiTokens.selectedPillFillOf(context)
                 : MacosUiTokens.pillFill(isDark),
             borderRadius: BorderRadius.circular(AppRadius.sm),
             border: Border.all(
@@ -649,7 +658,7 @@ class MacosGlassPillButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = MacosUiTokens.accent(isDark);
+    final accent = MacosUiTokens.accentOf(context);
     final isDisabled = onPressed == null;
     final foreground = primary
         ? Colors.white.withValues(alpha: isDisabled ? 0.6 : 1.0)
@@ -709,12 +718,11 @@ class MacosSettingsTag extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = MacosUiTokens.accent(isDark);
+    final accent = MacosUiTokens.accentOf(context);
     final pill = Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       decoration: BoxDecoration(
-        color: MacosUiTokens.selectedPillFill(isDark),
+        color: MacosUiTokens.selectedPillFillOf(context),
         borderRadius: BorderRadius.circular(AppRadius.sm),
       ),
       child: Text(
@@ -761,7 +769,7 @@ class MacosSearchPill extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
-    final accent = MacosUiTokens.accent(isDark);
+    final accent = MacosUiTokens.accentOf(context);
 
     return ListenableBuilder(
       listenable: Listenable.merge([focusNode, controller]),
@@ -881,7 +889,7 @@ class MacosGlassDialog extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
-    final accent = iconColor ?? MacosUiTokens.accent(isDark);
+    final accent = iconColor ?? MacosUiTokens.accentOf(context);
 
     Widget dialogCard = Dialog(
       backgroundColor: Colors.transparent,

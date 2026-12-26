@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -177,13 +180,20 @@ final allowInsecureCapturesProvider =
     );
 
 /// Domains and app package IDs excluded from credential capture and autofill.
+/// Follows [SettingsStore.captureBlacklistChanges], so a site blocked from a
+/// save prompt appears here even while the settings screen is open.
 final captureBlacklistProvider =
-    StateNotifierProvider<PersistedNotifier<List<String>>, List<String>>(
-      (ref) => PersistedNotifier<List<String>>(
+    StateNotifierProvider<PersistedNotifier<List<String>>, List<String>>((ref) {
+      final notifier = PersistedNotifier<List<String>>(
         SettingsStore.captureBlacklist,
         (v) => SettingsStore.captureBlacklist = v,
-      ),
-    );
+      );
+      final changes = SettingsStore.captureBlacklistChanges;
+      void follow() => notifier.syncFromNative(changes.value, (_) {});
+      changes.addListener(follow);
+      ref.onDispose(() => changes.removeListener(follow));
+      return notifier;
+    });
 
 /// Live native macOS system accent color listener.
 final macOsLiveAccentColorProvider = StateProvider<Color?>((ref) {
@@ -196,6 +206,35 @@ final macOsLiveAccentColorProvider = StateProvider<Color?>((ref) {
   ref.onDispose(() => notifier.removeListener(listener));
   return notifier.value;
 });
+
+/// Whether system AutoFill can be offered: always off macOS; on macOS only
+/// in a team-signed copy (docs/macos-no-devlicense.md).
+final systemAutofillAvailableProvider = Provider<bool>((ref) {
+  if (kIsWeb || !Platform.isMacOS) return true;
+  return ref.watch(_macTeamSignedProvider);
+});
+
+/// Whether Touch ID unlock can be turned on: always off macOS; on macOS in
+/// a team-signed copy, or a Debug build (which keeps its own key store).
+final biometricUnlockAvailableProvider = Provider<bool>((ref) {
+  if (kIsWeb || !Platform.isMacOS) return true;
+  return ref.watch(_macTeamSignedProvider) || ref.watch(_macDebugBuildProvider);
+});
+
+final _macTeamSignedProvider = _notifierProvider(
+  SystemThemeService.macTeamSigned,
+);
+final _macDebugBuildProvider = _notifierProvider(
+  SystemThemeService.macDebugBuild,
+);
+
+StateProvider<bool> _notifierProvider(ValueNotifier<bool> notifier) =>
+    StateProvider<bool>((ref) {
+      void listener() => ref.controller.state = notifier.value;
+      notifier.addListener(listener);
+      ref.onDispose(() => notifier.removeListener(listener));
+      return notifier.value;
+    });
 
 /// Resolves a named color token string to a concrete [Color].
 Color resolveAccentColor(String setting, {bool isMac = false}) {

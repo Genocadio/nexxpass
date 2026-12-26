@@ -236,6 +236,12 @@
             </intent-filter>
         </activity>
 
+        <!-- A save prompt's "Never": adds the site or app to the blocklist.
+             Reached only through the app's own immutable PendingIntent. -->
+        <receiver
+            android:name=".autofill.SaveNeverReceiver"
+            android:exported="false" />
+
         <!-- Clipboard auto-clear receiver: triggered by AlarmManager on process death -->
         <receiver
             android:name=".ClipboardClearReceiver"

@@ -200,6 +200,9 @@ class SaveConfirmActivity : Activity() {
         val content = LayoutInflater.from(dialogContext)
             .inflate(R.layout.autofill_save_confirm_content, null)
         content.findViewById<TextView>(R.id.autofill_confirm_message).text = message
+        if (AutofillSitePolicy.isInsecureUrl(item.optString("url"))) {
+            content.findViewById<View>(R.id.autofill_confirm_insecure).visibility = View.VISIBLE
+        }
         content.findViewById<View>(R.id.autofill_app_identity).bindAppIdentity(
             AppIdentity.resolve(this, item.optString(AppIdentity.ARG_SOURCE_PACKAGE))
         )

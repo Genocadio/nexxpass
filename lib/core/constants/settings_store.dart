@@ -192,7 +192,9 @@ class SettingsStore {
 
   // Capture & Autofill policy:
   // - Insecure (non-HTTPS) captures are off by default.
-  // - Blacklist blocks capture & autofill for matching domains/app packages.
+  // - The blocklist keeps NexxPass out of matching sites and app packages:
+  //   nothing is saved there and nothing is offered for filling (Android
+  //   autofill, the browser extension and macOS AutoFill all check it).
   static bool? _inMemoryAllowInsecureCaptures;
   static List<String>? _inMemoryCaptureBlacklist;
 
@@ -220,6 +222,22 @@ class SettingsStore {
           ..sort();
     _inMemoryCaptureBlacklist = cleaned;
     _prefs?.setStringList('capture_blacklist', cleaned);
+    captureBlacklistChanges.value = List<String>.unmodifiable(cleaned);
+  }
+
+  /// The blocklist as it changes, so a settings screen that is open when a
+  /// save prompt's "Never" adds a site shows it, and never writes back a
+  /// list without it.
+  static final ValueNotifier<List<String>> captureBlacklistChanges =
+      ValueNotifier(const <String>[]);
+
+  /// Adds one site or app package to the blocklist. Returns false when
+  /// [raw] is not a usable entry.
+  static bool blockCaptureSite(String raw) {
+    final entry = normalizeBlacklistEntry(raw);
+    if (entry.isEmpty) return false;
+    captureBlacklist = [...captureBlacklist, entry];
+    return true;
   }
 
   static String normalizeBlacklistEntry(String raw) {
@@ -234,6 +252,20 @@ class SettingsStore {
       }
     } else {
       s = s.split('/').first;
+    }
+    if (s.startsWith('[')) {
+      // A bracketed IPv6 address, with or without a port.
+      final end = s.indexOf(']');
+      s = end > 0 ? s.substring(1, end) : '';
+    } else if (s.indexOf(':') == s.lastIndexOf(':')) {
+      // One colon is a port; more is a bare IPv6 address, kept whole.
+      s = s.split(':').first;
+    }
+    while (s.startsWith('*.') || s.startsWith('.')) {
+      s = s.substring(s.startsWith('*.') ? 2 : 1);
+    }
+    while (s.endsWith('.')) {
+      s = s.substring(0, s.length - 1);
     }
     if (s.startsWith('www.')) s = s.substring(4);
     return s;
@@ -255,21 +287,23 @@ class SettingsStore {
     if (isDomainBlacklisted(rawUrl) || isDomainBlacklisted(domain)) {
       return false;
     }
-    if (!allowInsecureCaptures && rawUrl != null) {
-      final lower = rawUrl.trim().toLowerCase();
-      if (lower.startsWith('http://')) {
-        final host = Uri.tryParse(lower)?.host ?? '';
-        final isLoopback =
-            host == 'localhost' ||
-            host == '127.0.0.1' ||
-            host == '::1' ||
-            host.endsWith('.localhost');
-        if (!isLoopback) {
-          return false;
-        }
-      }
-    }
+    if (!allowInsecureCaptures && isInsecureUrl(rawUrl)) return false;
     return true;
+  }
+
+  /// Whether [rawUrl] is a plain `http://` page off this machine: anyone on
+  /// the network path can read or change it. Loopback addresses
+  /// (`localhost`, `127.0.0.1`, `::1`, `*.localhost`) are not.
+  static bool isInsecureUrl(String? rawUrl) {
+    final lower = rawUrl?.trim().toLowerCase() ?? '';
+    if (!lower.startsWith('http://')) return false;
+    final host = Uri.tryParse(lower)?.host ?? '';
+    final isLoopback =
+        host == 'localhost' ||
+        host == '127.0.0.1' ||
+        host == '::1' ||
+        host.endsWith('.localhost');
+    return !isLoopback;
   }
 
   // Cloud Backup & Sync: Default false (100% local by default).

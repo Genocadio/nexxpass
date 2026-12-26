@@ -28,6 +28,26 @@ changing any of it are in `CLAUDE.md` §5 (macOS).
 | Notarized distribution | Developer ID signing, hardened runtime, timestamp | Gatekeeper warns on other Macs; fine for local use |
 | `com.apple.security.application-groups` on the app | Needs a team prefix | Left commented out in `macos/Runner/*.entitlements`; the app reaches the group container through a temporary-exception path instead (below) |
 
+## What the app shows
+
+The app checks its own signature at start (`getSigningInfo` on the
+`macos_window` channel, from `FillPeer.ownTeamIdentifier()`) and offers only
+what this copy can do:
+
+- **No Team ID**: the AutoFill settings page, its sidebar entry and the
+  app menu's **AutoFill & Passkeys…** are hidden. A request for that page
+  opens Browsers instead.
+- **No Team ID, Release build**: **Unlock with Touch ID**, **Also allow
+  Apple Watch** and **Require master password** (Security) are hidden,
+  unless Touch ID unlock is already on, so it can still be turned off. Debug
+  builds keep them: their key store needs no team.
+- **Allow insecure HTTP captures** is under Browsers on every Mac copy: it
+  governs the extension's save prompts. The AutoFill page no longer shows
+  **Show inline suggestions**, which the Mac never used.
+
+Until the native answer arrives the hidden items stay hidden. Signing the
+app with a team identity brings them back; nothing else changes.
+
 ## How the build is put together
 
 ### App and helpers

@@ -170,9 +170,6 @@
   "save": {
     "message": "Enregistrer"
   },
-  "neverForSite": {
-    "message": "Jamais pour ce site"
-  },
   "savePasskeyFor": {
     "message": "Enregistrer la clé d’accès pour $SITE$ ?",
     "placeholders": {
@@ -567,7 +564,15 @@
     "message": "Aucune icône dans les champs. Faites un clic droit sur un champ ou utilisez le raccourci clavier."
   },
   "browserPmNotice": {
-    "message": "Le remplissage automatique de Chrome est aussi activé (mots de passe, adresses ou cartes) : vous pourriez voir deux listes de suggestions. Le désactiver ?"
+    "message": "Le remplissage automatique de $BROWSER$ est aussi activé (mots de passe, adresses ou cartes) : vous pourriez voir deux listes de suggestions. Le désactiver ?",
+    "placeholders": {
+      "browser": {
+        "content": "$1"
+      }
+    }
+  },
+  "browserPmNoticeFirefox": {
+    "message": "Le gestionnaire de mots de passe intégré de Firefox est aussi activé : vous pourriez voir deux listes de suggestions. Le désactiver ?"
   },
   "browserPmTurnOff": {
     "message": "Désactiver"
@@ -822,5 +827,35 @@
   },
   "optAliasSaved": {
     "message": "Enregistré"
+  },
+  "saveInsecureNote": {
+    "message": "Non sécurisée : cette page n’utilise pas HTTPS"
+  },
+  "moreOptions": {
+    "message": "Plus"
+  },
+  "neverAskForSite": {
+    "message": "Ne plus proposer d’enregistrer sur ce site"
+  },
+  "blockSite": {
+    "message": "Bloquer NexxPass sur ce site"
+  },
+  "blockSiteHint": {
+    "message": "Rien n’est enregistré ni rempli ici. Annulable dans NexxPass › Settings › Security › Blocked sites and apps."
+  },
+  "blockSiteFailed": {
+    "message": "Impossible de joindre NexxPass pour bloquer ce site."
+  },
+  "optNeverSaveTitle": {
+    "message": "Pas de proposition d’enregistrer"
+  },
+  "optNeverSaveBody": {
+    "message": "Sites pour lesquels vous avez choisi « Ne plus proposer d’enregistrer sur ce site ». Seul ce navigateur cesse de demander ; le remplissage fonctionne toujours. Pour tenir NexxPass entièrement à l’écart d’un site, choisissez « Bloquer NexxPass sur ce site », géré dans NexxPass › Settings › Security › Blocked sites and apps."
+  },
+  "optNoNeverSaveSites": {
+    "message": "Aucun site pour l’instant."
+  },
+  "optRemoveSite": {
+    "message": "Retirer"
   }
 }

@@ -370,7 +370,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen>
     final isMac =
         !kIsWeb && (isMacOSUi || theme.platform == TargetPlatform.macOS);
     final accent = isMac
-        ? MacosUiTokens.accent(isDark)
+        ? MacosUiTokens.accentOf(context)
         : theme.colorScheme.primary;
     final skipBlur = !kIsWeb && Platform.isAndroid;
     final isLoading = ref.watch(authLoadingProvider);

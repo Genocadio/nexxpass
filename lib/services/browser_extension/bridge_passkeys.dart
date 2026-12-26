@@ -206,6 +206,7 @@ Future<Map<String, dynamic>> _handleRegisterPasskey(
     folderUuid: folderUuid,
   );
   await BrowserExtensionBridge.syncMenuBarItems();
+  BrowserExtensionBridge.notifyRecordsChanged();
   return _ok(id, {
     'recordUuid': result.recordUuid,
     'registrationResponseJson': result.responseJson,

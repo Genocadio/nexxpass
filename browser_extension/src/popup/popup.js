@@ -1231,18 +1231,27 @@ class PopupController {
 }
 
 /**
- * Chrome's own password manager shows its list on the same click as
- * NexxPass's. Offer once to turn off its password saving (the privacy API
- * the options page also uses); "Not now" hides the offer for good.
+ * Detects the host browser name so browser-specific prompts (like turning off
+ * the built-in password manager) never show "Chrome" on Firefox, Edge, or Brave.
  */
+function detectBrowserName() {
+  const ua = navigator.userAgent || '';
+  if (/\bFirefox\//i.test(ua)) return 'Firefox';
+  if (/\bEdg\//i.test(ua)) return 'Edge';
+  if (/\bOPR\//i.test(ua)) return 'Opera';
+  if (navigator.brave) return 'Brave';
+  return 'Chrome';
+}
+
 /**
- * Chrome's own autofill next to NexxPass means two suggestion lists. Offer
- * to turn off what overlaps: password saving always, address and card
- * autofill only while NexxPass suggests those itself (Chrome only; Firefox
- * has no such settings for extensions).
+ * The browser's own autofill next to NexxPass means two suggestion lists.
+ * Offer once to turn off what overlaps: password saving on both Firefox and
+ * Chromium, plus address and card autofill on Chromium while NexxPass suggests
+ * those itself.
  */
 async function offerToTurnOffBrowserPasswordManager() {
   const notice = document.getElementById('browserPmNotice');
+  const noticeText = document.getElementById('browserPmNoticeText');
   const services = chrome.privacy?.services;
   if (!notice || !services?.passwordSavingEnabled) return;
   let toTurnOff = [];
@@ -1263,6 +1272,13 @@ async function offerToTurnOffBrowserPasswordManager() {
     return;
   }
   if (!toTurnOff.length) return;
+  if (noticeText) {
+    const browserName = detectBrowserName();
+    const isFirefox = browserName === 'Firefox';
+    noticeText.textContent = isFirefox
+      ? t('browserPmNoticeFirefox')
+      : t('browserPmNotice', browserName);
+  }
   notice.classList.remove('hidden');
   document.getElementById('browserPmTurnOff')?.addEventListener('click', async () => {
     for (const setting of toTurnOff) {

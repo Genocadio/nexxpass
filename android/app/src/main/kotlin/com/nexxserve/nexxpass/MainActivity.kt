@@ -312,6 +312,11 @@ class MainActivity : FlutterFragmentActivity() {
                     val list = AutofillPrefs.excludedPackages(this).sorted()
                     result.success(list)
                 }
+                "setBlockedSites" -> {
+                    val sites = call.argument<List<String>>("sites") ?: emptyList()
+                    com.nexxserve.nexxpass.autofill.AutofillPrefs.setBlockedSites(this, sites)
+                    result.success(null)
+                }
                 "setExcludedPackages" -> {
                     val raw = call.argument<List<String>>("packages") ?: emptyList()
                     val normalized = raw

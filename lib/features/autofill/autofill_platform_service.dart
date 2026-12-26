@@ -69,6 +69,11 @@ abstract class AutofillPlatformService {
   /// Replaces the persisted set of excluded Android package names.
   Future<List<String>> setExcludedPackages(List<String> packages);
 
+  /// Hands the blocklist to the Android autofill service, which keeps its
+  /// own copy so a blocked site gets nothing even while the vault is locked.
+  /// Does nothing off Android.
+  Future<void> setBlockedSites(List<String> sites) async {}
+
   /// Lists launchable installed Android apps (`packageName` + `label`) for
   /// picking an app to exclude. Returns empty on non-Android platforms.
   Future<List<Map<String, String>>> listInstalledApps();
@@ -286,6 +291,17 @@ class ChannelAutofillPlatformService extends AutofillPlatformService {
       return packages;
     } on MissingPluginException {
       return packages;
+    }
+  }
+
+  @override
+  Future<void> setBlockedSites(List<String> sites) async {
+    try {
+      await _channel.invokeMethod<void>('setBlockedSites', {'sites': sites});
+    } on PlatformException {
+      // Best-effort: the app's own check still runs once unlocked.
+    } on MissingPluginException {
+      // Not Android, or an engine without the activity's channels.
     }
   }
 

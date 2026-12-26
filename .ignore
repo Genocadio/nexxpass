@@ -1,0 +1,56 @@
+# Agent context filter — read by ripgrep (grep/glob) in Claude Code, OpenCode, Freebuff search.
+# Complements .gitignore: also hides *tracked* heavy/generated files and secrets.
+
+# --- Build & dependency artifacts ---
+build/
+**/build/
+target/
+**/target/
+.dart_tool/
+.gradle/
+dist/
+coverage/
+.idea/
+.freebuff/
+.git/
+**/node_modules/
+**/Pods/
+**/ephemeral/
+macos/Flutter/ephemeral/
+
+# --- Reference / scratch / binary assets ---
+ui_ref/
+.tmp_refs/
+.tmp_test_apps/
+**/*.png
+**/*.jpg
+**/*.jpeg
+**/*.webp
+**/*.ico
+**/*.pdf
+**/*.ttf
+**/*.woff2
+
+# --- Lockfiles ---
+*.lock
+**/*.lock
+pubspec.lock
+Cargo.lock
+package-lock.json
+Podfile.lock
+
+# --- Generated code (never hand-edited) ---
+lib/core/rust/frb_generated*
+**/*.freezed.dart
+**/*.g.dart
+.flutter-plugins-dependencies
+
+# --- Secrets & OS junk ---
+.env
+.env.*
+!.env.example
+**/*.pem
+**/*.key
+**/*.keystore
+**/*.jks
+**/.DS_Store

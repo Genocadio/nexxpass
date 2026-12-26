@@ -15,7 +15,7 @@ extension _VaultHomeMonitorMacos on _VaultHomeScreenState {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
-    final accent = MacosUiTokens.accent(isDark);
+    final accent = MacosUiTokens.accentOf(context);
     final allRecords = ref.watch(recordsProvider);
 
     if (!hasRecords) {

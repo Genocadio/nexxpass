@@ -22,6 +22,7 @@ import com.nexxserve.nexxpass.autofill.AutofillDatasetBuilder.MATCH_ANY_TEXT
 import com.nexxserve.nexxpass.autofill.AutofillDatasetBuilder.buildInlinePresentation
 import com.nexxserve.nexxpass.autofill.AutofillDatasetBuilder.buildSearchDataset
 import com.nexxserve.nexxpass.autofill.AutofillDatasetBuilder.decodeRecords
+import com.nexxserve.nexxpass.autofill.AutofillDatasetBuilder.findWebScheme
 import com.nexxserve.nexxpass.autofill.AutofillDatasetBuilder.setPickPlaceholders
 import com.nexxserve.nexxpass.autofill.AutofillEngineManager.PASSWORD_TIMEOUT_MS
 import com.nexxserve.nexxpass.autofill.AutofillEngineManager.queryBridge
@@ -81,9 +82,14 @@ internal object AutofillIdentityDatasetBuilder {
             mapOf<String, Any?>(
                 "domain" to domain,
                 "package" to matchTarget,
-                "formKind" to IDENTITY_RECORD_TYPE
+                "formKind" to IDENTITY_RECORD_TYPE,
+                "scheme" to if (domain.isNotEmpty()) findWebScheme(structure) else "",
             )
         )
+        // A blocked site or app gets nothing from NexxPass: no rows, no
+        // save prompt.
+        val policy = AutofillSitePolicy.from(raw)
+        if (policy.blocked) return null
 
         // Belt and braces, as for cards: the vault already filters by form
         // kind, but a login or card record must never reach a dataset
@@ -149,14 +155,20 @@ internal object AutofillIdentityDatasetBuilder {
             responseBuilder.setIgnoredIds(*identity.ignoredIds.toTypedArray())
         }
 
-        if (saveOffersEnabled(context) && !AutofillSkipList.shouldSkipSave(
+        if (policy.saveAllowed && saveOffersEnabled(context) && !AutofillSkipList.shouldSkipSave(
                 packageName,
                 structure.activityComponent?.className,
                 IDENTITY_RECORD_TYPE,
                 excludedPackages(context)
             )
         ) {
-            attachIdentitySaveInfo(responseBuilder, identity, isCompatMode)
+            attachIdentitySaveInfo(
+                responseBuilder,
+                identity,
+                isCompatMode,
+                context,
+                SaveSite(domain.ifEmpty { packageName }, policy.insecure),
+            )
         }
 
         return responseBuilder.build()

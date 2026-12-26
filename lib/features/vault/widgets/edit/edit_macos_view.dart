@@ -7,7 +7,7 @@ extension _RecordEditMacosView on _RecordEditScreenState {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
-    final accent = MacosUiTokens.accent(isDark);
+    final accent = MacosUiTokens.accentOf(context);
     final isNew = widget.uuid == null;
 
     final String kindTitle = switch (_kind) {
@@ -234,7 +234,7 @@ extension _RecordEditMacosView on _RecordEditScreenState {
                           vertical: 5,
                         ),
                         decoration: BoxDecoration(
-                          color: MacosUiTokens.selectedPillFill(isDark),
+                          color: MacosUiTokens.selectedPillFillOf(context),
                           borderRadius: BorderRadius.circular(AppRadius.sm),
                         ),
                         child: Row(

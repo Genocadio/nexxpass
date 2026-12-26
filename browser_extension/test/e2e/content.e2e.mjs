@@ -273,6 +273,19 @@ try {
   assert.equal(await ev(`${S}.querySelectorAll('.nexxpass-save-banner').length > 0`), true, 'prompt inside the shadow root');
   const dialog = await ev(`(() => { const b = ${S}.querySelector('.nexxpass-save-banner'); const h = ${S}.getElementById(b.getAttribute('aria-labelledby')); return b.getAttribute('role') + ':' + (h && h.textContent); })()`);
   assert.equal(dialog, 'dialog:Save this login?', 'prompt is a dialog named by its heading');
+  // 127.0.0.1 is this machine, so no "not secure" line; More reveals two choices
+  assert.equal(await ev(`Boolean(${S}.querySelector('.nexxpass-save-banner [data-nexxpass-insecure]'))`), false,
+    'a loopback page is not marked insecure');
+  const more = `${S}.querySelector('.nexxpass-save-banner [data-nexxpass-more]')`;
+  const morePanel = `${S}.querySelector('.nexxpass-save-banner [data-nexxpass-more-panel]')`;
+  assert.equal(await ev(`${morePanel}.style.display`), 'none', 'the choices start hidden');
+  await human(); // banner clicks count once it has been visible a moment
+  await click(more);
+  assert.equal(await ev(`${morePanel}.style.display`), 'flex', 'More reveals the choices');
+  assert.equal(await ev(`${more}.getAttribute('aria-expanded')`), 'true');
+  assert.equal(await ev(`${morePanel}.querySelectorAll('button').length`), 2, 'never ask here, block the site');
+  await click(more);
+  assert.equal(await ev(`${morePanel}.style.display`), 'none', 'More closes again');
 
   // Change form: saves the new password
   await type('c0', 'OldPass1');
@@ -344,6 +357,7 @@ try {
   await ev(`[...${S}.querySelectorAll('.nexxpass-save-banner button')].forEach(b => b.click())`);
   await sleep(200);
   assert.equal((await msgs('saveCredential')).length, saves, 'scripted banner click ignored');
+  assert.equal((await msgs('blockSite')).length, 0, 'a scripted click never blocks the site');
 
   // A password the page set itself is never captured
   const nCaps = (await msgs('capturePendingSave')).length;
@@ -881,17 +895,37 @@ try {
   await sleep(250);
   assert.equal(await ev(`Boolean(document.getElementById('iu')._nexxpassOverlay)`), true, 'resuming site restores field overlays');
 
-  // Inline Watchtower security hint badge (Weak / Reused)
+  // Inline Watchtower security hint badge (Weak / Reused) + compact horizontal row layout after typeahead filter
   await ev(`window.__realRespond = __respond;
     __respond = (m) => {
       if (m.type === 'showAutofillMenu' && (m.formKind || 'login') === 'login')
         return { success: true, vaultStatus: 'unlocked', passkeys: [], credentials: [
-          { id: 'c1', title: 'example', username: 'weak@x.com', recordType: 'login', domain: 'x', scheme: 'http', securityAlerts: ['weak', 'reused'] }] };
+          { id: 'c1', title: 'nexxserve.dev', username: 'yvesgenocadiot@gmail.com', recordType: 'login', domain: 'nexxserve.dev', scheme: 'http', securityAlerts: ['weak', 'reused'] },
+          { id: 'c2', title: 'nexxserve.dev', username: 'yves.alt@gmail.com', recordType: 'login', domain: 'nexxserve.dev', scheme: 'http' }] };
       return __realRespond(m);
-    };`);
+    };
+    document.getElementById('iu').value = '';`);
   await click(`document.getElementById('iu')._nexxpassOverlay.querySelector('button')`, { settle: 350 });
   assert.equal(await ev(`${S}.querySelector('[data-nexxpass-security-hint]')?.textContent`), 'Weak',
     'Watchtower Weak amber badge rendered on login row');
+  // Typeahead filter must preserve flex horizontal row layout (never reset display to inline/block)
+  await ev(`formDetector._applyMenuFilter('yves')`);
+  const rowMetrics = await ev(`(() => {
+    const pop = ${S}.querySelector('.nexxpass-autofill-popover');
+    const row = [...pop.querySelectorAll('button')].find(b => b._nexxpassFilter);
+    const more = pop.querySelector('[data-nexxpass-quick-toggle]');
+    const popR = pop.getBoundingClientRect();
+    const rowR = row.getBoundingClientRect();
+    const moreR = more.getBoundingClientRect();
+    return {
+      display: getComputedStyle(row).display,
+      height: Math.round(rowR.height),
+      moreInsidePopover: moreR.right <= popR.right + 1
+    };
+  })()`);
+  assert.equal(rowMetrics.display, 'flex', 'filtered row stays display:flex');
+  assert.ok(rowMetrics.height < 64, `compact horizontal row height (${rowMetrics.height}px < 64px)`);
+  assert.equal(rowMetrics.moreInsidePopover, true, '⋯ quick-action button stays neatly inside popover bounds');
   await key('Escape');
   await ev(`__respond = __realRespond`);
 

@@ -357,6 +357,20 @@ class CredentialProviderViewController: ASCredentialProviderViewController {
             return
         }
 
+        // NexxPass creates ES256 keys only. A site that does not accept them
+        // would reject the credential, so the request is declined instead.
+        let algorithms = passkeyReq.supportedAlgorithms
+        if !algorithms.isEmpty && !algorithms.contains(ASCOSEAlgorithmIdentifier.ES256) {
+            self.extensionContext.cancelRequest(
+                withError: NSError(
+                    domain: ASExtensionErrorDomain,
+                    code: ASExtensionError.failed.rawValue,
+                    userInfo: nil
+                )
+            )
+            return
+        }
+
         let rpHost = Self.normalizeHost(pkIdentity.relyingPartyIdentifier)
         let pending = PendingPasskeyRegistration(
             rpId: rpHost.isEmpty ? pkIdentity.relyingPartyIdentifier : rpHost,

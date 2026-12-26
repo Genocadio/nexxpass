@@ -93,9 +93,10 @@ lockVault                                                            (public)
 | `unlockVault` | `masterPassword` (optional, encrypted) | Public. Touch ID / app prompt first |
 | `lockVault` | — | Public |
 | `searchCredentials` | `domain`, `query`, `formKind`, `limit` | Suggestions for a page; no secrets |
-| `fillCredential` | `credentialId`, `domain`, `unboundDomain` | Returns the secret for one record; domain-checked |
+| `fillCredential` | `credentialId`, `domain`, `unboundDomain` | Returns the secret for one record; domain-checked; `SITE_BLOCKED` on a blocked site |
 | `getTotpCode` | `credentialId` | Current code |
 | `saveCredential` | `recordType`, `title`, `url`, `domain`, `username`, `password`, `totp`/`totpSecret`, `existingId`, identity and card fields, `customFields` | Create or update a login, identity or card |
+| `blockSite` | `domain` | Adds the site to the app's blocklist (no saving or filling there). The background sends the tab's own site and refuses the request from the popup |
 | `generatePassword` | `length`, `useUppercase`, `useLowercase`, `useNumbers`, `useSymbols`, `excludeAmbiguous` | |
 | `getVaultMetadata` | `includeArchived` | Counts and folders, no secrets |
 | `discoverPasskeys` | `rpId`, `origin`, `includeParentDomains` | |
@@ -104,7 +105,8 @@ lockVault                                                            (public)
 
 ## Errors
 
-From the app: `VAULT_LOCKED`, `INVALID_PARAMS`, `MISSING_SIGNATURE`,
+From the app: `VAULT_LOCKED`, `INVALID_PARAMS`, `SITE_BLOCKED`,
+`CAPTURE_BLOCKED`, `MISSING_SIGNATURE`,
 `INVALID_SIGNATURE`, `INVALID_NONCE`, `REPLAY_DETECTED`,
 `HANDSHAKE_REQUIRED` (channel key missing or decryption failed: redo the
 handshake), `UNKNOWN_ACTION`, `INTERNAL_ERROR`.
@@ -170,3 +172,21 @@ redraw it or swap in a generic lock.
 - Regenerate with Python and Pillow, from the project root:
   `python3 browser_extension/assets/icons/create_lock_icons.py`. Reload the
   extension and refresh open pages afterwards.
+
+## Blocked sites and plain-http pages
+
+The app's blocklist (Settings › Security › Blocked sites and apps) keeps
+NexxPass out of a site and its subdomains: `searchCredentials` returns
+nothing, `fillCredential` answers `SITE_BLOCKED`, and `saveCredential`
+answers `CAPTURE_BLOCKED`. The save banner marks a plain-http page off this
+machine with a warning line, and its **More** control offers two choices:
+*Don't offer to save on this site* (this browser only, `nxpNeverSaveDomains`
+in `chrome.storage.local`, covering subdomains) and *Block NexxPass on this
+site* (`blockSite`, the app's blocklist). The options page lists the first
+kind under **No save prompts** and points to the app for the second. An https
+login on an http page is filled only after a second click.
+
+A passkey request whose `pubKeyCredParams` lacks ES256 (-7) goes straight to
+the browser's own authenticator (`webauthn-hook.js`): NexxPass creates ES256
+keys only.
+

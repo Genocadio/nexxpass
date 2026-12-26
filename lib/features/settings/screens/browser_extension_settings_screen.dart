@@ -136,7 +136,7 @@ class _BrowserExtensionSettingsScreenState
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
-    final accent = MacosUiTokens.accent(isDark);
+    final accent = MacosUiTokens.accentOf(context);
 
     Widget radioIndicator(bool selected) {
       return AnimatedContainer(
@@ -485,6 +485,23 @@ class _BrowserExtensionSettingsScreenState
                 child: Text(
                   'Troubleshooting',
                   style: TextStyle(fontSize: 12, color: accent),
+                ),
+              ),
+            ],
+          ),
+          const MacosSectionLabel('Behavior'),
+          MacosSettingsCard(
+            children: [
+              MacosSettingsRow(
+                title: 'Allow insecure HTTP captures',
+                subtitle: 'Off blocks http:// sites',
+                isLast: true,
+                trailing: AppSwitch(
+                  value: ref.watch(allowInsecureCapturesProvider),
+                  activeTrackColor: accent,
+                  onChanged: (v) =>
+                      ref.read(allowInsecureCapturesProvider.notifier).state =
+                          v,
                 ),
               ),
             ],
@@ -1168,7 +1185,7 @@ class _BrowserExtensionSettingsScreenState
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
-    final accent = MacosUiTokens.accent(isDark);
+    final accent = MacosUiTokens.accentOf(context);
 
     showDialog<void>(
       context: context,

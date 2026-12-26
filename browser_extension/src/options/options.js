@@ -256,7 +256,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (domains.length === 0) {
         const empty = document.createElement('p');
         empty.className = 'domain-empty';
-        empty.textContent = 'No excluded sites yet.';
+        empty.textContent = chrome.i18n?.getMessage('optNoNeverSaveSites') || 'No sites yet.';
         neverSaveList.appendChild(empty);
         return;
       }
@@ -268,7 +268,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const removeBtn = document.createElement('button');
         removeBtn.type = 'button';
         removeBtn.className = 'btn btn-glass btn-sm';
-        removeBtn.textContent = 'Remove';
+        removeBtn.textContent = chrome.i18n?.getMessage('optRemoveSite') || 'Remove';
         removeBtn.addEventListener('click', async () => {
           const next = domains.filter((d) => d !== domain);
           await chrome.storage.local.set({ [NEVER_SAVE_STORAGE_KEY]: next });

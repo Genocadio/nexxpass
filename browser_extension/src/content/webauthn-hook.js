@@ -201,8 +201,17 @@
     });
   }
 
+  // NexxPass creates ES256 (-7) keys only. A site that lists algorithms
+  // without it would reject the credential, so the browser handles it.
+  // No list, or an empty one, is the WebAuthn default (ES256 and RS256).
+  const acceptsEs256 = (publicKey) => {
+    const params = publicKey?.pubKeyCredParams;
+    if (!Array.isArray(params) || params.length === 0) return true;
+    return params.some((p) => (p?.type ?? 'public-key') === 'public-key' && p?.alg === -7);
+  };
+
   creds.create = async function (options) {
-    if (!options?.publicKey) {
+    if (!options?.publicKey || !acceptsEs256(options.publicKey)) {
       return origCreate(options);
     }
 

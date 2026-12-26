@@ -215,7 +215,7 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
 
     if (isMacOS) {
       final scheme = theme.colorScheme;
-      final accent = MacosUiTokens.accent(isDark);
+      final accent = MacosUiTokens.accentOf(context);
       final pane = MacosFloatingPane(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,

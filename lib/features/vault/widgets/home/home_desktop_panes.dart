@@ -364,13 +364,13 @@ extension _VaultHomeDesktopPanes on _VaultHomeScreenState {
     final tone = AppColors.forRecordType(record.recordType, scheme);
 
     final warning = _recordWarnings[record.uuid];
-    final accent = MacosUiTokens.accent(isDark);
+    final accent = MacosUiTokens.accentOf(context);
     return AnimatedContainer(
       duration: const Duration(milliseconds: 140),
       margin: EdgeInsets.zero,
       decoration: BoxDecoration(
         color: isSelected
-            ? MacosUiTokens.selectedPillFill(isDark)
+            ? MacosUiTokens.selectedPillFillOf(context)
             : Colors.transparent,
         borderRadius: BorderRadius.circular(AppRadius.md),
       ),

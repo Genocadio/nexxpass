@@ -188,7 +188,7 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
     final isLoading = ref.watch(authLoadingProvider);
     final isMacOS =
         !kIsWeb && (isMacOSUi || theme.platform == TargetPlatform.macOS);
-    final accent = MacosUiTokens.accent(isDark);
+    final accent = MacosUiTokens.accentOf(context);
 
     InputDecoration authFieldDecoration({
       required String label,

@@ -7,11 +7,16 @@ import 'package:nexxpass/features/vault/screens/record_edit_screen.dart';
 import 'package:nexxpass/features/vault/screens/trash_screen.dart';
 import 'package:nexxpass/features/vault/screens/vault_home_screen.dart';
 import 'package:nexxpass/services/vault_service.dart';
+import 'package:nexxpass/services/system_theme_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../helpers/vault_service_fake.dart';
 
 void main() {
+  // These test the full Mac interface: a team-signed copy, so AutoFill and
+  // Touch ID unlock are offered (docs/macos-no-devlicense.md).
+  setUp(() => SystemThemeService.macTeamSigned.value = true);
+  tearDown(() => SystemThemeService.macTeamSigned.value = false);
   const macOs = TargetPlatformVariant({TargetPlatform.macOS});
 
   setUp(() {

@@ -209,13 +209,17 @@ class AppDelegate: FlutterAppDelegate {
     settingsItem.target = self
     appMenu.addItem(settingsItem)
 
-    let autofillItem = NSMenuItem(
-      title: "AutoFill & Passkeys…",
-      action: #selector(handleMenuAutofill(_:)),
-      keyEquivalent: ""
-    )
-    autofillItem.target = self
-    appMenu.addItem(autofillItem)
+    // System AutoFill needs a team-signed build; without one there is no
+    // AutoFill settings page to open (docs/macos-no-devlicense.md).
+    if FillPeer.ownTeamIdentifier() != nil {
+      let autofillItem = NSMenuItem(
+        title: "AutoFill & Passkeys…",
+        action: #selector(handleMenuAutofill(_:)),
+        keyEquivalent: ""
+      )
+      autofillItem.target = self
+      appMenu.addItem(autofillItem)
+    }
 
     let loginItem = NSMenuItem(
       title: "Open at Login",

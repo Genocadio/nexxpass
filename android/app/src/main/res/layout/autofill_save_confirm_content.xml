@@ -29,4 +29,18 @@
         android:paddingTop="10dp"
         android:textColor="?attr/colorOnSurfaceVariant"
         android:textSize="15sp" />
+
+    <!-- Shown only for a capture from a plain-http page. -->
+    <TextView
+        android:id="@+id/autofill_confirm_insecure"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:drawablePadding="8dp"
+        android:gravity="center_vertical"
+        android:paddingTop="10dp"
+        android:text="@string/autofill_save_insecure"
+        android:textColor="?attr/colorOnSurfaceVariant"
+        android:textSize="13sp"
+        android:visibility="gone"
+        android:drawableStart="@drawable/ic_autofill_warning" />
 </LinearLayout>

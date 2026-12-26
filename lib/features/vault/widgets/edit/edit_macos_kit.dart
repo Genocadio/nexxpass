@@ -185,7 +185,7 @@ class _MacosEditorKit {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           decoration: BoxDecoration(
             color: selected
-                ? MacosUiTokens.selectedPillFill(isDark)
+                ? accent.withValues(alpha: isDark ? 0.14 : 0.08)
                 : MacosUiTokens.pillFill(isDark),
             borderRadius: BorderRadius.circular(AppRadius.sm),
             border: Border.all(

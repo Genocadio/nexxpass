@@ -20,6 +20,7 @@ import 'package:nexxpass/core/utils/platform_ui.dart';
 import 'package:nexxpass/widgets/app_switch.dart';
 import 'package:nexxpass/widgets/macos_ui_ref_kit.dart';
 import 'package:nexxpass/core/constants/settings_store.dart';
+import 'package:nexxpass/services/system_theme_service.dart';
 
 const _pw = 'testpassword123';
 
@@ -58,6 +59,10 @@ ProviderScope _app(FakeBiometricUnlockService bio) {
 }
 
 void main() {
+  // These test the full Mac interface: a team-signed copy, so AutoFill and
+  // Touch ID unlock are offered (docs/macos-no-devlicense.md).
+  setUp(() => SystemThemeService.macTeamSigned.value = true);
+  tearDown(() => SystemThemeService.macTeamSigned.value = false);
   setUp(() {
     AutofillPlatformService.instance = FakeAutofillPlatformService();
   });

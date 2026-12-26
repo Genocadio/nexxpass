@@ -171,9 +171,6 @@
   "save": {
     "message": "Save"
   },
-  "neverForSite": {
-    "message": "Never for this site"
-  },
   "savePasskeyFor": {
     "message": "Save passkey for $SITE$?",
     "placeholders": {
@@ -568,7 +565,15 @@
     "message": "No icons in fields. Right-click a field or use the keyboard shortcut instead."
   },
   "browserPmNotice": {
-    "message": "Chrome's own autofill is also on (passwords, addresses or cards), so you may see two suggestion lists. Turn it off?"
+    "message": "$BROWSER$'s own autofill is also on (passwords, addresses or cards), so you may see two suggestion lists. Turn it off?",
+    "placeholders": {
+      "browser": {
+        "content": "$1"
+      }
+    }
+  },
+  "browserPmNoticeFirefox": {
+    "message": "Firefox's built-in password manager is also on, so you may see two suggestion lists. Turn it off?"
   },
   "browserPmTurnOff": {
     "message": "Turn off"
@@ -823,5 +828,35 @@
   },
   "optAliasSaved": {
     "message": "Saved"
+  },
+  "saveInsecureNote": {
+    "message": "Not secure: this page does not use HTTPS"
+  },
+  "moreOptions": {
+    "message": "More"
+  },
+  "neverAskForSite": {
+    "message": "Don’t offer to save on this site"
+  },
+  "blockSite": {
+    "message": "Block NexxPass on this site"
+  },
+  "blockSiteHint": {
+    "message": "No saving or filling here. Undo in NexxPass › Settings › Security › Blocked sites and apps."
+  },
+  "blockSiteFailed": {
+    "message": "Couldn’t reach NexxPass to block this site."
+  },
+  "optNeverSaveTitle": {
+    "message": "No save prompts"
+  },
+  "optNeverSaveBody": {
+    "message": "Sites where you chose “Don’t offer to save on this site”. Only this browser stops asking; filling still works. To keep NexxPass off a site completely, choose “Block NexxPass on this site”, managed in NexxPass › Settings › Security › Blocked sites and apps."
+  },
+  "optNoNeverSaveSites": {
+    "message": "No sites yet."
+  },
+  "optRemoveSite": {
+    "message": "Remove"
   }
 }

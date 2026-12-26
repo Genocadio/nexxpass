@@ -124,6 +124,14 @@ class NexxPassCredentialProviderService : CredentialProviderService() {
             callback.onError(CreateCredentialUnknownException("Malformed request"))
             return
         }
+        // NexxPass creates ES256 keys only. When the site does not accept
+        // them, NexxPass offers no entry and the system shows the other
+        // providers instead of creating a credential the site would reject.
+        if (!PasskeyAlgorithms.acceptsEs256(requestJson)) {
+            Log.i(TAG, "onBeginCreateCredentialRequest: site does not accept ES256")
+            callback.onResult(BeginCreateCredentialResponse.Builder().build())
+            return
+        }
         val callingPackage = callingApp.packageName
         val clientDataHash = (request as? BeginCreatePublicKeyCredentialRequest)?.clientDataHash
 

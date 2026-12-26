@@ -157,7 +157,7 @@ class _DesktopCompactGeneratorState extends State<_DesktopCompactGenerator> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final scheme = theme.colorScheme;
-    final accent = MacosUiTokens.accent(isDark);
+    final accent = MacosUiTokens.accentOf(context);
     final symbolColor = isDark
         ? const Color(0xFFF59E0B)
         : AppPalette.amberLight;

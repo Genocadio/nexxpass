@@ -417,6 +417,16 @@ class BackgroundManager {
           }
           break;
 
+        case 'blockSite':
+          // Only a page's own save banner blocks a site, and only its own:
+          // `request.domain` was set from the sender above.
+          if (fromExtensionPage || !request.domain) {
+            sendResponse({ success: false, error: { code: 'FORBIDDEN_SENDER', message: 'Only a page can block its own site.' } });
+          } else {
+            await this._handleBlockSite(request, sendResponse);
+          }
+          break;
+
         case 'generatePassword':
           await this._handleGeneratePassword(request, sendResponse);
           break;
@@ -1616,6 +1626,17 @@ class BackgroundManager {
           message: err.message
         }
       });
+    }
+  }
+
+  /**
+   * Handle: blockSite from a content script's save banner.
+   */
+  async _handleBlockSite(request, sendResponse) {
+    try {
+      sendResponse(await this.nativeMessaging.blockSite(request.domain));
+    } catch (err) {
+      sendResponse({ success: false, error: { code: 'NATIVE_ERROR', message: err.message } });
     }
   }
 

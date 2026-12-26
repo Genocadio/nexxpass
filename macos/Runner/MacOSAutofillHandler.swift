@@ -471,6 +471,9 @@ class MacOSAutofillHandler {
       }
       let domain = ((r["domain"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
       guard !domain.isEmpty else { return nil }
+      // A site on the blocklist stays in the menu bar but never reaches
+      // AutoFill (the app marks it `autofill: false`).
+      guard (r["autofill"] as? Bool) != false else { return nil }
       let title = (r["title"] as? String) ?? domain
       let favorite = (r["favorite"] as? Bool) ?? false
       let hasTotp = (r["hasTotp"] as? Bool) ?? false

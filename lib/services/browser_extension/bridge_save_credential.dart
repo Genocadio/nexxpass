@@ -3,7 +3,40 @@ part of '../browser_extension_bridge.dart';
 // Browser extension bridge: saving a captured login, generating a password
 // and vault metadata.
 
+/// The save banner's "Block NexxPass on this site": adds the page's site to
+/// the blocklist, so nothing is saved or filled there. `domain` is the site
+/// the browser reported for the tab (the extension's background overwrites
+/// whatever a page sends), so a page can only ever block itself.
+Future<Map<String, dynamic>> _handleBlockSite(
+  String id,
+  Map<String, dynamic> params,
+) async {
+  if (!VaultService.instance.isUnlocked()) {
+    return _err(id, 'VAULT_LOCKED', 'Vault is locked.');
+  }
+  final domain = (params['domain'] as String?)?.trim() ?? '';
+  if (!SettingsStore.blockCaptureSite(domain)) {
+    return _err(id, 'INVALID_PARAMS', 'Missing site.');
+  }
+  return _ok(id, {'blocked': true});
+}
+
+/// The save running now, if any. Saves run one at a time: the duplicate
+/// check below reads the vault and then writes, so two saves of the same
+/// login arriving together (a form and the page it redirects to both
+/// submitting) would otherwise both miss each other and store it twice.
+Future<void> _saveQueue = Future<void>.value();
+
 Future<Map<String, dynamic>> _handleSaveCredential(
+  String id,
+  Map<String, dynamic> params,
+) {
+  final result = _saveQueue.then((_) => _saveCredentialNow(id, params));
+  _saveQueue = result.then<void>((_) {}, onError: (Object _) {});
+  return result;
+}
+
+Future<Map<String, dynamic>> _saveCredentialNow(
   String id,
   Map<String, dynamic> params,
 ) async {
@@ -242,12 +275,48 @@ Future<Map<String, dynamic>> _handleSaveCredential(
 
     await VaultService.instance.updateRecord(updated);
     await BrowserExtensionBridge.syncMenuBarItems();
+    BrowserExtensionBridge.notifyRecordsChanged();
     return _ok(id, {'id': existingId, 'updated': true});
   }
 
   final effectiveUsername = username.isNotEmpty
       ? username
       : (totpAccount ?? '');
+
+  // Avoid creating exact duplicate logins when the extension submits a save
+  // without `existingId` (e.g. repeated popup save or race across redirects).
+  if (!isCard && !isIdentity && recordType == rust.RecordType.login) {
+    final targetHost = _extractHost(effectiveUrl ?? domain);
+    final targetPort = _extractPort(effectiveUrl ?? domain);
+    final normUser = effectiveUsername.trim().toLowerCase();
+    if (targetHost != null && (normUser.isNotEmpty || password.isNotEmpty)) {
+      try {
+        final existingItems = await VaultService.instance.listRecords();
+        for (final item in existingItems) {
+          if (item.archived ||
+              item.trashedAt != null ||
+              item.recordType != 'login') {
+            continue;
+          }
+          if (_extractHost(item.primaryUri) != targetHost) continue;
+          if (_extractPort(item.primaryUri) != targetPort) continue;
+          if (item.username.trim().toLowerCase() != normUser) continue;
+          final full = await VaultService.instance.getRecord(item.uuid);
+          final existingPass = full.login?.password ?? full.password;
+          final existingTotp = full.totpSecret ?? full.login?.totp ?? '';
+          if (existingPass == password &&
+              (normalizedTotp == null || existingTotp == normalizedTotp)) {
+            return _ok(id, {
+              'id': item.uuid,
+              'updated': false,
+              'duplicate': true,
+            });
+          }
+        }
+      } catch (_) {}
+    }
+  }
+
   final defaultTitle = isCard
       ? (cardNumber.length >= 4
             ? 'Card •••• ${cardNumber.substring(cardNumber.length - 4)}'
@@ -267,6 +336,20 @@ Future<Map<String, dynamic>> _handleSaveCredential(
         )
       : null;
 
+  // Always file new extension-saved items into the vault's default folder when
+  // no explicit folder was chosen, so they are immediately visible inside
+  // folder-scoped views in the desktop/mobile app instead of orphaned at root.
+  String? resolvedFolderUuid =
+      (requestedFolderUuid != null && requestedFolderUuid.isNotEmpty)
+      ? requestedFolderUuid
+      : null;
+  if (resolvedFolderUuid == null) {
+    try {
+      final folders = await VaultService.instance.listFolders();
+      resolvedFolderUuid = defaultFolderUuid(folders);
+    } catch (_) {}
+  }
+
   final record = rust.NewRecord(
     title: (title != null && title.isNotEmpty) ? title : defaultTitle,
     username: effectiveUsername,
@@ -279,13 +362,12 @@ Future<Map<String, dynamic>> _handleSaveCredential(
     card: cardData,
     identity: identityData,
     customFields: incomingCustomFields,
-    folderUuid: (requestedFolderUuid != null && requestedFolderUuid.isNotEmpty)
-        ? requestedFolderUuid
-        : null,
+    folderUuid: resolvedFolderUuid,
   );
 
   final newUuid = await VaultService.instance.addRecord(record);
   await BrowserExtensionBridge.syncMenuBarItems();
+  BrowserExtensionBridge.notifyRecordsChanged();
   return _ok(id, {'id': newUuid, 'updated': false});
 }
 
@@ -316,9 +398,14 @@ Future<Map<String, dynamic>> _handleGetVaultMetadata(
 
   final includeArchived = (params['includeArchived'] as bool?) ?? false;
   final items = await VaultService.instance.listRecords();
+  final folders = await VaultService.instance.listFolders();
+  final folderNamesByUuid = <String, String>{
+    for (final f in folders) f.uuid: f.name,
+  };
   final filtered = items
       .where(
         (item) =>
+            item.trashedAt == null &&
             const {
               'login',
               'authenticator',
@@ -327,10 +414,18 @@ Future<Map<String, dynamic>> _handleGetVaultMetadata(
             }.contains(item.recordType) &&
             (includeArchived || !item.archived),
       )
-      .map(_projectItem)
+      .map((item) {
+        final projected = _projectItem(item);
+        final folderName = item.folderUuid == null
+            ? null
+            : folderNamesByUuid[item.folderUuid!];
+        if (folderName != null && folderName.isNotEmpty) {
+          projected['folderName'] = folderName;
+        }
+        return projected;
+      })
       .toList();
 
-  final folders = await VaultService.instance.listFolders();
   final projectedFolders = folders
       .map((f) => {'uuid': f.uuid, 'name': f.name})
       .toList();

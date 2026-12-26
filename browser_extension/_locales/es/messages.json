@@ -170,9 +170,6 @@
   "save": {
     "message": "Guardar"
   },
-  "neverForSite": {
-    "message": "Nunca para este sitio"
-  },
   "savePasskeyFor": {
     "message": "¿Guardar la llave de acceso para $SITE$?",
     "placeholders": {
@@ -567,7 +564,15 @@
     "message": "Sin iconos en los campos. Haz clic derecho en un campo o usa el atajo de teclado."
   },
   "browserPmNotice": {
-    "message": "El autocompletado de Chrome también está activado (contraseñas, direcciones o tarjetas), así que podrías ver dos listas de sugerencias. ¿Desactivarlo?"
+    "message": "El autocompletado de $BROWSER$ también está activado (contraseñas, direcciones o tarjetas), así que podrías ver dos listas de sugerencias. ¿Desactivarlo?",
+    "placeholders": {
+      "browser": {
+        "content": "$1"
+      }
+    }
+  },
+  "browserPmNoticeFirefox": {
+    "message": "El gestor de contraseñas integrado de Firefox también está activado, así que podrías ver dos listas de sugerencias. ¿Desactivarlo?"
   },
   "browserPmTurnOff": {
     "message": "Desactivar"
@@ -822,5 +827,35 @@
   },
   "optAliasSaved": {
     "message": "Guardado"
+  },
+  "saveInsecureNote": {
+    "message": "No segura: esta página no usa HTTPS"
+  },
+  "moreOptions": {
+    "message": "Más"
+  },
+  "neverAskForSite": {
+    "message": "No ofrecer guardar en este sitio"
+  },
+  "blockSite": {
+    "message": "Bloquear NexxPass en este sitio"
+  },
+  "blockSiteHint": {
+    "message": "Aquí no se guarda ni se rellena nada. Se deshace en NexxPass › Settings › Security › Blocked sites and apps."
+  },
+  "blockSiteFailed": {
+    "message": "No se pudo contactar con NexxPass para bloquear este sitio."
+  },
+  "optNeverSaveTitle": {
+    "message": "Sin avisos para guardar"
+  },
+  "optNeverSaveBody": {
+    "message": "Sitios en los que elegiste «No ofrecer guardar en este sitio». Solo este navegador deja de preguntar; el relleno sigue funcionando. Para mantener NexxPass fuera de un sitio por completo, elige «Bloquear NexxPass en este sitio», que se gestiona en NexxPass › Settings › Security › Blocked sites and apps."
+  },
+  "optNoNeverSaveSites": {
+    "message": "Aún no hay sitios."
+  },
+  "optRemoveSite": {
+    "message": "Quitar"
   }
 }

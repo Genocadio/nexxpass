@@ -1194,4 +1194,166 @@ void main() {
       },
     );
   });
+
+  group('BrowserExtensionBridge - blocked sites', () {
+    tearDown(() => SettingsStore.captureBlacklist = const []);
+
+    Future<String> saveLogin(String sessionKey, String domain) async {
+      final resp = await BrowserExtensionBridge.handleRequest(
+        _buildSignedRequest(
+          sessionKeyB64: sessionKey,
+          id: 'save-${++reqCounter}',
+          action: 'saveCredential',
+          params: {
+            'recordType': 'login',
+            'title': domain,
+            'domain': domain,
+            'url': 'https://$domain/login',
+            'username': 'ada',
+            'password': 'correct horse battery',
+          },
+        ),
+      );
+      expect(resp['success'], isTrue);
+      return (resp['data'] as Map)['id'] as String;
+    }
+
+    Future<Map<String, dynamic>> fill(
+      String sessionKey,
+      String credentialId,
+      String domain,
+    ) => BrowserExtensionBridge.handleRequest(
+      _buildSignedRequest(
+        sessionKeyB64: sessionKey,
+        id: 'fill-${++reqCounter}',
+        action: 'fillCredential',
+        params: {'credentialId': credentialId, 'domain': domain},
+      ),
+    );
+
+    test('a site blocked from the save banner is filled nothing', () async {
+      final sessionKey = await unlockAndGetSessionKey();
+      final id = await saveLogin(sessionKey, 'github.com');
+      expect((await fill(sessionKey, id, 'github.com'))['success'], isTrue);
+
+      final block = await BrowserExtensionBridge.handleRequest(
+        _buildSignedRequest(
+          sessionKeyB64: sessionKey,
+          id: 'block-${++reqCounter}',
+          action: 'blockSite',
+          params: {'domain': 'www.github.com'},
+        ),
+      );
+      expect(block['success'], isTrue);
+      expect(SettingsStore.captureBlacklist, ['github.com']);
+
+      for (final site in ['github.com', 'gist.github.com']) {
+        final resp = await fill(sessionKey, id, site);
+        expect(resp['success'], isFalse, reason: site);
+        expect((resp['error'] as Map)['code'], 'SITE_BLOCKED', reason: site);
+      }
+    });
+
+    test('blocking needs an unlocked vault and a site', () async {
+      final sessionKey = await unlockAndGetSessionKey();
+      final empty = await BrowserExtensionBridge.handleRequest(
+        _buildSignedRequest(
+          sessionKeyB64: sessionKey,
+          id: 'block-${++reqCounter}',
+          action: 'blockSite',
+          params: {'domain': ' '},
+        ),
+      );
+      expect(empty['success'], isFalse);
+      expect(SettingsStore.captureBlacklist, isEmpty);
+    });
+
+    test('files extension-saved logins into default folder, reports folderName, deduplicates exact saves, and fires onRecordsChanged', () async {
+      var changedCount = 0;
+      BrowserExtensionBridge.init(onRecordsChanged: () => changedCount++);
+      final sessionKey = await unlockAndGetSessionKey();
+      final folderUuid = await fakeVault.addFolder(name: 'Personal');
+
+      Future<Map<String, dynamic>> call(
+        String action,
+        Map<String, dynamic> params,
+      ) {
+        return BrowserExtensionBridge.handleRequest(
+          _buildSignedRequest(
+            sessionKeyB64: sessionKey,
+            id: 'folder-dedupe-${++reqCounter}',
+            action: action,
+            params: params,
+          ),
+        );
+      }
+
+      final firstSave = await call('saveCredential', {
+        'title': 'nexxserve.dev',
+        'url': 'https://nexxserve.dev/login',
+        'domain': 'nexxserve.dev',
+        'username': 'yves@example.com',
+        'password': 'UniqueStrongPassword1!',
+      });
+      expect(firstSave['success'], isTrue);
+      final savedId = (firstSave['data'] as Map)['id'] as String;
+      expect(changedCount, 1);
+
+      final stored = await fakeVault.getRecord(savedId);
+      expect(stored.folderUuid, folderUuid);
+
+      final dupSave = await call('saveCredential', {
+        'title': 'nexxserve.dev',
+        'url': 'https://nexxserve.dev/login',
+        'domain': 'nexxserve.dev',
+        'username': 'yves@example.com',
+        'password': 'UniqueStrongPassword1!',
+      });
+      expect(dupSave['success'], isTrue);
+      expect((dupSave['data'] as Map)['id'], savedId);
+      expect((dupSave['data'] as Map)['duplicate'], isTrue);
+
+      final search = await call('searchCredentials', {
+        'domain': 'nexxserve.dev',
+      });
+      final creds = (search['data'] as Map)['credentials'] as List;
+      expect(creds, hasLength(1));
+      expect((creds.first as Map)['folderName'], 'Personal');
+    });
+
+    test(
+      'two saves of the same login arriving together store it once',
+      () async {
+        final sessionKey = await unlockAndGetSessionKey();
+        await fakeVault.addFolder(name: 'Personal');
+
+        Future<Map<String, dynamic>> save(String path) =>
+            BrowserExtensionBridge.handleRequest(
+              _buildSignedRequest(
+                sessionKeyB64: sessionKey,
+                id: 'race-${++reqCounter}',
+                action: 'saveCredential',
+                params: {
+                  'title': 'race.example',
+                  'url': 'https://race.example/$path',
+                  'domain': 'race.example',
+                  'username': 'Me@Race.example',
+                  'password': 'RaceStrongPassword1!',
+                },
+              ),
+            );
+
+        // A login and the page it redirects to both submit the capture.
+        final results = await Future.wait([save('login'), save('home')]);
+        expect(results.every((r) => r['success'] == true), isTrue);
+        final ids = {for (final r in results) (r['data'] as Map)['id']};
+        expect(ids, hasLength(1), reason: 'both answers name one entry');
+
+        final logins = (await fakeVault.listRecords())
+            .where((r) => r.primaryUri?.contains('race.example') ?? false)
+            .toList();
+        expect(logins, hasLength(1));
+      },
+    );
+  });
 }

@@ -43,24 +43,31 @@ class PasskeyCeremonySlot(
                     clientDataHash.contentEquals(other.clientDataHash))
     }
 
-    private class Entry(val ceremony: Ceremony, val expiresAt: Long)
+    private class Entry(
+        val ceremony: Ceremony,
+        val lockEpoch: Long,
+        val expiresAt: Long,
+    )
 
     private var slot: Entry? = null
 
-    /** Records [ceremony], replacing any earlier one. */
+    /** Records [ceremony] bound to Rust's monotonic [lockEpoch], replacing any earlier one. */
     @Synchronized
-    fun record(ceremony: Ceremony) {
-        slot = Entry(ceremony, clock() + ttlMs)
+    fun record(ceremony: Ceremony, lockEpoch: Long = 0L) {
+        slot = Entry(ceremony, lockEpoch, clock() + ttlMs)
     }
 
-    /** True only when [ceremony] is the recorded one and still fresh. Always
-     *  clears the slot. */
+    /** True only when [ceremony] is the recorded one, [currentLockEpoch] still
+     *  matches (no vault lock happened in between), and the TTL has not
+     *  elapsed. Always clears the slot. */
     @Synchronized
-    fun consume(ceremony: Ceremony): Boolean {
+    fun consume(ceremony: Ceremony, currentLockEpoch: Long = 0L): Boolean {
         val entry = slot ?: return false
         slot = null
         val now = clock()
-        return now <= entry.expiresAt && entry.ceremony.matches(ceremony)
+        return currentLockEpoch == entry.lockEpoch &&
+            now <= entry.expiresAt &&
+            entry.ceremony.matches(ceremony)
     }
 
     @Synchronized

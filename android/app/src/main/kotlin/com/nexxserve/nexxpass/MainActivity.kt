@@ -139,7 +139,13 @@ class MainActivity : FlutterFragmentActivity() {
                     if (intent?.action == Intent.ACTION_SCREEN_OFF) {
                         security.mainHandler.post {
                             try {
-                                deviceLockChannel?.invokeMethod("onDeviceLocked", null)
+                                val ch = deviceLockChannel
+                                if (ch != null) {
+                                    ch.invokeMethod("onDeviceLocked", null)
+                                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    com.nexxserve.nexxpass.autofill.AutofillEngineManager
+                                        .notifyDeviceLocked()
+                                }
                             } catch (_: Exception) {}
                         }
                     }

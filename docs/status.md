@@ -241,7 +241,10 @@ payload (`InvalidRecord` otherwise), so a record cannot be half-typed:
   background window is a timer that survives process suspension (a wall-clock
   check on resume covers the race where the resumed lifecycle event runs
   first). *Never* disables it entirely; the observer also clears the
-  clipboard and resets the type filter on lock
+  clipboard and resets the type filter on lock. Rust owns the decision
+  (`rust/src/vault/lock_policy.rs`, `docs/autofill-review.md` §10 phase 3):
+  the observer pushes the policy and reports activity and lifecycle, and every
+  vault access drops a session past its deadline on a sleep-inclusive clock
 - **Auto-lock never destroys an editor mid-edit** — the foreground expiry's
   redirect to `/unlock` unmounts the editor and discards every keystroke without
   a word, so the timer now asks the mounted editor whether it holds unsaved work

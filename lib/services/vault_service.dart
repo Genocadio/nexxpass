@@ -11,6 +11,7 @@ import '../core/rust_api.dart' as rust;
 import '../core/rust/errors.dart' as frb;
 import '../core/utils/perf_log.dart';
 import '../features/autofill/autofill_platform_service.dart';
+import '../features/autofill/external_lock.dart';
 import '../features/cli_agent/cli_agent_service.dart';
 import '../features/ssh_agent/ssh_agent_service.dart';
 import '../features/vault/providers/vault_provider.dart' show formatRecordTitle;
@@ -72,6 +73,39 @@ abstract class VaultService {
   Future<void> createVault(Uint8List password);
   Future<void> unlockVault(Uint8List password, {Uint8List? fallbackPassword});
   Future<void> lockVault();
+
+  // ── Rust-owned lock policy & monotonic lock epoch ────────────────────────
+
+  /// Pushes the active auto-lock policy to Rust (`VAULT_STATE`).
+  Future<void> setLockPolicy({
+    required int timeoutSeconds,
+    required bool lockOnScreenLock,
+  }) async {}
+
+  /// Restarts the foreground inactivity deadline in Rust.
+  Future<void> noteActivity() async {}
+
+  /// Marks the app as backgrounded in Rust. Returns `true` if still unlocked.
+  Future<bool> noteBackground() async => isUnlocked();
+
+  /// Marks the app as foregrounded in Rust after checking expiry first.
+  /// Returns `true` if still unlocked, `false` if expired while suspended.
+  Future<bool> noteForeground() async => isUnlocked();
+
+  /// Routes a device/screen lock event to Rust. Returns `true` if the vault
+  /// is locked afterwards, `false` if it remained unlocked.
+  Future<bool> onDeviceLocked() async => !isUnlocked();
+
+  /// Monotonic counter incremented by Rust on every lock (explicit or lazy).
+  Future<int> lockEpoch() async => 1;
+
+  /// Extends the active Rust grace window (capped at 30s) for in-flight
+  /// autofill/passkey ceremonies or dirty-editor protection.
+  Future<void> extendGrace(int ms) async {}
+
+  /// Invoked when a Rust call fails with `VaultLocked` or reports a lock
+  /// transition so the Flutter UI clears providers and navigates to `/unlock`.
+  void handleRustVaultLocked() {}
 
   /// Permanently locks and deletes the local vault database and WAL/SHM files
   /// on this device (used when a non-last synced device opts out or is revoked).

@@ -68,14 +68,147 @@ class RustVaultService extends VaultService
     }
   }
 
+  int _lastKnownEpoch = 0;
+
+  void _clearLockedMemoryCaches() {
+    SyncEngine.instance.stopLiveEvents();
+    UsageService.instance.reset();
+    // SSH and CLI agent approvals last at most until the vault locks.
+    SshAgentService.instance.forgetApprovals();
+    CliAgentService.instance.forgetApprovals();
+    SettingsStore.clearSensitiveCaches();
+    SyncCrypto.instance.clearMemoryCaches();
+    SecureStorageService.instance.clearMemoryCaches();
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
+      AutofillPlatformService.instance.registerOnDemandPasswordHandler(null);
+      unawaited(
+        AutofillPlatformService.instance.syncCredentialIdentities(const []),
+      );
+    }
+  }
+
+  void _handleUnexpectedRustLock() {
+    final wasUnlocked = _isUnlocked;
+    _isUnlocked = false;
+    if (wasUnlocked) {
+      _clearLockedMemoryCaches();
+      ExternalLock.onLocked?.call();
+    }
+  }
+
+  @override
+  void handleRustVaultLocked() => _handleUnexpectedRustLock();
+
   @override
   Future<bool> isUnlockedAsync() async {
+    final wasUnlocked = _isUnlocked;
     try {
-      _isUnlocked = await rust.isUnlocked();
+      final unlocked = await rust.isUnlocked();
+      if (wasUnlocked && !unlocked) {
+        _handleUnexpectedRustLock();
+      } else {
+        _isUnlocked = unlocked;
+      }
     } catch (_) {
       // Rust bridge not initialized (e.g. pure widget tests)
     }
     return _isUnlocked;
+  }
+
+  @override
+  Future<void> setLockPolicy({
+    required int timeoutSeconds,
+    required bool lockOnScreenLock,
+  }) async {
+    try {
+      await rust.vaultSetLockPolicy(
+        timeoutSeconds: timeoutSeconds,
+        lockOnScreenLock: lockOnScreenLock,
+      );
+    } catch (_) {
+      // Best-effort when Rust bridge is not initialized.
+    }
+  }
+
+  @override
+  Future<void> noteActivity() async {
+    try {
+      await rust.vaultNoteActivity();
+    } catch (_) {}
+  }
+
+  @override
+  Future<bool> noteBackground() async {
+    final wasUnlocked = _isUnlocked;
+    try {
+      final stillUnlocked = await rust.vaultNoteBackground();
+      if (wasUnlocked && !stillUnlocked) {
+        _handleUnexpectedRustLock();
+      } else {
+        _isUnlocked = stillUnlocked;
+      }
+      return stillUnlocked;
+    } catch (_) {
+      return _isUnlocked;
+    }
+  }
+
+  @override
+  Future<bool> noteForeground() async {
+    final wasUnlocked = _isUnlocked;
+    try {
+      final stillUnlocked = await rust.vaultNoteForeground();
+      if (wasUnlocked && !stillUnlocked) {
+        _handleUnexpectedRustLock();
+      } else {
+        _isUnlocked = stillUnlocked;
+      }
+      return stillUnlocked;
+    } catch (_) {
+      return _isUnlocked;
+    }
+  }
+
+  @override
+  Future<bool> onDeviceLocked() async {
+    final wasUnlocked = _isUnlocked;
+    try {
+      final locked = await rust.vaultOnDeviceLocked();
+      if (locked) {
+        if (wasUnlocked) {
+          _handleUnexpectedRustLock();
+        } else {
+          _isUnlocked = false;
+        }
+      }
+      return locked;
+    } catch (_) {
+      return !_isUnlocked;
+    }
+  }
+
+  @override
+  Future<int> lockEpoch() async {
+    try {
+      final epoch = (await rust.vaultLockEpoch()).toInt();
+      if (_isUnlocked && _lastKnownEpoch > 0 && epoch > _lastKnownEpoch) {
+        _lastKnownEpoch = epoch;
+        _handleUnexpectedRustLock();
+      } else {
+        _lastKnownEpoch = epoch;
+      }
+      return epoch;
+    } catch (_) {
+      return _lastKnownEpoch > 0 ? _lastKnownEpoch : 1;
+    }
+  }
+
+  @override
+  Future<void> extendGrace(int ms) async {
+    if (ms <= 0) return;
+    try {
+      await rust.vaultExtendGrace(ms: BigInt.from(ms));
+    } catch (_) {}
   }
 
   /// Memoized `vaultExists` probe. The GoRouter redirect asks on **every**
@@ -145,6 +278,11 @@ class RustVaultService extends VaultService
         }
       }
       _isUnlocked = true;
+      await setLockPolicy(
+        timeoutSeconds: SettingsStore.autoLockTimeout,
+        lockOnScreenLock: SettingsStore.lockOnScreenLock,
+      );
+      _lastKnownEpoch = await lockEpoch();
       perfLog('vault.unlockRust completed in ${started.elapsedMilliseconds}ms');
       try {
         await SettingsStore.loadSecureKeys();
@@ -196,20 +334,7 @@ class RustVaultService extends VaultService
       throw _mapError(e);
     } finally {
       _isUnlocked = false;
-      SyncEngine.instance.stopLiveEvents();
-      UsageService.instance.reset();
-      // SSH agent approvals last at most until the vault locks.
-      SshAgentService.instance.forgetApprovals();
-      CliAgentService.instance.forgetApprovals();
-      SettingsStore.clearSensitiveCaches();
-      SyncCrypto.instance.clearMemoryCaches();
-      SecureStorageService.instance.clearMemoryCaches();
-      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
-        AutofillPlatformService.instance.registerOnDemandPasswordHandler(null);
-        unawaited(
-          AutofillPlatformService.instance.syncCredentialIdentities(const []),
-        );
-      }
+      _clearLockedMemoryCaches();
     }
   }
 
@@ -309,6 +434,11 @@ class RustVaultService extends VaultService
     try {
       await rust.unlockWithBiometricSecret(secret: secret);
       _isUnlocked = true;
+      await setLockPolicy(
+        timeoutSeconds: SettingsStore.autoLockTimeout,
+        lockOnScreenLock: SettingsStore.lockOnScreenLock,
+      );
+      _lastKnownEpoch = await lockEpoch();
       perfLog(
         'vault.unlockBiometricRust completed in ${started.elapsedMilliseconds}ms',
       );

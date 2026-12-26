@@ -26,19 +26,22 @@ pub struct NexxPassExportPayload {
 }
 
 /// Verifies that the provided master password correctly unwraps the current vault DEK.
+///
+/// Acquires `VAULT_STATE` only briefly to verify an active session and clone
+/// `db_path`, so the expensive Argon2id KDF runs completely outside the lock
+/// and never blocks concurrent `is_unlocked()` / autofill queries.
 pub fn verify_master_password(password: Vec<u8>) -> Result<(), NexxError> {
     let password = Zeroizing::new(password);
-    state::with_session(|session| {
-        let conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
-        let header_bytes = database::load_header(&conn)?;
-        let header = VaultHeader::from_bytes(&header_bytes)?;
+    let db_path = state::with_session(|session| Ok(session.db_path.clone()))?;
+    let conn = database::open_db(db_path.to_str().unwrap_or_default())?;
+    let header_bytes = database::load_header(&conn)?;
+    let header = VaultHeader::from_bytes(&header_bytes)?;
 
-        // Re-verification is a real password check, so it shares the throttle.
-        // If it did not, a re-verification prompt would become the unlimited
-        // guessing oracle the throttle exists to close.
-        let _dek = verify_master_password_throttled(&conn, &password, &header)?;
-        Ok(())
-    })
+    // Re-verification is a real password check, so it shares the throttle.
+    // If it did not, a re-verification prompt would become the unlimited
+    // guessing oracle the throttle exists to close.
+    let _dek = verify_master_password_throttled(&conn, &password, &header)?;
+    Ok(())
 }
 
 /// Exports the unlocked vault as a formatted JSON string.

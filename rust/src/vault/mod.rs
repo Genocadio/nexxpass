@@ -9,6 +9,7 @@ pub mod env;
 pub mod fido2;
 pub mod header;
 pub mod importers;
+pub mod lock_policy;
 pub mod manifest;
 pub mod records;
 pub mod ssh_agent;

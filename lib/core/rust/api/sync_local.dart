@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `canonical_uuid`, `decode_account_id`, `forget_sync_keyring`, `item_json`, `record_delete`, `record_local_delete`, `record_local_write`, `record_put`, `suppressed`, `with_keyring`
+// These functions are ignored because they are not marked as `pub`: `canonical_uuid`, `decode_account_id`, `folder_payload`, `forget_sync_keyring`, `record_delete`, `record_local_delete`, `record_local_write`, `record_put`, `suppressed`, `with_keyring`
 
 /// Turn local recording on or off and set the account blobs are bound to
 /// (base64url of 32 bytes, or empty when no account is linked). Dart calls

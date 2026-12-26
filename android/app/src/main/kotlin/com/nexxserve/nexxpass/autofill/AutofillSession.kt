@@ -49,9 +49,20 @@ object AutofillSession {
     @Volatile
     private var lastFlowActivityAt: Long = 0L
 
+    /**
+     * Hook wired by [AutofillEngineManager] to push a short grace window
+     * (`vault_extend_grace(30_000)`) into Rust whenever an autofill or passkey
+     * flow progresses, so a 0s background lock never kills an in-flight pick.
+     */
+    @Volatile
+    var onGraceExtend: ((Long) -> Unit)? = null
+
     /** Note that an autofill flow (fill request or unlock) just progressed. */
     fun noteAutofillActivity() {
         lastFlowActivityAt = android.os.SystemClock.elapsedRealtime()
+        try {
+            onGraceExtend?.invoke(30_000L)
+        } catch (_: Throwable) {}
     }
 
     /** True while that flow window is still open. */

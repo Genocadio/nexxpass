@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:nexxpass/core/errors/vault_errors.dart';
 import 'package:nexxpass/core/rust_api.dart' as rust;
 import 'package:nexxpass/features/autofill/autofill_platform_service.dart';
+import 'package:nexxpass/features/autofill/external_lock.dart';
 import 'package:nexxpass/features/vault/providers/vault_provider.dart';
 import 'package:nexxpass/services/totp_service.dart';
 import 'package:nexxpass/services/vault_service.dart';
@@ -21,8 +22,59 @@ class FakeVaultService extends VaultService {
   String _masterPassword;
   bool hasVault;
   bool _isUnlocked = false;
+  int _lockEpoch = 1;
+  int _policyTimeoutSec = 120;
+  bool _policyLockOnScreenLock = true;
+  final List<int> graceExtensionsMs = [];
   final List<rust.Record> _records = [];
   int _nextId = 1;
+
+  @override
+  Future<void> setLockPolicy({
+    required int timeoutSeconds,
+    required bool lockOnScreenLock,
+  }) async {
+    _policyTimeoutSec = timeoutSeconds;
+    _policyLockOnScreenLock = lockOnScreenLock;
+  }
+
+  @override
+  Future<bool> onDeviceLocked() async {
+    final shouldLock =
+        _policyTimeoutSec == -2 ||
+        (_policyTimeoutSec >= 0 && _policyLockOnScreenLock);
+    if (_isUnlocked && shouldLock) {
+      _isUnlocked = false;
+      _lockEpoch++;
+    }
+    return !_isUnlocked;
+  }
+
+  @override
+  Future<int> lockEpoch() async => _lockEpoch;
+
+  @override
+  Future<void> extendGrace(int ms) async {
+    if (_isUnlocked && ms > 0) {
+      graceExtensionsMs.add(ms);
+    }
+  }
+
+  /// Simulates Rust locking the vault externally (e.g. lazy deadline expiry or
+  /// device screen lock) and notifies [ExternalLock.onLocked].
+  void simulateExternalLock() {
+    if (_isUnlocked) {
+      _isUnlocked = false;
+      _lockEpoch++;
+    }
+    handleRustVaultLocked();
+  }
+
+  @override
+  void handleRustVaultLocked() {
+    _isUnlocked = false;
+    ExternalLock.onLocked?.call();
+  }
 
   // ── Organization state (Task 6) ─────────────────────────────────────────
 

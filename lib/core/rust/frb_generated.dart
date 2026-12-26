@@ -90,7 +90,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1762362712;
+  int get rustContentHash => 1174293400;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -681,6 +681,23 @@ abstract class RustLibApi extends BaseApi {
   Future<void> crateApiUsageUsageRecord({required String uuid, String? host});
 
   Future<bool> crateApiVaultVaultExists({required String dbPath});
+
+  Future<void> crateApiVaultVaultExtendGrace({required BigInt ms});
+
+  Future<BigInt> crateApiVaultVaultLockEpoch();
+
+  Future<void> crateApiVaultVaultNoteActivity();
+
+  Future<bool> crateApiVaultVaultNoteBackground();
+
+  Future<bool> crateApiVaultVaultNoteForeground();
+
+  Future<bool> crateApiVaultVaultOnDeviceLocked();
+
+  Future<void> crateApiVaultVaultSetLockPolicy({
+    required PlatformInt64 timeoutSeconds,
+    required bool lockOnScreenLock,
+  });
 
   Future<void> crateApiExportVerifyMasterPassword({
     required List<int> password,
@@ -6018,6 +6035,204 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "vault_exists", argNames: ["dbPath"]);
 
   @override
+  Future<void> crateApiVaultVaultExtendGrace({required BigInt ms}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_64(ms, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 170,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiVaultVaultExtendGraceConstMeta,
+        argValues: [ms],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiVaultVaultExtendGraceConstMeta =>
+      const TaskConstMeta(debugName: "vault_extend_grace", argNames: ["ms"]);
+
+  @override
+  Future<BigInt> crateApiVaultVaultLockEpoch() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 171,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_u_64,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiVaultVaultLockEpochConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiVaultVaultLockEpochConstMeta =>
+      const TaskConstMeta(debugName: "vault_lock_epoch", argNames: []);
+
+  @override
+  Future<void> crateApiVaultVaultNoteActivity() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 172,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiVaultVaultNoteActivityConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiVaultVaultNoteActivityConstMeta =>
+      const TaskConstMeta(debugName: "vault_note_activity", argNames: []);
+
+  @override
+  Future<bool> crateApiVaultVaultNoteBackground() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 173,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiVaultVaultNoteBackgroundConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiVaultVaultNoteBackgroundConstMeta =>
+      const TaskConstMeta(debugName: "vault_note_background", argNames: []);
+
+  @override
+  Future<bool> crateApiVaultVaultNoteForeground() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 174,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiVaultVaultNoteForegroundConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiVaultVaultNoteForegroundConstMeta =>
+      const TaskConstMeta(debugName: "vault_note_foreground", argNames: []);
+
+  @override
+  Future<bool> crateApiVaultVaultOnDeviceLocked() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 175,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiVaultVaultOnDeviceLockedConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiVaultVaultOnDeviceLockedConstMeta =>
+      const TaskConstMeta(debugName: "vault_on_device_locked", argNames: []);
+
+  @override
+  Future<void> crateApiVaultVaultSetLockPolicy({
+    required PlatformInt64 timeoutSeconds,
+    required bool lockOnScreenLock,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_i_64(timeoutSeconds, serializer);
+          sse_encode_bool(lockOnScreenLock, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 176,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiVaultVaultSetLockPolicyConstMeta,
+        argValues: [timeoutSeconds, lockOnScreenLock],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiVaultVaultSetLockPolicyConstMeta =>
+      const TaskConstMeta(
+        debugName: "vault_set_lock_policy",
+        argNames: ["timeoutSeconds", "lockOnScreenLock"],
+      );
+
+  @override
   Future<void> crateApiExportVerifyMasterPassword({
     required List<int> password,
   }) {
@@ -6029,7 +6244,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 170,
+            funcId: 177,
             port: port_,
           );
         },
@@ -6059,7 +6274,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 171,
+            funcId: 178,
             port: port_,
           );
         },

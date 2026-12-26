@@ -475,6 +475,49 @@ pub fn is_unlocked() -> bool {
     state::is_unlocked()
 }
 
+/// Configures the Rust-owned auto-lock policy.
+///
+/// `timeout_seconds`: `0` = immediate on background, `> 0` = seconds,
+/// `-2` = on device lock only, `-1` = never auto-lock.
+pub fn vault_set_lock_policy(timeout_seconds: i64, lock_on_screen_lock: bool) {
+    state::set_lock_policy(timeout_seconds, lock_on_screen_lock);
+}
+
+/// Restarts the foreground inactivity deadline on user interaction.
+pub fn vault_note_activity() {
+    state::note_activity();
+}
+
+/// Marks the app as backgrounded. Locks immediately when configured with `0`
+/// and no active grace window. Returns `true` if still unlocked.
+pub fn vault_note_background() -> bool {
+    state::note_background()
+}
+
+/// Marks the app as foregrounded after checking expiry first. Locks and
+/// returns `false` if expired while suspended; otherwise opens a fresh
+/// foreground window and returns `true`.
+pub fn vault_note_foreground() -> bool {
+    state::note_foreground()
+}
+
+/// Handles a device/screen lock or system sleep event. Returns `true` if the
+/// vault is locked afterwards, `false` if it remained unlocked.
+pub fn vault_on_device_locked() -> bool {
+    state::on_device_locked()
+}
+
+/// Monotonic counter incremented on every lock (explicit or lazy expiry).
+pub fn vault_lock_epoch() -> u64 {
+    state::lock_epoch()
+}
+
+/// Extends the active grace window (capped at 30 seconds) for in-flight
+/// autofill/passkey ceremonies or dirty-editor protection.
+pub fn vault_extend_grace(ms: u64) {
+    state::extend_grace(ms);
+}
+
 /// Change the master password. The old password must be correct.
 /// On success, the vault's master-password key slot is re-wrapped with the new
 /// KEK. The DEK does not change — no record re-encryption needed.

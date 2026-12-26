@@ -78,7 +78,7 @@ Large entrypoints are thin coordinators over focused files (see CLAUDE.md §3):
 ### Flutter / Dart Responsibilities
 - Presentation and Material 3 UI widgets; navigation via `go_router`.
 - Feature-scoped Riverpod state (auth, vault, search, settings, generator).
-- Lifecycle handling: auto-lock on background/inactivity (`AppLifecycleObserver`).
+- Lifecycle handling: reports activity, background and device lock to Rust, which owns the auto-lock deadline (`AppLifecycleObserver`, `rust/src/vault/lock_policy.rs`).
 - Clipboard management with auto-clearing timers (sensitive-marked on Android).
 - Window protection (`FLAG_SECURE`) toggling via platform channel.
 - Calling Rust APIs and mapping errors to user-presentable messages

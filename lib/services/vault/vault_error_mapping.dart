@@ -8,7 +8,7 @@ VaultError _mapError(Object e) {
   // String-matching those threw the numbers away and told the user
   // "format 0, supported 1".
   if (e is frb.NexxError) {
-    return switch (e) {
+    final mapped = switch (e) {
       frb.NexxError_VaultNotFound() => const VaultNotFoundError(),
       frb.NexxError_VaultAlreadyExists() => const VaultAlreadyExistsError(),
       frb.NexxError_InvalidMasterPassword() =>
@@ -35,6 +35,10 @@ VaultError _mapError(Object e) {
         UnlockThrottledError(retryAfterSecs: retryAfterSecs.toInt()),
       frb.NexxError_DeviceKeyMissing() => const DeviceKeyMissingError(),
     };
+    if (mapped is VaultLockedError) {
+      VaultService.instance.handleRustVaultLocked();
+    }
+    return mapped;
   }
 
   // Fallback for anything that is not a bridge error (a test double, a

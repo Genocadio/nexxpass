@@ -13,6 +13,10 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `fmt`
 
 /// Verifies that the provided master password correctly unwraps the current vault DEK.
+///
+/// Acquires `VAULT_STATE` only briefly to verify an active session and clone
+/// `db_path`, so the expensive Argon2id KDF runs completely outside the lock
+/// and never blocks concurrent `is_unlocked()` / autofill queries.
 Future<void> verifyMasterPassword({required List<int> password}) =>
     RustLib.instance.api.crateApiExportVerifyMasterPassword(password: password);
 

@@ -15,6 +15,7 @@ use std::sync::Mutex;
 use zeroize::Zeroizing;
 
 use crate::errors::NexxError;
+use crate::vault::lock_policy::{self, LockState};
 
 /// How the current session was unlocked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,49 +144,167 @@ pub fn invalidate_session_cache() {
     });
 }
 
-/// The single global vault session. `None` means the vault is locked.
-pub static VAULT_STATE: Mutex<Option<VaultSession>> = Mutex::new(None);
+/// Session + lock policy stored under one mutex so expiry checks and DEK
+/// zeroization happen atomically with zero lock-ordering risk.
+pub struct VaultInner {
+    pub session: Option<VaultSession>,
+    pub lock: LockState,
+}
 
-fn acquire_vault_state() -> std::sync::MutexGuard<'static, Option<VaultSession>> {
-    match VAULT_STATE.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => {
-            let mut guard = poisoned.into_inner();
-            *guard = None;
-            guard
+impl VaultInner {
+    const fn new() -> Self {
+        Self {
+            session: None,
+            lock: LockState::new(),
         }
     }
 }
 
-/// Store a new unlocked session, replacing any existing one.
-pub fn set_session(session: VaultSession) {
-    let mut guard = acquire_vault_state();
-    *guard = Some(session);
+/// The single global vault session and lock-policy state. `session: None` means
+/// the vault is locked.
+pub static VAULT_STATE: Mutex<VaultInner> = Mutex::new(VaultInner::new());
+
+fn acquire_vault_state() -> std::sync::MutexGuard<'static, VaultInner> {
+    let mut guard = match VAULT_STATE.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            let mut guard = poisoned.into_inner();
+            if guard.session.take().is_some() {
+                lock_policy::bump_lock_epoch();
+            }
+            guard.lock.on_locked();
+            guard
+        }
+    };
+
+    // Fail-closed lazy expiry: no caller can ever read a secret past the
+    // deadline, even if UI timers were suspended while the device slept.
+    let now = lock_policy::now_ms();
+    if guard.session.is_some() && guard.lock.is_expired(now) {
+        guard.session = None;
+        guard.lock.on_locked();
+        lock_policy::bump_lock_epoch();
+    }
+
+    guard
 }
 
-/// Zeroize and clear the current session (lock).
+/// Store a new unlocked session, replacing any existing one and starting a
+/// fresh foreground lock window.
+pub fn set_session(session: VaultSession) {
+    let mut guard = acquire_vault_state();
+    let now = lock_policy::now_ms();
+    guard.session = Some(session);
+    guard.lock.on_unlocked(now);
+}
+
+/// Zeroize and clear the current session (lock). Increments `LOCK_EPOCH`
+/// whenever a live session is cleared.
 pub fn clear_session() {
     let mut guard = acquire_vault_state();
     // `Zeroizing` drops with zeroize on overwrite.
-    *guard = None;
+    if guard.session.take().is_some() {
+        lock_policy::bump_lock_epoch();
+    }
+    guard.lock.on_locked();
 }
 
-/// Returns true if a session is currently active.
+/// Returns true if a non-expired session is currently active.
 pub fn is_unlocked() -> bool {
-    acquire_vault_state().is_some()
+    acquire_vault_state().session.is_some()
 }
 
 /// Execute a closure with access to the current session.
-/// Returns `VaultLocked` if no session is active.
+/// Returns `VaultLocked` if no session is active or if it has expired.
 pub fn with_session<F, T>(f: F) -> Result<T, NexxError>
 where
     F: FnOnce(&VaultSession) -> Result<T, NexxError>,
 {
     let guard = acquire_vault_state();
-    match guard.as_ref() {
+    match guard.session.as_ref() {
         Some(session) => f(session),
         None => Err(NexxError::VaultLocked),
     }
+}
+
+/// Updates the active lock policy (`timeout_seconds` and `lock_on_screen_lock`).
+pub fn set_lock_policy(timeout_seconds: i64, lock_on_screen_lock: bool) {
+    let mut guard = acquire_vault_state();
+    let now = lock_policy::now_ms();
+    let unlocked = guard.session.is_some();
+    guard
+        .lock
+        .set_policy(timeout_seconds, lock_on_screen_lock, unlocked, now);
+    if unlocked && guard.lock.is_expired(now) {
+        guard.session = None;
+        guard.lock.on_locked();
+        lock_policy::bump_lock_epoch();
+    }
+}
+
+/// Restarts the foreground inactivity deadline when unlocked and in foreground.
+pub fn note_activity() {
+    let mut guard = acquire_vault_state();
+    let now = lock_policy::now_ms();
+    let unlocked = guard.session.is_some();
+    guard.lock.note_activity(unlocked, now);
+}
+
+/// Marks the app as backgrounded. Locks immediately when policy is `0`
+/// (`ImmediateOnBackground`) and no grace window is active.
+/// Returns `true` if the vault remains unlocked, `false` if locked.
+pub fn note_background() -> bool {
+    let mut guard = acquire_vault_state();
+    let now = lock_policy::now_ms();
+    let unlocked = guard.session.is_some();
+    if guard.lock.note_background(unlocked, now) && guard.session.take().is_some() {
+        lock_policy::bump_lock_epoch();
+    }
+    guard.session.is_some()
+}
+
+/// Marks the app as foregrounded. Checks expiry first: if expired while
+/// suspended, locks and returns `false`; if still unlocked, opens a fresh
+/// foreground window and returns `true`.
+pub fn note_foreground() -> bool {
+    let mut guard = acquire_vault_state();
+    let now = lock_policy::now_ms();
+    let unlocked = guard.session.is_some();
+    let stays_unlocked = guard.lock.note_foreground(unlocked, now);
+    if !stays_unlocked && guard.session.take().is_some() {
+        lock_policy::bump_lock_epoch();
+    }
+    guard.session.is_some()
+}
+
+/// Handles a device/screen lock or system sleep notification. Locks the vault
+/// when policy is `OnDeviceLock` or (`lock_on_screen_lock && mode != Never`).
+/// Returns `true` if the vault is locked after this call, `false` if it remains
+/// unlocked.
+pub fn on_device_locked() -> bool {
+    let mut guard = acquire_vault_state();
+    if guard.session.is_some() && guard.lock.should_lock_on_device_lock() {
+        guard.session = None;
+        guard.lock.on_locked();
+        lock_policy::bump_lock_epoch();
+    }
+    guard.session.is_none()
+}
+
+/// Returns the monotonic lock epoch (incremented on every lock).
+pub fn lock_epoch() -> u64 {
+    // Also trigger lazy expiry so callers observing epoch never see a stale
+    // epoch for an already-expired session.
+    drop(acquire_vault_state());
+    lock_policy::lock_epoch()
+}
+
+/// Extends the active grace window by `ms` (capped at `MAX_GRACE_MS = 30s`).
+pub fn extend_grace(ms: u64) {
+    let mut guard = acquire_vault_state();
+    let now = lock_policy::now_ms();
+    let unlocked = guard.session.is_some();
+    guard.lock.extend_grace(ms, unlocked, now);
 }
 
 #[cfg(test)]

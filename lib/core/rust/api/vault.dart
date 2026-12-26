@@ -88,6 +88,47 @@ Future<void> lockVault() => RustLib.instance.api.crateApiVaultLockVault();
 /// Returns true if the vault is currently unlocked.
 Future<bool> isUnlocked() => RustLib.instance.api.crateApiVaultIsUnlocked();
 
+/// Configures the Rust-owned auto-lock policy.
+///
+/// `timeout_seconds`: `0` = immediate on background, `> 0` = seconds,
+/// `-2` = on device lock only, `-1` = never auto-lock.
+Future<void> vaultSetLockPolicy({
+  required PlatformInt64 timeoutSeconds,
+  required bool lockOnScreenLock,
+}) => RustLib.instance.api.crateApiVaultVaultSetLockPolicy(
+  timeoutSeconds: timeoutSeconds,
+  lockOnScreenLock: lockOnScreenLock,
+);
+
+/// Restarts the foreground inactivity deadline on user interaction.
+Future<void> vaultNoteActivity() =>
+    RustLib.instance.api.crateApiVaultVaultNoteActivity();
+
+/// Marks the app as backgrounded. Locks immediately when configured with `0`
+/// and no active grace window. Returns `true` if still unlocked.
+Future<bool> vaultNoteBackground() =>
+    RustLib.instance.api.crateApiVaultVaultNoteBackground();
+
+/// Marks the app as foregrounded after checking expiry first. Locks and
+/// returns `false` if expired while suspended; otherwise opens a fresh
+/// foreground window and returns `true`.
+Future<bool> vaultNoteForeground() =>
+    RustLib.instance.api.crateApiVaultVaultNoteForeground();
+
+/// Handles a device/screen lock or system sleep event. Returns `true` if the
+/// vault is locked afterwards, `false` if it remained unlocked.
+Future<bool> vaultOnDeviceLocked() =>
+    RustLib.instance.api.crateApiVaultVaultOnDeviceLocked();
+
+/// Monotonic counter incremented on every lock (explicit or lazy expiry).
+Future<BigInt> vaultLockEpoch() =>
+    RustLib.instance.api.crateApiVaultVaultLockEpoch();
+
+/// Extends the active grace window (capped at 30 seconds) for in-flight
+/// autofill/passkey ceremonies or dirty-editor protection.
+Future<void> vaultExtendGrace({required BigInt ms}) =>
+    RustLib.instance.api.crateApiVaultVaultExtendGrace(ms: ms);
+
 /// Change the master password. The old password must be correct.
 /// On success, the vault's master-password key slot is re-wrapped with the new
 /// KEK. The DEK does not change — no record re-encryption needed.

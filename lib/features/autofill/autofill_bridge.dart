@@ -10,6 +10,7 @@ import '../../core/rust/frb_generated.dart';
 import '../../services/totp_service.dart';
 import '../../services/usage_service.dart';
 import '../../services/vault_service.dart';
+import 'external_lock.dart';
 import 'external_unlock.dart';
 import '../vault/providers/vault_provider.dart'
     show defaultFolderUuid, favoriteTag, withUris;
@@ -37,6 +38,10 @@ Future<void> runAutofillBridge() async {
   await RustLib.init();
   try {
     await SettingsStore.initPrefsOnly();
+    await VaultService.instance.setLockPolicy(
+      timeoutSeconds: SettingsStore.autoLockTimeout,
+      lockOnScreenLock: SettingsStore.lockOnScreenLock,
+    );
   } catch (_) {
     // Defaults apply; a fill must not wait on preferences.
   }
@@ -65,6 +70,20 @@ Future<Object?> _handleAutofillCall(MethodCall call) async {
   switch (call.method) {
     case 'isUnlocked':
       return VaultService.instance.isUnlockedAsync();
+    case 'lockEpoch':
+      return VaultService.instance.lockEpoch();
+    case 'extendGrace':
+      final ms =
+          (call.arguments is Map ? (call.arguments as Map)['ms'] as int? : null) ??
+          30000;
+      await VaultService.instance.extendGrace(ms);
+      return true;
+    case 'onDeviceLocked':
+      final locked = await VaultService.instance.onDeviceLocked();
+      if (locked) {
+        ExternalLock.onLocked?.call();
+      }
+      return locked;
     case 'fillForPackage':
       return _recordsForPackage(call.arguments);
     case 'listRecords':

@@ -100,6 +100,42 @@ internal object AutofillEngineManager {
 
     private val idleHandler = Handler(Looper.getMainLooper())
 
+    init {
+        AutofillSession.onGraceExtend = { ms -> notifyGraceExtend(ms) }
+    }
+
+    /** Returns an already-live FlutterEngine without cold-starting one. */
+    private fun liveEngineOrNull(): FlutterEngine? =
+        FlutterEngineCache.getInstance().get(ENGINE_ID) ?: sharedBackgroundEngine
+
+    /**
+     * Pushes a short grace extension into Rust via whichever FlutterEngine is
+     * already running (no-op if no engine is live).
+     */
+    fun notifyGraceExtend(ms: Long = 30_000L) {
+        val engine = liveEngineOrNull() ?: return
+        idleHandler.post {
+            try {
+                MethodChannel(engine.dartExecutor.binaryMessenger, BRIDGE_CHANNEL)
+                    .invokeMethod("extendGrace", mapOf("ms" to ms.toInt()))
+            } catch (_: Throwable) {}
+        }
+    }
+
+    /**
+     * Routes `ACTION_SCREEN_OFF` to Rust's `vault_on_device_locked()` through
+     * any live background autofill engine when `MainActivity` is not attached.
+     */
+    fun notifyDeviceLocked() {
+        val engine = liveEngineOrNull() ?: return
+        idleHandler.post {
+            try {
+                MethodChannel(engine.dartExecutor.binaryMessenger, BRIDGE_CHANNEL)
+                    .invokeMethod("onDeviceLocked", null)
+            } catch (_: Throwable) {}
+        }
+    }
+
     private const val ENGINE_IDLE_TIMEOUT_MS = 15 * 60 * 1000L // 15 minutes
 
     private val idleTimeoutRunnable = Runnable {

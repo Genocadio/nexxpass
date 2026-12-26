@@ -119,4 +119,24 @@ class PasskeyCeremonySlotTest {
         assertNull(PasskeyCeremonySlot.ceremonyOf("", "example.com", "https://example.com", json("c"), null))
         assertNotNull(PasskeyCeremonySlot.ceremonyOf("p", "example.com", "https://example.com", json("c"), null))
     }
+
+    @Test
+    fun matchingRequestWithinTtlIsRejectedWhenLockEpochAdvances() {
+        slot.record(ceremony(), lockEpoch = 5L)
+        now += 1_000L // well within 60s TTL
+        assertFalse(
+            "vault lock between relay and assertion must invalidate slot",
+            slot.consume(ceremony(), currentLockEpoch = 6L),
+        )
+        // Slot is also cleared after the rejected attempt.
+        assertFalse(slot.consume(ceremony(), currentLockEpoch = 5L))
+    }
+
+    @Test
+    fun matchingRequestWithSameLockEpochSucceedsOnce() {
+        slot.record(ceremony(), lockEpoch = 5L)
+        now += 1_000L
+        assertTrue(slot.consume(ceremony(), currentLockEpoch = 5L))
+        assertFalse(slot.consume(ceremony(), currentLockEpoch = 5L))
+    }
 }

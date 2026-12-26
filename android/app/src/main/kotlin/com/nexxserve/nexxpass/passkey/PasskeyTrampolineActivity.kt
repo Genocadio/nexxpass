@@ -74,11 +74,17 @@ class PasskeyTrampolineActivity : FragmentActivity() {
         AutofillEngineManager.UNLOCK_ENGINE_READY_TIMEOUT_MS,
     )
 
+    private fun queryLockEpoch(engine: FlutterEngine): Long {
+        val raw = AutofillEngineManager.queryBridge(engine, "lockEpoch", null)
+        return (raw as? Number)?.toLong() ?: -1L
+    }
+
     private var sessionAcquired = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AutofillSession.acquire()
+        AutofillSession.noteAutofillActivity()
         sessionAcquired = true
         window.setFlags(
             WindowManager.LayoutParams.FLAG_SECURE,
@@ -328,15 +334,17 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                 }
 
                 // The vault was unlocked moments ago by this same request's
-                // relay (same app, site, origin and challenge): that unlock
-                // was the user verification, so do not ask twice.
+                // relay (same app, site, origin, challenge, and Rust lock
+                // epoch): that unlock was the user verification, so do not ask
+                // twice. Any lock in between bumps lockEpoch and rejects reuse.
                 val ceremony = ceremonyOf(req)
-                if (req.flow is PasskeyFlow.GetAssertion && ceremony != null &&
-                    ceremonySlot.consume(ceremony)
-                ) {
-                    Log.i(TAG, "Assertion reuses the relay's unlock (one prompt)")
-                    completeCeremonyAfterAuth(req, userVerified = true)
-                    return@execute
+                if (req.flow is PasskeyFlow.GetAssertion && ceremony != null) {
+                    val currentEpoch = queryLockEpoch(engine)
+                    if (currentEpoch > 0L && ceremonySlot.consume(ceremony, currentEpoch)) {
+                        Log.i(TAG, "Assertion reuses the relay's unlock (one prompt)")
+                        completeCeremonyAfterAuth(req, userVerified = true)
+                        return@execute
+                    }
                 }
 
                 runOnUiThread {
@@ -498,11 +506,17 @@ class PasskeyTrampolineActivity : FragmentActivity() {
                         item as? Map<String, Any?>
                     }.orEmpty()
                     // Only a real unlock (not an already-open vault) that
-                    // found passkeys may stand in for the assertion's prompt.
+                    // found passkeys may stand in for the assertion's prompt,
+                    // bound to Rust's current monotonic lockEpoch.
                     if (userVerified && descriptors.isNotEmpty()) {
-                        ceremonyOf(req)?.let {
-                            ceremonySlot.record(it)
+                        AutofillSession.noteAutofillActivity()
+                        val epoch = queryLockEpoch(engine)
+                        val ceremony = ceremonyOf(req)
+                        if (epoch > 0L && ceremony != null) {
+                            ceremonySlot.record(ceremony, epoch)
                             Log.i(TAG, "Relay unlock recorded for its assertion")
+                        } else {
+                            ceremonySlot.clear()
                         }
                     } else {
                         ceremonySlot.clear()

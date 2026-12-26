@@ -760,6 +760,26 @@ state lock so an autofill unlock never stalls the UI.
 **Exit.** Tests per lock mode, a Kotlin lock while Flutter is open, stale
 results rejected by epoch; the phone's auto-lock unchanged.
 
+**Done (26 Dec 2026).** `rust/src/vault/lock_policy.rs` holds `LockState`
+(mode, deadline, background flag, grace window) next to the session under the
+one `VAULT_STATE` mutex in `state.rs`, on a sleep-inclusive clock
+(`CLOCK_BOOTTIME` on Android, `CLOCK_MONOTONIC_RAW` on Darwin). Every access
+checks the deadline first and drops an expired session, raising
+`LOCK_EPOCH`, so no caller (UI, autofill, passkeys, menu bar, extension, SSH
+agent, `nxp`) can read past it even when Dart timers slept. The observer and
+the autofill bridge push the policy (`vault_set_lock_policy`) and report
+activity, background, foreground and device lock; Kotlin reaches Rust through
+the live engine (`AutofillEngineManager.notifyDeviceLocked`,
+`notifyGraceExtend`) rather than checking the deadline itself, which is the
+same check. A fill or passkey step extends a grace window of at most 30 s, so
+an *Immediately* lock never ends a pick mid-flight. `PasskeyCeremonySlot`
+binds the relay's unlock to the epoch: any lock in between, or an epoch that
+cannot be read, asks again. `ExternalLock.onLocked` sends open screens to
+`/unlock`. Argon2id re-verification runs outside the state lock. Tests:
+`lock_policy_tests.rs` (every mode, sleep expiry, grace, Argon2id not
+blocking), `PasskeyCeremonySlotTest`, `lifecycle_observer_test.dart`. Still
+to check on a phone: auto-lock behaves as before.
+
 ### Phase 4: plain JNI for the hot paths
 Plain JNI in `rust/src/jni_api/`, built into the same `libnexxpass_core.so`
 (no UniFFI or JNA: ~16 calls, and the point is start-up time). Every function

@@ -6,10 +6,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nexxpass/app/app.dart';
 import 'package:nexxpass/app/auto_lock_guard.dart';
 import 'package:nexxpass/app/router.dart';
+import 'package:nexxpass/features/authentication/providers/auth_provider.dart';
 import 'package:nexxpass/features/autofill/autofill_platform_service.dart';
 import 'package:nexxpass/features/settings/providers/settings_provider.dart';
 import 'package:nexxpass/features/vault/screens/record_edit_screen.dart';
 import 'package:nexxpass/features/vault/screens/vault_home_screen.dart';
+import 'package:nexxpass/services/system_theme_service.dart';
 import 'package:nexxpass/services/vault_service.dart';
 
 import '../helpers/autofill_platform_service_fake.dart';
@@ -362,6 +364,42 @@ void main() {
         isNull,
         reason: 'a disposed observer must stop being reachable from screens',
       );
+    },
+  );
+
+  testWidgets(
+    'external lock from Rust immediately clears UI state and navigates to unlock',
+    (tester) async {
+      await pumpApp(tester, 60);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(NexxPassApp)),
+      );
+      container.read(isUnlockedProvider.notifier).state = true;
+      expect(find.byType(VaultHomeScreen), findsOneWidget);
+
+      // Simulate Rust lazy deadline expiry or external lock while vault screen is open.
+      fakeVault.simulateExternalLock();
+      await tester.pumpAndSettle();
+
+      expect(fakeVault.isUnlocked(), isFalse);
+      expect(container.read(isUnlockedProvider), isFalse);
+      expect(find.text('Master password'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 61));
+    },
+  );
+
+  testWidgets(
+    'screen lock event delegates policy decision to Rust and locks open UI',
+    (tester) async {
+      await pumpApp(tester, 60);
+      expect(SystemThemeService.onScreenLocked, isNotNull);
+
+      SystemThemeService.onScreenLocked!();
+      await tester.pumpAndSettle();
+
+      expect(fakeVault.isUnlocked(), isFalse);
+      expect(find.text('Master password'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 61));
     },
   );
 }

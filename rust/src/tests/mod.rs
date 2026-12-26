@@ -14,6 +14,7 @@ pub mod generator_tests;
 pub mod health_tests;
 pub mod import_fixture_tests;
 pub mod import_update_tests;
+pub mod lock_policy_tests;
 pub mod migration_tests;
 pub mod organization_tests;
 pub mod ssh_agent_tests;

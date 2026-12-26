@@ -314,6 +314,13 @@ class MacOSBackgroundAndLoginManager {
 
     // 7. Optionally wipe local vault database, Documents, Application Support, Caches, Group Container, and UserDefaults
     let realHome = BrowserExtensionManager.realHomeDirectory
+
+    // 6b. The SSH agent and `nxp` socket links in the home folder (the
+    // sandbox grants exactly these two paths), so no link is left pointing
+    // at an app that is gone.
+    for link in [".nxp-ssh.sock", ".nxp-cli.sock"] {
+      try? fm.removeItem(atPath: (realHome as NSString).appendingPathComponent(link))
+    }
     if deleteVaultData {
       // Wipe vault database (nexxpass.vault.db, -wal, -shm) and attachments in Documents
       if let docsDir = fm.urls(for: .documentDirectory, in: .userDomainMask).first {

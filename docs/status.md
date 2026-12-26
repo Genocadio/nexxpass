@@ -723,6 +723,8 @@ These features have code in place but need further integration or testing.
 - Enforces TLS/HTTPS for remote sync endpoints
 - Sync credentials are encrypted under the vault DEK; migration from legacy Keystore/preferences storage occurs after unlock
 - Local record sync encryption is performed in Rust; pull decryption and some protocol crypto still run in Dart
+- Leaving and erasing (`OffboardingService`, `offboarding_dialogs.dart`): **Turn Off Sync** offers **Stop syncing, keep this vault** first and **Sign out and erase this device** second. Keeping it while other devices still sync clears every sync key (`handleDeviceRevoked`); on the last device the account stays for its 10-day recovery window (`disableSyncKeepLocalVault`). Unsynced outbox changes are warned about first, with **Sync now**; erasing offers an encrypted backup and needs the master password. A revoke the server reports (lost phone, inactivity) still never wipes the vault on its own
+- **Erase vault on this device** (Security, phone and Mac): the same checks, synced or not; a synced device signs out of the server first, then the app returns to setup
 
 ### Account Recovery & Encrypted Backup (Implemented)
 - Master-password-gated encrypted backup (`AccountRecoveryService`, Format Version 3)
@@ -736,7 +738,11 @@ These features have code in place but need further integration or testing.
   passkeys through a page-world WebAuthn hook; talks to the macOS app through
   the native messaging host (`docs/BROWSER_EXTENSION_INTEGRATION.md`)
 - macOS app: menu bar quick access, Touch ID (opt-in Apple Watch approval for
-  a closed lid), concealed clipboard; native
+  a closed lid), concealed clipboard; **Uninstall…** in About offers
+  **Uninstall App Only (Keep Vault Data)** first; **Delete Everything** warns
+  about unsynced changes, offers a backup, needs the master password, signs a
+  synced Mac out of the server, and removes the `~/.nxp-ssh.sock` and
+  `~/.nxp-cli.sock` links; native
   AutoFill needs a paid Apple Developer account (`docs/macos-no-devlicense.md`)
 - Device Secret Key (opt-in, macOS and Android): a random key kept in the
   Keychain / Keystore is mixed into the master password's key, so a copied

@@ -26,6 +26,8 @@ import '../../../widgets/app_toast.dart';
 import '../../../widgets/pairing_code.dart';
 import '../../../widgets/rounded_spinner.dart';
 import '../../../widgets/app_switch.dart';
+import '../../../services/offboarding_service.dart';
+import '../widgets/offboarding_dialogs.dart';
 
 part '../widgets/sync/sync_pairing_actions.dart';
 part '../widgets/sync/sync_account_actions.dart';

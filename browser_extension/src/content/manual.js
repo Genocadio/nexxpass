@@ -167,6 +167,22 @@ nexxpassMixin(class FormDetectorManual {
     if (action === 'use-username' || action === 'use-password') {
       await this._chooseField(el, action === 'use-username' ? 'username' : 'password');
     }
+
+    // 1Password/Bitwarden-style second press of Cmd+Shift+L while the menu is
+    // already open on this field immediately fills the highlighted (or top) match.
+    if (action === 'fill-focused' && this.activePopover && this.activePopoverContext?.anchor === el) {
+      const targetBtn = (this._menuHighlight?.isConnected && this._menuHighlight.style.display !== 'none')
+        ? this._menuHighlight
+        : [...this.activePopover.querySelectorAll('button')].find(
+            (b) => b._nexxpassActivate && !b._nexxpassAccessory && b.style.display !== 'none' &&
+              (b._nexxpassFilter || b._nexxpassPreviewTargets?.length)
+          );
+      if (targetBtn?._nexxpassActivate) {
+        targetBtn._nexxpassActivate();
+        return true;
+      }
+    }
+
     el.focus({ preventScroll: true });
     await this._showAutofillMenu(this._fieldsForManualTarget(el), el);
     return true;

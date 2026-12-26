@@ -47,7 +47,9 @@ interface PasswordConstraints {
 
 /** The user's choices for generated passwords (menu → Password options). */
 interface GeneratorPrefs {
+  mode?: 'random' | 'memorable';
   length?: number;
+  words?: number;
   upper?: boolean;
   digits?: boolean;
   symbols?: boolean;

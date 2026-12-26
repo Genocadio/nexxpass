@@ -24,6 +24,7 @@ function localizeDocument(root = document) {
 
 const RING_RADIUS = 7.5;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+const PAUSED_DOMAINS_KEY = 'nxpPausedDomains';
 
 class PopupController {
   constructor() {
@@ -32,8 +33,10 @@ class PopupController {
     this.activeTab = null;
     this.activeDomain = '';
     this.activeOrigin = '';
+    this.activeProtocol = '';
     this.siteMatches = [];
     this.allCredentials = [];
+    this.sitePaused = false;
     this.searchMode = false;
     this.searchQuery = '';
     this.generatedValue = '';
@@ -79,6 +82,9 @@ class PopupController {
     // Unlocked (Views 2 & 3)
     this.siteDomainTitle = document.getElementById('siteDomainTitle');
     this.siteMatchSubtitle = document.getElementById('siteMatchSubtitle');
+    this.pauseSiteButton = document.getElementById('pauseSiteButton');
+    this.pauseSiteIcon = document.getElementById('pauseSiteIcon');
+    this.resumeSiteIcon = document.getElementById('resumeSiteIcon');
     this.toggleSearchButton = document.getElementById('toggleSearchButton');
     this.settingsButton = document.getElementById('settingsButton');
     this.lockButton = document.getElementById('lockButton');
@@ -147,6 +153,7 @@ class PopupController {
     this.recheckAccessButton?.addEventListener('click', () => this._initialize());
     this.settingsButton?.addEventListener('click', () => this._openSettings());
     this.lockButton?.addEventListener('click', () => this._handleLock());
+    this.pauseSiteButton?.addEventListener('click', () => this._toggleSitePause());
 
     // View 1 Locked
     this.masterPasswordInput?.addEventListener('input', () => {
@@ -307,16 +314,20 @@ class PopupController {
       const rawUrl = this.activeTab?.url || '';
       if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
         const parsed = new URL(rawUrl);
-        this.activeDomain = parsed.hostname.replace(/^www\./i, '');
+        const host = parsed.hostname.replace(/^www\./i, '');
+        this.activeDomain = parsed.port ? `${host}:${parsed.port}` : host;
         this.activeOrigin = parsed.origin;
+        this.activeProtocol = parsed.protocol;
       } else {
         this.activeDomain = '';
         this.activeOrigin = '';
+        this.activeProtocol = '';
       }
     } catch (_) {
       this.activeTab = null;
       this.activeDomain = '';
       this.activeOrigin = '';
+      this.activeProtocol = '';
     }
   }
 
@@ -508,9 +519,65 @@ class PopupController {
     this.siteMatches = matchResp?.success ? (matchResp.data?.credentials || []) : [];
     this.allCredentials = metaResp?.success ? (metaResp.data?.credentials || []) : [];
 
+    await this._loadSitePauseState();
     this._syncUnlockedChrome();
     this._renderCurrentItems();
     this._startTotpTicker();
+  }
+
+  _normalizedActiveHost() {
+    return String(this.activeDomain || '').trim().toLowerCase().replace(/:\d+$/, '').replace(/\.+$/, '').replace(/^www\./, '');
+  }
+
+  async _loadSitePauseState() {
+    const host = this._normalizedActiveHost();
+    if (!host) {
+      this.sitePaused = false;
+      this.pauseSiteButton?.classList.add('hidden');
+      return;
+    }
+    this.pauseSiteButton?.classList.remove('hidden');
+    try {
+      const res = await chrome.storage.local.get(PAUSED_DOMAINS_KEY);
+      const list = Array.isArray(res?.[PAUSED_DOMAINS_KEY]) ? res[PAUSED_DOMAINS_KEY] : [];
+      this.sitePaused = list.map((d) => String(d || '').trim().toLowerCase().replace(/^www\./, '')).includes(host);
+    } catch (_) {
+      this.sitePaused = false;
+    }
+    this._paintPauseButton();
+  }
+
+  _paintPauseButton() {
+    if (!this.pauseSiteButton) return;
+    const paused = Boolean(this.sitePaused);
+    this.pauseSiteButton.classList.toggle('active', paused);
+    this.pauseSiteButton.setAttribute('aria-pressed', paused ? 'true' : 'false');
+    const label = paused ? t('popupResumeSite') : t('popupPauseSite');
+    this.pauseSiteButton.title = label;
+    this.pauseSiteButton.setAttribute('aria-label', label);
+    this.pauseSiteIcon?.classList.toggle('hidden', paused);
+    this.resumeSiteIcon?.classList.toggle('hidden', !paused);
+  }
+
+  async _toggleSitePause() {
+    const host = this._normalizedActiveHost();
+    if (!host) return;
+    try {
+      const res = await chrome.storage.local.get(PAUSED_DOMAINS_KEY);
+      const existing = Array.isArray(res?.[PAUSED_DOMAINS_KEY]) ? res[PAUSED_DOMAINS_KEY] : [];
+      const normalized = existing.map((d) => String(d || '').trim().toLowerCase().replace(/^www\./, '')).filter(Boolean);
+      const already = normalized.includes(host);
+      const next = already ? normalized.filter((d) => d !== host) : [...normalized, host];
+      await chrome.storage.local.set({ [PAUSED_DOMAINS_KEY]: next });
+      this.sitePaused = !already;
+      this._paintPauseButton();
+      this._showToast(this.sitePaused ? t('popupSitePausedToast') : t('popupSiteResumedToast'));
+    } catch (_) {}
+  }
+
+  async _copySecret(secret) {
+    await navigator.clipboard.writeText(secret);
+    chrome.runtime.sendMessage({ type: 'scheduleClipboardClear' }).catch(() => {});
   }
 
   _isNoMatchView() {
@@ -545,8 +612,9 @@ class PopupController {
       if (this.secondaryFooterAction) {
         this.secondaryFooterAction.title = t('popupGeneratePassword');
         this.secondaryFooterAction.setAttribute('aria-label', t('popupGeneratePassword'));
-        this.secondaryFooterAction.innerHTML =
-          '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>';
+        this.secondaryFooterAction.replaceChildren(this._svgShapes(15, [
+          ['path', { d: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z' }]
+        ], '2'));
       }
     } else {
       this.footerSparkleIcon?.classList.remove('hidden');
@@ -555,8 +623,9 @@ class PopupController {
       if (this.secondaryFooterAction) {
         this.secondaryFooterAction.title = t('popupAddLoginForSite');
         this.secondaryFooterAction.setAttribute('aria-label', t('popupAddLoginForSite'));
-        this.secondaryFooterAction.innerHTML =
-          '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>';
+        this.secondaryFooterAction.replaceChildren(this._svgShapes(15, [
+          ['path', { d: 'M12 5v14M5 12h14' }]
+        ], '2.2'));
       }
     }
   }
@@ -607,7 +676,7 @@ class PopupController {
   _renderList(items) {
     const list = this.itemsList;
     if (!list) return;
-    list.innerHTML = '';
+    list.textContent = '';
 
     if (!items || items.length === 0) {
       const empty = document.createElement('p');
@@ -624,14 +693,41 @@ class PopupController {
     });
   }
 
-  _avatarSvg(recordType) {
+  _svgShapes(size, shapes, strokeWidth = '2', viewBox = '0 0 24 24') {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    for (const [k, v] of [
+      ['width', String(size)], ['height', String(size)], ['viewBox', viewBox],
+      ['fill', 'none'], ['stroke', 'currentColor'], ['stroke-width', String(strokeWidth)],
+      ['stroke-linecap', 'round'], ['stroke-linejoin', 'round'], ['aria-hidden', 'true']
+    ]) {
+      svg.setAttribute(k, v);
+    }
+    for (const [tag, attrs] of shapes) {
+      const el = document.createElementNS(NS, tag);
+      for (const [ak, av] of Object.entries(attrs)) el.setAttribute(ak, String(av));
+      svg.appendChild(el);
+    }
+    return svg;
+  }
+
+  _buildAvatarIcon(recordType) {
     if (recordType === 'card') {
-      return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2.5"/><line x1="2" y1="10" x2="22" y2="10"/></svg>';
+      return this._svgShapes(16, [
+        ['rect', { x: '2', y: '5', width: '20', height: '14', rx: '2.5' }],
+        ['line', { x1: '2', y1: '10', x2: '22', y2: '10' }]
+      ], '2');
     }
     if (recordType === 'identity') {
-      return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>';
+      return this._svgShapes(16, [
+        ['circle', { cx: '12', cy: '8', r: '4' }],
+        ['path', { d: 'M5 20a7 7 0 0 1 14 0' }]
+      ], '2');
     }
-    return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="12" r="3.5"/><path d="M12 12h9M18 12v3M21 12v2"/></svg>';
+    return this._svgShapes(16, [
+      ['circle', { cx: '8.5', cy: '12', r: '3.5' }],
+      ['path', { d: 'M12 12h9M18 12v3M21 12v2' }]
+    ], '2.1');
   }
 
   _buildCredentialCard(cred, idx) {
@@ -642,7 +738,7 @@ class PopupController {
 
     const avatar = document.createElement('span');
     avatar.className = 'cred-avatar';
-    avatar.innerHTML = this._avatarSvg(cred.recordType);
+    avatar.appendChild(this._buildAvatarIcon(cred.recordType));
     card.appendChild(avatar);
 
     const info = document.createElement('div');
@@ -662,6 +758,30 @@ class PopupController {
     info.appendChild(subEl);
     card.appendChild(info);
 
+    // Inline Watchtower / HTTP security hint badge
+    if ((cred.recordType || 'login') === 'login') {
+      const alerts = Array.isArray(cred.securityAlerts) ? cred.securityAlerts : [];
+      let badgeLabel = '';
+      let badgeTitle = '';
+      if (this.activeProtocol === 'http:' && cred.scheme === 'https') {
+        badgeLabel = t('securityHintHttp');
+        badgeTitle = t('insecurePageWarning');
+      } else if (alerts.includes('weak')) {
+        badgeLabel = t('securityHintWeak');
+        badgeTitle = t('securityHintWeakTitle');
+      } else if (alerts.includes('reused')) {
+        badgeLabel = t('securityHintReused');
+        badgeTitle = t('securityHintReusedTitle');
+      }
+      if (badgeLabel) {
+        const badge = document.createElement('span');
+        badge.className = 'security-badge';
+        badge.textContent = badgeLabel;
+        if (badgeTitle) badge.title = badgeTitle;
+        card.appendChild(badge);
+      }
+    }
+
     if (cred.hasTotp || cred.totpCode) {
       const totpBtn = document.createElement('button');
       totpBtn.type = 'button';
@@ -676,14 +796,25 @@ class PopupController {
         ? this._formatTotp(cred.totpCode)
         : '2FA';
 
-      totpBtn.innerHTML = `
-        <svg class="totp-ring" viewBox="0 0 20 20" aria-hidden="true">
-          <circle class="totp-ring-track" cx="10" cy="10" r="${RING_RADIUS}"/>
-          <circle class="totp-ring-progress" cx="10" cy="10" r="${RING_RADIUS}"
-            stroke-dasharray="${RING_CIRCUMFERENCE.toFixed(2)}"
-            stroke-dashoffset="${offset.toFixed(2)}"/>
-        </svg>
-      `;
+      const NS = 'http://www.w3.org/2000/svg';
+      const ringSvg = document.createElementNS(NS, 'svg');
+      ringSvg.setAttribute('class', 'totp-ring');
+      ringSvg.setAttribute('viewBox', '0 0 20 20');
+      ringSvg.setAttribute('aria-hidden', 'true');
+      const trackCircle = document.createElementNS(NS, 'circle');
+      trackCircle.setAttribute('class', 'totp-ring-track');
+      trackCircle.setAttribute('cx', '10');
+      trackCircle.setAttribute('cy', '10');
+      trackCircle.setAttribute('r', String(RING_RADIUS));
+      const progressCircle = document.createElementNS(NS, 'circle');
+      progressCircle.setAttribute('class', 'totp-ring-progress');
+      progressCircle.setAttribute('cx', '10');
+      progressCircle.setAttribute('cy', '10');
+      progressCircle.setAttribute('r', String(RING_RADIUS));
+      progressCircle.setAttribute('stroke-dasharray', RING_CIRCUMFERENCE.toFixed(2));
+      progressCircle.setAttribute('stroke-dashoffset', offset.toFixed(2));
+      ringSvg.append(trackCircle, progressCircle);
+      totpBtn.appendChild(ringSvg);
       const codeText = document.createElement('span');
       codeText.className = 'totp-code-text';
       codeText.textContent = formatted;
@@ -768,7 +899,7 @@ class PopupController {
         this._showToast(t('popupTotpFailed'));
         return;
       }
-      await navigator.clipboard.writeText(code);
+      await this._copySecret(code);
       if (this.activeTab?.id != null) {
         chrome.tabs.sendMessage(this.activeTab.id, { type: 'fillTotpCode', code }).catch(() => {});
       }
@@ -815,7 +946,7 @@ class PopupController {
       });
       const secret = fillResp?.data?.password || fillResp?.data?.cardNumber || fillResp?.data?.username;
       if (fillResp?.success && secret) {
-        await navigator.clipboard.writeText(secret);
+        await this._copySecret(secret);
         this._showToast(cred.recordType === 'card' ? t('popupCopiedCardNumber') : t('popupCopiedPassword'));
       } else {
         this._showToast(fillResp?.error?.message || t('popupCannotAccess'));
@@ -865,7 +996,7 @@ class PopupController {
 
   _renderGeneratedPreview(pw) {
     if (!this.generatedPasswordPreview) return;
-    this.generatedPasswordPreview.innerHTML = '';
+    this.generatedPasswordPreview.textContent = '';
     for (const ch of pw) {
       const span = document.createElement('span');
       span.textContent = ch;
@@ -923,7 +1054,7 @@ class PopupController {
   async _copyGenerated() {
     if (!this.generatedValue) return;
     try {
-      await navigator.clipboard.writeText(this.generatedValue);
+      await this._copySecret(this.generatedValue);
       this._showToast(t('popupPasswordCopied'));
     } catch (_) {
       this._showToast(t('popupCopyFailed'));
@@ -933,7 +1064,7 @@ class PopupController {
   async _useGenerated() {
     if (!this.generatedValue) return;
     try {
-      await navigator.clipboard.writeText(this.generatedValue);
+      await this._copySecret(this.generatedValue);
     } catch (_) {}
 
     if (this.activeTab?.id != null) {

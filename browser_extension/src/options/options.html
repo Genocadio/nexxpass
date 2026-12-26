@@ -90,6 +90,62 @@
 
       <section class="card">
         <div class="card-copy">
+          <h2 data-i18n="optAliasTitle">Masked / Alias Emails</h2>
+          <p data-i18n="optAliasBody">Offer a one-click email alias generator right next to your saved emails on sign-up forms.</p>
+        </div>
+        <div class="alias-form">
+          <label class="field-stack">
+            <span data-i18n="optAliasProvider">Provider</span>
+            <select id="aliasProvider" class="field-control">
+              <option value="off" data-i18n="optAliasOff">Off</option>
+              <option value="custom" data-i18n="aliasProviderCustom">Custom domain</option>
+              <option value="simplelogin">SimpleLogin</option>
+              <option value="addy">Addy.io</option>
+              <option value="fastmail">Fastmail</option>
+              <option value="duckduckgo">DuckDuckGo</option>
+            </select>
+          </label>
+          <label class="field-stack hidden" id="aliasDomainRow">
+            <span data-i18n="optAliasDomain">Catch-all domain</span>
+            <input type="text" id="aliasCustomDomain" class="field-control" placeholder="aliases.example.com" autocomplete="off">
+          </label>
+          <label class="field-stack hidden" id="aliasApiKeyRow">
+            <span data-i18n="optAliasApiKey">API key / token</span>
+            <input type="password" id="aliasApiKey" class="field-control" placeholder="Paste API key or token" autocomplete="off">
+          </label>
+          <p class="status-note hidden" id="aliasSavedNote" data-i18n="optAliasSaved">Saved</p>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-copy">
+          <h2 data-i18n="optClipboardTitle">Clear copied secrets</h2>
+          <p data-i18n="optClipboardBody">Automatically clear passwords and 2FA codes copied by NexxPass from your clipboard.</p>
+        </div>
+        <div class="choice-list" role="radiogroup" aria-labelledby="clipboardClearLabel">
+          <span id="clipboardClearLabel" class="visually-hidden" data-i18n="optClipboardTitle">Clear copied secrets</span>
+          <label class="choice"><input type="radio" name="clipboardClearSec" value="30">
+            <span><strong data-i18n="optClipboard30s">After 30 seconds</strong>
+            <small data-i18n="optClipboard30sHint">Matches NexxPass desktop and menu bar default.</small></span></label>
+          <label class="choice"><input type="radio" name="clipboardClearSec" value="60">
+            <span><strong data-i18n="optClipboard60s">After 60 seconds</strong>
+            <small data-i18n="optClipboard60sHint">Extra time for slower two-step forms.</small></span></label>
+          <label class="choice"><input type="radio" name="clipboardClearSec" value="0">
+            <span><strong data-i18n="optClipboardNever">Never</strong>
+            <small data-i18n="optClipboardNeverHint">Keep copied secrets on the clipboard until overwritten.</small></span></label>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-copy">
+          <h2 data-i18n="optPausedSitesTitle">Paused Sites</h2>
+          <p data-i18n="optPausedSitesBody">Sites where field icons and automatic suggestions are paused. Right-click or the keyboard shortcut still work.</p>
+        </div>
+        <div id="pausedSitesList" class="domain-list"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-copy">
           <h2>Never-Save Sites</h2>
           <p>Sites where you chose "Never for this site" will not show save-login prompts.</p>
         </div>

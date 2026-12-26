@@ -113,9 +113,6 @@
   "searchVault": {
     "message": "Search vault…"
   },
-  "searchVaultFallback": {
-    "message": "Click the NexxPass icon in the toolbar to search."
-  },
   "saveAttach2faTitle": {
     "message": "Attach 2FA code?"
   },
@@ -644,5 +641,187 @@
   },
   "optKindIdentitiesHint": {
     "message": "On address and contact forms, and your saved email on sign-up forms. Never on a lone email or phone field."
+  },
+  "genRandom": {
+    "message": "Random"
+  },
+  "genMemorable": {
+    "message": "Memorable"
+  },
+  "genWords": {
+    "message": "Words"
+  },
+  "genStrengthStrong": {
+    "message": "Strong"
+  },
+  "genStrengthGood": {
+    "message": "Good"
+  },
+  "genStrengthFair": {
+    "message": "Fair"
+  },
+  "genCopy": {
+    "message": "Copy password"
+  },
+  "filledNotice": {
+    "message": "Filled"
+  },
+  "filledWith2faNotice": {
+    "message": "Filled · 2FA code copied"
+  },
+  "undoFill": {
+    "message": "Undo"
+  },
+  "lastUsedBadge": {
+    "message": "Last used"
+  },
+  "has2faBadge": {
+    "message": "2FA"
+  },
+  "suggestPasswordAction": {
+    "message": "Suggest strong password"
+  },
+  "signingInPasskey": {
+    "message": "Signing in…"
+  },
+  "passkeyAuthFailed": {
+    "message": "Could not sign in with passkey."
+  },
+  "updateAccountLabel": {
+    "message": "Account"
+  },
+  "editBeforeSave": {
+    "message": "Edit"
+  },
+  "inlineSearchBack": {
+    "message": "Back to suggestions"
+  },
+  "inlineSearchHint": {
+    "message": "Type to search all logins, cards, and identities"
+  },
+  "passkeyAttachDestination": {
+    "message": "Save destination"
+  },
+  "attachPasskeyToLogin": {
+    "message": "Attach to $ACCOUNT$",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "saveAsNewPasskey": {
+    "message": "Save as new passkey"
+  },
+  "attachPasskey": {
+    "message": "Attach passkey"
+  },
+  "rowQuickActions": {
+    "message": "More actions"
+  },
+  "quickCopyUsername": {
+    "message": "Copy username"
+  },
+  "quickCopyPassword": {
+    "message": "Copy password"
+  },
+  "quickCopy2fa": {
+    "message": "Copy 2FA"
+  },
+  "popupPauseSite": {
+    "message": "Pause autofill on this site"
+  },
+  "popupResumeSite": {
+    "message": "Resume autofill on this site"
+  },
+  "popupSitePausedToast": {
+    "message": "Autofill paused on this site"
+  },
+  "popupSiteResumedToast": {
+    "message": "Autofill resumed on this site"
+  },
+  "optClipboardTitle": {
+    "message": "Clear copied secrets"
+  },
+  "optClipboardBody": {
+    "message": "Automatically clear passwords and 2FA codes copied by NexxPass from your clipboard."
+  },
+  "optClipboard30s": {
+    "message": "After 30 seconds"
+  },
+  "optClipboard30sHint": {
+    "message": "Matches NexxPass desktop and menu bar default."
+  },
+  "optClipboard60s": {
+    "message": "After 60 seconds"
+  },
+  "optClipboard60sHint": {
+    "message": "Extra time for slower two-step forms."
+  },
+  "optClipboardNever": {
+    "message": "Never"
+  },
+  "optClipboardNeverHint": {
+    "message": "Keep copied secrets on the clipboard until overwritten."
+  },
+  "optPausedSitesTitle": {
+    "message": "Paused Sites"
+  },
+  "optPausedSitesBody": {
+    "message": "Sites where field icons and automatic suggestions are paused. Right-click or the keyboard shortcut still work."
+  },
+  "optNoPausedSites": {
+    "message": "No paused sites yet."
+  },
+  "optResumeSite": {
+    "message": "Resume"
+  },
+  "securityHintHttp": {
+    "message": "HTTP"
+  },
+  "securityHintWeak": {
+    "message": "Weak"
+  },
+  "securityHintWeakTitle": {
+    "message": "Weak password — consider updating it in NexxPass"
+  },
+  "securityHintReused": {
+    "message": "Reused"
+  },
+  "securityHintReusedTitle": {
+    "message": "Reused across multiple accounts — consider making it unique"
+  },
+  "createMaskedEmail": {
+    "message": "Create masked email"
+  },
+  "creatingMaskedEmail": {
+    "message": "Creating masked email…"
+  },
+  "maskedEmailFailed": {
+    "message": "Could not create masked email"
+  },
+  "aliasProviderCustom": {
+    "message": "Custom domain"
+  },
+  "optAliasTitle": {
+    "message": "Masked / Alias Emails"
+  },
+  "optAliasBody": {
+    "message": "Offer a one-click email alias generator right next to your saved emails on sign-up forms."
+  },
+  "optAliasProvider": {
+    "message": "Provider"
+  },
+  "optAliasOff": {
+    "message": "Off"
+  },
+  "optAliasDomain": {
+    "message": "Catch-all domain"
+  },
+  "optAliasApiKey": {
+    "message": "API key / token"
+  },
+  "optAliasSaved": {
+    "message": "Saved"
   }
 }

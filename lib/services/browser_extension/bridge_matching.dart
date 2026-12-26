@@ -141,6 +141,31 @@ String? _extractHost(String? raw) {
   return host;
 }
 
+/// Extracts an explicit non-default port from a URL or `host:port` string.
+/// Returns `null` when no port is present or the port is the scheme's default
+/// (`80` for `http`, `443` for `https`).
+int? _extractPort(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return null;
+  final trimmed = raw.trim().toLowerCase();
+  final hasScheme = trimmed.contains('://');
+  final parsed = Uri.tryParse(hasScheme ? trimmed : 'https://$trimmed');
+  if (parsed == null || !parsed.hasPort || parsed.port <= 0) return null;
+  if (hasScheme) {
+    if (parsed.scheme == 'http' && parsed.port == 80) return null;
+    if (parsed.scheme == 'https' && parsed.port == 443) return null;
+  } else {
+    if (parsed.port == 80 || parsed.port == 443) return null;
+  }
+  return parsed.port;
+}
+
+bool _portsCompatible(String requestRaw, String recordRaw) {
+  final recPort = _extractPort(recordRaw);
+  if (recPort == null) return true;
+  final reqPort = _extractPort(requestRaw);
+  return reqPort == recPort;
+}
+
 bool _isIPv4(String host) {
   final parts = host.split('.');
   if (parts.length != 4) return false;
@@ -166,7 +191,101 @@ String _registrableDomain(String normalizedHost) {
   return lastTwo;
 }
 
-bool _hostsMatch(String requestRawHost, String recordRawHost) {
+/// Curated equivalent-domain groups where one account signs in across sister
+/// properties (e.g. Apple ID across apple.com and icloud.com).
+const List<Set<String>> _relatedDomainGroups = [
+  {'apple.com', 'icloud.com', 'me.com', 'mac.com'},
+  {
+    'google.com',
+    'youtube.com',
+    'gmail.com',
+    'googlemail.com',
+    'blogger.com',
+    'android.com',
+  },
+  {
+    'microsoft.com',
+    'live.com',
+    'outlook.com',
+    'hotmail.com',
+    'office.com',
+    'microsoftonline.com',
+    'xbox.com',
+    'msn.com',
+  },
+  {
+    'amazon.com',
+    'amazon.co.uk',
+    'amazon.de',
+    'amazon.fr',
+    'amazon.ca',
+    'amazon.co.jp',
+    'audible.com',
+    'goodreads.com',
+  },
+  {
+    'meta.com',
+    'facebook.com',
+    'fb.com',
+    'messenger.com',
+    'instagram.com',
+    'threads.net',
+  },
+  {'x.com', 'twitter.com', 't.co'},
+  {'yahoo.com', 'ymail.com', 'aol.com'},
+  {'paypal.com', 'venmo.com'},
+  {'github.com', 'npmjs.com'},
+  {'atlassian.com', 'bitbucket.org', 'trello.com'},
+  {'adobe.com', 'behance.net'},
+  {'steampowered.com', 'steamcommunity.com'},
+  {'ea.com', 'origin.com'},
+  {'ebay.com', 'ebay.co.uk', 'ebay.de'},
+  {'wikipedia.org', 'wikimedia.org', 'wiktionary.org'},
+  {'reddit.com', 'redd.it'},
+  {'proton.me', 'protonmail.com', 'pm.me'},
+];
+
+const Set<String> _ssoSubdomainLabels = {
+  'accounts',
+  'account',
+  'login',
+  'signin',
+  'sign-in',
+  'id',
+  'appleid',
+  'auth',
+  'sso',
+  'mail',
+  'myaccount',
+  'store',
+  'cloud',
+};
+
+final Map<String, Set<String>> _relatedDomainLookup = () {
+  final map = <String, Set<String>>{};
+  for (final group in _relatedDomainGroups) {
+    for (final domain in group) {
+      map[domain] = group;
+    }
+  }
+  return map;
+}();
+
+bool _isRelatedDomainMatch(String reqHost, String recHost) {
+  final reqReg = _registrableDomain(reqHost);
+  final recReg = _registrableDomain(recHost);
+  if (reqReg.isEmpty || recReg.isEmpty || reqReg == recReg) return false;
+  final group = _relatedDomainLookup[reqReg];
+  if (group == null || !group.contains(recReg)) return false;
+  // Carry over apex logins and well-known SSO subdomains (e.g. appleid.apple.com,
+  // accounts.google.com) without leaking unrelated tenant/app subdomains.
+  if (recHost == recReg) return true;
+  final prefix = recHost.substring(0, recHost.length - recReg.length - 1);
+  return _ssoSubdomainLabels.contains(prefix);
+}
+
+bool _isDirectHostMatch(String requestRawHost, String recordRawHost) {
+  if (!_portsCompatible(requestRawHost, recordRawHost)) return false;
   final reqHost = _extractHost(requestRawHost) ?? '';
   final recHost = _extractHost(recordRawHost) ?? '';
   if (reqHost.isEmpty || recHost.isEmpty) return false;
@@ -179,6 +298,23 @@ bool _hostsMatch(String requestRawHost, String recordRawHost) {
   if (reqHost.endsWith('.$recHost')) return true;
 
   return false;
+}
+
+bool _isExactHostAndPort(String requestRawHost, String recordRawHost) {
+  final reqHost = _extractHost(requestRawHost) ?? '';
+  final recHost = _extractHost(recordRawHost) ?? '';
+  if (reqHost.isEmpty || reqHost != recHost) return false;
+  return _extractPort(requestRawHost) == _extractPort(recordRawHost);
+}
+
+bool _hostsMatch(String requestRawHost, String recordRawHost) {
+  if (_isDirectHostMatch(requestRawHost, recordRawHost)) return true;
+  if (!_portsCompatible(requestRawHost, recordRawHost)) return false;
+  final reqHost = _extractHost(requestRawHost) ?? '';
+  final recHost = _extractHost(recordRawHost) ?? '';
+  if (reqHost.isEmpty || recHost.isEmpty) return false;
+  if (_isIPv4(reqHost) || _isIPv4(recHost)) return false;
+  return _isRelatedDomainMatch(reqHost, recHost);
 }
 
 /// Title fallback for authenticator records that have no saved URL.

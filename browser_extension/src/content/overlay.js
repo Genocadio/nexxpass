@@ -8,8 +8,8 @@ nexxpassMixin(class FormDetectorOverlay {
    * Attach an autofill overlay near the form's input fields, including the Vault Locked red dot indicator
    */
   _attachAutofillOverlay(fields, customTargets = null) {
-    // Suggestions set to "off": no icons (right-click and the shortcut still work).
-    if (this._menuTrigger === 'off') return;
+    // Suggestions set to "off" or site paused: no icons (right-click and the shortcut still work).
+    if (this._menuTrigger === 'off' || this._isSitePaused?.()) return;
     // Cards or addresses switched off in the options: no icon for them.
     if (this._suggestionsOnFor && !this._suggestionsOnFor(fields.formKind)) return;
     const targets = customTargets || [];
@@ -49,7 +49,7 @@ nexxpassMixin(class FormDetectorOverlay {
         'border: none',
         'border-radius: 6px',
         'background: transparent',
-        'box-shadow: 0 2px 6px rgba(0, 0, 0, 0.32)',
+        'box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22)',
         'cursor: pointer',
         'transition: transform 120ms ease, box-shadow 120ms ease, opacity 150ms ease'
       ].join('; ') + ';';
@@ -197,6 +197,9 @@ nexxpassMixin(class FormDetectorOverlay {
         const rect = anchor.getBoundingClientRect();
         if (rect.bottom < 0 || rect.top > window.innerHeight) {
           this._closePopover();
+        } else {
+          this._clearFillPreview?.();
+          this._positionPopover?.(this.activePopover, anchor);
         }
       }
     });

@@ -113,9 +113,6 @@
   "searchVault": {
     "message": "Rechercher dans le coffre…"
   },
-  "searchVaultFallback": {
-    "message": "Cliquez sur l’icône NexxPass dans la barre d’outils pour rechercher."
-  },
   "saveAttach2faTitle": {
     "message": "Ajouter le code 2FA ?"
   },
@@ -643,5 +640,187 @@
   },
   "optKindIdentitiesHint": {
     "message": "Sur les formulaires d’adresse et de contact, et votre e-mail enregistré à l’inscription. Jamais sur un champ e-mail ou téléphone isolé."
+  },
+  "genRandom": {
+    "message": "Aléatoire"
+  },
+  "genMemorable": {
+    "message": "Mémorable"
+  },
+  "genWords": {
+    "message": "Mots"
+  },
+  "genStrengthStrong": {
+    "message": "Fort"
+  },
+  "genStrengthGood": {
+    "message": "Bon"
+  },
+  "genStrengthFair": {
+    "message": "Moyen"
+  },
+  "genCopy": {
+    "message": "Copier le mot de passe"
+  },
+  "filledNotice": {
+    "message": "Rempli"
+  },
+  "filledWith2faNotice": {
+    "message": "Rempli · Code 2FA copié"
+  },
+  "undoFill": {
+    "message": "Annuler"
+  },
+  "lastUsedBadge": {
+    "message": "Récent"
+  },
+  "has2faBadge": {
+    "message": "2FA"
+  },
+  "suggestPasswordAction": {
+    "message": "Suggérer un mot de passe fort"
+  },
+  "signingInPasskey": {
+    "message": "Connexion…"
+  },
+  "passkeyAuthFailed": {
+    "message": "Impossible de se connecter avec la clé d’accès."
+  },
+  "updateAccountLabel": {
+    "message": "Compte"
+  },
+  "editBeforeSave": {
+    "message": "Modifier"
+  },
+  "inlineSearchBack": {
+    "message": "Retour aux suggestions"
+  },
+  "inlineSearchHint": {
+    "message": "Saisissez pour rechercher identifiants, cartes et identités"
+  },
+  "passkeyAttachDestination": {
+    "message": "Destination"
+  },
+  "attachPasskeyToLogin": {
+    "message": "Associer à $ACCOUNT$",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "saveAsNewPasskey": {
+    "message": "Enregistrer comme nouvelle clé d’accès"
+  },
+  "attachPasskey": {
+    "message": "Associer la clé d’accès"
+  },
+  "rowQuickActions": {
+    "message": "Plus d’actions"
+  },
+  "quickCopyUsername": {
+    "message": "Copier l’identifiant"
+  },
+  "quickCopyPassword": {
+    "message": "Copier le mot de passe"
+  },
+  "quickCopy2fa": {
+    "message": "Copier le code 2FA"
+  },
+  "popupPauseSite": {
+    "message": "Mettre en pause sur ce site"
+  },
+  "popupResumeSite": {
+    "message": "Reprendre sur ce site"
+  },
+  "popupSitePausedToast": {
+    "message": "Remplissage en pause sur ce site"
+  },
+  "popupSiteResumedToast": {
+    "message": "Remplissage repris sur ce site"
+  },
+  "optClipboardTitle": {
+    "message": "Effacer les secrets copiés"
+  },
+  "optClipboardBody": {
+    "message": "Efface automatiquement du presse-papiers les mots de passe et codes 2FA copiés par NexxPass."
+  },
+  "optClipboard30s": {
+    "message": "Après 30 secondes"
+  },
+  "optClipboard30sHint": {
+    "message": "Identique au réglage par défaut de l’app NexxPass."
+  },
+  "optClipboard60s": {
+    "message": "Après 60 secondes"
+  },
+  "optClipboard60sHint": {
+    "message": "Plus de temps pour les connexions en deux étapes."
+  },
+  "optClipboardNever": {
+    "message": "Jamais"
+  },
+  "optClipboardNeverHint": {
+    "message": "Conserver les secrets copiés jusqu’à ce qu’ils soient remplacés."
+  },
+  "optPausedSitesTitle": {
+    "message": "Sites en pause"
+  },
+  "optPausedSitesBody": {
+    "message": "Sites où les icônes de champ et suggestions automatiques sont en pause. Le clic droit et le raccourci clavier restent actifs."
+  },
+  "optNoPausedSites": {
+    "message": "Aucun site en pause."
+  },
+  "optResumeSite": {
+    "message": "Reprendre"
+  },
+  "securityHintHttp": {
+    "message": "HTTP"
+  },
+  "securityHintWeak": {
+    "message": "Faible"
+  },
+  "securityHintWeakTitle": {
+    "message": "Mot de passe faible — pensez à le renouveler dans NexxPass"
+  },
+  "securityHintReused": {
+    "message": "Réutilisé"
+  },
+  "securityHintReusedTitle": {
+    "message": "Utilisé sur plusieurs comptes — créez-en un unique"
+  },
+  "createMaskedEmail": {
+    "message": "Créer un e-mail masqué"
+  },
+  "creatingMaskedEmail": {
+    "message": "Création de l’e-mail masqué…"
+  },
+  "maskedEmailFailed": {
+    "message": "Impossible de créer un e-mail masqué"
+  },
+  "aliasProviderCustom": {
+    "message": "Domaine personnalisé"
+  },
+  "optAliasTitle": {
+    "message": "E-mails masqués / Alias"
+  },
+  "optAliasBody": {
+    "message": "Propose un générateur d’alias en un clic à côté de vos e-mails enregistrés lors des inscriptions."
+  },
+  "optAliasProvider": {
+    "message": "Fournisseur"
+  },
+  "optAliasOff": {
+    "message": "Désactivé"
+  },
+  "optAliasDomain": {
+    "message": "Domaine catch-all"
+  },
+  "optAliasApiKey": {
+    "message": "Clé / jeton API"
+  },
+  "optAliasSaved": {
+    "message": "Enregistré"
   }
 }

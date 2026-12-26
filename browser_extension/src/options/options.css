@@ -98,10 +98,7 @@ body {
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 12px;
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
-  box-shadow: var(--shadow);
+  border-radius: 10px;
   padding: 20px;
   display: flex;
   flex-direction: column;
@@ -181,7 +178,6 @@ body {
 .btn-primary {
   background: var(--accent);
   color: var(--on-accent);
-  box-shadow: var(--shadow);
 }
 
 .btn-primary:hover {
@@ -189,12 +185,13 @@ body {
 }
 
 .btn-glass {
-  background: var(--surface-strong);
+  background: var(--surface-subtle);
   color: var(--ink);
   border-color: var(--border);
 }
 
 .btn-glass:hover {
+  background: var(--surface-strong);
   border-color: var(--border-strong);
 }
 
@@ -255,7 +252,7 @@ body {
   justify-content: space-between;
   gap: 10px;
   padding: 9px 12px;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--surface-subtle);
   border: 1px solid var(--border);
   font-size: 13px;
@@ -271,15 +268,32 @@ body {
   font-size: 12px;
 }
 
-/* Show suggestions: radio choices */
+/* Show suggestions: radio choices (8px controls inside 10px surface cards) */
 .choice-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
-.choice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.choice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
 .choice:has(input:checked) { border-color: var(--accent); }
 .choice input { margin-top: 3px; accent-color: var(--accent); }
 .choice span { display: flex; flex-direction: column; gap: 2px; }
 .choice strong { font-size: 14px; font-weight: 600; color: var(--ink); }
 .choice small { font-size: 12.5px; color: var(--muted); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.hidden { display: none !important; }
+
+/* Masked / Alias Email Settings */
+.alias-form { display: flex; flex-direction: column; gap: 10px; }
+.field-stack { display: flex; flex-direction: column; gap: 5px; }
+.field-stack span { font-size: 12px; font-weight: 600; color: var(--muted); }
+.field-control {
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+}
+.field-control:focus { border-color: var(--accent); }
 
 /* No scrollbars anywhere: content still scrolls with the wheel, trackpad and keys. */
 html, body, * { scrollbar-width: none; }

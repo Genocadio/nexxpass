@@ -75,6 +75,20 @@
   }
 
   /**
+   * Like `senderHost`, but preserves an explicit non-default port (e.g.
+   * `localhost:3000`) so local dev apps on different ports stay isolated.
+   * @param {MessageSenderLike | null | undefined} sender
+   * @returns {string}
+   */
+  function senderHostWithPort(sender) {
+    const url = senderPageUrl(sender);
+    if (!url) return '';
+    const host = url.hostname.toLowerCase().replace(/\.+$/, '');
+    if (!host) return '';
+    return url.port ? `${host}:${url.port}` : host;
+  }
+
+  /**
    * True when the sending frame has the same origin as its tab's top page.
    * @param {MessageSenderLike | null | undefined} sender
    * @returns {boolean}
@@ -178,15 +192,94 @@
     return out;
   }
 
+  /**
+   * Verified hosted payment-card iframe suffixes (Stripe, Braintree, Adyen,
+   * Shopify, Square, PayPal, Checkout.com, Recurly, Chargebee, Klarna,
+   * Worldpay, Authorize.net, CyberSource, Paddle, FastSpring).
+   * Used only to coordinate cross-iframe card autofill after a trusted click.
+   */
+  const TRUSTED_PAYMENT_HOST_SUFFIXES = [
+    'stripe.com',
+    'stripe.network',
+    'braintreegateway.com',
+    'adyen.com',
+    'shopifyinc.com',
+    'shopifycs.com',
+    'squareup.com',
+    'squareupsandbox.com',
+    'paypal.com',
+    'checkout.com',
+    'recurly.com',
+    'chargebee.com',
+    'klarna.com',
+    'worldpay.com',
+    'authorize.net',
+    'cybersource.com',
+    'paddle.com',
+    'fastspring.com'
+  ];
+
+  /**
+   * True when `host` is a known hosted-fields payment gateway domain.
+   * @param {string | null | undefined} host
+   * @returns {boolean}
+   */
+  function isTrustedPaymentHost(host) {
+    const clean = String(host || '').trim().toLowerCase().replace(/\.+$/, '');
+    if (!clean) return false;
+    return TRUSTED_PAYMENT_HOST_SUFFIXES.some(
+      (suffix) => clean === suffix || clean.endsWith('.' + suffix)
+    );
+  }
+
+  /**
+   * True when a sibling frame (`targetUrl`) is allowed to receive coordinated
+   * card fields after the user picked a card in `sourceUrl` on tab `topUrl`:
+   *  - same origin as the top-level checkout page, OR
+   *  - same origin as the payment iframe the user clicked in, OR
+   *  - an HTTPS verified payment-gateway iframe (e.g. Stripe / Braintree / Adyen).
+   * Unrelated third-party frames (e.g. ads.example) are always rejected.
+   * @param {string | null | undefined} targetUrl
+   * @param {string | null | undefined} topUrl
+   * @param {string | null | undefined} sourceUrl
+   * @returns {boolean}
+   */
+  function isCardFrameTargetAllowed(targetUrl, topUrl, sourceUrl) {
+    if (!targetUrl) return false;
+    /** @type {URL} */
+    let target;
+    try {
+      target = new URL(targetUrl);
+    } catch (_) {
+      return false;
+    }
+    if (target.protocol !== 'https:' && target.protocol !== 'http:') return false;
+    /** @param {string | null | undefined} raw */
+    const tryOrigin = (raw) => {
+      if (!raw) return '';
+      try { return new URL(raw).origin; } catch (_) { return ''; }
+    };
+    const topOrigin = tryOrigin(topUrl);
+    const sourceOrigin = tryOrigin(sourceUrl);
+    if (topOrigin && target.origin === topOrigin) return true;
+    if (sourceOrigin && target.origin === sourceOrigin) return true;
+    if (target.protocol === 'https:' && isTrustedPaymentHost(target.hostname)) return true;
+    return false;
+  }
+
   const api = {
     MENU_GRANT_TTL_MS,
     POPUP_GRANT_TTL_MS,
     ANY_FRAME,
     EXTENSION_PAGE_ONLY,
+    TRUSTED_PAYMENT_HOST_SUFFIXES,
     isExtensionPageSender,
     senderPageUrl,
     senderHost,
+    senderHostWithPort,
     isSameOriginAsTop,
+    isTrustedPaymentHost,
+    isCardFrameTargetAllowed,
     pruneGrants,
     addGrants,
     findGrant,

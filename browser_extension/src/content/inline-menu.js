@@ -29,6 +29,8 @@ const MENU_TRIGGERS = ['click', 'icon', 'off'];
 const GENERATOR_PREFS_KEY = 'nexxpassGeneratorPrefs';
 const SUGGEST_CARDS_KEY = 'nexxpassSuggestCards';
 const SUGGEST_IDENTITIES_KEY = 'nexxpassSuggestIdentities';
+const PAUSED_DOMAINS_KEY = 'nxpPausedDomains';
+const CLIPBOARD_CLEAR_KEY = 'nexxpassClipboardClearSec';
 const TYPEAHEAD_DELAY_MS = 120;
 const TYPEAHEAD_CACHE_MS = 30000;
 
@@ -38,16 +40,21 @@ nexxpassMixin(class FormDetectorInlineMenu {
     this._suppressedAnchor = null;
     this._generatorPrefs = {};
     this._suggestKinds = { card: true, identity: true };
+    this._pausedDomains = new Set();
+    this._clipboardClearSec = 30;
     this._typeaheadTimer = null;
     this._lastMenuAnswer = null;
+    this._lastTabNavAt = 0;
 
     this._boundFieldClick = (e) => this._onFieldClick(e);
     this._boundFieldKeyDown = (e) => this._onFieldKeyDown(e);
     this._boundFieldInput = (e) => this._onFieldInput(e);
+    this._boundFieldFocusIn = (e) => this._onFieldFocusIn(e);
     this._boundFieldFocusOut = (e) => this._onFieldFocusOut(e);
     document.addEventListener('click', this._boundFieldClick, true);
     document.addEventListener('keydown', this._boundFieldKeyDown, true);
     document.addEventListener('input', this._boundFieldInput, true);
+    document.addEventListener('focusin', this._boundFieldFocusIn, true);
     document.addEventListener('focusout', this._boundFieldFocusOut, true);
 
     this._loadInlineMenuSettings();
@@ -58,6 +65,8 @@ nexxpassMixin(class FormDetectorInlineMenu {
         if (changes[GENERATOR_PREFS_KEY]) this._generatorPrefs = changes[GENERATOR_PREFS_KEY].newValue || {};
         if (changes[SUGGEST_CARDS_KEY]) this._setSuggestKind('card', changes[SUGGEST_CARDS_KEY].newValue);
         if (changes[SUGGEST_IDENTITIES_KEY]) this._setSuggestKind('identity', changes[SUGGEST_IDENTITIES_KEY].newValue);
+        if (changes[PAUSED_DOMAINS_KEY]) this._setPausedDomains(changes[PAUSED_DOMAINS_KEY].newValue);
+        if (changes[CLIPBOARD_CLEAR_KEY]) this._setClipboardClearSec(changes[CLIPBOARD_CLEAR_KEY].newValue);
       });
     } catch (_) {
       // settings still apply on the next page load
@@ -68,6 +77,7 @@ nexxpassMixin(class FormDetectorInlineMenu {
     document.removeEventListener('click', this._boundFieldClick, true);
     document.removeEventListener('keydown', this._boundFieldKeyDown, true);
     document.removeEventListener('input', this._boundFieldInput, true);
+    document.removeEventListener('focusin', this._boundFieldFocusIn, true);
     document.removeEventListener('focusout', this._boundFieldFocusOut, true);
     clearTimeout(this._typeaheadTimer);
   }
@@ -75,15 +85,53 @@ nexxpassMixin(class FormDetectorInlineMenu {
   async _loadInlineMenuSettings() {
     try {
       const res = await chrome.storage.local.get([
-        MENU_TRIGGER_KEY, GENERATOR_PREFS_KEY, SUGGEST_CARDS_KEY, SUGGEST_IDENTITIES_KEY
+        MENU_TRIGGER_KEY, GENERATOR_PREFS_KEY, SUGGEST_CARDS_KEY, SUGGEST_IDENTITIES_KEY,
+        PAUSED_DOMAINS_KEY, CLIPBOARD_CLEAR_KEY
       ]);
       const prefs = res?.[GENERATOR_PREFS_KEY];
       if (prefs && typeof prefs === 'object') this._generatorPrefs = prefs;
       this._setSuggestKind('card', res?.[SUGGEST_CARDS_KEY]);
       this._setSuggestKind('identity', res?.[SUGGEST_IDENTITIES_KEY]);
+      this._setClipboardClearSec(res?.[CLIPBOARD_CLEAR_KEY]);
+      this._setPausedDomains(res?.[PAUSED_DOMAINS_KEY]);
       this._setMenuTrigger(res?.[MENU_TRIGGER_KEY]);
     } catch (_) {
       // defaults
+    }
+  }
+
+  _normalizePauseHost(host = window.location.hostname) {
+    return String(host || '').trim().toLowerCase().replace(/\.+$/, '').replace(/^www\./, '');
+  }
+
+  _isSitePaused() {
+    const host = this._normalizePauseHost();
+    return Boolean(host && this._pausedDomains?.has(host));
+  }
+
+  _setPausedDomains(list) {
+    const wasPaused = this._isSitePaused();
+    const next = new Set(
+      (Array.isArray(list) ? list : [])
+        .map((d) => this._normalizePauseHost(d))
+        .filter(Boolean)
+    );
+    this._pausedDomains = next;
+    const isNowPaused = this._isSitePaused();
+    if (isNowPaused === wasPaused) return;
+    if (isNowPaused) {
+      this._closePopover();
+      for (const [input, meta] of Array.from(this.overlays.entries())) this._removeOverlay(input, meta);
+    } else if (this._menuTrigger !== 'off') {
+      this.scanForForms();
+    }
+  }
+
+  _setClipboardClearSec(value) {
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+      this._clipboardClearSec = value;
+    } else {
+      this._clipboardClearSec = 30;
     }
   }
 
@@ -164,7 +212,7 @@ nexxpassMixin(class FormDetectorInlineMenu {
   }
 
   _onFieldClick(e) {
-    if (!e.isTrusted || this._menuTrigger !== 'click') return;
+    if (!e.isTrusted || this._menuTrigger !== 'click' || this._isSitePaused()) return;
     const el = this._eventTargetDeep(e);
     if (el?.tagName !== 'INPUT' || this._isOwnUi(el)) return;
     if (this.activePopover && this.activePopoverContext?.anchor === el) return;
@@ -178,8 +226,13 @@ nexxpassMixin(class FormDetectorInlineMenu {
   }
 
   _onFieldKeyDown(e) {
-    if (!e.isTrusted || e.key !== 'ArrowDown' || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    if (this._menuTrigger !== 'click' || this.activePopover) return;
+    if (!e.isTrusted) return;
+    if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      this._lastTabNavAt = Date.now();
+      return;
+    }
+    if (e.key !== 'ArrowDown' || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (this._menuTrigger !== 'click' || this._isSitePaused() || this.activePopover) return;
     const el = this._eventTargetDeep(e);
     if (el?.tagName !== 'INPUT' || this._isOwnUi(el)) return;
     if ((el.getAttribute('type') || '').toLowerCase() === 'number') return; // its own arrow keys
@@ -188,6 +241,24 @@ nexxpassMixin(class FormDetectorInlineMenu {
     e.preventDefault();
     this._suppressedAnchor = null; // asked for it explicitly
     this._showAutofillMenu(fields, el);
+  }
+
+  /**
+   * 1Password-style Tab navigation: when the user presses Tab to move into a
+   * detected field, quietly open suggestions there (scripted .focus() never
+   * sets _lastTabNavAt, so page-load focus stays silent).
+   */
+  _onFieldFocusIn(e) {
+    if (this._menuTrigger !== 'click' || this._isSitePaused()) return;
+    if (Date.now() - (this._lastTabNavAt || 0) > 200) return;
+    const el = this._eventTargetDeep(e);
+    if (el?.tagName !== 'INPUT' || this._isOwnUi(el)) return;
+    if (this.activePopover && this.activePopoverContext?.anchor === el) return;
+    if (el === this._suppressedAnchor) return;
+    const fields = this._inlineFieldsFor(el);
+    if (!fields || !this._suggestionsOnFor(fields.formKind)) return;
+    if ((el.value || '').length > 0 && !this._isTypeaheadField(el, fields)) return;
+    this._showAutofillMenu(fields, el, { auto: true });
   }
 
   /**
@@ -214,7 +285,7 @@ nexxpassMixin(class FormDetectorInlineMenu {
       this._applyMenuFilter(el.value || '');
       return;
     }
-    if (this._menuTrigger !== 'click' || this.activePopover || el === this._suppressedAnchor) return;
+    if (this._menuTrigger !== 'click' || this._isSitePaused() || this.activePopover || el === this._suppressedAnchor) return;
     if (!this._suggestionsOnFor(fields.formKind)) return;
     if (!(el.value || '').trim()) return; // emptied: a click or the down arrow brings the full list
     // A recent answer for this field with nothing matching: don't ask again.
@@ -266,15 +337,21 @@ nexxpassMixin(class FormDetectorInlineMenu {
       return;
     }
     for (const row of rows) {
-      row.style.display = shown.has(row) ? '' : 'none';
-      if (!shown.has(row) && row === this._menuHighlight) this._menuHighlight = null;
+      const visible = shown.has(row);
+      const wrap = row._nexxpassRowWrap || row;
+      row.style.display = visible ? '' : 'none';
+      if (wrap !== row) wrap.style.display = visible ? '' : 'none';
+      if (!visible && row._nexxpassQuickTray) row._nexxpassQuickTray.style.display = 'none';
+      if (!visible && row === this._menuHighlight) this._menuHighlight = null;
     }
     // Best first, in front of whatever follows the list ("Search vault").
-    const parent = rows[0].parentNode;
+    const firstNode = rows[0]._nexxpassRowWrap || rows[0];
+    const parent = firstNode.parentNode;
     const after = popover._nexxpassAfterRows && popover._nexxpassAfterRows.parentNode === parent
       ? popover._nexxpassAfterRows : null;
     for (const m of matches) {
-      if (m.item.parentNode === parent) parent.insertBefore(m.item, after);
+      const node = m.item._nexxpassRowWrap || m.item;
+      if (node.parentNode === parent) parent.insertBefore(node, after);
       this._boldMatch(m.item, m.valueIndex === 0 ? query : '');
     }
     if (popover._nexxpassShownCount !== matches.length) {
@@ -310,7 +387,7 @@ nexxpassMixin(class FormDetectorInlineMenu {
 
   /** Still worth opening when the answer arrives: the field kept focus and no other menu opened. */
   _autoMenuStillWanted(anchor) {
-    if (this._menuTrigger !== 'click' || this.activePopover) return false;
+    if (this._menuTrigger !== 'click' || this._isSitePaused() || this.activePopover) return false;
     if (anchor === this._suppressedAnchor || !anchor?.isConnected) return false;
     return this._getActiveElementDeep() === anchor;
   }
@@ -323,7 +400,7 @@ nexxpassMixin(class FormDetectorInlineMenu {
     const kind = fields.formKind || 'login';
     const typed = this._isTypeaheadField(anchor, fields) ? (anchor.value || '') : '';
     if (typed.trim()) return this._answerMatches(response, typed);
-    if (emails.length > 0) return true;
+    if (emails.length > 0 || response?.emailAlias?.enabled) return true;
     // A pure sign-up form lists no logins (menu.js): they can't fill it.
     const listsLogins = kind !== 'signup' || (fields.passwordInputs?.length || 0) > 0;
     if (credentials.length > 0 && listsLogins) return true;

@@ -33,7 +33,8 @@ if (!chromePath) {
 // The page loads the same content scripts, in the same order, as the manifest.
 const manifest = JSON.parse(fs.readFileSync(path.join(here, '../../manifest.json'), 'utf8'));
 const scripts = manifest.content_scripts.find((cs) => cs.js.some((f) => f.endsWith('/core.js'))).js;
-const scriptTags = scripts.map((f) => `<script src="/ext/${path.basename(f)}"></script>`).join('\n');
+const scriptTags = `<script src="/ext/webauthn-hook.js"></script>\n` +
+  scripts.map((f) => `<script src="/ext/${path.basename(f)}"></script>`).join('\n');
 const messages = fs.readFileSync(path.join(here, '../../_locales/en/messages.json'), 'utf8');
 const extRoot = path.join(here, '../..');
 // The popup page, in French, with a stub chrome.* API that never answers.
@@ -138,7 +139,7 @@ async function type(id, text) {
   await sleep(50);
 }
 async function key(k) {
-  const code = { ArrowDown: 40, ArrowUp: 38, Enter: 13, Escape: 27 }[k];
+  const code = { ArrowDown: 40, ArrowUp: 38, Enter: 13, Escape: 27, Tab: 9 }[k];
   // Enter needs its character too: that is what activates a focused button.
   const down = k === 'Enter' ? { type: 'keyDown', text: '\r' } : { type: 'rawKeyDown' };
   await send('Input.dispatchKeyEvent', { ...down, key: k, code: k, windowsVirtualKeyCode: code });
@@ -630,6 +631,311 @@ try {
   assert.equal(await ev(`Boolean(document.getElementById('mu')._nexxpassOverlay || document.getElementById('mpw')._nexxpassOverlay)`), false,
     'forgotten fields lose their icons');
   assert.equal(await ev(`JSON.parse(localStorage.getItem('__nexxpassStorage')).nexxpassFieldOverrides[location.hostname]`), undefined);
+
+  // 1Password-like UX: visual preview, post-fill Undo + 2FA copy toast, Tab auto-open,
+  // second shortcut direct fill, memorable passphrase mode, on-demand password suggest,
+  // and viewport-aware popover flip.
+  await ev(`window.__realRespond = __respond;
+    __respond = (m) => {
+      if (m.type === 'showAutofillMenu' && (m.formKind || 'login') === 'login')
+        return { success: true, vaultStatus: 'unlocked', passkeys: [], credentials: [
+          { id: 'c1', title: 'example', username: 'old@x.com', recordType: 'login', domain: 'x', scheme: 'http', hasTotp: true, lastUsed: true },
+          { id: 'c2', title: 'example', username: 'alt@x.com', recordType: 'login', domain: 'x', scheme: 'http' }] };
+      if (m.type === 'getCredentialForFill' && m.credentialId === 'c1')
+        return { success: true, data: { recordType: 'login', username: 'old@x.com', password: 'Pw1-filled', totp: '654321', customFields: [] } };
+      return __realRespond(m);
+    }`);
+  await ev(`document.getElementById('iu').value = 'before'; document.getElementById('ip').value = ''; document.getElementById('iu').scrollIntoView({ block: 'center' })`);
+  await click(`document.getElementById('iu')._nexxpassOverlay.querySelector('button')`, { settle: 400 });
+  // Badges on login row: 2FA and Last used
+  assert.ok((await ev(`${S}.querySelector('.nexxpass-autofill-popover').textContent`)).includes('2FA'), '2FA badge shown');
+  assert.ok((await ev(`${S}.querySelector('.nexxpass-autofill-popover').textContent`)).includes('Last used'), 'Last used badge shown');
+  // Visual target field highlight preview on ArrowDown (without mutating DOM values!)
+  await ev(`document.getElementById('iu').focus()`);
+  await key('ArrowDown');
+  assert.equal(await ev(`${S}.querySelectorAll('.nexxpass-fill-preview').length`), 2, 'preview highlights username + password fields');
+  assert.equal(await ev(`document.getElementById('ip').value`), '', 'preview never leaks secret into DOM');
+  // Second press of Cmd+Shift+L while open fills directly + shows 2FA copied toast with Undo
+  await ev(`document.getElementById('iu').focus()`);
+  await ev(`__toContent({ type: 'manualAction', action: 'fill-focused' })`);
+  await sleep(450);
+  assert.deepEqual(await ev(`[document.getElementById('iu').value, document.getElementById('ip').value]`), ['old@x.com', 'Pw1-filled'],
+    'second shortcut press fills highlighted/top login directly');
+  assert.ok((await ev(`${S}.querySelector('.nexxpass-fill-toast')?.textContent || ''`)).includes('2FA code copied'),
+    'post-fill toast announces auto-copied 2FA code');
+  await click(`${S}.querySelector('[data-nexxpass-undo]')`, { settle: 250 });
+  assert.deepEqual(await ev(`[document.getElementById('iu').value, document.getElementById('ip').value]`), ['before', ''],
+    'Undo restores previous values cleanly');
+
+  // User-initiated Tab focus opens inline menu quietly
+  await ev(`document.getElementById('iu').value = ''; document.getElementById('iu').focus()`);
+  await key('Tab');
+  await sleep(350);
+  assert.equal(await ev(openOn), 'ip', 'Tab into password field opens inline menu automatically');
+  // On-demand "Suggest strong password" action on a non-signup password field
+  await human();
+  assert.ok(await ev(`Boolean(${S}.querySelector('[data-nexxpass-suggest-password]'))`), 'on-demand password suggestion offered on password field');
+  await click(`${S}.querySelector('[data-nexxpass-suggest-password]')`, { settle: 250 });
+  await click(menuButton('Password options'), { settle: 200 });
+  await click(`${S}.querySelector('[data-nexxpass-gen-mode="memorable"]')`, { settle: 200 });
+  assert.match(await ev(`${S}.querySelector('[data-nexxpass-suggestion]').textContent`), /^[A-Z][a-z]+(?:[0-9]{2})?(?:-[A-Z][a-z]+(?:[0-9]{2})?)+$/,
+    'memorable passphrase generated inline');
+  await ev(`formDetector._generatorPrefs = {}; localStorage.removeItem('__nexxpassStorage')`);
+  await key('Escape');
+
+  // Viewport-aware flip: field pinned near the bottom flips the popover above it
+  await ev(`const b = document.createElement('input'); b.id = 'bottomPw'; b.type = 'password';
+    b.style.cssText = 'position:fixed;bottom:8px;left:20px;width:240px;height:28px;z-index:10';
+    document.body.appendChild(b); formDetector.scanForForms()`);
+  await sleep(250);
+  await click(`document.getElementById('bottomPw')._nexxpassOverlay.querySelector('button')`, { settle: 350 });
+  assert.equal(await ev(`formDetector.activePopover?.dataset?.nexxpassPlacement`), 'top', 'popover flips above bottom-edge input');
+  await ev(`formDetector._closePopover(); document.getElementById('bottomPw').remove(); __respond = __realRespond`);
+
+  // Passkey sign-in in real Chrome (omitted rpId, click closes popup & resolves PublicKeyCredential)
+  await ev(`window.__realRespond = __respond;
+    __respond = (m) => {
+      if (m.type === 'discoverPasskeys')
+        return { success: true, data: { passkeys: [{ credentialId: 'pk-1', rpId: location.hostname, userName: 'alice@x.com', userDisplayName: 'Alice' }] } };
+      if (m.type === 'authenticatePasskey')
+        return { success: true, data: { assertionResponseJson: JSON.stringify({
+          id: 'pk-1', rawId: 'pk-1', type: 'public-key',
+          response: { clientDataJSON: 'e30', authenticatorData: 'AAAA', signature: 'BBBB', userHandle: 'dXNlcg' }
+        }) } };
+      return __realRespond(m);
+    };
+    window.__pkRes = null;
+    navigator.credentials.get({ publicKey: { challenge: new Uint8Array([1, 2, 3, 4]) } })
+      .then((c) => { window.__pkRes = { ok: true, id: c.id, isPKC: c instanceof PublicKeyCredential, isAssert: c.response instanceof AuthenticatorAssertionResponse }; })
+      .catch((e) => { window.__pkRes = { ok: false, err: String(e) }; });
+    void 0;`);
+  await sleep(600);
+  assert.equal(await ev(`Boolean(${S}.querySelector('[data-nexxpass-passkey-id="pk-1"]'))`), true, 'passkey popup rendered');
+  await click(`${S}.querySelector('[data-nexxpass-passkey-id="pk-1"]')`, { settle: 450 });
+  const authMsg = (await msgs('authenticatePasskey')).at(-1);
+  assert.equal(JSON.parse(authMsg.requestJson).rpId, '127.0.0.1', 'passkey requestJson populated missing rpId');
+  assert.deepEqual(await ev(`window.__pkRes`), { ok: true, id: 'pk-1', isPKC: true, isAssert: true },
+    'clicking passkey resolves with proper PublicKeyCredential + AuthenticatorAssertionResponse');
+  assert.equal(await ev(`Boolean(${S}.querySelector('.nexxpass-save-banner[data-nexxpass-kind="passkey"]'))`), false,
+    'passkey popup closes after authentication');
+  await ev(`__respond = __realRespond`);
+
+  // Password reset form (<button type="button"> inside <form>, no username) shows Save + Update with account picker + inline edit
+  await ev(`window.__realRespond = __respond;
+    __respond = (m) => {
+      if (m.type === 'capturePendingSave')
+        return { success: true, alreadySaved: false, matchedCredential: null,
+          siteCredentials: [
+            { id: 'c1', title: 'Example', username: 'old@x.com' },
+            { id: 'c2', title: 'Example', username: 'work@x.com' }],
+          folders: [
+            { uuid: 'f-personal', name: 'Personal' },
+            { uuid: 'f-work', name: 'Work' }] };
+      return __realRespond(m);
+    };
+    document.getElementById('resetForm').scrollIntoView({ block: 'center' })`);
+  await type('rp1', 'ResetPass99!');
+  await type('rp2', 'ResetPass99!');
+  await click(`document.getElementById('resetBtn')`, { settle: 700 });
+  const resetCap = (await msgs('capturePendingSave')).at(-1);
+  assert.equal(resetCap.capture.password, 'ResetPass99!');
+  assert.equal(resetCap.capture.isPasswordChange, true, 'password reset marked as password change');
+  assert.equal(await ev(`Boolean(${S}.querySelector('[data-nexxpass-update-existing]'))`), true, 'Update button shown alongside Save');
+  assert.equal(await ev(`Boolean(${S}.querySelector('[data-nexxpass-update-target]'))`), true, 'account picker shown for multiple site logins');
+  // Inline edit title, username, and folder directly inside the save banner
+  await ev(`const t = ${S}.querySelector('[data-nexxpass-edit-title]'); t.value = 'Acme Portal';
+    const u = ${S}.querySelector('[data-nexxpass-edit-username]'); u.value = 'new-reset@x.com';
+    const f = ${S}.querySelector('[data-nexxpass-edit-folder]'); f.value = 'f-work';
+    const sel = ${S}.querySelector('[data-nexxpass-update-target]'); sel.value = 'c2'; sel.dispatchEvent(new Event('change'));`);
+  await human();
+  await click(`${S}.querySelector('[data-nexxpass-update-existing]')`, { settle: 300 });
+  const lastSave = (await msgs('saveCredential')).at(-1);
+  assert.equal(lastSave.credentialData.existingId, 'c2', 'Update button saves into the chosen existing login');
+  assert.equal(lastSave.credentialData.editedTitle, 'Acme Portal', 'inline edited title sent');
+  assert.equal(lastSave.credentialData.editedUsername, 'new-reset@x.com', 'inline edited username sent');
+  assert.equal(lastSave.credentialData.folderUuid, 'f-work', 'inline chosen folder sent');
+  await ev(`__respond = __realRespond`);
+
+  // Inline cross-vault search inside the popover (works without chrome.action.openPopup)
+  await ev(`window.__realRespond = __respond;
+    __respond = (m) => {
+      if (m.type === 'searchInlineVault')
+        return { success: true, credentials: [{ id: 'x1', recordType: 'login', title: 'Other Bank', username: 'cross@bank.io', domain: 'bank.io' }] };
+      if (m.type === 'getCredentialForFill' && m.credentialId === 'x1')
+        return { success: true, data: { recordType: 'login', username: 'cross@bank.io', password: 'CrossPassword!', customFields: [] } };
+      return __realRespond(m);
+    };
+    document.getElementById('iu').value = ''; document.getElementById('ip').value = '';
+    document.getElementById('iu').scrollIntoView({ block: 'center' })`);
+  await click(`document.getElementById('iu')._nexxpassOverlay.querySelector('button')`, { settle: 400 });
+  await human();
+  await click(`${S}.querySelector('[data-nexxpass-open-inline-search]')`, { settle: 200 });
+  await send('Input.insertText', { text: 'bank' });
+  await sleep(350);
+  assert.equal(await ev(`Boolean(${S}.querySelector('[data-nexxpass-search-item-id="x1"]'))`), true, 'inline vault search displays cross-domain result');
+  await click(`${S}.querySelector('[data-nexxpass-search-item-id="x1"]')`, { settle: 350 });
+  assert.deepEqual(await ev(`[document.getElementById('iu').value, document.getElementById('ip').value]`), ['cross@bank.io', 'CrossPassword!'],
+    'picking inline search result fills form directly');
+  await ev(`__respond = __realRespond`);
+
+  // Cross-iframe payment card fanout & sibling frame fillCardFrame handler
+  await ev(`['ccnum','ccmonth','ccyear','cccvc'].forEach(id => document.getElementById(id).value = '');
+    document.getElementById('pay').scrollIntoView({ block: 'center' })`);
+  const fanoutResp = await ev(`__toContent({ type: 'fillCardFrame', card: { recordType: 'card', cardNumber: '4242424242424242', expMonth: 4, expYear: 2028, cardCode: '999' } })`);
+  assert.equal(fanoutResp.success, true, 'fillCardFrame fills sibling card inputs');
+  assert.deepEqual(await ev(`['ccnum','ccmonth','ccyear','cccvc'].map(id => document.getElementById(id).value)`),
+    ['4242424242424242', '04', '2028', '999'], 'all visible card fields populated via coordinated cross-frame fill');
+
+  // Attach new passkey to an existing login
+  await ev(`window.__realRespond = __respond;
+    __respond = (m) => {
+      if (m.type === 'getPasskeyAttachTargets')
+        return { success: true, logins: [
+          { id: 'c1', title: 'Example', username: 'old@x.com' },
+          { id: 'c2', title: 'Example', username: 'alice@x.com' }] };
+      if (m.type === 'registerPasskey')
+        return { success: true, data: { recordUuid: m.recordUuid || 'new-pk', registrationResponseJson: JSON.stringify({
+          id: 'pk-new', rawId: 'pk-new', type: 'public-key',
+          response: { clientDataJSON: 'e30', attestationObject: 'AAAA' }
+        }) } };
+      return __realRespond(m);
+    };
+    window.__pkCreateRes = null;
+    navigator.credentials.create({ publicKey: {
+      challenge: new Uint8Array([1, 2, 3, 4]),
+      rp: { name: 'Example' },
+      user: { id: new Uint8Array([9, 8]), name: 'alice@x.com', displayName: 'Alice' },
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }]
+    } }).then((c) => { window.__pkCreateRes = { ok: true, id: c.id }; })
+      .catch((e) => { window.__pkCreateRes = { ok: false, err: String(e) }; });
+    void 0;`);
+  await sleep(600);
+  assert.equal(await ev(`${S}.querySelector('[data-nexxpass-passkey-attach]')?.value`), 'c2',
+    'passkey create prompt pre-selects matching existing login');
+  await click(`${S}.querySelector('.nexxpass-save-banner[data-nexxpass-kind="passkey"] button')`, { settle: 450 });
+  const regMsg = (await msgs('registerPasskey')).at(-1);
+  assert.equal(regMsg.recordUuid, 'c2', 'registerPasskey sends selected existing login recordUuid');
+  assert.deepEqual(await ev(`window.__pkCreateRes`), { ok: true, id: 'pk-new' }, 'passkey registration resolves cleanly');
+  await ev(`__respond = __realRespond`);
+
+  // Unlock → Auto-Fill Resume (zero extra click when 1 exact match exists)
+  await ev(`window.__realRespond = __respond;
+    window.__unlockedOnce = false;
+    __respond = (m) => {
+      if (m.type === 'unlockVault') { window.__unlockedOnce = true; return { success: true }; }
+      if (m.type === 'showAutofillMenu') {
+        if (!window.__unlockedOnce) return { success: false, locked: true, vaultStatus: 'locked', error: { code: 'VAULT_LOCKED' } };
+        return { success: true, vaultStatus: 'unlocked', passkeys: [], credentials: [
+          { id: 'c1', title: 'example', username: 'old@x.com', recordType: 'login', domain: 'x', scheme: 'http' }] };
+      }
+      if (m.type === 'getCredentialForFill' && m.credentialId === 'c1')
+        return { success: true, data: { recordType: 'login', username: 'old@x.com', password: 'Pw1-filled', customFields: [] } };
+      return __realRespond(m);
+    };
+    document.getElementById('iu').value = ''; document.getElementById('ip').value = '';
+    document.getElementById('iu').scrollIntoView({ block: 'center' });
+    formDetector._setVaultStatus('locked');`);
+  await click(`document.getElementById('iu')._nexxpassOverlay.querySelector('button')`, { settle: 450 });
+  await click(menuButton('Unlock NexxPass'), { settle: 500 });
+  assert.deepEqual(await ev(`[document.getElementById('iu').value, document.getElementById('ip').value]`), ['old@x.com', 'Pw1-filled'],
+    'unlocking from locked popover immediately fills single exact match without another click');
+  assert.equal(await ev(`Boolean(formDetector.activePopover)`), false, 'popover stays closed after auto-fill resume');
+  await ev(`__respond = __realRespond`);
+
+  // Row Quick-Actions (⋯ -> Copy password) + Clipboard Auto-Clear
+  await ev(`window.__realRespond = __respond;
+    window.__copiedLog = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: (t) => { window.__copiedLog.push(t); return Promise.resolve(); },
+        readText: () => Promise.resolve(window.__copiedLog.at(-1) ?? '')
+      }
+    });
+    __respond = (m) => {
+      if (m.type === 'showAutofillMenu' && (m.formKind || 'login') === 'login')
+        return { success: true, vaultStatus: 'unlocked', passkeys: [], credentials: [
+          { id: 'c1', title: 'example', username: 'old@x.com', recordType: 'login', domain: 'x', scheme: 'http', hasTotp: true }] };
+      if (m.type === 'getCredentialForFill' && m.credentialId === 'c1')
+        return { success: true, data: { recordType: 'login', username: 'old@x.com', password: 'Pw1-filled', totp: '777888', customFields: [] } };
+      return __realRespond(m);
+    };`);
+  await click(`document.getElementById('iu')._nexxpassOverlay.querySelector('button')`, { settle: 450 });
+  await click(`${S}.querySelector('[data-nexxpass-quick-toggle]')`, { settle: 250 });
+  assert.equal(await ev(`${S}.querySelector('[data-nexxpass-quick-tray]')?.style.display`), 'flex', 'quick-copy tray expands on ⋯ click');
+  await click(`${S}.querySelector('[data-nexxpass-quick-action="password"]')`, { settle: 300 });
+  assert.equal(await ev(`window.__copiedLog.at(-1)`), 'Pw1-filled', 'quick-copy password writes secret to clipboard');
+  assert.ok((await msgs('scheduleClipboardClear')).length >= 1, 'copying secret schedules clipboard auto-clear');
+  await ev(`formDetector._clearCopiedSecretIfMatch('Pw1-filled')`);
+  assert.equal(await ev(`window.__copiedLog.at(-1)`), '', 'clipboard auto-clear wipes matching secret');
+  await key('Escape');
+  await ev(`__respond = __realRespond`);
+
+  // Per-Site Pause / Never Autofill exclusion list
+  await ev(`formDetector._setPausedDomains([location.hostname])`);
+  await sleep(150);
+  assert.equal(await ev(`Boolean(document.getElementById('iu')._nexxpassOverlay)`), false, 'pausing site removes field overlays');
+  await fieldClick('iu');
+  assert.equal(await ev(openOn), null, 'pausing site suppresses inline menu auto-open');
+  await ev(`formDetector._setPausedDomains([])`);
+  await sleep(250);
+  assert.equal(await ev(`Boolean(document.getElementById('iu')._nexxpassOverlay)`), true, 'resuming site restores field overlays');
+
+  // Inline Watchtower security hint badge (Weak / Reused)
+  await ev(`window.__realRespond = __respond;
+    __respond = (m) => {
+      if (m.type === 'showAutofillMenu' && (m.formKind || 'login') === 'login')
+        return { success: true, vaultStatus: 'unlocked', passkeys: [], credentials: [
+          { id: 'c1', title: 'example', username: 'weak@x.com', recordType: 'login', domain: 'x', scheme: 'http', securityAlerts: ['weak', 'reused'] }] };
+      return __realRespond(m);
+    };`);
+  await click(`document.getElementById('iu')._nexxpassOverlay.querySelector('button')`, { settle: 350 });
+  assert.equal(await ev(`${S}.querySelector('[data-nexxpass-security-hint]')?.textContent`), 'Weak',
+    'Watchtower Weak amber badge rendered on login row');
+  await key('Escape');
+  await ev(`__respond = __realRespond`);
+
+  // Masked / Alias email suggestion on sign-up form
+  await ev(`window.__realRespond = __respond;
+    __respond = (m) => {
+      if (m.type === 'getEmailAliasConfig') return { success: true, enabled: true, provider: 'custom' };
+      if (m.type === 'generateEmailAlias') return { success: true, email: 'signup-a1b2c3@aliases.me', provider: 'custom' };
+      return __realRespond(m);
+    };
+    document.getElementById('jemail').value = '';
+    document.getElementById('join').scrollIntoView({ block: 'center' })`);
+  await fieldClick('jemail');
+  assert.equal(await ev(`Boolean(${S}.querySelector('[data-nexxpass-alias-email]'))`), true, 'masked email suggestion offered on sign-up email field');
+  await click(`${S}.querySelector('[data-nexxpass-alias-email]')`, { settle: 400 });
+  assert.equal(await ev(`document.getElementById('jemail').value`), 'signup-a1b2c3@aliases.me', '1-click masked email fills sign-up input');
+  await ev(`__respond = __realRespond`);
+
+  // Custom UI Checkout Dropdown (ARIA role="combobox" + listbox portal, like Radix / MUI / React Select)
+  await ev(`(() => {
+    const wrap = document.createElement('form'); wrap.id = 'spaCheckout';
+    wrap.innerHTML = '<input id="spaStreet" autocomplete="street-address" placeholder="Street">' +
+      '<button type="button" id="spaCountry" role="combobox" aria-haspopup="listbox" aria-controls="spaListbox" aria-label="Country">Select country</button>' +
+      '<div id="spaListbox" role="listbox" style="display:none"><div role="option" data-value="US">United States</div><div role="option" data-value="FR">France</div></div>';
+    document.body.appendChild(wrap);
+    const btn = document.getElementById('spaCountry');
+    const lb = document.getElementById('spaListbox');
+    btn.addEventListener('click', () => { lb.style.display = 'block'; });
+    lb.querySelectorAll('[role="option"]').forEach(o => o.addEventListener('click', () => {
+      btn.dataset.selected = o.dataset.value; btn.textContent = o.textContent; lb.style.display = 'none';
+    }));
+    formDetector.scanForForms();
+    wrap.scrollIntoView({ block: 'center' });
+  })()`);
+  await sleep(250);
+  await ev(`(() => {
+    const spaFields = formDetector.detectedForms.get(document.getElementById('spaStreet'));
+    formDetector._fillIdentityFields(spaFields, { streetAddress: '12 rue Lepic', country: 'FR' });
+  })()`);
+  await sleep(150);
+  assert.equal(await ev(`document.getElementById('spaCountry').dataset.selected`), 'FR',
+    'custom ARIA combobox dropdown filled via option matching');
+  assert.equal(await ev(`document.getElementById('spaCountry').textContent`), 'France');
+  await ev(`document.getElementById('spaCheckout').remove()`);
 
   // Save prompt handed to the next page
   const savePrompt = `Boolean([...${S}.querySelectorAll('[role="dialog"]')].find(d => d.textContent.includes('Save this login?')))`;

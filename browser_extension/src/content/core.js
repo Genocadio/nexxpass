@@ -83,6 +83,10 @@ class FormDetector {
     };
     this._boundKeyDown = (e) => {
       if (e.key === 'Escape') {
+        if (this._activePasskeyDismiss) {
+          this._activePasskeyDismiss();
+          return;
+        }
         const anchor = this.activePopoverContext?.anchor;
         const menuHadFocus = Boolean(this.activePopover && this._uiShadow?.activeElement);
         // Dismissed: no automatic menu on this field until it loses focus.
@@ -256,6 +260,11 @@ class FormDetector {
       if (el?.tagName === 'INPUT') el._nexxpassUserTyped = true;
     };
     document.addEventListener('input', this._boundTrustedInput, true);
+    document.addEventListener('paste', this._boundTrustedInput, true);
+    this._boundEnterSubmit = (e) => {
+      if (e.isTrusted && e.key === 'Enter') this._onEnterKeySubmit?.(e);
+    };
+    document.addEventListener('keydown', this._boundEnterSubmit, true);
     document.addEventListener('submit', (e) => {
       if (this._hadRecentTrustedInteraction()) this._onFormSubmit(e.target);
     }, true);
@@ -263,6 +272,8 @@ class FormDetector {
       if (e.isTrusted) this._onPotentialSubmitClick(e);
     }, true);
     window.addEventListener('message', (e) => this._onWebAuthnMessage(e));
+    // Ask webauthn-hook.js (document_start) to replay any early conditional UI init.
+    window.postMessage({ source: 'nexxpass-webauthn-ready' }, '*');
 
     // Listen for messages from popup/background
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
@@ -364,6 +375,7 @@ class FormDetector {
     if (url === this._lastUrl) return;
     this._lastUrl = url;
     this._closePopover();
+    this._closeFillFeedback?.();
     const hostChanged = window.location.hostname !== this._lastHost;
     this._lastHost = window.location.hostname;
     if (hostChanged) {
@@ -374,7 +386,7 @@ class FormDetector {
       }
     }
     this.dismissedTotpSecrets.clear();
-    this._uiRoot().querySelectorAll('.nexxpass-save-banner[data-nexxpass-kind="passkey"]').forEach(el => { el._nexxpassObserver?.disconnect(); el.remove(); });
+    this._closePasskeyBanner?.();
     this._cleanupStaleOverlays();
     this.scanForForms();
     this._scheduleTotpSetupScan();
@@ -426,6 +438,18 @@ class FormDetector {
       case 'fillTotpCode': {
         const otpForm = Array.from(this.detectedForms.values()).find(f => f.formKind === 'totp');
         this._fillOtpInputs(otpForm?.otpInputs || [], request.code);
+        sendResponse({ success: true });
+        break;
+      }
+
+      case 'fillCardFrame': {
+        const count = this._fillCardFrame?.(request.card) || 0;
+        sendResponse({ success: count > 0, filled: count });
+        break;
+      }
+
+      case 'clearClipboard': {
+        this._clearCopiedSecretIfMatch?.(null);
         sendResponse({ success: true });
         break;
       }
@@ -603,12 +627,16 @@ class FormDetector {
     document.removeEventListener('focusin', this._boundFocusIn, true);
     document.removeEventListener('click', this._boundOutsideClick, true);
     clearTimeout(this._bannerDismissTimer);
+    clearTimeout(this._clipboardClearTimer);
     this._closePopover();
+    this._closeFillFeedback?.();
     this._uiShadow?.querySelectorAll('.nexxpass-autofill-overlay').forEach(el => el.remove());
     this._uiHost?.remove();
     document.removeEventListener('pointerdown', this._boundTrustedInteraction, true);
     document.removeEventListener('keydown', this._boundTrustedInteraction, true);
     document.removeEventListener('input', this._boundTrustedInput, true);
+    document.removeEventListener('paste', this._boundTrustedInput, true);
+    document.removeEventListener('keydown', this._boundEnterSubmit, true);
     this.overlays.clear();
   }
 }

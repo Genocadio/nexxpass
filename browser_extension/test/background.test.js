@@ -18,12 +18,14 @@ function event() {
 
 function makeChrome() {
   const session = {};
+  const local = {};
   const sent = [];
   const menus = [];
   return {
     sent,
     menus,
     session,
+    local,
     runtime: {
       id: 'nexxpass-test',
       getURL: (p) => EXT + p,
@@ -46,7 +48,13 @@ function makeChrome() {
         get: async (key) => (key in session ? { [key]: structuredClone(session[key]) } : {}),
         set: async (obj) => { Object.assign(session, structuredClone(obj)); }
       },
-      local: { get: async () => ({}), set: async () => {} }
+      local: {
+        get: async (key) => {
+          if (typeof key === 'string') return key in local ? { [key]: structuredClone(local[key]) } : {};
+          return structuredClone(local);
+        },
+        set: async (obj) => { Object.assign(local, structuredClone(obj)); }
+      }
     },
     contextMenus: {
       removeAll: (cb) => { menus.length = 0; cb?.(); },
@@ -141,9 +149,11 @@ const send = (request, sender) => new Promise((resolve) => chrome.runtime.onMess
   assert.equal((await send({ type: 'getCredentialForFill', credentialId: 'c1' }, page(8, 'https://bank.example/login'))).error?.code,
     'FILL_NOT_OFFERED', 'other tab');
 
-  // --- The entry used last on a site is listed first
+  // --- The entry used last on a site is listed first (and tagged lastUsed)
   const again = await send({ type: 'showAutofillMenu', formKind: 'login' }, bank);
   assert.deepEqual(again.credentials.map((c) => c.id), ['c2', 'c1']);
+  assert.equal(again.credentials[0].lastUsed, true, 'top entry tagged as lastUsed');
+  assert.equal(Boolean(again.credentials[1].lastUsed), false, 'other entries not tagged');
 
   // --- A popup pick grants the whole tab briefly; cards stay out of third-party frames
   await send({ type: 'authorizeFill', tabId: 9, credentialId: 'card1' }, popup);
@@ -195,9 +205,159 @@ const send = (request, sender) => new Promise((resolve) => chrome.runtime.onMess
   const same = await send({ type: 'capturePendingSave', capture: { recordType: 'login', username: 'bob', password: 'pw-c2' } }, bank);
   assert.equal(same.alreadySaved, true);
   assert.equal(chrome.session.pendingSaveByTab['7'], undefined);
-  // No username on the page and several logins: a change form saves as new
+  // No username on the page and several logins: a change/reset form does not
+  // guess one account, but returns siteCredentials so the user can pick Update or Save.
   const change = await send({ type: 'capturePendingSave', capture: { recordType: 'login', password: 'n', isPasswordChange: true } }, bank);
   assert.equal(change.matchedCredential, null);
+  assert.deepEqual(change.siteCredentials.map((c) => c.id), ['c1', 'c2'], 'siteCredentials offered for Update picker');
+  native.calls.length = 0;
+  const updPicked = await send({ type: 'saveCredential', credentialData: { existingId: 'c2' } }, bank);
+  assert.equal(updPicked.success, true, 'updating a site login chosen in the banner succeeds');
+  assert.equal(native.called('saveCredential')[0].args[0].existingId, 'c2');
+  assert.equal((await send({ type: 'saveCredential', credentialData: { existingId: 'other-site-id' } }, bank)).error?.code,
+    'INVALID_PARAMS', 'cannot update an id that does not belong to this site');
+
+  // Passkey authenticatePasskey normalizes missing rpId in requestJson
+  native.calls.length = 0;
+  await send({ type: 'authenticatePasskey', requestJson: JSON.stringify({ challenge: 'AQID' }), credentialId: 'pk1' }, bank);
+  const authArgs = native.called('send').find((c) => c.args[0] === 'authenticatePasskey')?.args[1];
+  assert.equal(JSON.parse(authArgs.requestJson).rpId, 'bank.example', 'missing rpId filled from trusted sender host');
+
+  // --- Inline edit before saving: title, username (on new save), and valid folderUuid
+  native.getVaultMetadata = () => Promise.resolve({
+    success: true,
+    data: { folders: [{ uuid: 'f-work', name: 'Work' }, { uuid: 'f-personal', name: 'Personal' }] }
+  });
+  const capForEdit = await send({
+    type: 'capturePendingSave',
+    capture: { recordType: 'login', username: '', password: 'reset-pw', isPasswordChange: true }
+  }, bank);
+  assert.deepEqual(capForEdit.folders.map((f) => f.uuid), ['f-work', 'f-personal'], 'folders passed to save banner');
+  native.calls.length = 0;
+  await send({
+    type: 'saveCredential',
+    credentialData: { editedTitle: 'My Bank', editedUsername: 'reset@bank.example', folderUuid: 'f-work' }
+  }, bank);
+  const editedSaved = native.called('saveCredential')[0].args[0];
+  assert.deepEqual([editedSaved.title, editedSaved.username, editedSaved.folderUuid, editedSaved.password],
+    ['My Bank', 'reset@bank.example', 'f-work', 'reset-pw'], 'inline edits applied while password stays capture-bound');
+  // Unknown folder UUID is ignored
+  native.calls.length = 0;
+  await send({ type: 'saveCredential', credentialData: { folderUuid: 'evil-folder' } }, bank);
+  assert.equal(native.called('saveCredential')[0].args[0].folderUuid, undefined, 'unlisted folder UUID rejected');
+
+  // --- Inline cross-vault search inside the popover (bounded + cross-domain grant)
+  native.searchCredentials = (...args) => {
+    native.calls.push({ name: 'searchCredentials', args });
+    return Promise.resolve({
+      success: true,
+      data: { credentials: [{ id: 'c1', title: 'Other Bank', username: 'alice', domain: 'other.example', recordType: 'login' }] }
+    });
+  };
+  const inlineRes = await send({ type: 'searchInlineVault', query: 'other' }, bank);
+  assert.equal(inlineRes.success, true);
+  assert.deepEqual(inlineRes.credentials.map((c) => c.id), ['c1']);
+  native.calls.length = 0;
+  const crossFill = await send({ type: 'getCredentialForFill', credentialId: 'c1' }, bank);
+  assert.equal(crossFill.data?.password, 'pw-c1', 'inline-search pick fills across domains');
+  assert.equal(native.called('fillCredential')[0].args[2]?.unboundDomain, true, 'inline search uses unboundDomain');
+
+  // --- Cross-iframe payment card autofill (Stripe sibling frames filled, ads.example blocked)
+  const shopTop = 'https://shop.example/checkout';
+  const stripeNum = page(11, 'https://js.stripe.com/v3/num.html', 1, shopTop);
+  const stripeExp = page(11, 'https://js.stripe.com/v3/exp.html', 2, shopTop);
+  const topFrame = page(11, shopTop, 0, shopTop);
+  const adFrame = page(11, 'https://ads.example/ad.html', 3, shopTop);
+  await send({ type: 'contentScriptReady', url: shopTop }, topFrame);
+  await send({ type: 'contentScriptReady', url: stripeNum.url }, stripeNum);
+  await send({ type: 'contentScriptReady', url: stripeExp.url }, stripeExp);
+  await send({ type: 'contentScriptReady', url: adFrame.url }, adFrame);
+  // Offer card1 in stripeNum frame
+  native.searchCredentials = (...args) => {
+    native.calls.push({ name: 'searchCredentials', args });
+    return Promise.resolve({ success: true, data: { credentials: [{ id: 'card1', title: 'Visa', recordType: 'card' }] } });
+  };
+  await send({ type: 'showAutofillMenu', formKind: 'card' }, stripeNum);
+  chrome.sent.length = 0;
+  const fanout = await send({ type: 'fillCardAcrossFrames', credentialId: 'card1' }, stripeNum);
+  assert.equal(fanout.success, true);
+  assert.equal(fanout.filledFrames, 2, 'fills top frame + sibling Stripe frame, excludes adFrame');
+  assert.deepEqual(chrome.sent.map((s) => s.options.frameId).sort(), [0, 2], 'ads frameId 3 never receives card');
+  assert.equal(chrome.sent.every((s) => s.message.type === 'fillCardFrame'), true);
+  chrome.sent.length = 0;
+
+  // --- Passkey attach to existing login: targets exclude logins that already have a passkey; forged UUID rejected
+  const origSearch = native.searchCredentials;
+  const origSend = native.send;
+  native.searchCredentials = (...args) => {
+    native.calls.push({ name: 'searchCredentials', args });
+    return Promise.resolve({
+      success: true,
+      data: {
+        credentials: [
+          { id: 'login-plain', title: 'Bank', username: 'alice@bank.example' },
+          { id: 'login-has-pk', title: 'Bank', username: 'bob@bank.example' }
+        ]
+      }
+    });
+  };
+  native.send = (action, params, opts) => {
+    native.calls.push({ name: 'send', args: [action, params, opts] });
+    if (action === 'discoverPasskeys') {
+      return Promise.resolve({ success: true, data: { passkeys: [{ credentialId: 'pk-b', recordUuid: 'login-has-pk' }] } });
+    }
+    if (action === 'registerPasskey') {
+      return Promise.resolve({ success: true, data: { recordUuid: params.recordUuid || 'new-pk', registrationResponseJson: '{}' } });
+    }
+    return origSend(action, params, opts);
+  };
+  const attachTargets = await send({ type: 'getPasskeyAttachTargets', rpId: 'bank.example' }, bank);
+  assert.equal(attachTargets.success, true);
+  assert.deepEqual(attachTargets.logins.map((l) => l.id), ['login-plain'], 'filters out login that already has a passkey');
+
+  const forgedAttach = await send({
+    type: 'registerPasskey',
+    requestJson: JSON.stringify({ publicKey: { rp: { id: 'bank.example' } } }),
+    recordUuid: 'login-has-pk'
+  }, bank);
+  assert.equal(forgedAttach.success, false);
+  assert.equal(forgedAttach.error.code, 'INVALID_PARAMS', 'forged recordUuid rejected');
+
+  native.calls.length = 0;
+  const okAttach = await send({
+    type: 'registerPasskey',
+    requestJson: JSON.stringify({ publicKey: { rp: { id: 'bank.example' } } }),
+    recordUuid: 'login-plain'
+  }, bank);
+  assert.equal(okAttach.success, true);
+  assert.equal(native.called('send').at(-1).args[1].recordUuid, 'login-plain', 'granted recordUuid forwarded to native registerPasskey');
+  native.searchCredentials = origSearch;
+  native.send = origSend;
+
+  // --- Clipboard auto-clear scheduling
+  const clipScheduled = await send({ type: 'scheduleClipboardClear', delaySec: 30 }, bank);
+  assert.equal(clipScheduled.success, true);
+  assert.equal(clipScheduled.scheduled, true);
+  const clipOff = await send({ type: 'scheduleClipboardClear', delaySec: 0 }, bank);
+  assert.equal(clipOff.success, true);
+  assert.equal(clipOff.scheduled, false);
+
+  // --- Port-aware domain forwarding for local dev apps
+  const devApp = page(12, 'http://localhost:3000/login');
+  native.calls.length = 0;
+  await send({ type: 'showAutofillMenu', formKind: 'login' }, devApp);
+  assert.equal(native.called('searchCredentials')[0].args[0], 'localhost:3000', 'preserves explicit port for localhost');
+
+  // --- Masked / Alias email config hides secrets and generates custom domain alias
+  chrome.local.nexxpassEmailAliasConfig = { provider: 'simplelogin', apiKey: 'sl-secret-key', customDomain: '' };
+  const aliasCfg = await send({ type: 'getEmailAliasConfig' }, bank);
+  assert.deepEqual(plain(aliasCfg), { success: true, enabled: true, provider: 'simplelogin' }, 'never exposes apiKey to content script');
+  chrome.local.nexxpassEmailAliasConfig = { provider: 'custom', customDomain: 'aliases.example.net', apiKey: '' };
+  const customAlias = await send({ type: 'generateEmailAlias' }, bank);
+  assert.equal(customAlias.success, true);
+  assert.match(customAlias.email, /^bank-[0-9a-f]{6}@aliases\.example\.net$/, 'generates site-tagged catch-all alias');
+  delete chrome.local.nexxpassEmailAliasConfig;
+
   // A pending save is forgotten when its tab closes
   chrome.tabs.onRemoved.fire(7);
   await new Promise((r) => setTimeout(r, 5));

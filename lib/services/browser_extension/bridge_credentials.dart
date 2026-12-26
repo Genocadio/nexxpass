@@ -52,8 +52,12 @@ Future<Map<String, dynamic>> _handleSearchCredentials(
         domain.isNotEmpty &&
         formKind != 'card' &&
         formKind != 'identity') {
-      final itemHost = _extractHost(item.primaryUri ?? item.primaryUri);
-      final hostMatches = itemHost != null && _hostsMatch(domain, itemHost);
+      final rawUri = item.primaryUri;
+      final itemHost = _extractHost(rawUri);
+      final hostMatches =
+          rawUri != null &&
+          itemHost != null &&
+          _hostsMatch(domain, rawUri);
       // Authenticator records added by hand often have no URL. On a 2FA form
       // they can still match by title.
       final titleMatches =
@@ -81,15 +85,23 @@ Future<Map<String, dynamic>> _handleSearchCredentials(
   }).toList();
 
   // Best match first:
-  //  1. an entry saved for this exact site before one for a parent domain;
-  //  2. the one last used on this site (the account you usually pick here);
-  //  3. used often and lately (usage score, fades by half each month);
-  //  4. favourites, then the most recently changed, then by title.
+  //  1. exact host + exact port (`localhost:3000` before port-less `localhost`);
+  //  2. direct site/subdomain match before related-domain sister sites;
+  //  3. the one last used on this site (the account you usually pick here);
+  //  4. used often and lately (usage score, fades by half each month);
+  //  5. favourites, then the most recently changed, then by title.
   // Usage is this device's own (UsageService), never synced.
   final requestHost = domain == null ? null : _extractHost(domain);
-  bool exactHost(rust.RecordListItem item) =>
-      requestHost != null &&
-      _extractHost(item.primaryUri ?? item.primaryUri) == requestHost;
+  bool exactHostPort(rust.RecordListItem item) =>
+      domain != null &&
+      domain.isNotEmpty &&
+      item.primaryUri != null &&
+      _isExactHostAndPort(domain, item.primaryUri!);
+  bool directMatch(rust.RecordListItem item) =>
+      domain != null &&
+      domain.isNotEmpty &&
+      item.primaryUri != null &&
+      _isDirectHostMatch(domain, item.primaryUri!);
   final usage = await UsageService.instance.stats();
   final now = UsageService.instance.clock();
   String? lastHere;
@@ -109,8 +121,10 @@ Future<Map<String, dynamic>> _handleSearchCredentials(
   }
   double score(rust.RecordListItem item) => usage[item.uuid]?.scoreOn(now) ?? 0;
   matches.sort((a, b) {
-    final ea = exactHost(a), eb = exactHost(b);
+    final ea = exactHostPort(a), eb = exactHostPort(b);
     if (ea != eb) return ea ? -1 : 1;
+    final da = directMatch(a), db = directMatch(b);
+    if (da != db) return da ? -1 : 1;
     final la = a.uuid == lastHere, lb = b.uuid == lastHere;
     if (la != lb) return la ? -1 : 1;
     final byUse = score(b).compareTo(score(a));
@@ -122,11 +136,42 @@ Future<Map<String, dynamic>> _handleSearchCredentials(
   });
 
   final selected = matches.take(limit.clamp(1, 100)).toList();
+
+  // Reuse the macOS app's cached Watchtower / passwordHealth report (zero
+  // plaintext password exposure) so the extension can render subtle weak /
+  // reused amber hints inline.
+  Set<String> weakIds = const <String>{};
+  Set<String> reusedIds = const <String>{};
+  if (selected.any((i) => i.recordType == 'login')) {
+    try {
+      final health = await VaultService.instance.passwordHealth();
+      weakIds = health.weak.map((w) => w.uuid).toSet();
+      reusedIds = health.reused
+          .expand((g) => g.items.map((i) => i.uuid))
+          .toSet();
+    } catch (_) {}
+  }
+
   final nowSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
   final projected = <Map<String, dynamic>>[];
 
   for (final item in selected) {
     final entry = _projectItem(item);
+    if (domain != null &&
+        domain.isNotEmpty &&
+        item.primaryUri != null &&
+        !_isDirectHostMatch(domain, item.primaryUri!)) {
+      entry['relatedDomain'] = true;
+    }
+    if (item.recordType == 'login') {
+      final alerts = <String>[
+        if (weakIds.contains(item.uuid)) 'weak',
+        if (reusedIds.contains(item.uuid)) 'reused',
+      ];
+      if (alerts.isNotEmpty) {
+        entry['securityAlerts'] = alerts;
+      }
+    }
     // An identity's list subtitle is its email, or its name when it has no
     // email. The extension shows one under the other ("ana@x.com · Ana
     // Silva"), so it gets both. Name and email only: phone and address are
@@ -255,7 +300,7 @@ Future<Map<String, dynamic>> _handleFillCredential(
     ];
     final allowed = candidateUris.any((raw) {
       final host = _extractHost(raw);
-      return host != null && _hostsMatch(domain!, host);
+      return host != null && _hostsMatch(domain!, raw);
     });
     if (!allowed) {
       return _err(

@@ -258,7 +258,15 @@ class SettingsStore {
     if (!allowInsecureCaptures && rawUrl != null) {
       final lower = rawUrl.trim().toLowerCase();
       if (lower.startsWith('http://')) {
-        return false;
+        final host = Uri.tryParse(lower)?.host ?? '';
+        final isLoopback =
+            host == 'localhost' ||
+            host == '127.0.0.1' ||
+            host == '::1' ||
+            host.endsWith('.localhost');
+        if (!isLoopback) {
+          return false;
+        }
       }
     }
     return true;

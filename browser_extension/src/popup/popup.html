@@ -112,6 +112,15 @@
           <p id="siteMatchSubtitle" class="site-subtitle" data-i18n="popupCheckingSite">Checking site…</p>
         </div>
         <div class="header-actions">
+          <button type="button" class="icon-circle-btn hidden" id="pauseSiteButton" title="Pause autofill on this site" data-i18n-title="popupPauseSite" aria-label="Pause autofill on this site" data-i18n-aria-label="popupPauseSite" aria-pressed="false">
+            <svg id="pauseSiteIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="6" y="5" width="4" height="14" rx="1"/>
+              <rect x="14" y="5" width="4" height="14" rx="1"/>
+            </svg>
+            <svg id="resumeSiteIcon" class="hidden" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="6 4 20 12 6 20 6 4"/>
+            </svg>
+          </button>
           <button type="button" class="icon-circle-btn" id="toggleSearchButton" title="Search vault" data-i18n-title="popupSearchVaultLabel" aria-label="Search vault" data-i18n-aria-label="popupSearchVaultLabel">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="11" cy="11" r="7.5"/>

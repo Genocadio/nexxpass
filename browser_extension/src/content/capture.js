@@ -82,6 +82,49 @@ nexxpassMixin(class FormDetectorCapture {
     return { input: fresh[0], isChange: current.length > 0 };
   }
 
+  _isPasswordResetOrChangeForm(root, filledPasswords) {
+    const url = window.location.href || '';
+    if (/\/(reset[-_]?password|password[-_]?reset|forgot[-_]?password|change[-_]?password|update[-_]?password|set[-_]?password|new[-_]?password|recover|recovery)(\/|$|\?|#|\.)/i.test(url)) {
+      return true;
+    }
+    const form = root && root !== document ? root : null;
+    if (form) {
+      const formHint = [
+        form.getAttribute?.('action') || '',
+        form.id || '',
+        form.getAttribute?.('name') || '',
+        typeof form.className === 'string' ? form.className : ''
+      ].join(' ').toLowerCase();
+      if (/\b(reset|change|update|set|recover|forgot)[\s_-]?password\b|\bpassword[\s_-]?(reset|change|update|recovery)\b/.test(formHint)) {
+        return true;
+      }
+      const submitText = this._querySelectorAllDeep('button, input[type="submit"]', form)
+        .map((b) => `${b.textContent || ''} ${b.value || ''}`).join(' ').toLowerCase();
+      if (/\b(reset|change|update|save new|set new)[\s_-]?password\b/.test(submitText)) {
+        return true;
+      }
+    }
+    if (filledPasswords.length >= 2) {
+      const inputs = root ? this._querySelectorAllDeep('input', root) : [];
+      const hasEmailOrSignup = inputs.some((el) => (el.getAttribute('type') || '').toLowerCase() === 'email');
+      const signupText = form ? `${form.getAttribute?.('action') || ''} ${form.id || ''}`.toLowerCase() : '';
+      if (!hasEmailOrSignup && !/\b(register|sign[\s_-]?up|create[\s_-]?account)\b/.test(signupText)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  _onEnterKeySubmit(event) {
+    const el = this._eventTargetDeep(event);
+    if (!el || el.tagName !== 'INPUT' || this._isOwnUi(el)) return;
+    if (el.type !== 'password' && !this._isChosenField(el, 'password')) return;
+    if (!el.value || !el.value.trim()) return;
+    if (el.form) return; // Native <form> Enter fires submit event
+    const container = this._closestDeep(el, '[role="form"], fieldset, section, main, div') || document.body;
+    if (container) this._onFormSubmit(container);
+  }
+
   _onPotentialSubmitClick(event) {
     const target = this._eventTargetDeep(event);
     const btn = this._closestDeep(target, 'button, input[type="submit"], [role="button"]');
@@ -89,10 +132,13 @@ nexxpassMixin(class FormDetectorCapture {
     if (this._isOwnUi(btn)) {
       return;
     }
-    if (btn.form) return; // Handled by submit event
+    // Only native submit controls inside a <form> fire the submit event;
+    // <button type="button"> inside a <form> (common in SPA password resets) does not.
+    const btnType = (btn.getAttribute('type') || (btn.tagName === 'BUTTON' ? 'submit' : '')).toLowerCase();
+    if (btn.form && btnType === 'submit') return; // Handled by submit event
     const label = `${btn.textContent || ''} ${btn.value || ''} ${btn.getAttribute('aria-label') || ''}`.trim().toLowerCase();
-    if (/\b(show|hide|reveal|toggle|copy|paste|clear|reset|print|share|download|forgot|cancel|close|back|more)\b/.test(label)) return;
-    if (/\b(show|hide|reveal)\b/.test(label)) return;
+    if (/\b(show|hide|reveal|toggle|copy|paste|clear|print|share|download|forgot|cancel|close|back|more)\b/.test(label)) return;
+    if (/\breset\b/.test(label) && !/\b(password|passphrase|pin)\b/.test(label)) return;
     const container = this._closestDeep(btn, 'form, [role="form"], fieldset, section, main, div') || btn.getRootNode?.() || document.body;
     if (!container) return;
     const inputs = this._querySelectorAllDeep('input', container).filter(el => !el.disabled && el.type !== 'hidden');
@@ -150,10 +196,22 @@ nexxpassMixin(class FormDetectorCapture {
     if (capture.recordType === 'login' && capture.password && !capture.totpSecret) {
       const passwordEl = this._querySelectorAllDeep('input[type="password"]', root)
         .find(el => el.value === capture.password) || null;
-      this._armSaveBanner(capture, resp?.matchedCredential || null, passwordEl, seq);
+      this._armSaveBanner(
+        capture,
+        resp?.matchedCredential || null,
+        passwordEl,
+        seq,
+        resp?.siteCredentials || [],
+        resp?.folders || []
+      );
       return;
     }
-    this._renderSaveBanner(capture, resp?.matchedCredential || null);
+    this._renderSaveBanner(
+      capture,
+      resp?.matchedCredential || null,
+      resp?.siteCredentials || [],
+      resp?.folders || []
+    );
   }
 
   _hasVisibleOtpStep() {
@@ -167,10 +225,10 @@ nexxpassMixin(class FormDetectorCapture {
    * field is still there after a while the login failed and nothing is
    * offered. While a 2FA code is being asked for, the prompt waits.
    */
-  _armSaveBanner(capture, matchedCredential, passwordEl, seq) {
+  _armSaveBanner(capture, matchedCredential, passwordEl, seq, siteCredentials = [], folders = []) {
     const startedAt = Date.now();
     const startUrl = window.location.href;
-    const setsPassword = capture.isPasswordChange || capture.generated;
+    const setsPassword = capture.isPasswordChange || capture.generated || capture.isNewPassword;
     const tick = () => {
       if (seq !== this._captureSeq) return; // a newer submit took over
       const elapsed = Date.now() - startedAt;
@@ -179,11 +237,11 @@ nexxpassMixin(class FormDetectorCapture {
         !passwordEl.isConnected ||
         !this._isInputVisible(passwordEl) ||
         window.location.href !== startUrl ||
-        // A change or sign-up form that clears itself has done its job.
-        (setsPassword && passwordEl.value !== capture.password);
+        // A change, reset or sign-up form that clears or disables itself has done its job.
+        (setsPassword && (passwordEl.value !== capture.password || passwordEl.disabled || passwordEl.readOnly));
       if (done) {
         if (!this._hasVisibleOtpStep()) {
-          this._renderSaveBanner(capture, matchedCredential);
+          this._renderSaveBanner(capture, matchedCredential, siteCredentials, folders);
           return;
         }
         if (elapsed < 120000) setTimeout(tick, 1000);
@@ -207,7 +265,10 @@ nexxpassMixin(class FormDetectorCapture {
   _showHandedOverSave(pending) {
     const capture = pending?.capture;
     if (!capture) return;
-    const loginAgain = capture.recordType === 'login' && !capture.generated && !capture.isPasswordChange &&
+    const loginAgain = capture.recordType === 'login' &&
+      !capture.generated &&
+      !capture.isPasswordChange &&
+      !capture.isNewPassword &&
       this._querySelectorAllDeep('input[type="password"]').some(el =>
         this._isInputVisible(el) && this._isLoginPasswordCandidate(el, false)
       );
@@ -221,7 +282,12 @@ nexxpassMixin(class FormDetectorCapture {
         setTimeout(show, 1000);
         return;
       }
-      this._renderSaveBanner(capture, pending.matchedCredential || null);
+      this._renderSaveBanner(
+        capture,
+        pending.matchedCredential || null,
+        pending.siteCredentials || [],
+        pending.folders || []
+      );
     };
     show();
   }
@@ -284,6 +350,11 @@ nexxpassMixin(class FormDetectorCapture {
         });
       }
 
+      const isPasswordResetOrChange = Boolean(passwordPick?.isChange) ||
+        this._isPasswordResetOrChangeForm(root, filledPasswords);
+      const isNewPassword = isPasswordResetOrChange ||
+        filledPasswords.some((el) => (el.getAttribute('autocomplete') || '').toLowerCase().includes('new-password'));
+
       return {
         recordType: 'login',
         domain,
@@ -291,7 +362,8 @@ nexxpassMixin(class FormDetectorCapture {
         title: domain,
         username,
         password: passwordInput.value,
-        isPasswordChange: Boolean(passwordPick?.isChange),
+        isPasswordChange: isPasswordResetOrChange,
+        isNewPassword,
         customFields
       };
     }

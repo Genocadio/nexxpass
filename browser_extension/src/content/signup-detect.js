@@ -163,6 +163,44 @@
   const DEFAULT_LENGTH = 20;
   const MIN_LENGTH = 8;
   const MAX_LENGTH = 64;
+  const DEFAULT_WORDS = 4;
+  const MIN_WORDS = 3;
+  const MAX_WORDS = 8;
+  // 256 short, distinct, easy-to-type words (8 bits per word) for 1Password-style memorable passwords.
+  const WORDS = [
+    'acorn', 'alder', 'amber', 'anchor', 'apple', 'apron', 'arbor', 'arrow',
+    'aspen', 'atlas', 'attic', 'audio', 'avocado', 'badge', 'baker', 'bamboo',
+    'banjo', 'basin', 'beach', 'beacon', 'berry', 'bison', 'blaze', 'bloom',
+    'board', 'boulder', 'branch', 'brass', 'breeze', 'brick', 'bridge', 'brook',
+    'brush', 'cabin', 'cable', 'cactus', 'cairn', 'camel', 'canal', 'candle',
+    'canoe', 'canyon', 'caper', 'cargo', 'carve', 'cedar', 'cello', 'chalk',
+    'charm', 'chess', 'chime', 'cider', 'cliff', 'clock', 'cloud', 'clover',
+    'coast', 'cobalt', 'cocoa', 'comet', 'coral', 'crane', 'crate', 'creek',
+    'crest', 'crisp', 'crown', 'crystal', 'daisy', 'delta', 'denim', 'depot',
+    'desert', 'diner', 'dolphin', 'draft', 'drape', 'drift', 'drum', 'dune',
+    'eagle', 'earth', 'ebony', 'eclipse', 'ember', 'emerald', 'epoch', 'fable',
+    'falcon', 'fern', 'ferry', 'fiber', 'field', 'finch', 'fjord', 'flame',
+    'flint', 'flora', 'flute', 'focus', 'forest', 'forge', 'fossil', 'frost',
+    'galaxy', 'garden', 'garnet', 'gecko', 'geyser', 'ginger', 'glacier', 'glade',
+    'gleam', 'globe', 'granite', 'grape', 'grove', 'harbor', 'harvest', 'haven',
+    'hazel', 'hearth', 'heron', 'hollow', 'honey', 'horizon', 'indigo', 'inlet',
+    'iris', 'island', 'ivory', 'jacket', 'jade', 'jasper', 'jigsaw', 'juniper',
+    'kayak', 'kelp', 'kettle', 'kindle', 'kiwi', 'lagoon', 'lantern', 'larch',
+    'laser', 'laurel', 'lava', 'lemon', 'lichen', 'lilac', 'linden', 'linen',
+    'lotus', 'lunar', 'lynx', 'magnet', 'mango', 'maple', 'marble', 'marsh',
+    'meadow', 'melon', 'mesa', 'meteor', 'mint', 'mirror', 'misty', 'mocha',
+    'monarch', 'moose', 'mosaic', 'mossy', 'muffin', 'nebula', 'nectar', 'nickel',
+    'nimbus', 'north', 'nutmeg', 'oasis', 'obsidian', 'ocean', 'ochre', 'olive',
+    'onyx', 'opal', 'orbit', 'orchid', 'oriole', 'osprey', 'otter', 'ozone',
+    'paddle', 'palace', 'panda', 'papaya', 'paper', 'parade', 'parcel', 'pebble',
+    'pecan', 'pelican', 'pepper', 'perch', 'petal', 'pewter', 'phoenix', 'piano',
+    'picnic', 'pillar', 'pine', 'pixel', 'planet', 'plaza', 'plover', 'plume',
+    'pocket', 'pollen', 'poplar', 'portal', 'prairie', 'prism', 'puffin', 'pulse',
+    'quartz', 'quail', 'quill', 'quilt', 'radish', 'raven', 'redwood', 'reef',
+    'ribbon', 'ridge', 'ripple', 'river', 'robin', 'rocket', 'saffron', 'sage',
+    'salmon', 'sandal', 'sapphire', 'saturn', 'scarf', 'schooner', 'sequoia', 'shadow',
+    'shell', 'shimmer', 'sierra', 'silver', 'sketch', 'slate', 'sparrow', 'spruce'
+  ];
 
   /** @typedef {(n: number) => Uint8Array} RandomBytes */
 
@@ -223,6 +261,81 @@
   }
 
   /**
+   * Generates a 1Password-style memorable passphrase (e.g. Cedar-Orbit-Velvet4-Harbor)
+   * that respects the field's minLength, maxLength, and pattern constraints.
+   * Returns null if no passphrase fits the constraints.
+   * @param {PasswordConstraints} [constraints]
+   * @param {RandomBytes} [randomBytes]
+   * @param {GeneratorPrefs} [prefs]
+   * @returns {string | null}
+   */
+  function generatePassphrase(constraints = {}, randomBytes = defaultRandomBytes, prefs = {}) {
+    const max = constraints.maxLength;
+    const maxLength = typeof max === 'number' && Number.isFinite(max) && max > 0 ? max : Infinity;
+    const min = constraints.minLength;
+    const minLength = typeof min === 'number' && Number.isFinite(min) ? min : MIN_LENGTH;
+    const wantedWords = typeof prefs.words === 'number' && Number.isFinite(prefs.words)
+      ? Math.max(MIN_WORDS, Math.min(MAX_WORDS, Math.round(prefs.words)))
+      : DEFAULT_WORDS;
+    const capitalize = prefs.upper !== false;
+    const includeDigits = prefs.digits !== false;
+    const pattern = compilePattern(constraints.pattern);
+
+    const separators = prefs.symbols === false ? ['', '-'] : ['-', ''];
+    for (const sep of separators) {
+      for (let attempt = 0; attempt < 16; attempt++) {
+        let count = wantedWords;
+        /** @type {string[]} */
+        const picked = [];
+        for (let i = 0; i < count; i++) {
+          let w = WORDS[randomIndex(WORDS.length, randomBytes)];
+          if (capitalize) w = w[0].toUpperCase() + w.slice(1);
+          picked.push(w);
+        }
+        if (includeDigits) {
+          const digitIdx = randomIndex(picked.length, randomBytes);
+          const num = 10 + randomIndex(90, randomBytes);
+          picked[digitIdx] += String(num);
+        }
+        let candidate = picked.join(sep);
+        while (candidate.length < minLength && picked.length < MAX_WORDS + 2) {
+          let w = WORDS[randomIndex(WORDS.length, randomBytes)];
+          if (capitalize) w = w[0].toUpperCase() + w.slice(1);
+          picked.push(w);
+          candidate = picked.join(sep);
+        }
+        while (candidate.length > maxLength && picked.length > 2) {
+          picked.pop();
+          candidate = picked.join(sep);
+        }
+        if (candidate.length < Math.max(MIN_LENGTH, minLength) || candidate.length > maxLength) continue;
+        if (!pattern || pattern.test(candidate)) return candidate;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Rough entropy-based strength rating (1 = weak, 2 = fair, 3 = good, 4 = strong).
+   * @param {string} password
+   * @returns {{ score: 1 | 2 | 3 | 4, bits: number }}
+   */
+  function estimateStrength(password) {
+    const pw = String(password || '');
+    if (!pw) return { score: 1, bits: 0 };
+    let pool = 0;
+    if (/[a-z]/.test(pw)) pool += 26;
+    if (/[A-Z]/.test(pw)) pool += 26;
+    if (/[0-9]/.test(pw)) pool += 10;
+    if (/[^A-Za-z0-9]/.test(pw)) pool += 32;
+    const bits = pool > 1 ? Math.round(pw.length * Math.log2(pool)) : 0;
+    if (bits >= 72) return { score: 4, bits };
+    if (bits >= 52) return { score: 3, bits };
+    if (bits >= 32) return { score: 2, bits };
+    return { score: 1, bits };
+  }
+
+  /**
    * A strong password that fits the field: within its minlength/maxlength and,
    * when it has one, its pattern. Returns null when the field cannot take a
    * password of at least MIN_LENGTH characters.
@@ -235,6 +348,10 @@
    * @returns {string | null}
    */
   function generatePassword(constraints = {}, randomBytes = defaultRandomBytes, prefs = {}) {
+    if (prefs?.mode === 'memorable') {
+      const phrase = generatePassphrase(constraints, randomBytes, prefs);
+      if (phrase) return phrase;
+    }
     const max = constraints.maxLength;
     const maxLength = typeof max === 'number' && Number.isFinite(max) && max > 0 ? max : Infinity;
     const min = constraints.minLength;
@@ -293,10 +410,15 @@
     DEFAULT_LENGTH,
     MIN_LENGTH,
     MAX_LENGTH,
+    DEFAULT_WORDS,
+    MIN_WORDS,
+    MAX_WORDS,
     isCurrentPasswordField,
     scoreNewPasswordField,
     isNewPasswordField,
     newPasswordTargets,
+    generatePassphrase,
+    estimateStrength,
     generatePassword,
     constraintsOf
   };

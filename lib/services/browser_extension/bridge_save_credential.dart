@@ -12,6 +12,8 @@ Future<Map<String, dynamic>> _handleSaveCredential(
   }
 
   final existingId = (params['existingId'] as String?)?.trim();
+  final requestedFolderUuid = (params['folderUuid'] as String?)?.trim();
+  final editedTitle = params['editedTitle'] == true;
   final recordTypeStr = ((params['recordType'] as String?) ?? 'login')
       .trim()
       .toLowerCase();
@@ -189,7 +191,9 @@ Future<Map<String, dynamic>> _handleSaveCredential(
 
     final updated = rust.Record(
       uuid: existing.uuid,
-      title: existing.title,
+      title: (editedTitle && title != null && title.isNotEmpty)
+          ? title
+          : existing.title,
       username:
           (!isCard &&
               !isIdentity &&
@@ -229,7 +233,9 @@ Future<Map<String, dynamic>> _handleSaveCredential(
       favorite: existing.favorite,
       archived: existing.archived,
       attachments: existing.attachments,
-      folderUuid: existing.folderUuid,
+      folderUuid: (requestedFolderUuid != null && requestedFolderUuid.isNotEmpty)
+          ? requestedFolderUuid
+          : existing.folderUuid,
       trashedAt: existing.trashedAt,
     );
 
@@ -272,6 +278,9 @@ Future<Map<String, dynamic>> _handleSaveCredential(
     card: cardData,
     identity: identityData,
     customFields: incomingCustomFields,
+    folderUuid: (requestedFolderUuid != null && requestedFolderUuid.isNotEmpty)
+        ? requestedFolderUuid
+        : null,
   );
 
   final newUuid = await VaultService.instance.addRecord(record);
@@ -320,5 +329,10 @@ Future<Map<String, dynamic>> _handleGetVaultMetadata(
       .map(_projectItem)
       .toList();
 
-  return _ok(id, {'credentials': filtered});
+  final folders = await VaultService.instance.listFolders();
+  final projectedFolders = folders
+      .map((f) => {'uuid': f.uuid, 'name': f.name})
+      .toList();
+
+  return _ok(id, {'credentials': filtered, 'folders': projectedFolders});
 }

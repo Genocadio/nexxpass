@@ -101,7 +101,9 @@ nexxpassMixin(class FormDetectorTrustedUi {
    */
   _applyAccessibility(el) {
     const heading = el.querySelector('[data-nexxpass-heading]');
-    const options = [...el.querySelectorAll('button')].filter(b => b._nexxpassActivate);
+    const options = [...el.querySelectorAll('button')].filter(
+      b => b._nexxpassActivate && !b._nexxpassAccessory
+    );
     const isMenu = el.classList.contains('nexxpass-autofill-popover');
     if (isMenu && !heading && options.length) {
       el.setAttribute('role', 'listbox');

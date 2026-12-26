@@ -1,5 +1,5 @@
-/* NexxPass Browser Extension — Liquid Glass Popup Styles
- * Matches Vaultly / NexxPass macOS Liquid Glass design system (Light & Dark)
+/* NexxPass Browser Extension — Popup Styles
+ * Matches NexxPass macOS App (lib/app/tokens.dart) & Menu Bar (MacOSMenuBarStyle.swift)
  */
 
 :root {
@@ -12,7 +12,7 @@
   --surface-subtle: rgba(17, 17, 20, 0.05);
   --surface-input: #FFFFFF;
   --border: rgba(17, 17, 20, 0.1);
-  --border-strong: rgba(17, 17, 20, 0.16);
+  --border-strong: rgba(17, 17, 20, 0.18);
   --ink: #111114;
   --ink-muted: rgba(17, 17, 20, 0.58);
   --ink-faint: rgba(17, 17, 20, 0.4);
@@ -23,11 +23,11 @@
   --green: #16A34A;
   --amber: #D97706;
   --red: #DC2626;
-  --shadow-card: 0 1px 3px rgba(17, 17, 20, 0.06);
-  --shadow-btn: 0 1px 3px rgba(17, 17, 20, 0.08);
-  /* The app's radius scale (lib/app/tokens.dart AppRadius): badge 6,
-     control 8 (buttons, inputs, rows, icon tiles), surface 10 (cards),
-     overlay 12 (sheets, banners, menus). Fully round only for dots/bars. */
+  --shadow-card: none;
+  --shadow-btn: none;
+  /* Mirrors AppRadius (lib/app/tokens.dart) & MenuBarRadius (MacOSMenuBarStyle.swift):
+     nested 4, badge 6, control 8, surface 10, overlay 12. */
+  --radius-nested: 4px;
   --radius-badge: 6px;
   --radius-control: 8px;
   --radius-card: 10px;
@@ -43,7 +43,7 @@
     --surface-subtle: rgba(255, 255, 255, 0.06);
     --surface-input: #1C1C1F;
     --border: rgba(255, 255, 255, 0.1);
-    --border-strong: rgba(255, 255, 255, 0.16);
+    --border-strong: rgba(255, 255, 255, 0.18);
     --ink: #F5F5F7;
     --ink-muted: rgba(245, 245, 247, 0.6);
     --ink-faint: rgba(245, 245, 247, 0.42);
@@ -54,8 +54,8 @@
     --green: #22C55E;
     --amber: #F59E0B;
     --red: #F87171;
-    --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.4);
-    --shadow-btn: 0 1px 3px rgba(0, 0, 0, 0.4);
+    --shadow-card: none;
+    --shadow-btn: none;
   }
 }
 
@@ -123,9 +123,9 @@ html, body {
 }
 
 .circle-seal {
-  inline-size: 56px;
-  block-size: 56px;
-  border-radius: 8px;
+  inline-size: 48px;
+  block-size: 48px;
+  border-radius: var(--radius-sheet);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -163,23 +163,23 @@ html, body {
   max-inline-size: 252px;
 }
 
-/* View 1 · Locked Master Password Pill */
+/* View 1 · Locked Master Password Bar (matches Menu Bar unlockBar) */
 .unlock-pill-wrap {
   display: flex;
   align-items: center;
   inline-size: 100%;
+  block-size: 42px;
   margin-top: 6px;
-  padding: 4px 4px 4px 16px;
-  border-radius: 8px;
-  background: var(--surface-input);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-card);
+  padding: 4px 4px 4px 14px;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  border: 1px solid var(--border);
   transition: border-color var(--t), box-shadow var(--t);
 }
 
 .unlock-pill-wrap:focus-within {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-ring);
+  box-shadow: 0 0 0 2px var(--accent-ring);
 }
 
 .unlock-pill-input {
@@ -203,7 +203,7 @@ html, body {
 .unlock-circle-btn {
   inline-size: 34px;
   block-size: 34px;
-  border-radius: 4px; /* concentric: the field's 8px minus its 4px inset */
+  border-radius: var(--radius-badge); /* concentric: 10px bar minus 4px inset */
   border: none;
   background: var(--accent);
   color: var(--on-accent);
@@ -212,7 +212,6 @@ html, body {
   justify-content: center;
   cursor: pointer;
   flex: none;
-  box-shadow: var(--shadow-btn);
   transition: background var(--t), transform var(--t);
 }
 
@@ -287,18 +286,17 @@ html, body {
 }
 
 .icon-circle-btn {
-  inline-size: 32px;
-  block-size: 32px;
-  border-radius: 8px;
+  inline-size: 34px;
+  block-size: 34px;
+  border-radius: var(--radius-control);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--surface-subtle);
   color: var(--ink);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   flex: none;
-  box-shadow: var(--shadow-btn);
   transition: background var(--t), border-color var(--t), transform var(--t);
 }
 
@@ -308,7 +306,7 @@ html, body {
 }
 
 .icon-circle-btn:active {
-  transform: scale(0.94);
+  transform: scale(0.95);
 }
 
 .icon-circle-btn.active {
@@ -324,14 +322,15 @@ html, body {
   line-height: 1;
 }
 
-/* Capsule Search Pill */
+/* Search Bar (matches Menu Bar searchContainer) */
 .search-pill {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px 6px 12px;
-  border-radius: 8px;
-  background: var(--surface-subtle);
+  block-size: 34px;
+  padding: 0 10px 0 12px;
+  border-radius: var(--radius-control);
+  background: var(--surface);
   border: 1px solid var(--border);
   flex: none;
   transition: border-color var(--t), background var(--t), box-shadow var(--t);
@@ -340,7 +339,7 @@ html, body {
 .search-pill:focus-within {
   background: var(--surface-input);
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-ring);
+  box-shadow: 0 0 0 2px var(--accent-ring);
 }
 
 .search-icon {
@@ -397,11 +396,11 @@ html, body {
   align-items: center;
   gap: 11px;
   inline-size: 100%;
+  min-block-size: 56px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-card);
   background: var(--surface);
   border: 1px solid var(--border);
-  box-shadow: var(--shadow-card);
   cursor: pointer;
   text-align: left;
   color: var(--ink);
@@ -455,6 +454,17 @@ html, body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.security-badge {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: var(--radius-badge);
+  background: rgba(217, 119, 6, 0.12);
+  color: var(--amber);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
 }
 
 /* Live TOTP Ring + Code */
@@ -553,7 +563,6 @@ html, body {
 .pill-btn-primary {
   background: var(--accent);
   color: var(--on-accent);
-  box-shadow: var(--shadow-btn);
 }
 
 .pill-btn-primary:hover {
@@ -561,10 +570,9 @@ html, body {
 }
 
 .pill-btn-glass {
-  background: var(--surface);
+  background: var(--surface-subtle);
   color: var(--ink);
   border-color: var(--border);
-  box-shadow: var(--shadow-btn);
 }
 
 .pill-btn-glass:hover {
@@ -577,13 +585,11 @@ html, body {
   block-size: 36px;
 }
 
-/* Sheets (Generator & Add Item) */
+/* Sheets (Generator & Add Item — matches macOS app DialogThemeData) */
 .sheet-overlay {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.42);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -594,10 +600,10 @@ html, body {
 .sheet-card {
   inline-size: 100%;
   max-block-size: 100%;
-  background: var(--canvas-bg);
+  background: var(--surface);
   border: 1px solid var(--border-strong);
-  border-radius: 12px;
-  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.28);
+  border-radius: var(--radius-sheet);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.24);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -718,9 +724,9 @@ html, body {
 
 .chip-toggle {
   padding: 6px 4px;
-  border-radius: 8px;
+  border-radius: var(--radius-badge);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--surface-subtle);
   color: var(--ink-muted);
   font-size: 11.5px;
   font-weight: 600;
@@ -741,7 +747,7 @@ html, body {
   grid-template-columns: repeat(3, 1fr);
   gap: 4px;
   padding: 3px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--surface-subtle);
   border: 1px solid var(--border);
 }
@@ -749,7 +755,7 @@ html, body {
 .seg-pill {
   padding: 6px 8px;
   border: none;
-  border-radius: 8px;
+  border-radius: 5px; /* concentric: 8px track minus 3px padding */
   background: transparent;
   color: var(--ink-muted);
   font-size: 12px;
@@ -759,9 +765,9 @@ html, body {
 }
 
 .seg-pill.active {
-  background: var(--surface-hover);
+  background: var(--surface);
   color: var(--ink);
-  box-shadow: var(--shadow-btn);
+  border: 1px solid var(--border);
 }
 
 .form-stack,

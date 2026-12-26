@@ -84,5 +84,10 @@ window.chrome={i18n:{getMessage:(k,s)=>window.__i18n(k,s)},runtime:{id:'test',ge
 </form>
 <input name="valid_until" id="cfa"><input name="pin" id="cfb">
 <div style="position:relative"><input type="password" name="password" id="covered"><div style="position:absolute;inset:0;background:#fff"></div></div>
+<form id="resetForm" action="/reset-password" onsubmit="event.preventDefault()">
+  <input type="password" name="new_password" id="rp1" autocomplete="new-password">
+  <input type="password" name="confirm_password" id="rp2" autocomplete="new-password">
+  <button type="button" id="resetBtn" onclick="document.getElementById('resetForm').style.display='none'">Reset password</button>
+</form>
 <!--CONTENT_SCRIPTS: filled in by content.e2e.mjs from manifest.json -->
 </body></html>

@@ -341,12 +341,20 @@ nexxpassMixin(class FormDetectorDetection {
     // what they are only in the label).
     const labelOf = (el) => {
       const own = [...(el.labels || [])].map(l => l.textContent || '');
+      if (!own.length && el.id) {
+        const root = el.getRootNode?.() || document;
+        try {
+          const esc = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+            ? CSS.escape(el.id) : el.id.replace(/"/g, '\\"');
+          root.querySelectorAll?.(`label[for="${esc}"]`).forEach(l => own.push(l.textContent || ''));
+        } catch (_) {}
+      }
       const by = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
-        .map(id => el.getRootNode?.().getElementById?.(id)?.textContent || '');
+        .map(id => (el.getRootNode?.() || document).getElementById?.(id)?.textContent || '');
       return [...own, ...by].join(' ');
     };
     const hintOf = (el) =>
-      `${el.name || ''} ${el.id || ''} ${el.placeholder || ''} ${el.getAttribute('aria-label') || ''} ${labelOf(el)}`
+      `${el.name || ''} ${el.id || ''} ${el.placeholder || ''} ${el.getAttribute('aria-label') || ''} ${el.getAttribute('data-testid') || ''} ${labelOf(el)}`
         .replace(/\s+/g, ' ').toLowerCase();
     const findInput = (pool, acList, regex, exclude = null) => pool.find(el => {
       if (acTokens(el).some(t => acList.includes(t))) return true;
@@ -361,22 +369,43 @@ nexxpassMixin(class FormDetectorDetection {
     // card name is not.
     const FULL_NAME = /full[-_\s]?name|your[-_\s]?name|(^|\s)name(\s|$)/;
     const NOT_FULL_NAME = /first|last|given|family|sur|middle|user|company|business|org|card|file|nick|display/;
-    // Dropdowns (country, region, expiry) are filled too.
+    // Native and custom ARIA dropdowns (React Select, Radix, MUI) are filled too.
     const visibleSelects = (scope) => this._querySelectorAllDeep('select', scope).filter(el => this._isInputVisible(el));
+    const visibleCustomSelects = (scope) =>
+      this._querySelectorAllDeep('[role="combobox"], [aria-haspopup="listbox"]', scope).filter(
+        el => el.tagName !== 'SELECT' && !el.disabled && el.getAttribute('aria-disabled') !== 'true' && this._isInputVisible(el)
+      );
 
-    // Payment Card detection
+    // Payment Card detection (including standalone hosted payment iframes like
+    // Stripe Elements / Braintree / Adyen / Shopify where cc-number, cc-exp,
+    // and cc-csc live in separate sibling iframes).
+    const inSubframe = window.self !== window.top;
+    const allSelects = visibleSelects(document);
+    const allCustomSelects = visibleCustomSelects(document);
     const cardNumberInput = findInput(allInputs, ['cc-number'], /card[-_\s]?num|cc[-_\s]?num|cardnumber/);
-    if (cardNumberInput && !cardNumberInput._nexxpassOverlay) {
-      const scope = cardNumberInput.form || this._closestDeep(cardNumberInput, 'form, section, fieldset, div') || document.body;
+    const standaloneHolder = findInput(allInputs, ['cc-name'], /card[-_\s]?holder|name[-_\s]?on[-_\s]?card|cc[-_\s]?name/);
+    const standaloneExp = findInput(allInputs, ['cc-exp'], /exp(ir|iry)?|mm\s*\/\s*yy/);
+    const standaloneExpMonth = findInput([...allInputs, ...allSelects, ...allCustomSelects], ['cc-exp-month'], /exp[-_\s]?month/);
+    const standaloneExpYear = findInput([...allInputs, ...allSelects, ...allCustomSelects], ['cc-exp-year'], /exp[-_\s]?year/);
+    const standaloneCvc = findInput(allInputs, ['cc-csc'], /cvc|cvv|csc|security[-_\s]?code/);
+    const hasStrongSubframeCard = inSubframe && Boolean(
+      standaloneExp || standaloneCvc || standaloneHolder || (standaloneExpMonth && standaloneExpYear)
+    );
+    const cardAnchor = cardNumberInput ||
+      (hasStrongSubframeCard ? (standaloneHolder || standaloneExp || standaloneCvc || standaloneExpMonth) : null) ||
+      (!inSubframe && standaloneHolder && (standaloneExp || standaloneCvc) ? standaloneHolder : null);
+    if (cardAnchor && !cardAnchor._nexxpassOverlay) {
+      const scope = cardAnchor.form || this._closestDeep(cardAnchor, 'form, section, fieldset, div') || document.body;
       const scopedInputs = this._querySelectorAllDeep('input', scope).filter(
         el => this._isInputVisible(el)
       );
-      const holderInput = findInput(scopedInputs, ['cc-name'], /card[-_\s]?holder|name[-_\s]?on[-_\s]?card|cc[-_\s]?name/);
+      const holderInput = findInput(scopedInputs, ['cc-name'], /card[-_\s]?holder|name[-_\s]?on[-_\s]?card|cc[-_\s]?name/) || standaloneHolder;
       const scopedSelects = visibleSelects(scope);
-      const expInput = findInput(scopedInputs, ['cc-exp'], /exp(ir|iry)?|mm\s*\/\s*yy/);
-      const expMonthInput = findInput([...scopedInputs, ...scopedSelects], ['cc-exp-month'], /exp[-_\s]?month/);
-      const expYearInput = findInput([...scopedInputs, ...scopedSelects], ['cc-exp-year'], /exp[-_\s]?year/);
-      const cvcInput = findInput(scopedInputs, ['cc-csc'], /cvc|cvv|csc|security[-_\s]?code/);
+      const scopedCustomSelects = visibleCustomSelects(scope);
+      const expInput = findInput(scopedInputs, ['cc-exp'], /exp(ir|iry)?|mm\s*\/\s*yy/) || standaloneExp;
+      const expMonthInput = findInput([...scopedInputs, ...scopedSelects, ...scopedCustomSelects], ['cc-exp-month'], /exp[-_\s]?month/) || standaloneExpMonth;
+      const expYearInput = findInput([...scopedInputs, ...scopedSelects, ...scopedCustomSelects], ['cc-exp-year'], /exp[-_\s]?year/) || standaloneExpYear;
+      const cvcInput = findInput(scopedInputs, ['cc-csc'], /cvc|cvv|csc|security[-_\s]?code/) || standaloneCvc;
 
       const fields = {
         formKind: 'card',
@@ -384,17 +413,18 @@ nexxpassMixin(class FormDetectorDetection {
         passwordInputs: [],
         otpInputs: [],
         cardInputs: {
-          cardNumber: cardNumberInput,
+          cardNumber: cardNumberInput || null,
           cardholderName: holderInput || null,
           exp: expInput || null,
           expMonth: expMonthInput || null,
           expYear: expYearInput || null,
           cardCode: cvcInput || null
         },
-        form: cardNumberInput.form || scope
+        form: cardAnchor.form || scope
       };
-      this.detectedForms.set(cardNumberInput, fields);
-      this._attachAutofillOverlay(fields, [cardNumberInput, holderInput].filter(Boolean));
+      this.detectedForms.set(cardAnchor, fields);
+      const iconTargets = [cardNumberInput, holderInput].filter(Boolean);
+      this._attachAutofillOverlay(fields, iconTargets.length ? iconTargets : [cardAnchor]);
     }
 
     // Identity / address / contact detection. Only on strong signals: an
@@ -404,19 +434,29 @@ nexxpassMixin(class FormDetectorDetection {
     const IDENTITY_AC = ['name', 'given-name', 'family-name', 'email', 'tel', 'street-address', 'address-line1',
       'address-line2', 'postal-code', 'address-level1', 'address-level2', 'organization', 'country', 'country-name'];
     const identityAcCount = (pool) => new Set(pool.flatMap(el => acTokens(el).filter(t => IDENTITY_AC.includes(t)))).size;
-    const streetInput = findInput(allInputs, ['street-address', 'address-line1'], STREET, NOT_STREET);
-    const fullNameInput = findInput(allInputs, ['name'], FULL_NAME, NOT_FULL_NAME);
-    const givenNameInput = findInput(allInputs, ['given-name'], /first[-_\s]?name|given[-_\s]?name/);
-    const acInput = allInputs.find(el => acTokens(el).some(t => IDENTITY_AC.includes(t)));
-
-    const anchorIdentity = streetInput || givenNameInput || fullNameInput || acInput;
-    if (anchorIdentity && !anchorIdentity._nexxpassOverlay) {
+    const findAllInputs = (pool, acList, regex, exclude = null) => pool.filter(el => {
+      if (acTokens(el).some(t => acList.includes(t))) return true;
+      const hint = hintOf(el);
+      return regex.test(hint) && !(exclude && exclude.test(hint));
+    });
+    const identityAnchors = [
+      ...findAllInputs(allInputs, ['street-address', 'address-line1'], STREET, NOT_STREET),
+      ...findAllInputs(allInputs, ['given-name'], /first[-_\s]?name|given[-_\s]?name/),
+      ...findAllInputs(allInputs, ['name'], FULL_NAME, NOT_FULL_NAME),
+      ...allInputs.filter(el => acTokens(el).some(t => IDENTITY_AC.includes(t)))
+    ];
+    const seenIdentityScopes = new Set();
+    for (const anchorIdentity of identityAnchors) {
+      if (!anchorIdentity || anchorIdentity._nexxpassOverlay) continue;
       const scope = anchorIdentity.form || this._closestDeep(anchorIdentity, 'form, section, fieldset, main, div') || document.body;
+      if (seenIdentityScopes.has(scope)) continue;
+      seenIdentityScopes.add(scope);
       const scopedInputs = this._querySelectorAllDeep('input', scope).filter(
         el => this._isInputVisible(el) && !this._isSearchControl(el)
       );
       const scopedSelects = visibleSelects(scope);
-      const scopedFields = [...scopedInputs, ...scopedSelects];
+      const scopedCustomSelects = visibleCustomSelects(scope);
+      const scopedFields = [...scopedInputs, ...scopedSelects, ...scopedCustomSelects];
       const scopedStreetInput = findInput(scopedInputs, ['street-address', 'address-line1'], STREET, NOT_STREET);
       const scopedFullNameInput = findInput(scopedInputs, ['name'], FULL_NAME, NOT_FULL_NAME);
       const scopedGivenNameInput = findInput(scopedInputs, ['given-name'], /first[-_\s]?name|given[-_\s]?name/);
@@ -425,11 +465,11 @@ nexxpassMixin(class FormDetectorDetection {
       const hasAddress = Boolean(scopedStreetInput || scopedPostalInput);
       const strong = hasAddress || Boolean(scopedGivenNameInput && scopedFamilyNameInput) ||
         identityAcCount(scopedFields) >= 2;
-      if (!strong) return;
+      if (!strong) continue;
       // Name + email + password is a sign-up form: that is offered the saved
       // email (inline menu), not a whole identity. With an address it is both.
       const hasPassword = scopedInputs.some(el => (el.getAttribute('type') || '').toLowerCase() === 'password');
-      if (hasPassword && !hasAddress) return;
+      if (hasPassword && !hasAddress) continue;
 
       const fields = {
         formKind: 'identity',
@@ -468,7 +508,7 @@ nexxpassMixin(class FormDetectorDetection {
         }
       }
       // Already known (its icon may be hidden by a setting): keep the first.
-      if (anchorField._nexxpassOverlay || this.detectedForms.get(anchorField)?.formKind === 'identity') return;
+      if (anchorField._nexxpassOverlay || this.detectedForms.get(anchorField)?.formKind === 'identity') continue;
       this.detectedForms.set(anchorField, fields);
       this._attachAutofillOverlay(fields, [anchorField]);
     }

@@ -1,5 +1,8 @@
 const NEVER_SAVE_STORAGE_KEY = 'nxpNeverSaveDomains';
+const PAUSED_DOMAINS_KEY = 'nxpPausedDomains';
 const MENU_TRIGGER_KEY = 'nexxpassMenuTrigger';
+const CLIPBOARD_CLEAR_KEY = 'nexxpassClipboardClearSec';
+const EMAIL_ALIAS_KEY = 'nexxpassEmailAliasConfig';
 
 /** Applies data-i18n text from _locales (the rest of this page is English for now). */
 function localizeOptions() {
@@ -39,16 +42,85 @@ async function setupSuggestKinds() {
   }
 }
 
+async function setupClipboardClear() {
+  const radios = [...document.querySelectorAll('input[name="clipboardClearSec"]')];
+  let current = '30';
+  try {
+    const res = await chrome.storage.local.get(CLIPBOARD_CLEAR_KEY);
+    const val = res?.[CLIPBOARD_CLEAR_KEY];
+    if ([0, 30, 60].includes(val)) current = String(val);
+  } catch (_) {}
+  for (const radio of radios) {
+    radio.checked = radio.value === current;
+    radio.addEventListener('change', () => {
+      if (radio.checked) chrome.storage.local.set({ [CLIPBOARD_CLEAR_KEY]: Number(radio.value) });
+    });
+  }
+}
+
+async function setupEmailAlias() {
+  const providerEl = document.getElementById('aliasProvider');
+  const domainRow = document.getElementById('aliasDomainRow');
+  const domainEl = document.getElementById('aliasCustomDomain');
+  const keyRow = document.getElementById('aliasApiKeyRow');
+  const keyEl = document.getElementById('aliasApiKey');
+  const savedNote = document.getElementById('aliasSavedNote');
+  if (!providerEl) return;
+
+  let cfg = { provider: 'off', customDomain: '', apiKey: '' };
+  try {
+    const res = await chrome.storage.local.get(EMAIL_ALIAS_KEY);
+    if (res?.[EMAIL_ALIAS_KEY] && typeof res[EMAIL_ALIAS_KEY] === 'object') {
+      cfg = { ...cfg, ...res[EMAIL_ALIAS_KEY] };
+    }
+  } catch (_) {}
+
+  providerEl.value = cfg.provider || 'off';
+  if (domainEl) domainEl.value = cfg.customDomain || '';
+  if (keyEl) keyEl.value = cfg.apiKey || '';
+
+  const syncVisibility = () => {
+    const p = providerEl.value;
+    domainRow?.classList.toggle('hidden', p !== 'custom' && p !== 'addy');
+    keyRow?.classList.toggle('hidden', !['simplelogin', 'addy', 'fastmail', 'duckduckgo'].includes(p));
+  };
+  syncVisibility();
+
+  let noteTimer = null;
+  const persist = async () => {
+    const next = {
+      provider: providerEl.value,
+      customDomain: (domainEl?.value || '').trim().toLowerCase().replace(/^@+/, ''),
+      apiKey: (keyEl?.value || '').trim()
+    };
+    try {
+      await chrome.storage.local.set({ [EMAIL_ALIAS_KEY]: next });
+      if (savedNote) {
+        savedNote.classList.remove('hidden');
+        clearTimeout(noteTimer);
+        noteTimer = setTimeout(() => savedNote.classList.add('hidden'), 1500);
+      }
+    } catch (_) {}
+  };
+
+  providerEl.addEventListener('change', () => { syncVisibility(); persist(); });
+  domainEl?.addEventListener('change', persist);
+  keyEl?.addEventListener('change', persist);
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   localizeOptions();
   setupMenuTrigger();
   setupSuggestKinds();
+  setupEmailAlias();
+  setupClipboardClear();
   const toggle = document.getElementById('defaultManagerToggle');
   const statusEl = document.getElementById('defaultManagerStatus');
   const openBrowserBtn = document.getElementById('openBrowserPasswordSettings');
   const connText = document.getElementById('connectionStatusText');
   const connPill = document.getElementById('connectionPill');
   const testConnBtn = document.getElementById('testConnectionBtn');
+  const pausedSitesList = document.getElementById('pausedSitesList');
   const neverSaveList = document.getElementById('neverSaveList');
 
   const isFirefox = /\bFirefox\//i.test(navigator.userAgent || '');
@@ -136,9 +208,48 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  async function renderPausedDomains() {
+    if (!pausedSitesList) return;
+    pausedSitesList.textContent = '';
+    try {
+      const res = await chrome.storage.local.get(PAUSED_DOMAINS_KEY);
+      const domains = Array.isArray(res?.[PAUSED_DOMAINS_KEY]) ? res[PAUSED_DOMAINS_KEY] : [];
+      if (domains.length === 0) {
+        const empty = document.createElement('p');
+        empty.className = 'domain-empty';
+        empty.textContent = chrome.i18n?.getMessage('optNoPausedSites') || 'No paused sites yet.';
+        pausedSitesList.appendChild(empty);
+        return;
+      }
+      domains.forEach((domain) => {
+        const row = document.createElement('div');
+        row.className = 'domain-row';
+        const label = document.createElement('span');
+        label.textContent = domain;
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'btn btn-glass btn-sm';
+        removeBtn.textContent = chrome.i18n?.getMessage('optResumeSite') || 'Resume';
+        removeBtn.addEventListener('click', async () => {
+          const next = domains.filter((d) => d !== domain);
+          await chrome.storage.local.set({ [PAUSED_DOMAINS_KEY]: next });
+          renderPausedDomains();
+        });
+        row.appendChild(label);
+        row.appendChild(removeBtn);
+        pausedSitesList.appendChild(row);
+      });
+    } catch (_) {
+      const empty = document.createElement('p');
+      empty.className = 'domain-empty';
+      empty.textContent = chrome.i18n?.getMessage('optNoPausedSites') || 'No paused sites yet.';
+      pausedSitesList.appendChild(empty);
+    }
+  }
+
   async function renderNeverSaveDomains() {
     if (!neverSaveList) return;
-    neverSaveList.innerHTML = '';
+    neverSaveList.textContent = '';
     try {
       const res = await chrome.storage.local.get(NEVER_SAVE_STORAGE_KEY);
       const domains = Array.isArray(res?.[NEVER_SAVE_STORAGE_KEY]) ? res[NEVER_SAVE_STORAGE_KEY] : [];
@@ -195,5 +306,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
   refreshDefaultManagerState();
   checkConnection();
+  renderPausedDomains();
   renderNeverSaveDomains();
+  chrome.storage.onChanged?.addListener((changes, area) => {
+    if (area !== 'local') return;
+    if (changes[PAUSED_DOMAINS_KEY]) renderPausedDomains();
+    if (changes[NEVER_SAVE_STORAGE_KEY]) renderNeverSaveDomains();
+  });
 });

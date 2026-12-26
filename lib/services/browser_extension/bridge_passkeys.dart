@@ -160,17 +160,36 @@ Future<Map<String, dynamic>> _handleRegisterPasskey(
   );
   if (validationErr != null) return validationErr;
 
-  final folders = await VaultService.instance.listFolders();
-  var folderUuid = folders.isNotEmpty ? folders.first.uuid : null;
-  folderUuid ??= await VaultService.instance.addFolder(name: 'Personal');
+  final rawRecordUuid = (params['recordUuid'] as String?)?.trim();
+  final recordUuid = (rawRecordUuid != null && rawRecordUuid.isNotEmpty)
+      ? rawRecordUuid
+      : null;
+
+  String? folderUuid;
+  if (recordUuid == null) {
+    final folders = await VaultService.instance.listFolders();
+    folderUuid = folders.isNotEmpty ? folders.first.uuid : null;
+    folderUuid ??= await VaultService.instance.addFolder(name: 'Personal');
+  }
 
   var effectiveRequestJson = requestJson;
   try {
     final decoded = jsonDecode(effectiveRequestJson);
     if (decoded is Map<String, dynamic>) {
+      final host = Uri.tryParse(origin)?.host.toLowerCase().replaceAll(RegExp(r'\.+$'), '') ?? '';
+      final target = decoded['publicKey'] is Map<String, dynamic>
+          ? decoded['publicKey'] as Map<String, dynamic>
+          : decoded;
+      target['userVerified'] = true;
       decoded['userVerified'] = true;
-      if (decoded['publicKey'] is Map<String, dynamic>) {
-        (decoded['publicKey'] as Map<String, dynamic>)['userVerified'] = true;
+      if (host.isNotEmpty) {
+        final rp = target['rp'];
+        if (rp is Map<String, dynamic>) {
+          final existingId = (rp['id'] as String?)?.trim() ?? '';
+          if (existingId.isEmpty) rp['id'] = host;
+        } else {
+          target['rp'] = <String, dynamic>{'id': host};
+        }
       }
       effectiveRequestJson = jsonEncode(decoded);
     }
@@ -179,6 +198,7 @@ Future<Map<String, dynamic>> _handleRegisterPasskey(
   final result = await VaultService.instance.registerPasskey(
     origin: origin,
     creationOptionsJson: effectiveRequestJson,
+    recordUuid: recordUuid,
     folderUuid: folderUuid,
   );
   await BrowserExtensionBridge.syncMenuBarItems();
@@ -213,9 +233,15 @@ Future<Map<String, dynamic>> _handleAuthenticatePasskey(
   try {
     final decoded = jsonDecode(effectiveRequestJson);
     if (decoded is Map<String, dynamic>) {
+      final host = Uri.tryParse(origin)?.host.toLowerCase().replaceAll(RegExp(r'\.+$'), '') ?? '';
+      final target = decoded['publicKey'] is Map<String, dynamic>
+          ? decoded['publicKey'] as Map<String, dynamic>
+          : decoded;
+      target['userVerified'] = true;
       decoded['userVerified'] = true;
-      if (decoded['publicKey'] is Map<String, dynamic>) {
-        (decoded['publicKey'] as Map<String, dynamic>)['userVerified'] = true;
+      if (host.isNotEmpty) {
+        final existingRpId = (target['rpId'] as String?)?.trim() ?? '';
+        if (existingRpId.isEmpty) target['rpId'] = host;
       }
       effectiveRequestJson = jsonEncode(decoded);
     }

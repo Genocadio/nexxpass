@@ -76,6 +76,22 @@ assert.equal(seen.size, 70, "every character of the 70-char set appears");
   // The field's pattern wins over the user's choice
   const needsSymbol = S.generatePassword({ pattern: '(?=.*[!@#$%^&*]).{8,}' }, undefined, { symbols: false });
   assert.match(needsSymbol, /[!@#$%^&*]/);
+
+  // 1Password-style memorable passphrases & strength estimation
+  const phrase = S.generatePassword({}, undefined, { mode: 'memorable', words: 4 });
+  assert.match(phrase, /^[A-Z][a-z]+(?:[0-9]{2})?(?:-[A-Z][a-z]+(?:[0-9]{2})?){3}$/, `memorable passphrase format: ${phrase}`);
+  assert.match(phrase, /[0-9]{2}/, 'memorable passphrase includes digits by default');
+  const lowerPhrase = S.generatePassphrase({}, undefined, { words: 3, upper: false, digits: false });
+  assert.match(lowerPhrase, /^[a-z]+-[a-z]+-[a-z]+$/, `lowercase passphrase: ${lowerPhrase}`);
+  const boundedPhrase = S.generatePassphrase({ maxLength: 14 }, undefined, { words: 5 });
+  assert.ok(boundedPhrase && boundedPhrase.length <= 14, `respects maxLength: ${boundedPhrase}`);
+  // Pattern that forbids hyphens falls back cleanly
+  const noHyphen = S.generatePassword({ pattern: '[A-Za-z0-9]{12,24}' }, undefined, { mode: 'memorable', words: 3 });
+  assert.ok(noHyphen && /^[A-Za-z0-9]{12,24}$/.test(noHyphen), `pattern-safe memorable fallback: ${noHyphen}`);
+  assert.equal(S.estimateStrength('abc').score, 1);
+  assert.equal(S.estimateStrength('Abcd1234').score, 2);
+  assert.equal(S.estimateStrength('Cedar-Orbit-Velvet48-Harbor').score, 4);
+  assert.equal(S.estimateStrength(p20).score, 4);
 }
 
 console.log('signup-detect tests passed');

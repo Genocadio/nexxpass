@@ -104,7 +104,12 @@ nexxpassMixin(class FormDetectorSaveBanner {
     });
     this._pendingTotpSecret = null;
     if (resp?.error?.code === 'CONTEXT_INVALIDATED') return;
-    const shown = await this._renderSaveBanner(capture, resp?.matchedCredential || null);
+    const shown = await this._renderSaveBanner(
+      capture,
+      resp?.matchedCredential || null,
+      resp?.siteCredentials || [],
+      resp?.folders || []
+    );
     if (shown) this.dismissedTotpSecrets.add(totpSecret);
   }
 
@@ -156,7 +161,7 @@ nexxpassMixin(class FormDetectorSaveBanner {
     return Math.min(5, score);
   }
 
-  async _renderSaveBanner(capture, matchedCredential) {
+  async _renderSaveBanner(capture, matchedCredential, siteCredentials = [], folders = []) {
     const token = (this._bannerToken = (this._bannerToken || 0) + 1);
     if (await this._isNeverSaveDomain(capture?.domain)) {
       return false;
@@ -227,10 +232,64 @@ nexxpassMixin(class FormDetectorSaveBanner {
     const statusLine = document.createElement('div');
     statusLine.style.cssText = `display: none; font-size: 12px; color: ${theme.amber};`;
 
+    // Inline-editable fields (1Password-style: title, username, folder)
+    const editState = {
+      titleInput: null,
+      usernameInput: null,
+      folderSelect: null
+    };
+    const makeInlineInput = (value, placeholder, attrName) => {
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.value = value || '';
+      inp.placeholder = placeholder || '';
+      inp.dataset[attrName] = '1';
+      inp.style.cssText = `flex: 1; min-width: 0; padding: 5px 8px; border-radius: 8px; border: 1px solid ${theme.border}; background: ${theme.surface}; color: ${theme.text}; font-family: inherit; font-size: 12px; font-weight: 500; box-sizing: border-box; outline: none;`;
+      inp.addEventListener('focus', () => { inp.style.borderColor = theme.accent; });
+      inp.addEventListener('blur', () => { inp.style.borderColor = theme.border; });
+      return inp;
+    };
+    const availableFolders = Array.isArray(folders) ? folders.filter((f) => f?.uuid && f?.name) : [];
+    const makeFolderControl = () => {
+      if (availableFolders.length > 0) {
+        const sel = document.createElement('select');
+        sel.dataset.nexxpassEditFolder = '1';
+        sel.setAttribute('aria-label', nexxpassT('fieldFolder'));
+        sel.style.cssText = `flex: 1; min-width: 0; padding: 5px 8px; border-radius: 8px; border: 1px solid ${theme.border}; background: ${theme.surface}; color: ${theme.text}; font-family: inherit; font-size: 12px;`;
+        for (const f of availableFolders) {
+          const opt = document.createElement('option');
+          opt.value = f.uuid;
+          opt.textContent = f.name;
+          sel.appendChild(opt);
+        }
+        editState.folderSelect = sel;
+        return sel;
+      }
+      const folderPill = document.createElement('span');
+      folderPill.textContent = nexxpassT('folderPersonal');
+      folderPill.style.cssText = `font-size: 11.5px; font-weight: 600; padding: 2px 10px; border-radius: 6px; background: ${theme.accentSoft}; color: ${theme.accentText};`;
+      return folderPill;
+    };
+
     const sendSave = async (existingId = null) => {
       if (!chrome.runtime?.id) return;
       const payload = { ...capture };
       if (existingId) payload.existingId = existingId;
+      if (editState.titleInput) {
+        const editedTitle = editState.titleInput.value.trim();
+        if (editedTitle && editedTitle !== (matchedCredential?.title || capture.title || domainClean)) {
+          payload.editedTitle = editedTitle;
+        }
+      }
+      if (editState.usernameInput) {
+        const editedUsername = editState.usernameInput.value.trim();
+        if (editedUsername !== (capture.username || '').trim()) {
+          payload.editedUsername = editedUsername;
+        }
+      }
+      if (editState.folderSelect?.value) {
+        payload.folderUuid = editState.folderSelect.value;
+      }
       try {
         const resp = await chrome.runtime.sendMessage({
           type: 'saveCredential',
@@ -251,7 +310,7 @@ nexxpassMixin(class FormDetectorSaveBanner {
     };
 
     if (matchedCredential) {
-      // View 5 · Update saved password
+      // View 5 · Update saved password (with inline edit toggle for title / folder)
       const existingCard = document.createElement('div');
       existingCard.style.cssText = `display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: ${theme.card}; border: 1px solid ${theme.border};`;
       existingCard.appendChild(this._buildCircleAvatar(null, 'login'));
@@ -266,7 +325,44 @@ nexxpassMixin(class FormDetectorSaveBanner {
       infoCol.appendChild(itemTitle);
       if (itemUser.textContent) infoCol.appendChild(itemUser);
       existingCard.appendChild(infoCol);
+
+      const editToggle = document.createElement('button');
+      editToggle.type = 'button';
+      editToggle.dataset.nexxpassEditToggle = '1';
+      editToggle.textContent = nexxpassT('editBeforeSave');
+      editToggle.style.cssText = `all: initial; cursor: pointer; padding: 4px 8px; border-radius: 6px; border: 1px solid ${theme.border}; background: ${theme.surface}; color: ${theme.muted}; font-family: inherit; font-size: 11px; font-weight: 600; flex: none;`;
+      existingCard.appendChild(editToggle);
       banner.appendChild(existingCard);
+
+      const editBox = document.createElement('div');
+      editBox.style.cssText = `display: none; flex-direction: column; gap: 7px; padding: 10px 12px; border-radius: 10px; background: ${theme.card}; border: 1px solid ${theme.border};`;
+      const addEditRow = (label, ctrl) => {
+        const r = document.createElement('div');
+        r.style.cssText = 'display: flex; align-items: center; gap: 8px;';
+        const lbl = document.createElement('span');
+        lbl.textContent = label;
+        lbl.style.cssText = `width: 60px; flex: none; font-size: 11.5px; color: ${theme.muted};`;
+        r.append(lbl, ctrl);
+        editBox.appendChild(r);
+      };
+      const titleInput = makeInlineInput(matchedCredential.title || domainClean, domainClean, 'nexxpassEditTitle');
+      editState.titleInput = titleInput;
+      addEditRow(nexxpassT('popupFieldTitle'), titleInput);
+      if (!capture.username) {
+        const userInput = makeInlineInput(matchedCredential.username || '', nexxpassT('popupFieldUsernameOrEmail'), 'nexxpassEditUsername');
+        editState.usernameInput = userInput;
+        addEditRow(nexxpassT('fieldUsername'), userInput);
+      }
+      if (availableFolders.length > 0) {
+        addEditRow(nexxpassT('fieldFolder'), makeFolderControl());
+      }
+      this._onTrustedClick(editToggle, () => {
+        const open = editBox.style.display === 'none';
+        editBox.style.display = open ? 'flex' : 'none';
+        editToggle.style.color = open ? theme.text : theme.muted;
+        if (open) titleInput.focus();
+      });
+      banner.appendChild(editBox);
 
       if (capture.password) {
         const pwCard = document.createElement('div');
@@ -339,10 +435,23 @@ nexxpassMixin(class FormDetectorSaveBanner {
       };
 
       const valStyle = `font-size: 12.5px; font-weight: 500; color: ${theme.text}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;`;
-      const primaryVal = document.createElement('span');
-      primaryVal.style.cssText = valStyle;
-      primaryVal.textContent = capture.username || capture.cardholderName || capture.fullName || capture.title || domainClean;
-      addRow(capture.recordType === 'card' ? nexxpassT('fieldCard') : capture.recordType === 'identity' ? nexxpassT('fieldName') : nexxpassT('fieldUsername'), primaryVal);
+      // 1Password-style inline editing before saving: Title, Username, and Folder
+      const titleInput = makeInlineInput(capture.title || domainClean, domainClean, 'nexxpassEditTitle');
+      titleInput.setAttribute('aria-label', nexxpassT('popupFieldTitle'));
+      editState.titleInput = titleInput;
+      addRow(nexxpassT('popupFieldTitle'), titleInput);
+
+      if (capture.recordType === 'login' || capture.recordType === 'authenticator') {
+        const userInput = makeInlineInput(capture.username || '', nexxpassT('popupFieldUsernameOrEmail'), 'nexxpassEditUsername');
+        userInput.setAttribute('aria-label', nexxpassT('fieldUsername'));
+        editState.usernameInput = userInput;
+        addRow(nexxpassT('fieldUsername'), userInput);
+      } else {
+        const primaryVal = document.createElement('span');
+        primaryVal.style.cssText = valStyle;
+        primaryVal.textContent = capture.cardholderName || capture.fullName || capture.title || domainClean;
+        addRow(capture.recordType === 'card' ? nexxpassT('fieldCard') : nexxpassT('fieldName'), primaryVal);
+      }
 
       if (capture.password) {
         const pwVal = document.createElement('span');
@@ -351,10 +460,7 @@ nexxpassMixin(class FormDetectorSaveBanner {
         addRow(nexxpassT('fieldPassword'), pwVal);
       }
 
-      const folderPill = document.createElement('span');
-      folderPill.textContent = nexxpassT('folderPersonal');
-      folderPill.style.cssText = `font-size: 11.5px; font-weight: 600; padding: 2px 10px; border-radius: 6px; background: ${theme.accentSoft}; color: ${theme.accentText};`;
-      addRow(nexxpassT('fieldFolder'), folderPill);
+      addRow(nexxpassT('fieldFolder'), makeFolderControl());
 
       banner.appendChild(detailsCard);
       banner.appendChild(statusLine);
@@ -367,25 +473,82 @@ nexxpassMixin(class FormDetectorSaveBanner {
       saveBtn.style.cssText = `all: initial; flex: 1; cursor: pointer; padding: 9px 14px; border-radius: 8px; background: ${theme.primaryBg}; color: ${theme.primaryText}; font-family: inherit; font-size: 13px; font-weight: 600; text-align: center;`;
       this._onTrustedClick(saveBtn, () => sendSave(null));
 
-      const notNowBtn = document.createElement('button');
-      notNowBtn.type = 'button';
-      notNowBtn.textContent = nexxpassT('notNow');
-      notNowBtn.style.cssText = `all: initial; cursor: pointer; padding: 9px 16px; border-radius: 8px; background: ${theme.secondaryBg}; border: 1px solid ${theme.border}; color: ${theme.secondaryText}; font-family: inherit; font-size: 13px; font-weight: 550; text-align: center;`;
-      this._onTrustedClick(notNowBtn, dismiss);
+      const existingList = (capture.recordType === 'login' && Array.isArray(siteCredentials))
+        ? siteCredentials.filter((c) => c?.id)
+        : [];
+      if (existingList.length > 0) {
+        let selectedExistingId = existingList[0].id;
+        if (existingList.length > 1) {
+          const pickRow = document.createElement('div');
+          pickRow.style.cssText = 'display: flex; align-items: center; gap: 10px;';
+          const pickLbl = document.createElement('span');
+          pickLbl.textContent = nexxpassT('updateAccountLabel');
+          pickLbl.style.cssText = `width: 68px; flex: none; font-size: 12px; color: ${theme.muted};`;
+          const select = document.createElement('select');
+          select.dataset.nexxpassUpdateTarget = '1';
+          select.setAttribute('aria-label', nexxpassT('updateAccountLabel'));
+          select.style.cssText = `flex: 1; min-width: 0; padding: 5px 8px; border-radius: 8px; border: 1px solid ${theme.border}; background: ${theme.surface}; color: ${theme.text}; font-family: inherit; font-size: 12px;`;
+          for (const cred of existingList) {
+            const opt = document.createElement('option');
+            opt.value = cred.id;
+            opt.textContent = cred.username || cred.title || domainClean;
+            select.appendChild(opt);
+          }
+          select.addEventListener('change', () => { selectedExistingId = select.value; });
+          pickRow.append(pickLbl, select);
+          detailsCard.appendChild(pickRow);
+        }
 
-      actions.appendChild(saveBtn);
-      actions.appendChild(notNowBtn);
-      banner.appendChild(actions);
+        const updateExistingBtn = document.createElement('button');
+        updateExistingBtn.type = 'button';
+        updateExistingBtn.dataset.nexxpassUpdateExisting = '1';
+        updateExistingBtn.textContent = nexxpassT('update');
+        updateExistingBtn.style.cssText = `all: initial; flex: 1; cursor: pointer; padding: 9px 14px; border-radius: 8px; background: ${theme.secondaryBg}; border: 1px solid ${theme.border}; color: ${theme.secondaryText}; font-family: inherit; font-size: 13px; font-weight: 550; text-align: center;`;
+        updateExistingBtn.addEventListener('mouseenter', () => { updateExistingBtn.style.background = theme.cardHover; });
+        updateExistingBtn.addEventListener('mouseleave', () => { updateExistingBtn.style.background = theme.secondaryBg; });
+        this._onTrustedClick(updateExistingBtn, () => sendSave(selectedExistingId));
 
-      const neverLink = document.createElement('button');
-      neverLink.type = 'button';
-      neverLink.textContent = nexxpassT('neverForSite');
-      neverLink.style.cssText = `all: initial; cursor: pointer; align-self: center; font-family: inherit; font-size: 12px; color: ${theme.muted}; text-decoration: underline; text-underline-offset: 2px;`;
-      this._onTrustedClick(neverLink, async () => {
-        await this._addNeverSaveDomain(domainClean);
-        dismiss();
-      });
-      banner.appendChild(neverLink);
+        actions.append(saveBtn, updateExistingBtn);
+        banner.appendChild(actions);
+
+        const footerLinks = document.createElement('div');
+        footerLinks.style.cssText = 'display: flex; align-items: center; justify-content: center; gap: 14px;';
+        const notNowLink = document.createElement('button');
+        notNowLink.type = 'button';
+        notNowLink.textContent = nexxpassT('notNow');
+        notNowLink.style.cssText = `all: initial; cursor: pointer; font-family: inherit; font-size: 12px; color: ${theme.muted}; text-decoration: underline; text-underline-offset: 2px;`;
+        this._onTrustedClick(notNowLink, dismiss);
+        const neverLink = document.createElement('button');
+        neverLink.type = 'button';
+        neverLink.textContent = nexxpassT('neverForSite');
+        neverLink.style.cssText = `all: initial; cursor: pointer; font-family: inherit; font-size: 12px; color: ${theme.muted}; text-decoration: underline; text-underline-offset: 2px;`;
+        this._onTrustedClick(neverLink, async () => {
+          await this._addNeverSaveDomain(domainClean);
+          dismiss();
+        });
+        footerLinks.append(notNowLink, neverLink);
+        banner.appendChild(footerLinks);
+      } else {
+        const notNowBtn = document.createElement('button');
+        notNowBtn.type = 'button';
+        notNowBtn.textContent = nexxpassT('notNow');
+        notNowBtn.style.cssText = `all: initial; cursor: pointer; padding: 9px 16px; border-radius: 8px; background: ${theme.secondaryBg}; border: 1px solid ${theme.border}; color: ${theme.secondaryText}; font-family: inherit; font-size: 13px; font-weight: 550; text-align: center;`;
+        this._onTrustedClick(notNowBtn, dismiss);
+
+        actions.appendChild(saveBtn);
+        actions.appendChild(notNowBtn);
+        banner.appendChild(actions);
+
+        const neverLink = document.createElement('button');
+        neverLink.type = 'button';
+        neverLink.textContent = nexxpassT('neverForSite');
+        neverLink.style.cssText = `all: initial; cursor: pointer; align-self: center; font-family: inherit; font-size: 12px; color: ${theme.muted}; text-decoration: underline; text-underline-offset: 2px;`;
+        this._onTrustedClick(neverLink, async () => {
+          await this._addNeverSaveDomain(domainClean);
+          dismiss();
+        });
+        banner.appendChild(neverLink);
+      }
     }
 
     this._mountGuarded(banner);

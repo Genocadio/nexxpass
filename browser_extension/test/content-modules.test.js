@@ -36,3 +36,24 @@ assert.throws(
   'a duplicate method fails loudly'
 );
 console.log(`content modules: ${files.length} files, ${methods.length} methods`);
+
+// The save banner: the never-save list covers subdomains, and a plain-http
+// page off this machine is marked insecure.
+(async () => {
+  const detector = Object.create(proto);
+  context.chrome = { storage: { local: { get: async () => ({ nxpNeverSaveDomains: ['example.com'] }) } } };
+  assert.equal(await detector._isNeverSaveDomain('www.example.com'), true, 'the site itself');
+  assert.equal(await detector._isNeverSaveDomain('login.example.com'), true, 'a subdomain');
+  assert.equal(await detector._isNeverSaveDomain('notexample.com'), false, 'a different site');
+
+  const page = (protocol, hostname) => { context.window = { location: { protocol, hostname } }; };
+  page('http:', 'router.example');
+  assert.equal(detector._isInsecurePage(), true, 'plain http');
+  page('https:', 'bank.example');
+  assert.equal(detector._isInsecurePage(), false, 'https');
+  for (const host of ['localhost', '127.0.0.1', '[::1]', 'app.localhost']) {
+    page('http:', host);
+    assert.equal(detector._isInsecurePage(), false, `loopback ${host}`);
+  }
+  console.log('save banner: never-save list and insecure page checks');
+})().catch((err) => { console.error(err); process.exit(1); });

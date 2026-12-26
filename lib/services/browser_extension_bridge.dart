@@ -11,7 +11,8 @@ import 'package:flutter/services.dart';
 import '../core/constants/settings_store.dart';
 import '../core/rust_api.dart' as rust;
 import '../features/biometric/biometric_unlock_service.dart';
-import '../features/vault/providers/vault_provider.dart' show formatRecordTitle;
+import '../features/vault/providers/vault_provider.dart'
+    show defaultFolderUuid, formatRecordTitle;
 import 'platform_service.dart';
 import 'totp_service.dart';
 import 'usage_service.dart';
@@ -47,6 +48,8 @@ class BrowserExtensionBridge {
 
   static VoidCallback? _onLocked;
 
+  static VoidCallback? _onRecordsChanged;
+
   static const MethodChannel _autofillHostChannel = MethodChannel(
     'com.nexxserve.nexxpass/autofill_host',
   );
@@ -75,18 +78,31 @@ class BrowserExtensionBridge {
   }
 
   /// Registers the platform channel handlers on macOS. Idempotent.
-  static void init({VoidCallback? onUnlocked, VoidCallback? onLocked}) {
+  static void init({
+    VoidCallback? onUnlocked,
+    VoidCallback? onLocked,
+    VoidCallback? onRecordsChanged,
+  }) {
     if (onUnlocked != null) {
       _onUnlocked = onUnlocked;
     }
     if (onLocked != null) {
       _onLocked = onLocked;
     }
+    if (onRecordsChanged != null) {
+      _onRecordsChanged = onRecordsChanged;
+    }
     if (_initialized || kIsWeb || !Platform.isMacOS) return;
     _initialized = true;
     PlatformService.setBrowserExtensionRequestHandler(handleRequest);
     PlatformService.setMenuBarUnlockHandler(handleMenuBarUnlock);
     PlatformService.setRevokeBrowserExtensionSessionHandler(revokeSession);
+  }
+
+  /// Notifies the open Flutter UI that a record was added or updated from the
+  /// browser extension or menu bar so lists refresh immediately.
+  static void notifyRecordsChanged() {
+    _onRecordsChanged?.call();
   }
 
   /// Syncs login credentials into the macOS Menu Bar agent and AutoFill store.
@@ -419,6 +435,9 @@ class BrowserExtensionBridge {
 
         case 'saveCredential':
           return await finalize(await _handleSaveCredential(id, params));
+
+        case 'blockSite':
+          return await finalize(await _handleBlockSite(id, params));
 
         case 'generatePassword':
           return await finalize(await _handleGeneratePassword(id, params));

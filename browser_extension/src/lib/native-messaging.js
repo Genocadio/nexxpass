@@ -556,6 +556,20 @@ class NativeMessagingClient {
   }
 
   /**
+   * blockSite - Add the tab's site to the app's blocklist (no saving or
+   * filling there). The background passes the browser-reported site.
+   */
+  async blockSite(domain) {
+    if (this.vaultStatus !== 'unlocked' || !this.sessionKey) {
+      const unlockResult = await this.unlockVault('save_request');
+      if (!unlockResult.success) {
+        throw new Error(unlockResult.error?.message || 'Vault unlock cancelled');
+      }
+    }
+    return this.send('blockSite', { domain });
+  }
+
+  /**
    * generatePassword - Request password generation
    */
   async generatePassword(options = {}) {

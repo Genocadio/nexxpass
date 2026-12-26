@@ -81,6 +81,18 @@ pub fn fill_records_for_domain(
     package: String,
     form_kind: String,
 ) -> Result<Vec<AutofillRecord>, NexxError> {
+    match_records(domain, package, form_kind, "")
+}
+
+/// [`fill_records_for_domain`] for a page served over `scheme`: on an `http`
+/// page a record is left out when its URL, or any of its addresses that
+/// match the page, is `https` ([`scheme_allows`]).
+fn match_records(
+    domain: String,
+    package: String,
+    form_kind: String,
+    scheme: &str,
+) -> Result<Vec<AutofillRecord>, NexxError> {
     let normalised_domain = if domain.is_empty() {
         String::new()
     } else {
@@ -217,7 +229,12 @@ pub fn fill_records_for_domain(
                 ));
             }
 
-            if score > 0 {
+            let scheme_ok = scheme_allows(scheme, pt.url.as_deref())
+                && uris.iter().all(|entry| {
+                    domain_match_score(entry.value(), &normalised_domain) == 0
+                        || scheme_allows(scheme, Some(entry.value()))
+                });
+            if score > 0 && scheme_ok {
                 matches.push(AutofillRecord {
                     uuid: pt.uuid.clone(),
                     title: pt.title.clone(),
@@ -247,7 +264,7 @@ pub fn fill_records_for_domain(
 
 /// One autofill request, as the platform service sends it: matches for
 /// `domain` / `package` on a form of `form_kind`, minus records an `http`
-/// page may not see (`scheme_allows`). This is the entry point for the
+/// page may not see (see [`match_records`]). This is the entry point for the
 /// service; [`fill_records_for_domain`] is the same match without the page's
 /// scheme, for callers that have none (passkey preflight).
 pub fn fill_records_for_request(
@@ -256,9 +273,7 @@ pub fn fill_records_for_request(
     form_kind: String,
     scheme: String,
 ) -> Result<Vec<AutofillRecord>, NexxError> {
-    let mut matches = fill_records_for_domain(domain, package, form_kind)?;
-    matches.retain(|r| scheme_allows(&scheme, r.url.as_deref()));
-    Ok(matches)
+    match_records(domain, package, form_kind, &scheme)
 }
 
 /// The secret parts of a card, decrypted together in one call so the service

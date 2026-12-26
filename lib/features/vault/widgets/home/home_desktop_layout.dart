@@ -396,12 +396,8 @@ extension _VaultHomeDesktopLayout on _VaultHomeScreenState {
                 style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
               ),
               style: FilledButton.styleFrom(
-                backgroundColor: MacosUiTokens.accent(
-                  theme.brightness == Brightness.dark,
-                ),
-                foregroundColor: MacosUiTokens.onAccent(
-                  theme.brightness == Brightness.dark,
-                ),
+                backgroundColor: MacosUiTokens.accentOf(context),
+                foregroundColor: MacosUiTokens.onAccentOf(context),
                 padding: const EdgeInsets.symmetric(
                   horizontal: 22,
                   vertical: 11,

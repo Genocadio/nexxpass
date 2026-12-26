@@ -22,6 +22,7 @@ import com.nexxserve.nexxpass.autofill.AutofillDatasetBuilder.buildFillResponseF
 import com.nexxserve.nexxpass.autofill.AutofillDatasetBuilder.buildInlinePresentation
 import com.nexxserve.nexxpass.autofill.AutofillDatasetBuilder.buildSearchDataset
 import com.nexxserve.nexxpass.autofill.AutofillDatasetBuilder.decodeRecords
+import com.nexxserve.nexxpass.autofill.AutofillDatasetBuilder.findWebScheme
 import com.nexxserve.nexxpass.autofill.AutofillDatasetBuilder.setPickPlaceholders
 import com.nexxserve.nexxpass.autofill.AutofillEngineManager.PASSWORD_TIMEOUT_MS
 import com.nexxserve.nexxpass.autofill.AutofillEngineManager.queryBridge
@@ -83,9 +84,14 @@ internal object AutofillCardDatasetBuilder {
             mapOf<String, Any?>(
                 "domain" to domain,
                 "package" to matchTarget,
-                "formKind" to "card"
+                "formKind" to "card",
+                "scheme" to if (domain.isNotEmpty()) findWebScheme(structure) else "",
             )
         )
+        // A blocked site or app gets nothing from NexxPass: no rows, no
+        // save prompt.
+        val policy = AutofillSitePolicy.from(raw)
+        if (policy.blocked) return null
 
         // Belt and braces: the vault already filters by form kind, but a
         // login record must never reach a dataset builder here even if a
@@ -150,14 +156,20 @@ internal object AutofillCardDatasetBuilder {
             responseBuilder.setIgnoredIds(*card.ignoredIds.toTypedArray())
         }
 
-        if (saveOffersEnabled(context) && !AutofillSkipList.shouldSkipSave(
+        if (policy.saveAllowed && saveOffersEnabled(context) && !AutofillSkipList.shouldSkipSave(
                 packageName,
                 structure.activityComponent?.className,
                 CARD_RECORD_TYPE,
                 excludedPackages(context)
             )
         ) {
-            attachCardSaveInfo(responseBuilder, card, isCompatMode)
+            attachCardSaveInfo(
+                responseBuilder,
+                card,
+                isCompatMode,
+                context,
+                SaveSite(domain.ifEmpty { packageName }, policy.insecure),
+            )
         }
 
         return responseBuilder.build()

@@ -42,8 +42,7 @@ class _AboutSettingsScreenState extends State<AboutSettingsScreen> {
     final titleColor = theme.colorScheme.onSurface;
 
     if (!widget.showAppBar && isMacOSUi) {
-      final isDark = theme.brightness == Brightness.dark;
-      final accent = MacosUiTokens.accent(isDark);
+      final accent = MacosUiTokens.accentOf(context);
       return Material(
         color: Colors.transparent,
         child: ListView(
@@ -68,7 +67,7 @@ class _AboutSettingsScreenState extends State<AboutSettingsScreen> {
                       height: 56,
                       decoration: BoxDecoration(
                         borderRadius: AppRadius.radiusSm,
-                        color: MacosUiTokens.selectedPillFill(isDark),
+                        color: MacosUiTokens.selectedPillFillOf(context),
                       ),
                       child: Center(child: AppLogo(size: 32, color: accent)),
                     ),

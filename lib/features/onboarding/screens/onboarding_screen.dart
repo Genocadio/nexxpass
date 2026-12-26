@@ -69,7 +69,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     }
 
     if (isMacOS) {
-      final accent = MacosUiTokens.accent(isDark);
+      final accent = MacosUiTokens.accentOf(context);
       return Scaffold(
         backgroundColor: scaffoldBg,
         extendBodyBehindAppBar: true,

@@ -132,7 +132,8 @@ nexxpassMixin(class FormDetectorSaveBanner {
     try {
       const res = await chrome.storage.local.get('nxpNeverSaveDomains');
       const list = Array.isArray(res?.nxpNeverSaveDomains) ? res.nxpNeverSaveDomains : [];
-      return list.includes(clean);
+      // An entry covers its subdomains, as the app's blocklist does.
+      return list.some((entry) => clean === entry || clean.endsWith(`.${entry}`));
     } catch (_) {
       return false;
     }
@@ -149,6 +150,99 @@ nexxpassMixin(class FormDetectorSaveBanner {
         await chrome.storage.local.set({ nxpNeverSaveDomains: list });
       }
     } catch (_) {}
+  }
+
+  /** A plain-http page off this machine: anyone on the network path can read it. */
+  _isInsecurePage() {
+    if (window.location.protocol !== 'http:') return false;
+    const host = window.location.hostname.toLowerCase();
+    return !(host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1' ||
+      host.endsWith('.localhost'));
+  }
+
+  /** The banner's line under the site name on an insecure page: icon and text. */
+  _buildInsecureNote(theme) {
+    const note = document.createElement('div');
+    note.dataset.nexxpassInsecure = '1';
+    note.style.cssText = `all: initial; display: flex; align-items: center; gap: 6px; margin-top: 4px; font-family: inherit; font-size: 12px; color: ${theme.amber};`;
+    const svgNs = 'http://www.w3.org/2000/svg';
+    const icon = document.createElementNS(svgNs, 'svg');
+    icon.setAttribute('viewBox', '0 0 24 24');
+    icon.setAttribute('width', '14');
+    icon.setAttribute('height', '14');
+    icon.setAttribute('aria-hidden', 'true');
+    icon.style.cssText = 'flex: none;';
+    const path = document.createElementNS(svgNs, 'path');
+    path.setAttribute('fill', 'currentColor');
+    path.setAttribute('d', 'M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z');
+    icon.appendChild(path);
+    const text = document.createElement('span');
+    text.textContent = nexxpassT('saveInsecureNote');
+    note.append(icon, text);
+    return note;
+  }
+
+  /**
+   * "More ▾" and the two choices it reveals: stop offering to save here
+   * (this browser only), or block NexxPass on the site (the app's
+   * blocklist: no saving or filling anywhere it is used).
+   */
+  _buildMoreOptions(theme, domainClean, dismiss, statusLine) {
+    const linkCss = `all: initial; cursor: pointer; font-family: inherit; font-size: 12px; color: ${theme.muted}; text-decoration: underline; text-underline-offset: 2px;`;
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.dataset.nexxpassMore = '1';
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.textContent = `${nexxpassT('moreOptions')} ▾`;
+    toggle.style.cssText = linkCss;
+
+    const panel = document.createElement('div');
+    panel.dataset.nexxpassMorePanel = '1';
+    panel.style.cssText = `display: none; flex-direction: column; gap: 2px; padding: 6px; border-radius: 10px; background: ${theme.card}; border: 1px solid ${theme.border};`;
+    const choice = (label, hint, onPick) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.style.cssText = `all: initial; cursor: pointer; display: flex; flex-direction: column; gap: 2px; padding: 7px 8px; border-radius: 7px; font-family: inherit; font-size: 13px; color: ${theme.text};`;
+      btn.addEventListener('mouseenter', () => { btn.style.background = theme.cardHover; });
+      btn.addEventListener('mouseleave', () => { btn.style.background = 'transparent'; });
+      const title = document.createElement('span');
+      title.textContent = label;
+      btn.appendChild(title);
+      if (hint) {
+        const sub = document.createElement('span');
+        sub.style.cssText = `font-size: 11px; color: ${theme.muted};`;
+        sub.textContent = hint;
+        btn.appendChild(sub);
+      }
+      this._onTrustedClick(btn, onPick);
+      return btn;
+    };
+    panel.append(
+      choice(nexxpassT('neverAskForSite'), '', async () => {
+        await this._addNeverSaveDomain(domainClean);
+        dismiss();
+      }),
+      choice(nexxpassT('blockSite'), nexxpassT('blockSiteHint'), async () => {
+        let ok = false;
+        try {
+          const resp = await chrome.runtime.sendMessage({ type: 'blockSite' });
+          ok = resp?.success === true;
+        } catch (_) {}
+        if (ok) {
+          dismiss();
+        } else {
+          statusLine.textContent = nexxpassT('blockSiteFailed');
+          statusLine.style.display = 'block';
+        }
+      })
+    );
+    this._onTrustedClick(toggle, () => {
+      const open = panel.style.display === 'none';
+      panel.style.display = open ? 'flex' : 'none';
+      toggle.setAttribute('aria-expanded', String(open));
+      toggle.textContent = `${nexxpassT('moreOptions')} ${open ? '▴' : '▾'}`;
+    });
+    return { toggle, panel };
   }
 
   _scorePasswordSegments(pw) {
@@ -227,6 +321,7 @@ nexxpassMixin(class FormDetectorSaveBanner {
     domainSub.textContent = domainClean;
     header.appendChild(heading);
     header.appendChild(domainSub);
+    if (this._isInsecurePage()) header.appendChild(this._buildInsecureNote(theme));
     banner.appendChild(header);
 
     const statusLine = document.createElement('div');
@@ -417,7 +512,11 @@ nexxpassMixin(class FormDetectorSaveBanner {
       notNowLink.textContent = nexxpassT('notNow');
       notNowLink.style.cssText = `all: initial; cursor: pointer; align-self: center; font-family: inherit; font-size: 12px; color: ${theme.muted}; text-decoration: underline; text-underline-offset: 2px;`;
       this._onTrustedClick(notNowLink, dismiss);
-      banner.appendChild(notNowLink);
+      const more = this._buildMoreOptions(theme, domainClean, dismiss, statusLine);
+      const footer = document.createElement('div');
+      footer.style.cssText = 'display: flex; align-items: center; justify-content: center; gap: 14px;';
+      footer.append(notNowLink, more.toggle);
+      banner.append(footer, more.panel);
     } else {
       // View 4 · Save new login / card / identity
       const detailsCard = document.createElement('div');
@@ -518,16 +617,9 @@ nexxpassMixin(class FormDetectorSaveBanner {
         notNowLink.textContent = nexxpassT('notNow');
         notNowLink.style.cssText = `all: initial; cursor: pointer; font-family: inherit; font-size: 12px; color: ${theme.muted}; text-decoration: underline; text-underline-offset: 2px;`;
         this._onTrustedClick(notNowLink, dismiss);
-        const neverLink = document.createElement('button');
-        neverLink.type = 'button';
-        neverLink.textContent = nexxpassT('neverForSite');
-        neverLink.style.cssText = `all: initial; cursor: pointer; font-family: inherit; font-size: 12px; color: ${theme.muted}; text-decoration: underline; text-underline-offset: 2px;`;
-        this._onTrustedClick(neverLink, async () => {
-          await this._addNeverSaveDomain(domainClean);
-          dismiss();
-        });
-        footerLinks.append(notNowLink, neverLink);
-        banner.appendChild(footerLinks);
+        const more = this._buildMoreOptions(theme, domainClean, dismiss, statusLine);
+        footerLinks.append(notNowLink, more.toggle);
+        banner.append(footerLinks, more.panel);
       } else {
         const notNowBtn = document.createElement('button');
         notNowBtn.type = 'button';
@@ -539,15 +631,9 @@ nexxpassMixin(class FormDetectorSaveBanner {
         actions.appendChild(notNowBtn);
         banner.appendChild(actions);
 
-        const neverLink = document.createElement('button');
-        neverLink.type = 'button';
-        neverLink.textContent = nexxpassT('neverForSite');
-        neverLink.style.cssText = `all: initial; cursor: pointer; align-self: center; font-family: inherit; font-size: 12px; color: ${theme.muted}; text-decoration: underline; text-underline-offset: 2px;`;
-        this._onTrustedClick(neverLink, async () => {
-          await this._addNeverSaveDomain(domainClean);
-          dismiss();
-        });
-        banner.appendChild(neverLink);
+        const more = this._buildMoreOptions(theme, domainClean, dismiss, statusLine);
+        more.toggle.style.alignSelf = 'center';
+        banner.append(more.toggle, more.panel);
       }
     }
 

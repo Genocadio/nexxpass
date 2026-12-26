@@ -88,6 +88,7 @@ function makeNative() {
       return l ? { success: true, data: { recordType: 'login', username: l.username, password: l.password } } : { success: false };
     }),
     saveCredential: rec('saveCredential', () => ({ success: true, data: { id: 'saved' } })),
+    blockSite: rec('blockSite', () => ({ success: true, data: { blocked: true } })),
     getTotpCode: rec('getTotpCode', () => ({ success: true, data: { code: '123456' } })),
     lockVault: rec('lockVault', () => ({ success: true })),
     getVaultMetadata: rec('getVaultMetadata', () => ({ success: true, data: {} })),
@@ -137,6 +138,15 @@ const send = (request, sender) => new Promise((resolve) => chrome.runtime.onMess
   assert.deepEqual(menu.credentials.map((c) => c.id), ['c1', 'c2']);
   const noSite = await send({ type: 'showAutofillMenu', domain: 'bank.example' }, page(7, 'about:blank'));
   assert.equal(noSite.error?.code, 'INVALID_ORIGIN', 'a frame with no web origin gets nothing');
+
+  // --- A page blocks only its own site, and the popup blocks nothing
+  native.calls.length = 0;
+  const blocked = await send({ type: 'blockSite', domain: 'victim.example' }, bank);
+  assert.equal(blocked.success, true);
+  assert.deepEqual(native.called('blockSite').map((c) => c.args[0]), ['bank.example'], 'the sender\'s site, not the request\'s');
+  const fromPopup = await send({ type: 'blockSite', domain: 'bank.example' }, popup);
+  assert.equal(fromPopup.error?.code, 'FORBIDDEN_SENDER', 'the popup names no page');
+  assert.equal(native.called('blockSite').length, 1);
 
   // --- Fill grants: only what the menu offered to this tab and frame
   native.calls.length = 0;

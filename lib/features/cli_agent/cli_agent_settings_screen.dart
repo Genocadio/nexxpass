@@ -85,8 +85,7 @@ class _CliAgentSettingsScreenState extends State<CliAgentSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final accent = MacosUiTokens.accent(isDark);
+    final accent = MacosUiTokens.accentOf(context);
 
     return Material(
       color: Colors.transparent,

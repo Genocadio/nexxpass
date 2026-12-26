@@ -146,6 +146,20 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
         result(true)
       case "getSystemAccentColor":
         result(getSystemAccentColor())
+      case "getSigningInfo":
+        // Which certificate-only features this copy can offer: system
+        // AutoFill and the Keychain-backed Touch ID unlock need a team
+        // signature (docs/macos-no-devlicense.md). Debug keeps its own
+        // Touch ID unlock that needs none.
+        #if DEBUG
+        let debugBuild = true
+        #else
+        let debugBuild = false
+        #endif
+        result([
+          "teamSigned": FillPeer.ownTeamIdentifier() != nil,
+          "debug": debugBuild,
+        ])
       case "getLaunchAtLogin":
         result(MacOSBackgroundAndLoginManager.shared.isLaunchAtLoginEnabled())
       case "setLaunchAtLogin":

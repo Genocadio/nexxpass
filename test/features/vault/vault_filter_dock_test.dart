@@ -9,6 +9,7 @@ import 'package:nexxpass/features/vault/providers/vault_provider.dart';
 import 'package:nexxpass/features/vault/screens/vault_home_screen.dart';
 import 'package:nexxpass/services/totp_service.dart';
 import 'package:nexxpass/services/vault_service.dart';
+import 'package:nexxpass/services/system_theme_service.dart';
 
 import '../../helpers/autofill_platform_service_fake.dart';
 import '../../helpers/totp_service_fake.dart';
@@ -20,6 +21,10 @@ import '../../helpers/vault_service_fake.dart';
 final _macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
 
 void main() {
+  // These test the full Mac interface: a team-signed copy, so AutoFill and
+  // Touch ID unlock are offered (docs/macos-no-devlicense.md).
+  setUp(() => SystemThemeService.macTeamSigned.value = true);
+  tearDown(() => SystemThemeService.macTeamSigned.value = false);
   late FakeVaultService fakeVault;
 
   setUp(() async {

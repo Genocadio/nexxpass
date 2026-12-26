@@ -23,18 +23,22 @@ class PreferencesSettingsScreen extends ConsumerWidget {
     final websiteIcons = ref.watch(websiteIconsEnabledProvider);
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final accent = MacosUiTokens.accent(isDark);
+    final accent = MacosUiTokens.accentOf(context);
 
-    const swatches = <(String, String, Color?)>[
-      ('monochrome', 'NexxPass (Black & White)', Color(0xFF111114)),
-      ('system', 'Multicolor (System)', null),
-      ('blue', 'Blue', Color(0xFF0A63D6)),
-      ('purple', 'Purple', Color(0xFF8944AB)),
-      ('pink', 'Pink', Color(0xFFD4376E)),
-      ('red', 'Red', Color(0xFFD12F2F)),
-      ('orange', 'Orange', Color(0xFFD9730D)),
-      ('green', 'Green', Color(0xFF2F9E44)),
-      ('graphite', 'Graphite', Color(0xFF6B6B70)),
+    // Each swatch shows the colour the app then uses (resolveAccentColor).
+    final swatches = <(String, String, Color?)>[
+      for (final (key, label) in const [
+        ('monochrome', 'NexxPass (Black & White)'),
+        ('system', 'Multicolor (System)'),
+        ('blue', 'Blue'),
+        ('purple', 'Purple'),
+        ('pink', 'Pink'),
+        ('red', 'Red'),
+        ('orange', 'Orange'),
+        ('green', 'Green'),
+        ('graphite', 'Graphite'),
+      ])
+        (key, label, key == 'system' ? null : resolveAccentColor(key)),
     ];
 
     return Material(
@@ -84,7 +88,7 @@ class PreferencesSettingsScreen extends ConsumerWidget {
               ),
               MacosSettingsRow(
                 title: 'Accent color',
-                subtitle: 'Matches macOS System Settings',
+                subtitle: 'Buttons, switches and selection',
                 trailing: Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -837,14 +841,13 @@ class _MacSystemNoticesRowState extends State<_MacSystemNoticesRow> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     return MacosSettingsRow(
       key: const Key('system_notices'),
       title: 'Notifications',
       subtitle: 'Sync problems and expiring cards',
       trailing: AppSwitch(
         value: _on,
-        activeTrackColor: MacosUiTokens.accent(isDark),
+        activeTrackColor: MacosUiTokens.accentOf(context),
         onChanged: (v) {
           SettingsStore.systemNotices = v;
           setState(() => _on = v);

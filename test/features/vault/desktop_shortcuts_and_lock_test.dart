@@ -17,6 +17,10 @@ import '../../helpers/vault_service_fake.dart';
 final _macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
 
 void main() {
+  // These test the full Mac interface: a team-signed copy, so AutoFill and
+  // Touch ID unlock are offered (docs/macos-no-devlicense.md).
+  setUp(() => SystemThemeService.macTeamSigned.value = true);
+  tearDown(() => SystemThemeService.macTeamSigned.value = false);
   TestWidgetsFlutterBinding.ensureInitialized();
 
   Widget buildTestApp({bool isUnlocked = true}) {

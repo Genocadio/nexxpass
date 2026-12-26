@@ -281,8 +281,9 @@ class _SecuritySettingsScreenState
     required int clipTimeout,
   }) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final accent = MacosUiTokens.accent(isDark);
+    final accent = MacosUiTokens.accentOf(context);
+    final showTouchId =
+        quickUnlock || ref.watch(biometricUnlockAvailableProvider);
 
     const reverifyCycle = [1, 7, 14, 30, 0];
 
@@ -302,48 +303,54 @@ class _SecuritySettingsScreenState
           const SizedBox(height: 16),
           MacosSettingsCard(
             children: [
-              MacosSettingsRow(
-                title: 'Unlock with Touch ID',
-                subtitle: 'Unlock with your fingerprint',
-                trailing: Semantics(
-                  label: 'Unlock with Touch ID',
-                  child: AppSwitch(
-                    value: quickUnlock,
-                    activeTrackColor: accent,
-                    onChanged: _setBiometricEnabled,
+              // A release copy without an Apple certificate cannot store the
+              // Touch ID key (docs/macos-no-devlicense.md), so these rows
+              // wait for one; if Touch ID unlock is on, they stay to turn it
+              // off.
+              if (showTouchId) ...[
+                MacosSettingsRow(
+                  title: 'Unlock with Touch ID',
+                  subtitle: 'Unlock with your fingerprint',
+                  trailing: Semantics(
+                    label: 'Unlock with Touch ID',
+                    child: AppSwitch(
+                      value: quickUnlock,
+                      activeTrackColor: accent,
+                      onChanged: _setBiometricEnabled,
+                    ),
                   ),
                 ),
-              ),
-              MacosSettingsRow(
-                title: 'Also allow Apple Watch',
-                subtitle:
-                    'Approve with your Watch when Touch ID is out of reach, '
-                    'such as with the lid closed',
-                trailing: Semantics(
-                  label: 'Also allow Apple Watch',
-                  child: AppSwitch(
-                    value: ref.watch(watchUnlockEnabledProvider),
-                    activeTrackColor: accent,
-                    onChanged: _setWatchUnlock,
+                MacosSettingsRow(
+                  title: 'Also allow Apple Watch',
+                  subtitle:
+                      'Approve with your Watch when Touch ID is out of reach, '
+                      'such as with the lid closed',
+                  trailing: Semantics(
+                    label: 'Also allow Apple Watch',
+                    child: AppSwitch(
+                      value: ref.watch(watchUnlockEnabledProvider),
+                      activeTrackColor: accent,
+                      onChanged: _setWatchUnlock,
+                    ),
                   ),
                 ),
-              ),
-              MacosSettingsRow(
-                title: 'Require master password',
-                subtitle: 'After a restart or this many days',
-                trailing: MacosSettingsTag(
-                  label: reverifyDays <= 0
-                      ? 'On restart'
-                      : 'Every $reverifyDays ${reverifyDays == 1 ? 'day' : 'days'}',
-                  onTap: () {
-                    final idx = reverifyCycle.indexOf(reverifyDays);
-                    final next =
-                        reverifyCycle[(idx + 1) % reverifyCycle.length];
-                    ref.read(reverifyIntervalDaysProvider.notifier).state =
-                        next;
-                  },
+                MacosSettingsRow(
+                  title: 'Require master password',
+                  subtitle: 'After a restart or this many days',
+                  trailing: MacosSettingsTag(
+                    label: reverifyDays <= 0
+                        ? 'On restart'
+                        : 'Every $reverifyDays ${reverifyDays == 1 ? 'day' : 'days'}',
+                    onTap: () {
+                      final idx = reverifyCycle.indexOf(reverifyDays);
+                      final next =
+                          reverifyCycle[(idx + 1) % reverifyCycle.length];
+                      ref.read(reverifyIntervalDaysProvider.notifier).state =
+                          next;
+                    },
+                  ),
                 ),
-              ),
+              ],
               if (DeviceKeyService.instance.isSupported)
                 MacosSettingsRow(
                   title: deviceKeyTitle,
@@ -1068,7 +1075,7 @@ class _SecuritySettingsScreenState
                 contentPadding: EdgeInsets.zero,
                 leading: const SettingsIconBadge(icon: Icons.block_rounded),
                 title: const Text(
-                  'Capture blacklist',
+                  'Blocked sites and apps',
                   style: TextStyle(fontWeight: FontWeight.w600),
                 ),
                 subtitle: Text(
@@ -1145,7 +1152,7 @@ class _SecuritySettingsScreenState
           }
 
           return MacosGlassDialog(
-            title: 'Capture Blacklist',
+            title: 'Blocked sites and apps',
             subtitle: 'No saving or filling on these sites and apps.',
             icon: CupertinoIcons.nosign,
             iconColor: scheme.error,

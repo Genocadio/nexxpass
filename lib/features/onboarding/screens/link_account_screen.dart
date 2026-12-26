@@ -137,7 +137,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
         !kIsWeb && (isMacOSUi || theme.platform == TargetPlatform.macOS);
 
     if (isMacOS) {
-      final accent = MacosUiTokens.accent(isDark);
+      final accent = MacosUiTokens.accentOf(context);
       return Scaffold(
         backgroundColor: isDark
             ? AppPalette.canvasDark

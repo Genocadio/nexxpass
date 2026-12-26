@@ -23,7 +23,7 @@ Future<Map<String, dynamic>> _handleSearchCredentials(
 
   final items = await VaultService.instance.listRecords();
   final matches = items.where((item) {
-    if (item.archived) return false;
+    if (item.archived || item.trashedAt != null) return false;
 
     if (formKind == 'card') {
       if (item.recordType != 'card') return false;
@@ -150,11 +150,24 @@ Future<Map<String, dynamic>> _handleSearchCredentials(
     } catch (_) {}
   }
 
+  final folderNamesByUuid = <String, String>{};
+  try {
+    for (final f in await VaultService.instance.listFolders()) {
+      folderNamesByUuid[f.uuid] = f.name;
+    }
+  } catch (_) {}
+
   final nowSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
   final projected = <Map<String, dynamic>>[];
 
   for (final item in selected) {
     final entry = _projectItem(item);
+    final folderName = item.folderUuid == null
+        ? null
+        : folderNamesByUuid[item.folderUuid!];
+    if (folderName != null && folderName.isNotEmpty) {
+      entry['folderName'] = folderName;
+    }
     if (domain != null &&
         domain.isNotEmpty &&
         item.primaryUri != null &&
@@ -273,6 +286,11 @@ Future<Map<String, dynamic>> _handleFillCredential(
   final domain = (params['domain'] as String?)?.trim().toLowerCase();
   if (credentialId.isEmpty) {
     return _err(id, 'INVALID_PARAMS', 'Missing credentialId.');
+  }
+  // A blocked site is filled nothing, whatever the page asks for: search
+  // already hides its matches, and this closes the direct request.
+  if (SettingsStore.isDomainBlacklisted(domain)) {
+    return _err(id, 'SITE_BLOCKED', 'NexxPass is blocked on this site.');
   }
 
   final record = await VaultService.instance.getRecord(credentialId);

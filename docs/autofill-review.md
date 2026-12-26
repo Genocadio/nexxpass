@@ -863,3 +863,47 @@ dropping the engine would save tens of MB on a fill-only process, so
 phases 4–6 are a memory trade, to decide on their own. Phases 1–3 stand on
 their own merits (one matcher; sync recording that works without Dart, which
 fixes `nxp import` and the menu bar; one lock owner) and go ahead.
+
+## 11. Blocked sites and plain-http pages (26 Dec 2026)
+
+The blocklist (`SettingsStore.captureBlacklist`, Settings › Security ›
+Blocked sites and apps) holds sites and app packages; an entry covers its
+subdomains, and entries are cleaned to a bare host (scheme, path, port,
+`*.`, trailing dot and `www.` removed). It is checked on every path:
+
+| Path | Fill | Save |
+|---|---|---|
+| Android autofill | `fillForPackage` answers `blocked` and no records; the service sends no response | no SaveInfo |
+| Browser extension | `searchCredentials` empty, `fillCredential` → `SITE_BLOCKED` | `CAPTURE_BLOCKED` |
+| macOS AutoFill | the app marks the identity `autofill: false`; it stays in the menu bar only | — |
+
+`fillForPackage` also answers `insecure` (plain http off this device) and
+`saveAllowed` (`isUrlAllowedForCapture`). Android attaches SaveInfo only
+when the save would be kept, so an http page with http captures off gets no
+prompt it would then refuse. When it does prompt on an http page, the system
+save sheet carries a warning line with an icon (`CustomDescription`, a text
+description before Android 8.1), and so does the update dialog
+(`SaveConfirmActivity`). On Android 11+ the sheet's **Never** button
+(`SaveNeverReceiver`, unexported, immutable PendingIntent) adds the site, or
+the app when there is no site, through the bridge's `blockCaptureSite`.
+
+The https → http rule (`scheme_allows`) now looks at every address of a
+record that matches the page, not only its main URL: a login saved as
+`http://intranet.example` with an `https://intranet.example` URI is not
+offered on the http page (vector "a login with any https address …").
+
+The Android service keeps its own copy of the list
+(`AutofillPrefs.PREF_BLOCKED_SITES`) and checks it before it asks the app
+anything, so a blocked site gets nothing even while the vault is locked: no
+"Unlock NexxPass" row and no save prompt (fill outcome `blocked-site`). The
+app writes the copy at start and on every change (`setBlockedSites` on the
+`autofill_host` channel); the save sheet's **Never** adds its entry itself,
+since the app's screen may not be running. The check uses the site the
+matcher sees: the verified domain (`OriginTrust`), else the app's package,
+never a browser's own package. The app's own check still runs once unlocked,
+so a stale copy can only fail closed.
+
+Still device-only: the HTTP-capture switch and Android's excluded apps. Not
+synced yet: the blocklist itself (planned as encrypted vault items with real
+deletes, so a site unblocked on one device stays unblocked).
+

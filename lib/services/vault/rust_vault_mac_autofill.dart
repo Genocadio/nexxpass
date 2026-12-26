@@ -31,9 +31,18 @@ mixin _RustVaultMacAutofill on VaultService, _RustVaultSessionState {
     }
   }
 
+  bool _followingBlocklist = false;
+
   @override
   Future<void> syncMacAutofill() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.macOS) return;
+    // A site blocked or unblocked later leaves or rejoins AutoFill at once.
+    if (!_followingBlocklist) {
+      _followingBlocklist = true;
+      SettingsStore.captureBlacklistChanges.addListener(() {
+        if (_isUnlocked) _scheduleMacAutofillSync();
+      });
+    }
     try {
       // Register on-demand single-record password, TOTP & Passkey resolvers (never bulk-decrypted)
       AutofillPlatformService.instance.registerOnDemandPasswordHandler(
@@ -289,6 +298,8 @@ mixin _RustVaultMacAutofill on VaultService, _RustVaultSessionState {
               ? (rec.cardBrand ?? 'Payment card')
               : rec.username,
           'domain': cleanHost,
+          // Blocked sites stay in the menu bar but are kept out of AutoFill.
+          'autofill': !SettingsStore.isDomainBlacklisted(cleanHost),
           'favorite': rec.favorite,
           'hasTotp': rec.hasTotp || rec.recordType == 'authenticator',
           'isPasskey': rec.recordType == 'passkey',
@@ -341,6 +352,7 @@ mixin _RustVaultMacAutofill on VaultService, _RustVaultSessionState {
               'title': pk.title,
               'username': displayUser,
               'domain': pk.rpId.toLowerCase(),
+              'autofill': !SettingsStore.isDomainBlacklisted(pk.rpId),
               'favorite': favByUuid[pk.recordUuid] ?? false,
               'hasTotp': false,
               'isPasskey': true,

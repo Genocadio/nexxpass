@@ -63,7 +63,6 @@ void main() {
     });
 
     test('$mode: desktop tokens follow the palette', () {
-      expect(MacosUiTokens.accent(isDark), AppPalette.accent(isDark));
       expect(MacosUiTokens.canvasBackground(isDark), AppPalette.canvas(isDark));
       expect(MacosUiTokens.windowBackdropGradient(isDark).colors.toSet(), {
         AppPalette.canvas(isDark),

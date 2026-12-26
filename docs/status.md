@@ -426,6 +426,12 @@ payload (`InvalidRecord` otherwise), so a record cannot be half-typed:
   by hand for deterministic output. The AAGUID is all zeros, the convention for
   a non-attested software authenticator: NexxPass does not claim hardware
   attestation it cannot provide
+- **ES256 only, and it says so** — a site whose `pubKeyCredParams` lists
+  algorithms without ES256 (-7) is declined before anything is created: the
+  extension hands the request to the browser, Android offers no create entry
+  (the system shows other providers), macOS AutoFill cancels, and Rust's
+  `parse_creation_options` refuses it as the last guard. A missing or empty
+  list is the WebAuthn default (ES256 and RS256) and is accepted
 - **Android 14+ credential provider** — `NexxPassCredentialProviderService`
   registers the app as a system passkey source (capability XML is public-key
   only, and the service is reachable only through

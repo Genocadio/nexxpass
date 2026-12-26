@@ -28,6 +28,16 @@ class SystemThemeService {
         (!kIsWeb && Platform.isMacOS) ? defaultMacOsAccentColor : null,
       );
 
+  /// Whether this macOS copy is signed by an Apple developer team. System
+  /// AutoFill and the Keychain-backed Touch ID unlock need it
+  /// (docs/macos-no-devlicense.md). False until the native side answers,
+  /// so certificate-only settings stay hidden rather than flash in.
+  static final ValueNotifier<bool> macTeamSigned = ValueNotifier<bool>(false);
+
+  /// Whether this macOS copy is a Debug build, whose Touch ID unlock works
+  /// without a team signature.
+  static final ValueNotifier<bool> macDebugBuild = ValueNotifier<bool>(false);
+
   /// Live notifier for macOS "Open at Login" registration status.
   static final ValueNotifier<bool> launchAtLoginNotifier = ValueNotifier<bool>(
     true,
@@ -127,6 +137,7 @@ class SystemThemeService {
 
     // Proactively query native macOS system accent color & startup/background state
     fetchSystemAccentColor();
+    fetchSigningInfo();
     fetchLaunchAtLogin();
     fetchKeepInBackground();
     fetchMenuBarEnabled();
@@ -150,6 +161,20 @@ class SystemThemeService {
       // Degrades gracefully if channel is unavailable (e.g. tests)
     }
     return macOsSystemAccentColor.value;
+  }
+
+  /// Asks the native side how this copy is signed (see [macTeamSigned]).
+  static Future<void> fetchSigningInfo() async {
+    if (kIsWeb || !Platform.isMacOS) return;
+    try {
+      final info = await _channel.invokeMapMethod<String, Object?>(
+        'getSigningInfo',
+      );
+      macTeamSigned.value = info?['teamSigned'] == true;
+      macDebugBuild.value = info?['debug'] == true;
+    } catch (_) {
+      // No answer (tests, older native side): keep the features hidden.
+    }
   }
 
   /// Queries whether NexxPass is registered to open at login on macOS.

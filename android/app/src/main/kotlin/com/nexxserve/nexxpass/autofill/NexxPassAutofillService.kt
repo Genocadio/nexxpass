@@ -31,6 +31,8 @@ import com.nexxserve.nexxpass.autofill.AutofillEngineManager.queryBridge
 import com.nexxserve.nexxpass.autofill.AutofillEngineManager.releaseBackgroundEngine
 import com.nexxserve.nexxpass.autofill.AutofillPrefs.PREF_FILE
 import com.nexxserve.nexxpass.autofill.AutofillPrefs.PREF_FILL_ENABLED
+import com.nexxserve.nexxpass.autofill.AutofillPrefs.blockedSites
+import com.nexxserve.nexxpass.autofill.AutofillValueExtractor.extractDomain
 import com.nexxserve.nexxpass.autofill.AutofillPrefs.excludedPackages
 import com.nexxserve.nexxpass.autofill.AutofillPrefs.saveOffersEnabled
 import com.nexxserve.nexxpass.autofill.AutofillPrefs.useInlineSuggestions
@@ -176,6 +178,24 @@ class NexxPassAutofillService : AutofillService() {
                     val form = parseForm(structure)
                         ?: return@execute reply.send(null, FillOutcome.NO_FORM)
                     reply.kind = form.formKind
+
+                    // A blocked site or app gets nothing, locked or not: no
+                    // unlock row, no save prompt. Same site as the matcher
+                    // sees: the verified domain, else the app (never a
+                    // browser's own package).
+                    val domain = OriginTrust.trustedDomain(
+                        this, packageName, form.domain.ifEmpty { extractDomain(structure) }
+                    )
+                    val site = domain.ifEmpty {
+                        AutofillMatchTarget.packageFor(
+                            domain,
+                            packageName,
+                            AutofillMatchTarget.isBrowserPackage(this, packageName),
+                        )
+                    }
+                    if (AutofillSitePolicy.isBlocked(site, blockedSites(this))) {
+                        return@execute reply.send(null, FillOutcome.BLOCKED_SITE)
+                    }
 
                     // The user is filling a credential form in another app: an
                     // autofill flow is live. [AutofillSession] opens its window

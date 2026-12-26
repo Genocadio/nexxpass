@@ -343,6 +343,26 @@ fn parse_verified_state(v: &Json) -> bool {
         .unwrap_or(false)
 }
 
+/// COSE algorithm id of ES256, the only key type NexxPass creates.
+pub const COSE_ALG_ES256: i64 = -7;
+
+/// Whether the site accepts the one key type NexxPass creates. An empty or
+/// missing `pubKeyCredParams` means the WebAuthn default (ES256 and RS256);
+/// otherwise a `public-key` entry with `alg` -7 must be listed. Without
+/// one, a credential created here would be rejected by the site and live on
+/// in the vault, useless: the request is refused so the browser or system
+/// offers another authenticator.
+fn offers_es256(options: &Json) -> bool {
+    match options.get("pubKeyCredParams").and_then(Json::as_array) {
+        None => true,
+        Some(params) if params.is_empty() => true,
+        Some(params) => params.iter().any(|p| {
+            p.get("type").and_then(Json::as_str).unwrap_or("public-key") == "public-key"
+                && p.get("alg").and_then(Json::as_i64) == Some(COSE_ALG_ES256)
+        }),
+    }
+}
+
 /// Parses a `PublicKeyCredentialCreationOptions` JSON document.
 pub fn parse_creation_options(request_json: &str) -> Result<ParsedCreationOptions, NexxError> {
     let v: Json = serde_json::from_str(request_json)
@@ -383,6 +403,12 @@ pub fn parse_creation_options(request_json: &str) -> Result<ParsedCreationOption
         .map(b64u_decode)
         .transpose()?
         .ok_or_else(|| NexxError::InvalidRecord("missing challenge".into()))?;
+
+    if !offers_es256(&v) {
+        return Err(NexxError::InvalidRecord(
+            "the site does not accept ES256 passkeys".into(),
+        ));
+    }
 
     let exclude_credential_ids = v
         .get("excludeCredentials")

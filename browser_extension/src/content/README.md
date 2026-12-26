@@ -18,7 +18,7 @@ Runs in every page and frame. `manifest.json` loads the files in this order. The
 | `menu.js` | The autofill menu, the generated-password row and keyboard navigation |
 | `fill.js` | Fills a picked entry with typing-like events |
 | `capture.js` | Reads a submitted form and decides when to offer saving it |
-| `save-banner.js` | The save/update prompt, never-save list and 2FA setup keys |
+| `save-banner.js` | The save/update prompt (http warning, More: never-save list or block the site) and 2FA setup keys |
 | `passkeys.js` | Passkey create and sign-in prompts |
 | `inline-menu.js` | Opens the menu from a click, ↓ or typing in the field and narrows it as you type; trigger and card / address settings; quiet when there's nothing to offer |
 | `manual.js` | Manual fallback: right-click menu, keyboard shortcut, fields chosen per site |

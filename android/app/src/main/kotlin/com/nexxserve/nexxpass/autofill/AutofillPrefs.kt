@@ -47,6 +47,31 @@ internal object AutofillPrefs {
             ?: emptySet()
 
     /**
+     * A copy of the app's blocklist (`SettingsStore.captureBlacklist`), so a
+     * blocked site gets nothing even while the vault is locked, without
+     * waking the app's engine. The app writes it at start and on every
+     * change (`setBlockedSites`), and [SaveNeverReceiver] adds what it
+     * blocks; the app's own check still runs once unlocked.
+     */
+    const val PREF_BLOCKED_SITES = "blocked_sites"
+
+    fun blockedSites(context: Context): Set<String> =
+        context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+            .getStringSet(PREF_BLOCKED_SITES, emptySet())
+            ?.toSet()
+            ?: emptySet()
+
+    fun setBlockedSites(context: Context, sites: Collection<String>) {
+        val cleaned = sites.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE).edit()
+            .putStringSet(PREF_BLOCKED_SITES, cleaned)
+            .apply()
+    }
+
+    fun addBlockedSite(context: Context, site: String) =
+        setBlockedSites(context, blockedSites(context) + site)
+
+    /**
      * Whether inline (keyboard) suggestions are allowed, read straight
      * from prefs because the fill-response builders are static helpers
      * with no service instance to ask. With the dropdown-only style no

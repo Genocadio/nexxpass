@@ -86,7 +86,7 @@ extension _RecordDetailMacosView on _RecordDetailScreenState {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
-    final accent = MacosUiTokens.accent(isDark);
+    final accent = MacosUiTokens.accentOf(context);
 
     if (_loading && rec == null) {
       return Material(
@@ -153,7 +153,9 @@ extension _RecordDetailMacosView on _RecordDetailScreenState {
                                 vertical: 2,
                               ),
                               decoration: BoxDecoration(
-                                color: MacosUiTokens.selectedPillFill(isDark),
+                                color: MacosUiTokens.selectedPillFillOf(
+                                  context,
+                                ),
                                 borderRadius: BorderRadius.circular(
                                   AppRadius.sm,
                                 ),
@@ -235,7 +237,7 @@ extension _RecordDetailMacosView on _RecordDetailScreenState {
                     vertical: 8,
                   ),
                   decoration: BoxDecoration(
-                    color: MacosUiTokens.selectedPillFill(isDark),
+                    color: MacosUiTokens.selectedPillFillOf(context),
                     borderRadius: BorderRadius.circular(AppRadius.sm),
                   ),
                   child: Text(

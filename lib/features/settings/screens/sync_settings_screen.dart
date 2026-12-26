@@ -409,7 +409,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
         !kIsWeb && (isMacOSUi || theme.platform == TargetPlatform.macOS);
 
     if (isMacOS && !widget.showAppBar) {
-      final accent = MacosUiTokens.accent(isDark);
+      final accent = MacosUiTokens.accentOf(context);
       final currentDeviceId = SettingsStore.syncDeviceId;
       final activeDevices = _devices.where((d) => !d.isRevoked).toList();
 
@@ -569,7 +569,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                                 _getDeviceIcon(device.deviceLabel),
                                 size: 16,
                                 color: isThisDevice
-                                    ? MacosUiTokens.onAccent(isDark)
+                                    ? MacosUiTokens.onAccentOf(context)
                                     : Colors.white,
                               ),
                             ),

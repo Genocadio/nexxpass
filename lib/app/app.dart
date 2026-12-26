@@ -48,6 +48,7 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
         unawaited(_syncUnlockedVaultAndRoute());
       },
       onLocked: _handleGlobalLockVault,
+      onRecordsChanged: () => unawaited(_refreshRecordsFromExternalChange()),
     );
     // The native AutoFill / passkey prompts unlock the vault from outside the
     // unlock screen; flip the same provider the router and unlock screen use
@@ -126,6 +127,15 @@ class _NexxPassAppState extends ConsumerState<NexxPassApp> {
     if (!mounted) return;
     unawaited(closeVaultSession());
     finishVaultLock(ref.read);
+  }
+
+  Future<void> _refreshRecordsFromExternalChange() async {
+    if (!mounted || !VaultService.instance.isUnlocked()) return;
+    try {
+      final records = await VaultService.instance.listRecords();
+      if (!mounted) return;
+      ref.read(recordsProvider.notifier).state = records;
+    } catch (_) {}
   }
 
   Future<void> _syncUnlockedVaultAndRoute() async {

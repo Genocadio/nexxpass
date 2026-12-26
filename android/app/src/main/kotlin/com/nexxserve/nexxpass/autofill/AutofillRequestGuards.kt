@@ -82,6 +82,7 @@ internal enum class FillOutcome(val code: String) {
     NO_CONTEXT("no-context"),
     OWN_APP("own-app"),
     SKIPPED_SCREEN("skipped-screen"),
+    BLOCKED_SITE("blocked-site"),
     NO_FORM("no-form"),
     NO_FIELDS("no-fields"),
     CANCELED("canceled"),

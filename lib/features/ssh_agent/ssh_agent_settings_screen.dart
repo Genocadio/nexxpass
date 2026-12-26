@@ -106,8 +106,7 @@ class _SshAgentSettingsScreenState extends State<SshAgentSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final accent = MacosUiTokens.accent(isDark);
+    final accent = MacosUiTokens.accentOf(context);
     final offered = _keys
         .where((k) => k.usable && !_hidden.contains(k.recordUuid))
         .toList();

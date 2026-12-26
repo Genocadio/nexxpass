@@ -1279,4 +1279,33 @@ mod tests {
             .prf_cred_with_uv
             .is_none());
     }
+
+    #[test]
+    fn creation_is_refused_when_the_site_does_not_accept_es256() {
+        let with_params = |params: serde_json::Value| {
+            let mut v: serde_json::Value =
+                serde_json::from_str(&creation_opts_json("example.com", b"challenge-bytes"))
+                    .unwrap();
+            v["pubKeyCredParams"] = params;
+            parse_creation_options(&v.to_string())
+        };
+        // No list, or an empty one, is the WebAuthn default (ES256, RS256).
+        assert!(parse_creation_options(&creation_opts_json("example.com", b"c")).is_ok());
+        assert!(with_params(serde_json::json!([])).is_ok());
+        assert!(with_params(serde_json::json!([
+            { "type": "public-key", "alg": -257 },
+            { "type": "public-key", "alg": -7 }
+        ]))
+        .is_ok());
+        for only in [
+            serde_json::json!([{ "type": "public-key", "alg": -257 }]),
+            serde_json::json!([{ "type": "public-key", "alg": -8 }]),
+            serde_json::json!([{ "type": "other", "alg": -7 }]),
+        ] {
+            assert!(
+                matches!(with_params(only.clone()), Err(NexxError::InvalidRecord(_))),
+                "{only}"
+            );
+        }
+    }
 }

@@ -88,6 +88,19 @@
       "id": "wifi",
       "type": "wifi",
       "title": "github.com"
+    },
+    {
+      "id": "mixed",
+      "type": "login",
+      "title": "Intranet",
+      "username": "ops",
+      "url": "http://intranet.example",
+      "uris": [
+        {
+          "uri": "https://intranet.example",
+          "match": "domain"
+        }
+      ]
     }
   ],
   "cases": [
@@ -161,6 +174,26 @@
       },
       "expect": [
         "router"
+      ]
+    },
+    {
+      "name": "a login with any https address for the site is never offered on its http page",
+      "query": {
+        "domain": "intranet.example",
+        "form": "login",
+        "scheme": "http"
+      },
+      "expect": []
+    },
+    {
+      "name": "the same login on its https page",
+      "query": {
+        "domain": "intranet.example",
+        "form": "login",
+        "scheme": "https"
+      },
+      "expect": [
+        "mixed"
       ]
     },
     {

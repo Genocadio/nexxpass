@@ -302,7 +302,7 @@ class _DefaultCenterButton extends StatelessWidget {
         height: _centerButton,
         decoration: BoxDecoration(
           borderRadius: AppRadius.radiusSm,
-          color: AppPalette.accent(isDark),
+          color: Theme.of(context).colorScheme.primary,
           boxShadow: [
             BoxShadow(
               color: Colors.black.withValues(alpha: isDark ? 0.4 : 0.18),
@@ -322,7 +322,7 @@ class _DefaultCenterButton extends StatelessWidget {
               child: Icon(
                 Icons.add_rounded,
                 size: 26,
-                color: AppPalette.onAccent(isDark),
+                color: Theme.of(context).colorScheme.onPrimary,
               ),
             ),
           ),

@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../widgets/floating_pill_header.dart';
 import '../../../widgets/macos_ui_ref_kit.dart';
-import '../../settings/providers/settings_provider.dart';
 import '../autofill_platform_service.dart' show BrowserAutofillMode;
 import '../providers/autofill_providers.dart';
 import '../../../app/tokens.dart';
@@ -172,12 +171,9 @@ class _AutofillSettingsScreenState
     BuildContext context, {
     required bool active,
     required bool fillEnabled,
-    required bool inlineSuggestions,
   }) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final accent = MacosUiTokens.accent(isDark);
-    final allowInsecure = ref.watch(allowInsecureCapturesProvider);
+    final accent = MacosUiTokens.accentOf(context);
 
     return Material(
       color: Colors.transparent,
@@ -205,39 +201,16 @@ class _AutofillSettingsScreenState
                   onPressed: _openSettings,
                 ),
               ),
+              // Inline suggestions are an Android keyboard feature; the
+              // Mac ignores the setting, so it is not offered here. HTTP
+              // captures are a browser matter: Settings › Browsers.
               MacosSettingsRow(
                 title: 'Passwords & passkeys',
+                isLast: true,
                 trailing: AppSwitch(
                   value: fillEnabled,
                   activeTrackColor: accent,
                   onChanged: _handleToggleFill,
-                ),
-              ),
-              MacosSettingsRow(
-                title: 'Show inline suggestions',
-                subtitle: 'Key button inside login fields',
-                isLast: true,
-                trailing: AppSwitch(
-                  value: inlineSuggestions,
-                  activeTrackColor: accent,
-                  onChanged: _setInlineSuggestions,
-                ),
-              ),
-            ],
-          ),
-          const MacosSectionLabel('Behavior'),
-          MacosSettingsCard(
-            children: [
-              MacosSettingsRow(
-                title: 'Allow insecure HTTP captures',
-                subtitle: 'Off blocks http:// sites',
-                isLast: true,
-                trailing: AppSwitch(
-                  value: allowInsecure,
-                  activeTrackColor: accent,
-                  onChanged: (v) =>
-                      ref.read(allowInsecureCapturesProvider.notifier).state =
-                          v,
                 ),
               ),
             ],
@@ -269,7 +242,6 @@ class _AutofillSettingsScreenState
         context,
         active: active,
         fillEnabled: fillEnabled,
-        inlineSuggestions: inlineSuggestions,
       );
     }
 

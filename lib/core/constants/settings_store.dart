@@ -488,7 +488,18 @@ class SettingsStore {
   /// (`api/sync_local.rs`) with or without Dart running. Called on every
   /// change and after unlock. An account id Rust rejects turns recording off
   /// rather than leaving the last good one in place.
-  static Future<void> publishLocalSyncConfig() async {
+  static Future<void> publishLocalSyncConfig() {
+    // One write at a time, each reading the values as they are when it
+    // runs: the setters fire without waiting, and two writes finishing out
+    // of order could otherwise leave Rust with the older pair.
+    return _publishChain = _publishChain
+        .catchError((_) {})
+        .then((_) => _publishLocalSyncConfigNow());
+  }
+
+  static Future<void> _publishChain = Future<void>.value();
+
+  static Future<void> _publishLocalSyncConfigNow() async {
     if (!RustLib.instance.initialized) return;
     final accountId = syncAccountId;
     try {

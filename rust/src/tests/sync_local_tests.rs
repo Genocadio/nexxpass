@@ -477,3 +477,19 @@ fn deletions_follow_the_same_skip_rules() {
         assert!(outbox_ids().is_empty(), "recording off");
     });
 }
+
+#[test]
+fn a_delete_is_recorded_for_any_id_the_vault_holds() {
+    use crate::api::sync::sync_outbox_clear;
+    use crate::api::sync_local::sync_record_local_delete;
+    with_vault(|| {
+        link(&active_only());
+        sync_outbox_clear().unwrap();
+        // Ids written before UUIDs were canonical (or by another client)
+        // must still reach the server, or the item comes back elsewhere.
+        let legacy = "6F9619FF-8B86-D011-B42D-00C04FC964FF".to_string();
+        assert!(sync_record_local_delete(legacy.clone()).unwrap());
+        assert_eq!(outbox_ids(), vec![legacy]);
+        assert!(sync_record_local_delete(String::new()).is_err());
+    });
+}

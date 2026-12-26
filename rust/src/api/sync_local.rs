@@ -11,8 +11,8 @@
 //! The vault's own save functions (`add_record`, `update_record`, the folder,
 //! trash and passkey-registration writes) record their change through
 //! [`record_local_write`] once it is saved, and `delete_record` (with the
-//! purges built on it) and `delete_folder` through [`record_local_delete`]. Pull and import write through
-//! other paths and never record. Dart can hold recording off for writes it
+//! purges built on it) and `delete_folder` through [`record_local_delete`].
+//! Pull and import write through other paths and never record. Dart can hold recording off for writes it
 //! queues itself ([`sync_local_suppress_begin`]).
 //!
 //! A delete is recorded the same way, with no blob: the outbox row holds the
@@ -98,7 +98,12 @@ pub(crate) fn record_local_delete(item_id: &str) {
 const DELETE_ROW_KEY_VERSION: i64 = 1;
 
 fn record_delete(item_id: &str) -> Result<bool, NexxError> {
-    canonical_uuid(item_id)?;
+    // No blob is bound to the id, so any id the vault holds is accepted, as
+    // Dart's deletes always were; a refused id would leave the item live on
+    // the server and bring it back on other devices.
+    if item_id.is_empty() {
+        return Err(NexxError::StorageError("Empty sync item id".into()));
+    }
     let path = db_path()?;
     let mut conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
     let (recording, _) = database::sync_local_config_get(&conn)?;
@@ -184,11 +189,25 @@ fn record_put(item_id: &str) -> Result<bool, NexxError> {
             return Ok(false);
         }
         let account_id = decode_account_id(&account_b64)?;
-        let json = item_json(session, &conn, &item_id)?;
+        let header_bytes = database::load_header(&conn)?;
+        let folder = folder_payload(session, &conn, &header_bytes, &item_id)?;
+        if folder.is_none() {
+            // A write of its own, so it goes before the transaction below.
+            ensure_attachment_sync_ids_for_session(session, &item_id)?;
+        }
 
         with_keyring(session, |ring| {
             let key = ring.write_key();
+            // The content and the version are read inside one write
+            // transaction, so a pull cannot commit between them and leave a
+            // blob of old content under the newer version.
             let tx = database::write_tx(&mut conn)?;
+            let json = match &folder {
+                Some(payload) => Zeroizing::new(payload.clone()),
+                None => {
+                    Zeroizing::new(export_record_json_for_session(session, &item_id)?.into_bytes())
+                }
+            };
             let base_version = database::sync_version_get(&tx, &item_id)?;
             let next_version = u32::try_from(base_version + 1)
                 .map_err(|_| NexxError::CryptoError("Invalid sync item version".into()))?;
@@ -246,32 +265,29 @@ fn with_keyring<T>(
     }
 }
 
-/// The JSON a peer decrypts: the folder payload (`item_type: folder`) when
-/// the id is a folder, otherwise the record's sync export.
-fn item_json(
+/// The JSON a peer decrypts for a folder (`item_type: folder`), or `None`
+/// when the id is not a folder (it is then a record: its sync export).
+fn folder_payload(
     session: &VaultSession,
     conn: &rusqlite::Connection,
+    header_bytes: &[u8],
     item_id: &str,
-) -> Result<Zeroizing<Vec<u8>>, NexxError> {
-    let header_bytes = database::load_header(conn)?;
-    let folders = load_folders_decrypted(conn, &header_bytes, &session.dek)?;
-    if let Some((_, stored)) = folders.iter().find(|(_, f)| f.uuid == item_id) {
-        let folder = folder_from_plaintext(stored);
-        let payload = serde_json::json!({
-            "item_type": "folder",
-            "uuid": folder.uuid,
-            "name": folder.name,
-            "parent_uuid": folder.parent_uuid,
-            "favorite": folder.favorite,
-            "created_at": folder.created_at,
-            "updated_at": folder.updated_at,
-        });
-        return Ok(Zeroizing::new(serde_json::to_vec(&payload)?));
-    }
-    ensure_attachment_sync_ids_for_session(session, item_id)?;
-    Ok(Zeroizing::new(
-        export_record_json_for_session(session, item_id)?.into_bytes(),
-    ))
+) -> Result<Option<Vec<u8>>, NexxError> {
+    let folders = load_folders_decrypted(conn, header_bytes, &session.dek)?;
+    let Some((_, stored)) = folders.iter().find(|(_, f)| f.uuid == item_id) else {
+        return Ok(None);
+    };
+    let folder = folder_from_plaintext(stored);
+    let payload = serde_json::json!({
+        "item_type": "folder",
+        "uuid": folder.uuid,
+        "name": folder.name,
+        "parent_uuid": folder.parent_uuid,
+        "favorite": folder.favorite,
+        "created_at": folder.created_at,
+        "updated_at": folder.updated_at,
+    });
+    Ok(Some(serde_json::to_vec(&payload)?))
 }
 
 fn decode_account_id(b64: &str) -> Result<[u8; 32], NexxError> {

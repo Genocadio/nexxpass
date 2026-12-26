@@ -192,7 +192,11 @@ String _registrableDomain(String normalizedHost) {
 }
 
 /// Curated equivalent-domain groups where one account signs in across sister
-/// properties (e.g. Apple ID across apple.com and icloud.com).
+/// properties (e.g. Apple ID across apple.com and icloud.com). Only groups
+/// that really share one sign-in: companies that keep separate accounts
+/// (PayPal and Venmo, GitHub and npm, Yahoo and AOL, Facebook and
+/// Instagram, Amazon Japan) and short-link or media domains with
+/// no sign-in (t.co, redd.it) stay out.
 const List<Set<String>> _relatedDomainGroups = [
   {'apple.com', 'icloud.com', 'me.com', 'mac.com'},
   {
@@ -219,29 +223,19 @@ const List<Set<String>> _relatedDomainGroups = [
     'amazon.de',
     'amazon.fr',
     'amazon.ca',
-    'amazon.co.jp',
     'audible.com',
     'goodreads.com',
   },
-  {
-    'meta.com',
-    'facebook.com',
-    'fb.com',
-    'messenger.com',
-    'instagram.com',
-    'threads.net',
-  },
-  {'x.com', 'twitter.com', 't.co'},
-  {'yahoo.com', 'ymail.com', 'aol.com'},
-  {'paypal.com', 'venmo.com'},
-  {'github.com', 'npmjs.com'},
+  {'facebook.com', 'fb.com', 'messenger.com'},
+  {'instagram.com', 'threads.net'},
+  {'x.com', 'twitter.com'},
+  {'yahoo.com', 'ymail.com'},
   {'atlassian.com', 'bitbucket.org', 'trello.com'},
   {'adobe.com', 'behance.net'},
   {'steampowered.com', 'steamcommunity.com'},
   {'ea.com', 'origin.com'},
   {'ebay.com', 'ebay.co.uk', 'ebay.de'},
   {'wikipedia.org', 'wikimedia.org', 'wiktionary.org'},
-  {'reddit.com', 'redd.it'},
   {'proton.me', 'protonmail.com', 'pm.me'},
 ];
 

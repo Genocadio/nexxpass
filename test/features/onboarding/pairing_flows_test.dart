@@ -475,6 +475,8 @@ void main() {
         home: LinkAccountScreen(enablePolling: true, syncClient: server),
       ),
     );
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('link_show_code')));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 300)),
     );
@@ -513,6 +515,8 @@ void main() {
         ),
       ),
     );
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('link_show_code')));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 300)),
     );

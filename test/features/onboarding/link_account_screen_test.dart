@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:nexxpass/core/constants/settings_store.dart';
 import 'package:nexxpass/features/onboarding/screens/link_account_screen.dart';
 import 'package:nexxpass/services/qr_scanner.dart';
@@ -92,10 +93,23 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Existing Account'), findsOneWidget);
-      expect(find.text('Pair with Active Device'), findsOneWidget);
+      // A phone leads with scanning the other device's code; its own code
+      // (and its pairing session) waits until asked for.
+      expect(find.text('Scan your other device'), findsOneWidget);
+      final scan = tester.getTopLeft(
+        find.byKey(const Key('link_scan_primary')),
+      );
+      final show = tester.getTopLeft(find.byKey(const Key('link_show_code')));
+      expect(scan.dy, lessThan(show.dy));
+      expect(find.text('Pair with Active Device'), findsNothing);
+      expect(find.byType(QrImageView), findsNothing);
       expect(find.text('RESTORE OPTIONS'), findsOneWidget);
-      expect(find.text('Scan QR Code'), findsOneWidget);
       expect(find.text('Import Recovery File'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('link_show_code')));
+      await tester.pumpAndSettle();
+      expect(find.text('Pair with Active Device'), findsOneWidget);
+      expect(find.byKey(const Key('link_scan_instead')), findsOneWidget);
     });
 
     testWidgets(

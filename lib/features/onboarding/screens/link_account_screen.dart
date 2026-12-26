@@ -82,6 +82,23 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   String? _activeSasCode;
   bool _isCheckingRelay = false;
 
+  /// The secret in this device's own pairing QR (`ps=`), new with each QR.
+  List<int>? _qrSecret;
+
+  /// The secret from a scanned `pair-invite` QR.
+  List<int>? _inviteSecret;
+
+  /// Credentials arrive keyed to one of these secrets; nothing else is
+  /// accepted, so the server that relays them cannot write its own.
+  void _replaceSecret(List<int>? old, List<int>? next, bool invite) {
+    old?.fillRange(0, old.length, 0);
+    if (invite) {
+      _inviteSecret = next;
+    } else {
+      _qrSecret = next;
+    }
+  }
+
   /// Part-file extensions cannot call the protected [setState]; they call
   /// this instead.
   void _setState(VoidCallback fn) => setState(fn);
@@ -121,6 +138,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   void dispose() {
     _pollTimer?.cancel();
     _autoRotateTimer?.cancel();
+    _replaceSecret(_qrSecret, null, false);
+    _replaceSecret(_inviteSecret, null, true);
     if (widget.syncClient == null) {
       _syncClient.close();
     }
@@ -542,17 +561,11 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                             const SizedBox(height: 8),
                           ] else if (_pendingEncryptedPayload != null) ...[
                             FilledButton.icon(
-                              icon: Icon(
-                                _pendingEncryptedPayload!.startsWith('x25519.')
-                                    ? Icons.lock_open_rounded
-                                    : Icons.pin_rounded,
+                              icon: const Icon(
+                                Icons.lock_open_rounded,
                                 size: 18,
                               ),
-                              label: Text(
-                                _pendingEncryptedPayload!.startsWith('x25519.')
-                                    ? 'Enter Master Password'
-                                    : 'Enter PIN & Master Password',
-                              ),
+                              label: const Text('Enter Master Password'),
                               onPressed: () => _handlePendingPayload(
                                 _pendingEncryptedPayload!,
                               ),

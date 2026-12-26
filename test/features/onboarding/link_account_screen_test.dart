@@ -289,6 +289,7 @@ void main() {
       const pairingId = '9a8b7c6d-5e4f-4321-9012-3456789abcde';
       final deviceId = SyncCrypto.instance.deviceId;
 
+      final secret = SyncCrypto.newPairingSecret();
       final payload = {
         'account_id': sampleData.accountId,
         'key_version': 1,
@@ -300,15 +301,17 @@ void main() {
         payload: payload,
         pairingId: pairingId,
         deviceId: deviceId,
+        pairingSecret: secret,
       );
 
-      expect(encrypted, startsWith('x25519.$pairingId.'));
+      expect(encrypted, startsWith('x25519s.$pairingId.'));
       expect(encrypted.split('.').length, 6);
 
       final decrypted = await SyncCrypto.instance
           .decryptPairingPayloadWithPrivateKey(
             encryptedString: encrypted,
             deviceId: deviceId,
+            pairingSecret: secret,
           );
       expect(decrypted['account_id'], sampleData.accountId);
       expect(decrypted['key_version'], 1);

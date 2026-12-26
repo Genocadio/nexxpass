@@ -837,6 +837,7 @@ class SyncClient {
     required String deviceX25519Pub,
     required String deviceLabel,
     String? inviteId,
+    String? inviteProof,
   }) async {
     final body = {
       'target_account_id': targetAccountId,
@@ -845,6 +846,8 @@ class SyncClient {
       'device_x25519_pub': deviceX25519Pub,
       'device_label': deviceLabel,
       if (inviteId != null && inviteId.isNotEmpty) 'invite_id': inviteId,
+      if (inviteProof != null && inviteProof.isNotEmpty)
+        'invite_proof': inviteProof,
     };
 
     final uri = Uri.parse('$baseUrl/v1/pairings');

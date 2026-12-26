@@ -72,6 +72,7 @@ void main() {
       );
       final wrapB64u = SyncCrypto.base64UrlNoPad(wrapBytes);
 
+      final secret = SyncCrypto.newPairingSecret();
       final payload = {
         'account_id': SyncCrypto.instance.accountIdBase64Url,
         'key_version': 1,
@@ -83,16 +84,18 @@ void main() {
         payload: payload,
         pairingId: pairingId,
         deviceId: deviceId,
+        pairingSecret: secret,
       );
 
-      // Verify format
-      expect(encrypted, startsWith('x25519.$pairingId.'));
+      // Verify format: keyed to the QR's pairing secret.
+      expect(encrypted, startsWith('x25519s.$pairingId.'));
 
       // New device decrypts relay payload
       final decrypted = await SyncCrypto.instance
           .decryptPairingPayloadWithPrivateKey(
             encryptedString: encrypted,
             deviceId: deviceId,
+            pairingSecret: secret,
           );
 
       expect(decrypted['account_id'], SyncCrypto.instance.accountIdBase64Url);
@@ -117,12 +120,14 @@ void main() {
           await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;
       const pairingId = '9a8b7c6d-5e4f-4321-9012-3456789abcde';
       final deviceId = SyncCrypto.instance.deviceId;
+      final secret = SyncCrypto.newPairingSecret();
 
       final encrypted = await SyncCrypto.encryptPairingPayloadWithPublicKey(
         remoteX25519PubB64u: targetXPub,
         payload: {'account_id': 'test'},
         pairingId: pairingId,
         deviceId: deviceId,
+        pairingSecret: secret,
       );
 
       // Decrypting with wrong deviceId fails AAD verification
@@ -130,8 +135,81 @@ void main() {
         () => SyncCrypto.instance.decryptPairingPayloadWithPrivateKey(
           encryptedString: encrypted,
           deviceId: '00000000-0000-0000-0000-000000000000',
+          pairingSecret: secret,
         ),
         throwsA(isA<Exception>()),
+      );
+    });
+
+    test(
+      'Relay forgery: a payload made without the QR secret is refused',
+      () async {
+        // The server relays the payload and knows the new device's public
+        // key, but never sees the secret in the QR: anything it writes, or
+        // alters, fails to decrypt.
+        await SyncCrypto.instance.init();
+        final targetXPub =
+            await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;
+        const pairingId = '9a8b7c6d-5e4f-4321-9012-3456789abcde';
+        final deviceId = SyncCrypto.instance.deviceId;
+        final qrSecret = SyncCrypto.newPairingSecret();
+
+        final forged = await SyncCrypto.encryptPairingPayloadWithPublicKey(
+          remoteX25519PubB64u: targetXPub,
+          payload: {'account_id': 'attacker', 'wrap': 'AAAA'},
+          pairingId: pairingId,
+          deviceId: deviceId,
+          pairingSecret: SyncCrypto.newPairingSecret(),
+        );
+        await expectLater(
+          SyncCrypto.instance.decryptPairingPayloadWithPrivateKey(
+            encryptedString: forged,
+            deviceId: deviceId,
+            pairingSecret: qrSecret,
+          ),
+          throwsA(anything),
+        );
+
+        // Flipping one ciphertext byte of a genuine payload fails too.
+        final genuine = await SyncCrypto.encryptPairingPayloadWithPublicKey(
+          remoteX25519PubB64u: targetXPub,
+          payload: {'account_id': 'real'},
+          pairingId: pairingId,
+          deviceId: deviceId,
+          pairingSecret: qrSecret,
+        );
+        final parts = genuine.split('.');
+        final body = SyncCrypto.decodeBase64Url(parts[5]);
+        body[0] ^= 0x01;
+        parts[5] = SyncCrypto.base64UrlNoPad(body);
+        await expectLater(
+          SyncCrypto.instance.decryptPairingPayloadWithPrivateKey(
+            encryptedString: parts.join('.'),
+            deviceId: deviceId,
+            pairingSecret: qrSecret,
+          ),
+          throwsA(anything),
+        );
+      },
+    );
+
+    test('Relay: the old unkeyed format is recognised and refused', () async {
+      const old = 'x25519.9a8b7c6d-5e4f-4321-9012-3456789abcde.a.b.c.d';
+      expect(SyncCrypto.isOutdatedPairingPayload(old), isTrue);
+      await expectLater(
+        SyncCrypto.instance.decryptPairingPayloadWithPrivateKey(
+          encryptedString: old,
+          deviceId: SyncCrypto.instance.deviceId,
+          pairingSecret: SyncCrypto.newPairingSecret(),
+        ),
+        throwsA(isA<FormatException>()),
+      );
+      expect(SyncCrypto.pairingSecretFromQr(null), isNull);
+      expect(SyncCrypto.pairingSecretFromQr('c2hvcnQ'), isNull);
+      final secret = SyncCrypto.newPairingSecret();
+      expect(
+        SyncCrypto.pairingSecretFromQr(SyncCrypto.base64UrlNoPad(secret)),
+        secret,
       );
     });
   });

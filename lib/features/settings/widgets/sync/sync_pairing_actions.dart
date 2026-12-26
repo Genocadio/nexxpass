@@ -116,6 +116,27 @@ extension _SyncPairingActions on _SyncSettingsScreenState {
         final newDeviceLabel = uri.queryParameters['label'] ?? 'New Device';
         final edPub = uri.queryParameters['ed_pub'];
         final xPub = uri.queryParameters['x_pub'];
+        // Keys the credentials sent back, so only the device showing this
+        // QR can read them, and the server cannot write in their place.
+        final pairingSecret = SyncCrypto.pairingSecretFromQr(
+          uri.queryParameters['ps'],
+        );
+
+        if (newDeviceId.isNotEmpty && pairingSecret == null) {
+          if (mounted) {
+            AppToast.snack(
+              context,
+              const SnackBar(
+                content: Text(
+                  'Update NexxPass on the new device, then show its code '
+                  'again.',
+                ),
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
+          }
+          return;
+        }
 
         if (newDeviceId.isEmpty) {
           if (mounted) {
@@ -139,6 +160,7 @@ extension _SyncPairingActions on _SyncSettingsScreenState {
               deviceLabel: newDeviceLabel,
               deviceEd25519Pub: edPub,
               deviceX25519Pub: xPub,
+              pairingSecret: pairingSecret!,
               syncClient: _syncClient,
             ),
           );

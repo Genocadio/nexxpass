@@ -275,6 +275,7 @@ The sync server acts as a strictly zero-knowledge dumb store for authenticated c
    - Device revocation (`DELETE /v1/devices/{device_id}`) records `revoked_at` and `revoked_reason`, deletes target key wraps, and invalidates active sync sessions.
    - Every authenticated device response attaches an offline lease header set: `x-nexxpass-server-time`, `x-nexxpass-lease-expires`, `x-nexxpass-lease-ttl: 604800` (7 days), and an HMAC-SHA256 lease token (`x-nexxpass-lease-token`). Devices that remain offline beyond 7 days must reconnect to re-validate their lease before local vault operations continue.
    - Remote wipe signal: If a revoked device attempts to contact the server, the server responds with `403 Forbidden` (`device_revoked`) and attaches `x-nexxpass-wipe-vault: true`.
+     *Client, Dec 2026:* the app does not act on it. A `device_revoked` answer is unsigned server text and the server also revokes on its own (inactivity, unfinished first sync, compromise deadline), so the client turns sync off and clears its sync keys but keeps the local vault (`SyncEngine.handleDeviceRevoked`); only the user's own "remove this device" wipes it.
    - Disabling sync (`POST /v1/accounts/disable-sync`): Immediately purges all server-side items, history, attachments, wraps, and sessions, marks other devices as revoked (`sync_disabled`), and broadcasts revocation over SSE.
 
 4. **Background Maintenance & Advisory Locking (`maintenance.rs`)**:

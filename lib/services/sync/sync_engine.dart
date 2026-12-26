@@ -60,9 +60,9 @@ class SyncEngine {
   /// Short, secret-free diagnostic reason for the latest [SyncState.error].
   final ValueNotifier<String?> lastErrorNotifier = ValueNotifier<String?>(null);
 
-  /// Fires `true` when this device has wiped its local vault (e.g. after being
-  /// revoked/rejected by the server or opting out as a non-last synced device)
-  /// so the root app resets cleanly to the onboarding/setup screen.
+  /// Fires `true` when this device has wiped its local vault (the user removed
+  /// this device from sync) so the root app resets cleanly to the
+  /// onboarding/setup screen.
   final ValueNotifier<bool> localVaultWipedNotifier = ValueNotifier<bool>(
     false,
   );
@@ -369,12 +369,15 @@ class SyncEngine {
     return msg.contains('device_revoked') || msg.contains('sync_disabled');
   }
 
-  /// Disables cloud sync and clears only the per-device session signing key
-  /// when the server reports `device_revoked`.
-  /// Handles a revoked/rejected device session or a non-last device opting out
-  /// of sync: clears all sync credentials, optionally wipes the local vault
-  /// database, and notifies the root app to reset to the setup screen.
-  Future<void> handleDeviceRevoked({bool wipeLocalVault = true}) async {
+  /// Handles a revoked device session or a non-last device opting out of
+  /// sync: turns sync off and clears every sync credential.
+  ///
+  /// The local vault is kept unless [wipeLocalVault] is set, which only the
+  /// user's own "remove this device" actions do. A `device_revoked` answer is
+  /// unsigned server text, and the server also revokes on its own (inactivity,
+  /// an unfinished first sync, a compromise deadline), so it never deletes the
+  /// vault: the user re-pairs or turns sync back on, and nothing local is lost.
+  Future<void> handleDeviceRevoked({bool wipeLocalVault = false}) async {
     _debounceTimer?.cancel();
     _keyRotatedElsewhere = false;
     stopLiveEvents();

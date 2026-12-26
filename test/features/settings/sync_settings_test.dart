@@ -418,5 +418,27 @@ void main() {
         expect(SettingsStore.syncIdentityPrivateKey, isEmpty);
       },
     );
+
+    test(
+      'a revocation reported by the server never wipes the local vault',
+      () async {
+        final fake = VaultService.instance as FakeVaultService;
+        fake.wipeCount = 0;
+        SyncEngine.instance.localVaultWipedNotifier.value = false;
+        SettingsStore.syncEnabled = true;
+
+        // The path every server `device_revoked` answer takes.
+        await SyncEngine.instance.handleDeviceRevoked();
+
+        expect(SettingsStore.syncEnabled, isFalse);
+        expect(fake.wipeCount, 0);
+        expect(SyncEngine.instance.localVaultWipedNotifier.value, isFalse);
+
+        // Only the user's own "remove this device" asks for the wipe.
+        await SyncEngine.instance.handleDeviceRevoked(wipeLocalVault: true);
+        expect(fake.wipeCount, 1);
+        SyncEngine.instance.localVaultWipedNotifier.value = false;
+      },
+    );
   });
 }

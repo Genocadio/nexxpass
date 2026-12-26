@@ -19,6 +19,12 @@ class FakeVaultService extends VaultService {
     String unlockPassword = 'testpassword123',
   }) : _masterPassword = unlockPassword;
 
+  /// How many times the local vault was wiped.
+  int wipeCount = 0;
+
+  @override
+  Future<void> wipeLocalVault() async => wipeCount++;
+
   String _masterPassword;
   bool hasVault;
   bool _isUnlocked = false;

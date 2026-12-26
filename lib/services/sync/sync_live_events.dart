@@ -16,7 +16,7 @@ class SyncLiveChanged extends SyncLiveEvent {
   final int? seq;
 }
 
-/// This device was revoked. The next sync request gets the signed
+/// This device was revoked. The next signed sync request gets the
 /// `device_revoked` answer and runs the usual revocation handling, so the
 /// event itself is only a wake-up.
 class SyncLiveRevoked extends SyncLiveEvent {

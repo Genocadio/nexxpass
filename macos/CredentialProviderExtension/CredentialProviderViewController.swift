@@ -91,24 +91,7 @@ class CredentialProviderViewController: ASCredentialProviderViewController {
         return payload.identities
     }
 
-    // MARK: - Strict Host & Registrable Domain (eTLD+1) Matching (Fix D)
-
-    private static let multiPartPublicSuffixes: Set<String> = [
-        "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "net.uk",
-        "com.au", "net.au", "org.au", "edu.au", "gov.au",
-        "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp",
-        "co.nz", "org.nz", "net.nz", "govt.nz",
-        "co.za", "org.za", "gov.za",
-        "com.br", "org.br", "gov.br",
-        "com.sg", "edu.sg", "gov.sg",
-        "co.rw", "gov.rw", "ac.rw", "org.rw",
-        "co.ke", "or.ke", "go.ke",
-        "co.in", "net.in", "org.in", "gov.in",
-        "com.mx", "org.mx", "gob.mx",
-        "com.cn", "net.cn", "org.cn", "gov.cn",
-        "com.hk", "org.hk", "edu.hk", "gov.hk",
-        "com.tw", "org.tw", "edu.tw", "gov.tw"
-    ]
+    // MARK: - Strict host matching (the rule `rust/src/api/match_ranks.rs` uses)
 
     /// Normalizes a URL or domain string to a clean lowercase hostname without scheme, port, or `www.`.
     static func normalizeHost(_ raw: String) -> String {
@@ -146,51 +129,26 @@ class CredentialProviderViewController: ASCredentialProviderViewController {
         return true
     }
 
-    /// Computes the registrable domain (`eTLD+1`) for a normalized hostname.
-    /// Returns empty string if the host is a bare TLD or invalid.
-    static func registrableDomain(for normalizedHost: String) -> String {
-        guard !normalizedHost.isEmpty else { return "" }
-        if isIPv4Address(normalizedHost) || normalizedHost == "localhost" {
-            return normalizedHost
-        }
-
-        let labels = normalizedHost.split(separator: ".").map(String.init)
-        guard labels.count >= 2 else { return "" }
-
-        let lastTwo = "\(labels[labels.count - 2]).\(labels[labels.count - 1])"
-        if multiPartPublicSuffixes.contains(lastTwo) {
-            guard labels.count >= 3 else { return "" }
-            return "\(labels[labels.count - 3]).\(lastTwo)"
-        }
-        return lastTwo
-    }
-
-    /// Strict anti-phishing domain match:
-    /// Matches ONLY on exact normalized host equality or identical registrable domain (`eTLD+1`).
-    /// Never uses substring matching (`evil-github.com` and `github.com.attacker.com` are rejected).
+    /// Strict anti-phishing host match, the same rule as the app's own
+    /// autofill (`domain_match_score` in `rust/src/api/match_ranks.rs`):
+    /// the exact host, or a subdomain of the host the credential was saved on
+    /// (`example.com` covers `auth.example.com`). A credential saved on one
+    /// subdomain never covers the parent or a sibling, so a login for
+    /// `victim.github.io` is never offered on `attacker.github.io`, with no
+    /// public-suffix list to keep up to date. Never a substring match
+    /// (`evil-github.com` and `github.com.attacker.com` are rejected), and IP
+    /// addresses match only exactly.
     static func domainsMatch(credentialDomain: String, requestedIdentifier: String) -> Bool {
         let credHost = normalizeHost(credentialDomain)
         let reqHost = normalizeHost(requestedIdentifier)
         guard !credHost.isEmpty, !reqHost.isEmpty else { return false }
-
         if credHost == reqHost {
             return true
         }
-
-        // IP addresses must match exactly
         if isIPv4Address(credHost) || isIPv4Address(reqHost) {
             return false
         }
-
-        let credETLDPlus1 = registrableDomain(for: credHost)
-        let reqETLDPlus1 = registrableDomain(for: reqHost)
-        guard !credETLDPlus1.isEmpty, credETLDPlus1 == reqETLDPlus1 else {
-            return false
-        }
-
-        let credIsSubOrExact = (credHost == credETLDPlus1) || credHost.hasSuffix(".\(credETLDPlus1)")
-        let reqIsSubOrExact = (reqHost == reqETLDPlus1) || reqHost.hasSuffix(".\(reqETLDPlus1)")
-        return credIsSubOrExact && reqIsSubOrExact
+        return credHost.contains(".") && reqHost.hasSuffix(".\(credHost)")
     }
 
     private func findMatchingCredentials(

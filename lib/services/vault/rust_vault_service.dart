@@ -187,6 +187,18 @@ class RustVaultService extends VaultService
     }
   }
 
+  /// Takes the epoch of the session just opened as the baseline. Read
+  /// straight from Rust: going through [lockEpoch] would compare it with the
+  /// baseline of the previous session, which every lock since has raised, and
+  /// treat this fresh unlock as an unexpected lock.
+  Future<void> _adoptCurrentLockEpoch() async {
+    try {
+      _lastKnownEpoch = (await rust.vaultLockEpoch()).toInt();
+    } catch (_) {
+      _lastKnownEpoch = 0;
+    }
+  }
+
   @override
   Future<int> lockEpoch() async {
     try {
@@ -282,7 +294,7 @@ class RustVaultService extends VaultService
         timeoutSeconds: SettingsStore.autoLockTimeout,
         lockOnScreenLock: SettingsStore.lockOnScreenLock,
       );
-      _lastKnownEpoch = await lockEpoch();
+      await _adoptCurrentLockEpoch();
       perfLog('vault.unlockRust completed in ${started.elapsedMilliseconds}ms');
       try {
         await SettingsStore.loadSecureKeys();
@@ -438,7 +450,7 @@ class RustVaultService extends VaultService
         timeoutSeconds: SettingsStore.autoLockTimeout,
         lockOnScreenLock: SettingsStore.lockOnScreenLock,
       );
-      _lastKnownEpoch = await lockEpoch();
+      await _adoptCurrentLockEpoch();
       perfLog(
         'vault.unlockBiometricRust completed in ${started.elapsedMilliseconds}ms',
       );

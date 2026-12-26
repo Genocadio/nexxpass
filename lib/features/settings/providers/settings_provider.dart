@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -208,16 +206,18 @@ final macOsLiveAccentColorProvider = StateProvider<Color?>((ref) {
 });
 
 /// Whether system AutoFill can be offered: always off macOS; on macOS only
-/// in a team-signed copy (docs/macos-no-devlicense.md).
+/// in a team-signed copy (docs/macos-no-devlicense.md). Keyed on the
+/// platform the interface is drawn for (the host OS in the app), so tests
+/// of the Mac interface behave the same on any machine.
 final systemAutofillAvailableProvider = Provider<bool>((ref) {
-  if (kIsWeb || !Platform.isMacOS) return true;
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.macOS) return true;
   return ref.watch(_macTeamSignedProvider);
 });
 
 /// Whether Touch ID unlock can be turned on: always off macOS; on macOS in
 /// a team-signed copy, or a Debug build (which keeps its own key store).
 final biometricUnlockAvailableProvider = Provider<bool>((ref) {
-  if (kIsWeb || !Platform.isMacOS) return true;
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.macOS) return true;
   return ref.watch(_macTeamSignedProvider) || ref.watch(_macDebugBuildProvider);
 });
 

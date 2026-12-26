@@ -371,6 +371,61 @@ void main() {
       expect(SettingsStore.recoveryFileSavedAt, isNull);
     });
 
+    test(
+      'a rotated or paired keyring forgets the saved recovery file',
+      () async {
+        SettingsStore.syncSecretsReadOverride = () async => null;
+        SettingsStore.syncSecretsWriteOverride = (_) async {};
+        addTearDown(() {
+          SettingsStore.syncSecretsReadOverride = null;
+          SettingsStore.syncSecretsWriteOverride = null;
+        });
+        await SettingsStore.setSyncKeyring(
+          activeKey: 'key-one',
+          activeVersion: 1,
+        );
+        SettingsStore.recoveryFileSavedAt = DateTime(2026, 12, 1);
+
+        // A pending rotation key alone leaves the active key, and the file.
+        await SettingsStore.setSyncKeyring(
+          activeKey: 'key-one',
+          activeVersion: 1,
+          pendingKey: 'key-two',
+          pendingVersion: 2,
+        );
+        expect(SettingsStore.recoveryFileSavedAt, isNotNull);
+
+        await SettingsStore.setSyncKeyring(
+          activeKey: 'key-two',
+          activeVersion: 2,
+        );
+        expect(SettingsStore.recoveryFileSavedAt, isNull);
+      },
+    );
+
+    test('a keyring that fails to save keeps the recovery date', () async {
+      SettingsStore.syncSecretsReadOverride = () async => null;
+      SettingsStore.syncSecretsWriteOverride = (_) async {};
+      addTearDown(() {
+        SettingsStore.syncSecretsReadOverride = null;
+        SettingsStore.syncSecretsWriteOverride = null;
+      });
+      await SettingsStore.setSyncKeyring(
+        activeKey: 'key-one',
+        activeVersion: 1,
+      );
+      SettingsStore.recoveryFileSavedAt = DateTime(2026, 12, 1);
+      SettingsStore.syncSecretsWriteOverride = (_) async =>
+          throw StateError('disk full');
+
+      final ok = await SettingsStore.setSyncKeyring(
+        activeKey: 'key-two',
+        activeVersion: 2,
+      );
+      expect(ok, isFalse);
+      expect(SettingsStore.recoveryFileSavedAt, isNotNull);
+    });
+
     testWidgets(
       'SyncSettingsScreen renders device sessions and allows revoking remote device',
       (tester) async {

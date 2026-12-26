@@ -409,6 +409,7 @@ class SettingsStore {
         : pendingVersion;
     try {
       await _persistSyncSecrets();
+      if (previous.$1 != _inMemorySyncVaultKey) recoveryFileSavedAt = null;
       return true;
     } catch (e) {
       _inMemorySyncVaultKey = previous.$1;
@@ -421,9 +422,9 @@ class SettingsStore {
   }
 
   /// When a recovery file for the current sync key was saved, or null if
-  /// none was. A new sync key (rotation, another account, leaving sync)
-  /// clears it in [setSyncVaultKeySecure]: an older file no longer opens
-  /// this vault's sync account.
+  /// none was. A new sync key (rotation, pairing, another account, leaving
+  /// sync) clears it in [setSyncVaultKeySecure] and [setSyncKeyring]: an
+  /// older file no longer opens this vault's sync account.
   static DateTime? get recoveryFileSavedAt {
     if (_prefs == null) return _inMemoryRecoveryFileSavedAt;
     final ms = _prefs?.getInt('recovery_file_saved_at');

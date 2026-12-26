@@ -97,6 +97,7 @@ class _NexxPassBootstrapState extends State<NexxPassBootstrap> {
       // AutofillService can reach the Rust bridge without a background engine.
       registerAutofillBridgeHandler();
       followBlocklistOnAndroid();
+      unawaited(moveExcludedAppsToBlocklist());
       // Seed the router's vault-existence answer so its redirect can stay
       // synchronous — it used to await a disk probe on every navigation.
       // Bounded, because startup must never hang on a slow plugin call.

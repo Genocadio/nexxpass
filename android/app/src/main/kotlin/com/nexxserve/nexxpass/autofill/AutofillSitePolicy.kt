@@ -20,6 +20,15 @@ internal data class AutofillSitePolicy(
         private val LOOPBACK = setOf("localhost", "127.0.0.1", "::1", "[::1]")
 
         /**
+         * The blocklist entries that name an app (an Android package ID):
+         * NexxPass stays out of those apps entirely, whatever page a browser
+         * among them shows ([AutofillSkipList.shouldSkip]). Domain entries
+         * are matched per page by [isBlocked].
+         */
+        fun blockedPackages(blocked: Collection<String>): Set<String> =
+            blocked.mapNotNull { AutofillSkipList.normalizePackageName(it) }.toSet()
+
+        /**
          * Whether [site] (a page's verified domain, or an app's package) is
          * on [blocked], by the app's rule: the entry itself or any of its
          * subdomains (`SettingsStore.isDomainBlacklisted`).

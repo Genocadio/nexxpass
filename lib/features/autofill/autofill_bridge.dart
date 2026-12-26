@@ -78,6 +78,29 @@ void followBlocklistOnAndroid() {
   SettingsStore.captureBlacklistChanges.addListener(push);
 }
 
+/// Moves the former Android "Excluded apps" list into the blocklist, once:
+/// the blocklist is the one list now, and an app on it is kept out just as
+/// an excluded app was. The old list is emptied only after the blocklist
+/// holds every entry; until then Android still honours both.
+Future<void> moveExcludedAppsToBlocklist() async {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+  try {
+    final service = AutofillPlatformService.instance;
+    final excluded = await service.getExcludedPackages();
+    if (excluded.isEmpty) return;
+    SettingsStore.captureBlacklist = [
+      ...SettingsStore.captureBlacklist,
+      ...excluded,
+    ];
+    final held = SettingsStore.captureBlacklist;
+    if (excluded.every(held.contains)) {
+      await service.setExcludedPackages(const []);
+    }
+  } catch (e) {
+    debugPrint('[Autofill] Excluded apps not moved yet: $e');
+  }
+}
+
 void registerAutofillBridgeHandler() {
   kAutofillBridgeChannel.setMethodCallHandler(_handleAutofillCall);
   // The AutofillService treats a silent bridge as a locked vault, so this line

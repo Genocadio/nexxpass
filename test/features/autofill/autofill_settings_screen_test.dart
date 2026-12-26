@@ -1,6 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nexxpass/features/autofill/autofill_bridge.dart';
+import 'package:nexxpass/core/constants/settings_store.dart';
 import 'package:nexxpass/features/autofill/autofill_platform_service.dart';
 import 'package:nexxpass/features/autofill/screens/autofill_settings_screen.dart';
 
@@ -175,45 +178,66 @@ void main() {
       expect(find.textContaining('Keyboard toolbar'), findsOneWidget);
     });
 
-    testWidgets('excluded apps can be added and removed on Android', (
+    testWidgets('apps go on the one blocklist, picked from installed apps', (
       WidgetTester tester,
     ) async {
       // The whole settings list on screen at once (it is lazily built).
       tester.view.physicalSize = const Size(1080, 3200);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
+      SettingsStore.captureBlacklist = const [];
+      addTearDown(() => SettingsStore.captureBlacklist = const []);
       final fake = FakeAutofillPlatformService()
         ..installedApps = [
           {'packageName': 'com.mybank.mobile', 'label': 'My Bank'},
         ];
+      final previous = AutofillPlatformService.instance;
+      AutofillPlatformService.instance = fake;
+      addTearDown(() => AutofillPlatformService.instance = previous);
       await tester.pumpWidget(wrap(fake));
       await tester.pumpAndSettle();
 
-      await tester.ensureVisible(
-        find.byKey(const Key('autofill_add_excluded_app')),
-      );
+      // No second list: Autofill opens the same blocklist as Security.
+      expect(find.text('Excluded apps'), findsNothing);
+      await tester.ensureVisible(find.byKey(const Key('autofill_blocklist')));
       await tester.pumpAndSettle();
-      expect(find.text('Excluded apps'), findsOneWidget);
-
-      await tester.tap(find.byKey(const Key('autofill_add_excluded_app')));
+      await tester.tap(find.byKey(const Key('autofill_blocklist')));
       await tester.pumpAndSettle();
 
-      // Pick installed app from the dialog list.
+      await tester.tap(find.byKey(const Key('blocklist_add_app')));
+      await tester.pumpAndSettle();
       expect(find.text('My Bank'), findsOneWidget);
       await tester.tap(find.text('My Bank'));
       await tester.pumpAndSettle();
 
-      expect(fake.excludedPackages, ['com.mybank.mobile']);
-      await tester.ensureVisible(find.text('com.mybank.mobile'));
-      await tester.pumpAndSettle();
+      expect(SettingsStore.captureBlacklist, ['com.mybank.mobile']);
       expect(find.text('com.mybank.mobile'), findsOneWidget);
 
-      // Remove the excluded app via its chip delete icon.
-      await tester.tap(find.byIcon(Icons.close_rounded));
+      await tester.tap(find.byTooltip('Remove'));
       await tester.pumpAndSettle();
+      expect(SettingsStore.captureBlacklist, isEmpty);
+    });
 
-      expect(fake.excludedPackages, isEmpty);
-      expect(find.text('com.mybank.mobile'), findsNothing);
+    test('former excluded apps move onto the blocklist once', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      SettingsStore.captureBlacklist = const ['bank.example'];
+      addTearDown(() => SettingsStore.captureBlacklist = const []);
+      final fake = FakeAutofillPlatformService()
+        ..excludedPackages = ['com.mybank.mobile'];
+      final previous = AutofillPlatformService.instance;
+      AutofillPlatformService.instance = fake;
+      addTearDown(() => AutofillPlatformService.instance = previous);
+
+      await moveExcludedAppsToBlocklist();
+
+      expect(SettingsStore.captureBlacklist, [
+        'bank.example',
+        'com.mybank.mobile',
+      ]);
+      expect(fake.excludedPackages, isEmpty, reason: 'old list emptied');
+      await moveExcludedAppsToBlocklist();
+      expect(SettingsStore.captureBlacklist, hasLength(2));
     });
   });
 }

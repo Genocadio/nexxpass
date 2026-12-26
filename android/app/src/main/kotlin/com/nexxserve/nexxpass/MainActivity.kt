@@ -309,7 +309,7 @@ class MainActivity : FlutterFragmentActivity() {
                     result.success(null)
                 }
                 "getExcludedPackages" -> {
-                    val list = AutofillPrefs.excludedPackages(this).sorted()
+                    val list = AutofillPrefs.legacyExcludedPackages(this).sorted()
                     result.success(list)
                 }
                 "setBlockedSites" -> {

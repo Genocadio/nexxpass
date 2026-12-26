@@ -33,7 +33,7 @@ import com.nexxserve.nexxpass.autofill.AutofillPrefs.PREF_FILE
 import com.nexxserve.nexxpass.autofill.AutofillPrefs.PREF_FILL_ENABLED
 import com.nexxserve.nexxpass.autofill.AutofillPrefs.blockedSites
 import com.nexxserve.nexxpass.autofill.AutofillValueExtractor.extractDomain
-import com.nexxserve.nexxpass.autofill.AutofillPrefs.excludedPackages
+import com.nexxserve.nexxpass.autofill.AutofillPrefs.blockedPackages
 import com.nexxserve.nexxpass.autofill.AutofillPrefs.saveOffersEnabled
 import com.nexxserve.nexxpass.autofill.AutofillPrefs.useInlineSuggestions
 import com.nexxserve.nexxpass.autofill.AutofillSaveInfoBuilder.attachCardSaveInfo
@@ -157,7 +157,7 @@ class NexxPassAutofillService : AutofillService() {
         if (AutofillSkipList.shouldSkip(
                 packageName,
                 structure.activityComponent?.className,
-                excludedPackages(this)
+                blockedPackages(this)
             )
         ) {
             return reply.send(null, FillOutcome.SKIPPED_SCREEN)
@@ -485,7 +485,7 @@ class NexxPassAutofillService : AutofillService() {
                     unlockPkg,
                     unlockClass,
                     form.formKind,
-                    excludedPackages(this)
+                    blockedPackages(this)
                 )
             ) {
                 false

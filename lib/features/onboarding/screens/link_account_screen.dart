@@ -243,19 +243,10 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                                   const SizedBox(height: 14),
                                   if (_activeSasCode != null &&
                                       _pendingEncryptedPayload == null) ...[
-                                    Row(
-                                      children: [
-                                        PairingCodeView(
-                                          _activeSasCode!,
-                                          size: 26,
-                                        ),
-                                        const Spacer(),
-                                        const PairingCodeStyleSwitch(),
-                                      ],
-                                    ),
+                                    PairingCodeView(_activeSasCode!, size: 26),
                                     const SizedBox(height: 4),
                                     Text(
-                                      'Tap this code on your other device',
+                                      'Tap this on your other device',
                                       style: theme.textTheme.bodySmall
                                           ?.copyWith(
                                             color: theme
@@ -525,10 +516,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                                 children: [
                                   PairingCodeView(_activeSasCode!, size: 28),
                                   const SizedBox(height: 8),
-                                  const PairingCodeStyleSwitch(),
-                                  const SizedBox(height: 8),
                                   Text(
-                                    'Tap this code on your other device',
+                                    'Tap this on your other device',
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
                                       fontSize: 12,

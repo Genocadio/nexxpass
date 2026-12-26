@@ -712,7 +712,7 @@ These features have code in place but need further integration or testing.
 - Server rate limits honoured (`429` → wait `retry_after_s`); offline lease and server-clock correction (`SyncLease`), warning after 7 days without contact
 - Sync key rotation (`SyncRotation`, "Change sync key" in Sync settings): follow from other devices, start/sweep/complete from this one; `master_password_change` mode not used by the client (see the sync plan §11.3)
 - Android background sync (`BackgroundSync`, WorkManager every 30 min + after leaving the app with unsent edits); it only wakes a running, unlocked engine and never touches storage when locked
-- Pairing confirmation by matching: the approving device taps the new device's code among three (numbers or emoji)
+- Pairing confirmation by matching: the new device shows one number (0–99) or one emoji, decided by the pairing code so both devices agree; the approving device taps it among three of the same kind
 - Protocol v1 specification: per-device Ed25519 request signing, X25519 key wraps, outbox mutation queue
 - Enforces TLS/HTTPS for remote sync endpoints
 - Sync credentials are encrypted under the vault DEK; migration from legacy Keystore/preferences storage occurs after unlock

@@ -149,7 +149,7 @@ extension _LinkPasswordDialogs on _LinkAccountScreenState {
                             ),
                             Expanded(
                               child: Text(
-                                'I confirm the 6-digit code matches my primary device',
+                                'I confirm it matches my primary device',
                                 style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,

@@ -372,7 +372,7 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
                 ),
               const SizedBox(height: 12),
               Text(
-                'It shows the same code.',
+                'It shows the same number or emoji.',
                 style: TextStyle(
                   fontSize: 11,
                   color: primaryBlack.withValues(alpha: 0.5),

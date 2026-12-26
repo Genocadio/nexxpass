@@ -457,12 +457,6 @@ class SettingsStore {
       _inMemorySyncProgressStage ??
       'idle';
 
-  /// Pairing codes shown as emoji (true) or numbers (false).
-  static bool get pairingCodeEmoji =>
-      _prefs?.getBool('pairing_code_emoji') ?? false;
-  static set pairingCodeEmoji(bool v) =>
-      _prefs?.setBool('pairing_code_emoji', v);
-
   static set clipboardTimeout(int v) => _prefs?.setInt('clipboard_timeout', v);
   static set autoLockTimeout(int v) => _prefs?.setInt('auto_lock_timeout', v);
   static set flagSecure(bool v) => _prefs?.setBool('flag_secure', v);

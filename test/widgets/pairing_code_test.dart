@@ -2,37 +2,45 @@ import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:nexxpass/core/constants/settings_store.dart';
 import 'package:nexxpass/widgets/pairing_code.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  setUp(() async {
-    SharedPreferences.setMockInitialValues({});
-    await SettingsStore.init();
-    PairingCode.showEmoji.value = false;
-  });
-
-  test('100 distinct emoji, one per pair of digits', () {
+  test('100 distinct emoji, one per value of the last two digits', () {
     expect(PairingCode.emoji, hasLength(100));
     expect(PairingCode.emoji.map((e) => e.$1).toSet(), hasLength(100));
-    expect(PairingCode.emojiOf('000199'), ['🐶', '🐱', '🏠']);
-    expect(PairingCode.digits('123456'), '123 456');
-    expect(PairingCode.spoken('000199', asEmoji: true), 'dog, cat, house');
   });
 
-  test('decoys never share an emoji with the code or each other', () {
+  test('the code picks one number or one emoji, the same on every device', () {
+    // Even hundreds: a number from 0 to 99, without padding.
+    expect(PairingCode.isEmoji('482007'), isFalse);
+    expect(PairingCode.shown('482007'), '7');
+    expect(PairingCode.shown('482042'), '42');
+    expect(PairingCode.spoken('482042'), '42');
+    // Odd hundreds: an emoji.
+    expect(PairingCode.isEmoji('482199'), isTrue);
+    expect(PairingCode.shown('482199'), '🏠');
+    expect(PairingCode.shown('000100'), '🐶');
+    expect(PairingCode.spoken('000101'), 'cat');
+  });
+
+  test('both forms come up', () {
+    final rng = Random(3);
+    final forms = {
+      for (var i = 0; i < 200; i++)
+        PairingCode.isEmoji(rng.nextInt(1000000).toString().padLeft(6, '0')),
+    };
+    expect(forms, {true, false});
+  });
+
+  test('decoys keep the form and never show the code or each other', () {
     final rng = Random(7);
     for (var i = 0; i < 500; i++) {
       final code = rng.nextInt(1000000).toString().padLeft(6, '0');
       final d = PairingCode.decoys(code, random: rng);
       expect(d, hasLength(2));
-      final groups = [code, ...d]
-          .map((c) => [c.substring(0, 2), c.substring(2, 4), c.substring(4)])
-          .toList();
-      for (var g = 0; g < 3; g++) {
-        expect({for (final x in groups) x[g]}, hasLength(3));
-      }
+      final all = [code, ...d];
+      expect(all.map(PairingCode.shown).toSet(), hasLength(3));
+      expect(all.map(PairingCode.isEmoji).toSet(), {PairingCode.isEmoji(code)});
     }
   });
 
@@ -48,33 +56,29 @@ void main() {
     return picks;
   }
 
-  testWidgets('approving means tapping the matching code', (tester) async {
-    final picks = await pumpChoices(tester, '482913');
+  testWidgets('approving means tapping the matching one', (tester) async {
+    final picks = await pumpChoices(tester, '482042');
     expect(find.byType(PairingCodeView), findsNWidgets(3));
-    expect(find.text('482 913'), findsOneWidget);
+    expect(find.text('42'), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('pairing-choice-482913')));
+    await tester.tap(find.byKey(const ValueKey('pairing-choice-482042')));
     expect(picks, [true]);
 
     final wrong = find.byWidgetPredicate(
       (w) =>
           w.key is ValueKey<String> &&
           (w.key! as ValueKey<String>).value.startsWith('pairing-choice-') &&
-          w.key != const ValueKey('pairing-choice-482913'),
+          w.key != const ValueKey('pairing-choice-482042'),
     );
     await tester.tap(wrong.first);
     await tester.tap(find.text('None of these'));
     expect(picks, [true, false, false]);
   });
 
-  testWidgets('the switch shows every code as emoji, and remembers', (
-    tester,
-  ) async {
-    await pumpChoices(tester, '000199');
-    await tester.tap(find.text('😀'));
-    await tester.pump();
+  testWidgets('an emoji code offers three emoji and no switch', (tester) async {
+    await pumpChoices(tester, '000100');
     expect(find.text('🐶'), findsOneWidget);
-    expect(find.text('000 199'), findsNothing);
-    expect(SettingsStore.pairingCodeEmoji, isTrue);
+    expect(find.text('123'), findsNothing);
+    expect(find.text('😀'), findsNothing);
   });
 }

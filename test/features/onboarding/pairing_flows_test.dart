@@ -228,18 +228,13 @@ void main() {
       expect(realInviteUri.contains(observedInviteId!), isTrue);
 
       // 3. Advance Source poll timer -> Source transitions to Confirm New Device
-      // showing the EXACT SAME 6-digit verification code!
+      // showing the same number or emoji as the new device.
       await tester.pump(const Duration(milliseconds: 1600));
       await tester.pump();
       expect(find.text('Confirm new device'), findsOneWidget);
       // Three choices; only the real code approves.
       expect(find.byType(PairingCodeView), findsNWidgets(3));
-      expect(
-        find.text(
-          '${expectedSas.substring(0, 3)} ${expectedSas.substring(3, 6)}',
-        ),
-        findsOneWidget,
-      );
+      expect(find.text(PairingCode.shown(expectedSas)), findsOneWidget);
 
       // 4. User taps the matching code on Desktop Source -> server approves
       // & relays wrap.

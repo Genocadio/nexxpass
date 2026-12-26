@@ -589,7 +589,10 @@ payload (`InvalidRecord` otherwise), so a record cannot be half-typed:
   change during a running audit queues exactly one re-run rather than dropping it
 
 ### Navigation & UI
-- **GoRouter** — onboarding → create vault → unlock → vault home → record
+- **GoRouter** — onboarding → create vault → setup step (`/setup`,
+  `QuickSetupScreen`: quick unlock with the password just typed, held once in
+  `SetupPasswordHold` and zeroed on use or exit; autofill or the browser
+  extension; import; sync, each optional) → vault home; unlock → vault home → record
   detail/edit; the guard redirect answers **synchronously** from a provider
   seeded once at bootstrap (it used to await a disk probe on every navigation)
 - **Riverpod** — feature-scoped providers, no god-provider

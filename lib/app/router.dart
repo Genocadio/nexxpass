@@ -7,6 +7,7 @@ import '../features/autofill/screens/autofill_settings_screen.dart';
 import '../features/onboarding/screens/initial_sync_screen.dart';
 import '../features/onboarding/screens/link_account_screen.dart';
 import '../features/onboarding/screens/onboarding_screen.dart';
+import '../features/onboarding/screens/quick_setup_screen.dart';
 import '../features/password_generator/screens/password_generator_screen.dart';
 import '../features/password_health/screens/password_health_screen.dart';
 import '../features/settings/screens/settings_screen.dart';
@@ -76,6 +77,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/unlock',
         builder: (context, state) => const UnlockScreen(),
+      ),
+      // Right after creating a vault; needs it unlocked like /vault.
+      GoRoute(
+        path: '/setup',
+        builder: (context, state) => const QuickSetupScreen(),
       ),
       GoRoute(
         path: '/vault',

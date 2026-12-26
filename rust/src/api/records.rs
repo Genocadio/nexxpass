@@ -17,7 +17,7 @@ use super::record_cache::{
     warm_session_caches,
 };
 use super::sync_attachments::load_record_v2_with_rid;
-use super::sync_local::record_local_write;
+use super::sync_local::{record_local_delete, record_local_write};
 use super::types::{
     effective_login, effective_login_from_record, NewRecord, Record, RecordListItem, FAVORITE_TAG,
 };
@@ -515,7 +515,16 @@ fn persist_record_plaintext(
 }
 
 /// Delete a record by UUID.
+///
+/// The deletion is recorded for upload ([`record_local_delete`]).
 pub fn delete_record(uuid: String) -> Result<(), NexxError> {
+    delete_record_unrecorded(uuid.clone())?;
+    record_local_delete(&uuid);
+    Ok(())
+}
+
+/// [`delete_record`] without recording the deletion for sync.
+fn delete_record_unrecorded(uuid: String) -> Result<(), NexxError> {
     state::with_session(|session| {
         let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;

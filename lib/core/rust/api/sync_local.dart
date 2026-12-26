@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `decode_account_id`, `forget_sync_keyring`, `item_json`, `record_local_write`, `record_put`, `suppressed`, `with_keyring`
+// These functions are ignored because they are not marked as `pub`: `canonical_uuid`, `decode_account_id`, `forget_sync_keyring`, `item_json`, `record_delete`, `record_local_delete`, `record_local_write`, `record_put`, `suppressed`, `with_keyring`
 
 /// Turn local recording on or off and set the account blobs are bound to
 /// (base64url of 32 bytes, or empty when no account is linked). Dart calls
@@ -30,6 +30,12 @@ Future<void> syncLocalConfigSet({
 /// made-up key is never queued.
 Future<bool> syncRecordLocalPut({required String itemId}) =>
     RustLib.instance.api.crateApiSyncLocalSyncRecordLocalPut(itemId: itemId);
+
+/// Record a local deletion of one record or folder for upload. Returns
+/// `false`, writing nothing, while recording is off or for an item that never
+/// syncs.
+Future<bool> syncRecordLocalDelete({required String itemId}) =>
+    RustLib.instance.api.crateApiSyncLocalSyncRecordLocalDelete(itemId: itemId);
 
 /// Replace the set of items that never sync (local-only conflict copies).
 Future<void> syncLocalOnlySet({required List<String> itemIds}) =>

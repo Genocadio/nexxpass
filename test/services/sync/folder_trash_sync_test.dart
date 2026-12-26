@@ -28,17 +28,18 @@ void main() {
 
     await SyncOutbox.instance.clear();
     await SyncCrypto.instance.init();
-    // Rust records puts (api/sync_local.rs, covered by its own tests); here
-    // a stand-in queues the row it would.
-    SyncEngine.instance.localPutRecorderOverride = (itemId) async {
-      await SyncOutbox.instance.enqueue(
-        op: 'put',
-        itemId: itemId,
-        baseVersion: 0,
-        blob: 'test-encrypted-blob',
-      );
-      return true;
-    };
+    // Rust records puts and deletes (api/sync_local.rs, covered by its own
+    // tests); here a stand-in queues the row it would.
+    SyncEngine.instance.localRecorderOverride =
+        (itemId, {required bool deleted}) async {
+          await SyncOutbox.instance.enqueue(
+            op: deleted ? 'delete' : 'put',
+            itemId: itemId,
+            baseVersion: 0,
+            blob: deleted ? null : 'test-encrypted-blob',
+          );
+          return true;
+        };
 
     fakeVault = FakeVaultService(hasVault: true);
     await fakeVault.unlockVault(
@@ -50,7 +51,7 @@ void main() {
   tearDown(() {
     SettingsStore.syncSecretsReadOverride = null;
     SettingsStore.syncSecretsWriteOverride = null;
-    SyncEngine.instance.localPutRecorderOverride = null;
+    SyncEngine.instance.localRecorderOverride = null;
   });
 
   group('Folder & Trash Delta Sync Tests', () {

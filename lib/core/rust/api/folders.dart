@@ -10,7 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `add_folder_unrecorded`, `clean_folder_name`, `set_folder_favorite_unrecorded`, `update_folder_inner`, `update_folder_unrecorded`
+// These functions are ignored because they are not marked as `pub`: `add_folder_unrecorded`, `clean_folder_name`, `delete_folder_unrecorded`, `set_folder_favorite_unrecorded`, `update_folder_inner`, `update_folder_unrecorded`
 
 /// List every folder, flat. The caller rebuilds the tree from `parent_uuid`.
 Future<List<Folder>> listFolders() =>
@@ -80,5 +80,7 @@ Future<void> setFolderFavorite({
 ///
 /// The last folder may be deleted too: a vault with no folders at all is a
 /// valid state, and the UI offers "Add folder" until one exists again.
+///
+/// The deletion is recorded for upload ([`record_local_delete`]).
 Future<void> deleteFolder({required String uuid}) =>
     RustLib.instance.api.crateApiFoldersDeleteFolder(uuid: uuid);

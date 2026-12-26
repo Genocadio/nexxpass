@@ -10,7 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `add_record_unrecorded`, `authenticator_subtitle`, `load_passkey_projections`, `load_plaintext_by_uuid`, `load_record_by_uuid`, `persist_record_plaintext`, `record_type_name`, `update_record_tags_unrecorded`, `update_record_unrecorded`
+// These functions are ignored because they are not marked as `pub`: `add_record_unrecorded`, `authenticator_subtitle`, `delete_record_unrecorded`, `load_passkey_projections`, `load_plaintext_by_uuid`, `load_record_by_uuid`, `persist_record_plaintext`, `record_type_name`, `update_record_tags_unrecorded`, `update_record_unrecorded`
 
 /// Backward-compatible tag projection for older generated bridge code.
 Future<bool> isFavorite({required List<String> tags}) =>
@@ -64,5 +64,7 @@ Future<void> updateRecordTags({
 );
 
 /// Delete a record by UUID.
+///
+/// The deletion is recorded for upload ([`record_local_delete`]).
 Future<void> deleteRecord({required String uuid}) =>
     RustLib.instance.api.crateApiRecordsDeleteRecord(uuid: uuid);

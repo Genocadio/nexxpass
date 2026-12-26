@@ -3,7 +3,7 @@
 use super::convert::folder_from_plaintext;
 use super::internal::{load_all_decrypted, now_unix, update_manifest_v2_after_write};
 use super::organization::{load_folders_decrypted, require_v2, rewrite_record_v2};
-use super::sync_local::record_local_write;
+use super::sync_local::{record_local_delete, record_local_write};
 use super::types::Folder;
 use crate::database::{self};
 use crate::errors::NexxError;
@@ -340,7 +340,16 @@ fn update_folder_inner(
 ///
 /// The last folder may be deleted too: a vault with no folders at all is a
 /// valid state, and the UI offers "Add folder" until one exists again.
+///
+/// The deletion is recorded for upload ([`record_local_delete`]).
 pub fn delete_folder(uuid: String) -> Result<(), NexxError> {
+    delete_folder_unrecorded(uuid.clone())?;
+    record_local_delete(&uuid);
+    Ok(())
+}
+
+/// [`delete_folder`] without recording the deletion for sync.
+fn delete_folder_unrecorded(uuid: String) -> Result<(), NexxError> {
     state::with_session(|session| {
         let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let header_bytes = database::load_header(&conn)?;

@@ -381,3 +381,99 @@ fn saves_record_nothing_while_recording_is_off() {
         assert!(outbox_ids().is_empty());
     });
 }
+
+// ── 2b: deletions ───────────────────────────────────────────────────────────
+
+fn version_of(item_id: &str) -> i64 {
+    crate::api::sync::sync_version_get_all()
+        .unwrap()
+        .into_iter()
+        .find(|e| e.item_id == item_id)
+        .map(|e| e.version)
+        .unwrap_or(0)
+}
+
+#[test]
+fn deleting_a_record_or_folder_records_a_delete_and_moves_the_version_on() {
+    use crate::api::folders::delete_folder;
+    use crate::api::records::delete_record;
+    use crate::api::sync::sync_outbox_clear;
+    with_vault(|| {
+        link(&active_only());
+        let uuid = login();
+        let folder = add_folder("Old".into(), None).unwrap();
+        sync_version_set(uuid.clone(), 3).unwrap();
+        sync_outbox_clear().unwrap();
+
+        delete_record(uuid.clone()).unwrap();
+        let row = only_row();
+        assert_eq!(
+            (row.op.as_str(), row.base_version, row.blob.as_deref()),
+            ("delete", 3, None)
+        );
+        assert_eq!(version_of(&uuid), 4);
+
+        sync_outbox_clear().unwrap();
+        delete_folder(folder.clone()).unwrap();
+        let row = only_row();
+        assert_eq!(
+            (row.op.as_str(), row.item_id.as_str()),
+            ("delete", folder.as_str())
+        );
+    });
+}
+
+#[test]
+fn purging_from_the_trash_records_a_delete() {
+    use crate::api::sync::sync_outbox_clear;
+    use crate::api::trash::{purge_record, trash_record};
+    with_vault(|| {
+        link(&active_only());
+        let uuid = login();
+        trash_record(uuid.clone()).unwrap();
+        sync_outbox_clear().unwrap();
+        purge_record(uuid.clone()).unwrap();
+        assert_eq!(only_row().op, "delete");
+    });
+}
+
+#[test]
+fn deletions_follow_the_same_skip_rules() {
+    use crate::api::records::delete_record;
+    use crate::api::sync::sync_outbox_clear;
+    use crate::api::sync_local::{
+        sync_local_only_set, sync_local_suppress_begin, sync_local_suppress_end,
+        sync_record_local_delete,
+    };
+    with_vault(|| {
+        link(&active_only());
+        let copy = login();
+        let held = login();
+        let explicit = login();
+        sync_outbox_clear().unwrap();
+
+        sync_local_only_set(vec![copy.clone()]).unwrap();
+        delete_record(copy.clone()).unwrap();
+        assert!(outbox_ids().is_empty(), "a conflict copy never syncs");
+        assert_eq!(version_of(&copy), 0);
+
+        let token = sync_local_suppress_begin();
+        delete_record(held.clone()).unwrap();
+        assert!(
+            outbox_ids().is_empty(),
+            "held off: a pull applying a tombstone"
+        );
+        assert!(
+            sync_record_local_delete(explicit.clone()).unwrap(),
+            "explicit"
+        );
+        sync_local_suppress_end(token);
+        assert_eq!(outbox_ids(), vec![explicit]);
+
+        sync_local_config_set(false, b64(&ACCOUNT)).unwrap();
+        sync_outbox_clear().unwrap();
+        let off = login();
+        delete_record(off).unwrap();
+        assert!(outbox_ids().is_empty(), "recording off");
+    });
+}

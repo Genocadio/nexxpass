@@ -10,12 +10,15 @@
 //!
 //! The vault's own save functions (`add_record`, `update_record`, the folder,
 //! trash and passkey-registration writes) record their change through
-//! [`record_local_write`] once it is saved. Pull and import write through
+//! [`record_local_write`] once it is saved, and `delete_record` (with the
+//! purges built on it) and `delete_folder` through [`record_local_delete`]. Pull and import write through
 //! other paths and never record. Dart can hold recording off for writes it
 //! queues itself ([`sync_local_suppress_begin`]).
 //!
-//! Deletes still go through Dart: a tombstone carries a `delete_proof`
-//! signed with the identity key, which Dart holds until phase 2b.
+//! A delete is recorded the same way, with no blob: the outbox row holds the
+//! item and the version it deletes, and the item's version moves on by one.
+//! Its `delete_proof` is signed when the row is pushed, not here, so no
+//! identity key is needed to record one.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
@@ -72,6 +75,63 @@ pub(crate) fn record_local_write(item_id: &str) {
     }
 }
 
+/// Record a local deletion of one record or folder for upload. Returns
+/// `false`, writing nothing, while recording is off or for an item that never
+/// syncs.
+pub fn sync_record_local_delete(item_id: String) -> Result<bool, NexxError> {
+    record_delete(&item_id)
+}
+
+/// Record a deletion the vault just made; like [`record_local_write`], it
+/// never fails the deletion.
+pub(crate) fn record_local_delete(item_id: &str) {
+    if suppressed() {
+        return;
+    }
+    if let Err(_e) = record_delete(item_id) {
+        debug_eprintln!("[sync] local deletion not recorded: {_e}");
+    }
+}
+
+/// The key version stored on a delete row. The protocol leaves it out of a
+/// delete (`SyncMutation.toJson`), so it is never read.
+const DELETE_ROW_KEY_VERSION: i64 = 1;
+
+fn record_delete(item_id: &str) -> Result<bool, NexxError> {
+    canonical_uuid(item_id)?;
+    let path = db_path()?;
+    let mut conn = database::open_db(&vault_db_path(path.to_str().unwrap_or_default()))?;
+    let (recording, _) = database::sync_local_config_get(&conn)?;
+    if !recording || database::sync_local_only_contains(&conn, item_id)? {
+        return Ok(false);
+    }
+    let tx = database::write_tx(&mut conn)?;
+    let base_version = database::sync_version_get(&tx, item_id)?;
+    let now = now_unix();
+    database::sync_outbox_save(
+        &tx,
+        &database::SyncMutationRow {
+            operation_id: uuid::Uuid::new_v4().to_string(),
+            op: "delete".into(),
+            item_id: item_id.to_string(),
+            base_version,
+            key_version: DELETE_ROW_KEY_VERSION,
+            blob: None,
+            created_at: now,
+        },
+    )?;
+    database::sync_version_set(&tx, item_id, base_version + 1, now)?;
+    tx.commit()?;
+    Ok(true)
+}
+
+fn canonical_uuid(item_id: &str) -> Result<uuid::Uuid, NexxError> {
+    uuid::Uuid::parse_str(item_id)
+        .ok()
+        .filter(|u| u.to_string() == item_id)
+        .ok_or_else(|| NexxError::CryptoError("Invalid sync item UUID".into()))
+}
+
 /// Replace the set of items that never sync (local-only conflict copies).
 pub fn sync_local_only_set(item_ids: Vec<String>) -> Result<(), NexxError> {
     let path = db_path()?;
@@ -115,11 +175,8 @@ fn suppressed() -> bool {
 }
 
 fn record_put(item_id: &str) -> Result<bool, NexxError> {
+    let item_uuid = canonical_uuid(item_id)?;
     let item_id = item_id.to_string();
-    let item_uuid = uuid::Uuid::parse_str(&item_id)
-        .ok()
-        .filter(|u| u.to_string() == item_id)
-        .ok_or_else(|| NexxError::CryptoError("Invalid sync item UUID".into()))?;
     state::with_session(|session| {
         let mut conn = database::open_db(session.db_path.to_str().unwrap_or_default())?;
         let (recording, account_b64) = database::sync_local_config_get(&conn)?;

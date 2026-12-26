@@ -73,9 +73,7 @@ mixin _RustVaultFolders on VaultService {
   Future<void> deleteFolder(String uuid) async {
     try {
       await rust.deleteFolder(uuid: uuid);
-      unawaited(
-        SyncEngine.instance.enqueueFolderMutation(uuid: uuid, isDeleted: true),
-      );
+      unawaited(SyncEngine.instance.localWriteRecorded(deleted: [uuid]));
     } catch (e) {
       throw _mapError(e);
     }
@@ -166,9 +164,7 @@ mixin _RustVaultFolders on VaultService {
   Future<void> purgeRecord(String uuid) async {
     try {
       await rust.purgeRecord(uuid: uuid);
-      unawaited(
-        SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: true),
-      );
+      unawaited(SyncEngine.instance.localWriteRecorded(deleted: [uuid]));
     } catch (e) {
       throw _mapError(e);
     }
@@ -179,22 +175,21 @@ mixin _RustVaultFolders on VaultService {
     try {
       // Both trash reads come from Rust's in-memory list. What the 30-day
       // window removed goes to sync as a delete, like a purge by hand, so the
-      // server and other devices drop it too.
+      // server and other devices drop it too; Rust records each one.
       final before = await rust.listTrashedRecords();
       final purged = await rust.purgeExpiredTrash();
       if (purged > 0) {
         final left = (await rust.listTrashedRecords())
             .map((r) => r.uuid)
             .toSet();
-        for (final item in before) {
-          if (left.contains(item.uuid)) continue;
-          unawaited(
-            SyncEngine.instance.enqueueLocalMutation(
-              uuid: item.uuid,
-              isDeleted: true,
-            ),
-          );
-        }
+        unawaited(
+          SyncEngine.instance.localWriteRecorded(
+            deleted: [
+              for (final item in before)
+                if (!left.contains(item.uuid)) item.uuid,
+            ],
+          ),
+        );
       }
       return purged;
     } catch (e) {

@@ -153,6 +153,13 @@ class SyncVersionStore {
     return _versions[itemId] ?? 0;
   }
 
+  /// Re-reads one item's version from the vault after Rust moved it on (a
+  /// deletion it recorded: `api/sync_local.rs`).
+  Future<void> refreshFromVault(String itemId) async {
+    if (!RustLib.instance.initialized) return;
+    _versions[itemId] = (await rust.syncVersionGet(itemId: itemId)).toInt();
+  }
+
   /// Synchronizes the in-memory version map after Rust commits a pull page
   /// directly to SQLite `sync_version_store`. Without this, subsequent edits,
   /// deletes, or reconciliations in the same session read stale versions and

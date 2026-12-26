@@ -347,19 +347,6 @@ void main() {
       expect(client.requestedPageSize, lessThanOrEqualTo(250));
     });
 
-    test('Queuing mutation records locally without blocking', () async {
-      SettingsStore.syncEnabled = true;
-
-      await SyncEngine.instance.recordMutation(
-        op: 'put',
-        itemId: 'record-abc',
-        baseVersion: 1,
-        blob: 'blob-data',
-      );
-
-      expect(SyncOutbox.instance.pendingCount, 1);
-    });
-
     test(
       'defers record pushes while locked without reporting success',
       () async {
@@ -371,7 +358,7 @@ void main() {
         final client = FakeSyncClient();
         final engine = SyncEngine.forTesting(client);
 
-        await engine.recordMutation(
+        await SyncOutbox.instance.enqueue(
           op: 'put',
           itemId: 'record-locked',
           baseVersion: 0,
@@ -386,19 +373,30 @@ void main() {
       },
     );
 
-    test('retains the last server version when a record is deleted', () async {
+    test('an explicit delete is recorded by Rust and picked up', () async {
+      // The version bookkeeping (base = last server version, then +1) is
+      // Rust's: tests/sync_local_tests.rs.
       const itemId = 'c6ea9a34-770d-4c62-9c33-9ffb5041f0a3';
-      await SyncVersionStore.instance.setVersion(itemId, 17);
       SettingsStore.syncEnabled = true;
-
+      final calls = <(String, bool)>[];
       final engine = SyncEngine.forTesting(FakeSyncClient());
+      engine.localRecorderOverride = (id, {required bool deleted}) async {
+        calls.add((id, deleted));
+        await SyncOutbox.instance.enqueue(
+          op: 'delete',
+          itemId: id,
+          baseVersion: 17,
+        );
+        return true;
+      };
+      addTearDown(() => engine.localRecorderOverride = null);
+
       await engine.enqueueLocalMutation(uuid: itemId, isDeleted: true);
 
-      expect(SyncVersionStore.instance.getVersion(itemId), 18);
+      expect(calls, [(itemId, true)]);
       final pending = await SyncOutbox.instance.getPending();
-      expect(pending.single.itemId, itemId);
-      expect(pending.single.baseVersion, 17);
       expect(pending.single.op, 'delete');
+      expect(pending.single.baseVersion, 17);
     });
 
     test('rejects a pre-delete live version replayed by sync', () async {

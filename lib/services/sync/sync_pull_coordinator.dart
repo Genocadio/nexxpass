@@ -369,38 +369,43 @@ extension _SyncPull on SyncEngine {
               break;
             }
             try {
-              cachedFolderUuids ??= (await VaultService.instance.listFolders())
-                  .map((f) => f.uuid)
-                  .toSet();
-              if (cachedFolderUuids.remove(item.itemId)) {
-                try {
-                  await VaultService.instance.deleteFolder(item.itemId);
-                } on FolderNotFoundError catch (_) {
-                  // Double-check the record store before treating as already absent.
+              // A verified remote tombstone, not a local deletion: Rust must
+              // not record it back for upload.
+              await runWithoutLocalEnqueue(() async {
+                final folderUuids = cachedFolderUuids ??=
+                    (await VaultService.instance.listFolders())
+                        .map((f) => f.uuid)
+                        .toSet();
+                if (folderUuids.remove(item.itemId)) {
+                  try {
+                    await VaultService.instance.deleteFolder(item.itemId);
+                  } on FolderNotFoundError catch (_) {
+                    // Double-check the record store before treating as already absent.
+                    try {
+                      await VaultService.instance.deleteRecord(item.itemId);
+                    } on RecordNotFoundError catch (_) {
+                      debugPrint(
+                        '[SyncEngine] Tombstone ${item.itemId} already applied; absent from both folder and record stores.',
+                      );
+                    }
+                  }
+                } else {
                   try {
                     await VaultService.instance.deleteRecord(item.itemId);
                   } on RecordNotFoundError catch (_) {
-                    debugPrint(
-                      '[SyncEngine] Tombstone ${item.itemId} already applied; absent from both folder and record stores.',
-                    );
+                    // Double-check the folder store in case the folder was created
+                    // after cachedFolderUuids was populated.
+                    try {
+                      await VaultService.instance.deleteFolder(item.itemId);
+                      folderUuids.remove(item.itemId);
+                    } on FolderNotFoundError catch (_) {
+                      debugPrint(
+                        '[SyncEngine] Tombstone ${item.itemId} already applied; absent from both record and folder stores.',
+                      );
+                    }
                   }
                 }
-              } else {
-                try {
-                  await VaultService.instance.deleteRecord(item.itemId);
-                } on RecordNotFoundError catch (_) {
-                  // Double-check the folder store in case the folder was created
-                  // after cachedFolderUuids was populated.
-                  try {
-                    await VaultService.instance.deleteFolder(item.itemId);
-                    cachedFolderUuids.remove(item.itemId);
-                  } on FolderNotFoundError catch (_) {
-                    debugPrint(
-                      '[SyncEngine] Tombstone ${item.itemId} already applied; absent from both record and folder stores.',
-                    );
-                  }
-                }
-              }
+              });
             } catch (e) {
               lastErrorNotifier.value =
                   'Delete apply failed (${e.runtimeType})';

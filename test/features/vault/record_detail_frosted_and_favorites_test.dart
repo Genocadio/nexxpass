@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nexxpass/core/rust_api.dart' as rust;
 import 'package:nexxpass/features/vault/providers/vault_provider.dart';
 import 'package:nexxpass/features/vault/screens/record_detail_screen.dart';
+import 'package:nexxpass/services/sync/sync_engine.dart';
 import 'package:nexxpass/services/vault_service.dart';
 
 import '../../helpers/vault_service_fake.dart';
@@ -318,4 +319,33 @@ void main() {
       );
     },
   );
+
+  testWidgets('an open record follows changes a sync brings in', (
+    tester,
+  ) async {
+    final uuid = await fakeVault.addRecord(
+      rust.NewRecord(
+        title: 'GitHub',
+        username: 'ada',
+        password: 'password123',
+        recordType: rust.RecordType.login,
+        tags: const [],
+        uris: const [],
+      ),
+    );
+    await pumpDetail(tester, uuid);
+    expect(find.byTooltip('Add to favorites'), findsOneWidget);
+
+    // Another device stars it; a pull lands the change.
+    await fakeVault.updateRecordTags(uuid, const [favoriteTag]);
+    SyncEngine.instance.syncRevisionNotifier.value++;
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Remove from favorites'), findsOneWidget);
+
+    // And back: unstarred elsewhere, unstarred here.
+    await fakeVault.updateRecordTags(uuid, const []);
+    SyncEngine.instance.syncRevisionNotifier.value++;
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Add to favorites'), findsOneWidget);
+  });
 }

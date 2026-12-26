@@ -688,6 +688,9 @@ encrypts the blob with the sync key it holds in memory (passed to
   the identity key, which Dart holds today. Autofill, passkeys and `nxp`
   never hard-delete, so 2a covers puts; 2b unseals the identity private key
   into `VAULT_STATE` too (off Dart's heap) and moves signed deletes.
+  (Corrected when building it: the proof is signed when the row is *pushed*,
+  `SyncClient.pushBatch`, not when it is queued. Recording a delete needs no
+  key, so 2b moved recording only; the identity key stays with Dart's push.)
 - **Exit.** Rust tests: a write with no Dart running reaches the outbox with
   the right version and key version, including mid-rotation. Existing sync
   tests pass. Two devices: an `nxp import` arrives on the phone.
@@ -729,6 +732,22 @@ made; before, only the next session's reconcile sweep found a new passkey
 record, and a passkey added to an existing (already synced) login was not
 queued until that login's next edit. Signing in with a passkey (sign counter)
 still records nothing, as before.
+
+**2b done (25 Dec 2026).** `delete_record` (and the purges built on it:
+`purge_record`, `purge_expired_trash`, including the one run at unlock) and
+`delete_folder` record a delete through `sync_local::record_local_delete`: an
+outbox row with no blob and the item's last server version as its base, and
+the item's version moved on by one, in one transaction. Same skip rules as
+puts. `enqueueLocalMutation` / `enqueueFolderMutation` deletes call
+`sync_record_local_delete`; Dart re-reads the moved version
+(`SyncVersionStore.refreshFromVault`). A pull applies a verified tombstone
+under a hold (`runWithoutLocalEnqueue`) so it is not recorded back. The
+unlock-time purge of expired trash now reaches the server; before, only a
+purge started from the Trash screen did. `SyncEngine.recordMutation` is gone.
+
+Every local write of a record or folder is now recorded by Rust; Dart keeps
+only the push, the pull and the explicit repair and conflict-resolution
+calls. That is phase 2's exit, so phase 4 can save from native code.
 
 ### Phase 3: one lock owner in Rust
 `VAULT_STATE` holds the auto-lock deadline (monotonic), the lock mode

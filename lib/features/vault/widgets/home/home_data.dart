@@ -314,6 +314,11 @@ extension _VaultHomeData on _VaultHomeScreenState {
       if (VaultService.instance.isUnlocked()) {
         final records = await VaultService.instance.listRecords();
         if (mounted) _publishRecords(records);
+        // An open record (the detail pane) re-reads itself, so a record a
+        // sync just brought in folder-less shows the folder it was filed
+        // into. The list is already up to date, so the next pass here finds
+        // nothing at the root and stops.
+        SyncEngine.instance.syncRevisionNotifier.value++;
       }
     } catch (e) {
       debugPrint('[VaultHome] migrateRootRecords error: $e');

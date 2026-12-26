@@ -106,9 +106,7 @@ mixin _RustVaultRecords on VaultService, _RustVaultMacAutofill {
   Future<void> deleteRecord(String uuid) async {
     try {
       await rust.deleteRecord(uuid: uuid);
-      unawaited(
-        SyncEngine.instance.enqueueLocalMutation(uuid: uuid, isDeleted: true),
-      );
+      unawaited(SyncEngine.instance.localWriteRecorded(deleted: [uuid]));
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
         _scheduleMacAutofillSync();
       }

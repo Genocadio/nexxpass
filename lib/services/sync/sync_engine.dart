@@ -127,11 +127,15 @@ class SyncEngine {
     }
   }
 
-  /// After a vault save, which Rust records for upload itself
-  /// (`api/sync_local.rs`): pick up the new outbox row and push soon.
-  Future<void> localWriteRecorded() async {
+  /// After a vault save or deletion, which Rust records for upload itself
+  /// (`api/sync_local.rs`): pick up the new outbox row and push soon. A
+  /// recorded deletion also moved each of [deleted]'s versions on.
+  Future<void> localWriteRecorded({List<String> deleted = const []}) async {
     if (!SettingsStore.syncEnabled) return;
     try {
+      for (final id in deleted) {
+        await SyncVersionStore.instance.refreshFromVault(id);
+      }
       await _outbox.reload();
     } catch (e) {
       debugPrint('[SyncEngine] Outbox reload after a save failed: $e');
@@ -486,24 +490,6 @@ class SyncEngine {
 
   Future<int> seedOutboxFromVault() => _seedOutboxFromVault();
 
-  /// Queue a local mutation to be pushed.
-  Future<void> recordMutation({
-    required String op, // 'put' or 'delete'
-    required String itemId,
-    required int baseVersion,
-    String? blob,
-    int? keyVersion,
-  }) async {
-    await _outbox.enqueue(
-      op: op,
-      itemId: itemId,
-      baseVersion: baseVersion,
-      keyVersion: keyVersion,
-      blob: blob,
-    );
-    notifyLocalChange();
-  }
-
   /// Safely enqueues a user-initiated local record creation, update, or deletion.
   Future<void> enqueueLocalMutation({
     required String uuid,
@@ -519,41 +505,41 @@ class SyncEngine {
     }
     try {
       if (isDeleted) {
-        final baseVersion = SyncVersionStore.instance.getVersion(uuid);
-        await recordMutation(
-          op: 'delete',
-          itemId: uuid,
-          baseVersion: baseVersion,
-        );
-        await SyncVersionStore.instance.setVersion(uuid, baseVersion + 1);
+        await _recordLocal(uuid, deleted: true);
       } else {
         if (!VaultService.instance.isUnlocked()) return;
-        await _recordLocalPut(uuid);
+        await _recordLocal(uuid, deleted: false);
       }
     } catch (e) {
       debugPrint('[SyncEngine] Error enqueuing local mutation for $uuid: $e');
     }
   }
 
-  /// Test seam for [_recordLocalPut]: the real one needs the Rust vault.
+  /// Test seam for [_recordLocal]: the real one needs the Rust vault.
   @visibleForTesting
-  Future<bool> Function(String itemId)? localPutRecorderOverride;
+  Future<bool> Function(String itemId, {required bool deleted})?
+  localRecorderOverride;
 
-  /// A local create or edit of a record or folder, recorded by Rust: it reads
-  /// the version, encrypts under the session's sync key and writes the
-  /// outbox row (`api/sync_local.rs`). Rust answers `false` when its copy of
-  /// the sync setting is off; since Dart's says on, that copy is stale (the
-  /// first unlock after an update), so it is written again and tried once more.
-  Future<void> _recordLocalPut(String uuid) async {
-    final record =
-        localPutRecorderOverride ??
-        (String id) => rust.syncRecordLocalPut(itemId: id);
-    var recorded = await record(uuid);
-    if (!recorded && localPutRecorderOverride == null) {
+  /// An explicit put or delete of a record or folder, recorded by Rust
+  /// (`api/sync_local.rs`): a put reads the version, encrypts under the
+  /// session's sync key and writes the outbox row; a delete writes the row
+  /// and moves the version on. Rust answers `false` when its copy of the
+  /// sync setting is off; since Dart's says on, that copy is stale (the first
+  /// unlock after an update), so it is written again and tried once more.
+  Future<void> _recordLocal(String uuid, {required bool deleted}) async {
+    final override = localRecorderOverride;
+    Future<bool> record() => override != null
+        ? override(uuid, deleted: deleted)
+        : deleted
+        ? rust.syncRecordLocalDelete(itemId: uuid)
+        : rust.syncRecordLocalPut(itemId: uuid);
+    var recorded = await record();
+    if (!recorded && override == null) {
       await SettingsStore.publishLocalSyncConfig();
-      recorded = await record(uuid);
+      recorded = await record();
     }
     if (!recorded) return;
+    if (deleted) await SyncVersionStore.instance.refreshFromVault(uuid);
     await _outbox.reload();
     notifyLocalChange();
   }
@@ -571,16 +557,10 @@ class SyncEngine {
     }
     try {
       if (isDeleted) {
-        final baseVersion = SyncVersionStore.instance.getVersion(uuid);
-        await recordMutation(
-          op: 'delete',
-          itemId: uuid,
-          baseVersion: baseVersion,
-        );
-        await SyncVersionStore.instance.setVersion(uuid, baseVersion + 1);
+        await _recordLocal(uuid, deleted: true);
       } else {
         if (!VaultService.instance.isUnlocked()) return;
-        await _recordLocalPut(uuid);
+        await _recordLocal(uuid, deleted: false);
       }
     } catch (e) {
       debugPrint('[SyncEngine] Error enqueuing folder mutation for $uuid: $e');

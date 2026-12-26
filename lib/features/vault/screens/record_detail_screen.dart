@@ -11,6 +11,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/errors/vault_errors.dart';
 import '../../../app/tokens.dart';
 import '../../../core/rust_api.dart' as rust;
+import '../../../services/sync/sync_engine.dart';
 import '../../../services/vault_service.dart';
 import '../../../services/clipboard_service.dart';
 import '../../../services/platform_service.dart';
@@ -78,6 +79,22 @@ class _RecordDetailScreenState extends ConsumerState<RecordDetailScreen> {
   @override
   void initState() {
     super.initState();
+    _loadRecord();
+    // A sync that changed the vault re-reads the open record in place, so a
+    // star, edit or move made on another device shows without reopening it.
+    SyncEngine.instance.syncRevisionNotifier.addListener(_onVaultChanged);
+  }
+
+  @override
+  void dispose() {
+    SyncEngine.instance.syncRevisionNotifier.removeListener(_onVaultChanged);
+    super.dispose();
+  }
+
+  /// Quiet: what is on screen stays until the new copy is read, and a star
+  /// write still in flight is left to finish and re-read on its own.
+  void _onVaultChanged() {
+    if (!mounted || _favoriteSaving) return;
     _loadRecord();
   }
 

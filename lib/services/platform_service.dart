@@ -483,7 +483,8 @@ class PlatformService {
     bool moveAppToTrash = false,
     bool quitAfter = true,
   }) async {
-    if (kIsWeb || !Platform.isMacOS) return;
+    // The Mac interface offers this (the host OS in the app; settable in tests).
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.macOS) return;
 
     try {
       await _channel.invokeMethod<void>('performUninstallCleanup', {

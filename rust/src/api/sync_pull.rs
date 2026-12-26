@@ -233,7 +233,7 @@ fn reconcile_pulled_records_with_pending_edits(
     sync_keys: &[Zeroizing<[u8; 32]>],
     decrypted: &mut DecryptedSyncItems,
 ) -> Result<(), NexxError> {
-    use crate::vault::sync_merge::three_way_merge;
+    use crate::vault::sync_merge::{adds_nothing_to, three_way_merge};
 
     if decrypted.records.is_empty() {
         return Ok(());
@@ -272,9 +272,7 @@ fn reconcile_pulled_records_with_pending_edits(
             let base = load_sync_base(&tx, &session.dek, &remote.uuid)?;
             let outcome = three_way_merge(base.as_ref(), &local, remote)?;
 
-            let merged_json = serde_json::to_value(&outcome.merged)?;
-            let remote_json = serde_json::to_value(remote)?;
-            if !outcome.conflicted && merged_json == remote_json {
+            if !outcome.conflicted && adds_nothing_to(&outcome.merged, remote)? {
                 // The local edit adds nothing the remote version lacks: let
                 // the remote version import and retire the pending push.
                 database::sync_outbox_acknowledge(&tx, std::slice::from_ref(&row.operation_id))?;

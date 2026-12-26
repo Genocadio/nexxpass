@@ -81,10 +81,7 @@ class EnvironmentFields extends StatelessWidget {
         const SizedBox(height: 8),
         Row(
           children: [
-            Text(
-              'Variables',
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
+            Text('Variables', style: Theme.of(context).textTheme.titleSmall),
             const Spacer(),
             TextButton.icon(
               key: const ValueKey('env-paste'),

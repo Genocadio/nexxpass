@@ -55,9 +55,7 @@ Future<Map<String, dynamic>> _handleSearchCredentials(
       final rawUri = item.primaryUri;
       final itemHost = _extractHost(rawUri);
       final hostMatches =
-          rawUri != null &&
-          itemHost != null &&
-          _hostsMatch(domain, rawUri);
+          rawUri != null && itemHost != null && _hostsMatch(domain, rawUri);
       // Authenticator records added by hand often have no URL. On a 2FA form
       // they can still match by title.
       final titleMatches =

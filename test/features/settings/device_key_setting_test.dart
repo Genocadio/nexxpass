@@ -19,7 +19,9 @@ Future<FakeVaultService> _unlockedVault({bool deviceKeyOn = false}) async {
 
 Future<void> _pump(WidgetTester tester) async {
   await tester.pumpWidget(
-    const MaterialApp(home: Scaffold(body: Center(child: DeviceKeySwitch()))),
+    const MaterialApp(
+      home: Scaffold(body: Center(child: DeviceKeySwitch())),
+    ),
   );
   await tester.pumpAndSettle();
 }

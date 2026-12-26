@@ -383,9 +383,7 @@ extension _RecordEditLoadSave on _RecordEditScreenState {
       _RecordKind.environment => rust.RecordType.environment,
       _RecordKind.passkey => rust.RecordType.passkey,
     };
-    final environment = _kind == _RecordKind.environment
-        ? _env.toData()
-        : null;
+    final environment = _kind == _RecordKind.environment ? _env.toData() : null;
     final secureNote = _kind == _RecordKind.secureNote
         ? rust.SecureNoteData(
             body: _secureNoteBodyCtrl.text,

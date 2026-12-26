@@ -176,7 +176,11 @@ Future<Map<String, dynamic>> _handleRegisterPasskey(
   try {
     final decoded = jsonDecode(effectiveRequestJson);
     if (decoded is Map<String, dynamic>) {
-      final host = Uri.tryParse(origin)?.host.toLowerCase().replaceAll(RegExp(r'\.+$'), '') ?? '';
+      final host =
+          Uri.tryParse(origin)?.host
+              .toLowerCase()
+              .replaceAll(RegExp(r'\.+$'), '') ??
+          '';
       final target = decoded['publicKey'] is Map<String, dynamic>
           ? decoded['publicKey'] as Map<String, dynamic>
           : decoded;
@@ -233,7 +237,11 @@ Future<Map<String, dynamic>> _handleAuthenticatePasskey(
   try {
     final decoded = jsonDecode(effectiveRequestJson);
     if (decoded is Map<String, dynamic>) {
-      final host = Uri.tryParse(origin)?.host.toLowerCase().replaceAll(RegExp(r'\.+$'), '') ?? '';
+      final host =
+          Uri.tryParse(origin)?.host
+              .toLowerCase()
+              .replaceAll(RegExp(r'\.+$'), '') ??
+          '';
       final target = decoded['publicKey'] is Map<String, dynamic>
           ? decoded['publicKey'] as Map<String, dynamic>
           : decoded;

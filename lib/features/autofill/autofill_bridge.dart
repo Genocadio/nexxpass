@@ -74,7 +74,9 @@ Future<Object?> _handleAutofillCall(MethodCall call) async {
       return VaultService.instance.lockEpoch();
     case 'extendGrace':
       final ms =
-          (call.arguments is Map ? (call.arguments as Map)['ms'] as int? : null) ??
+          (call.arguments is Map
+              ? (call.arguments as Map)['ms'] as int?
+              : null) ??
           30000;
       await VaultService.instance.extendGrace(ms);
       return true;

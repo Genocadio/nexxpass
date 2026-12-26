@@ -233,7 +233,8 @@ Future<Map<String, dynamic>> _handleSaveCredential(
       favorite: existing.favorite,
       archived: existing.archived,
       attachments: existing.attachments,
-      folderUuid: (requestedFolderUuid != null && requestedFolderUuid.isNotEmpty)
+      folderUuid:
+          (requestedFolderUuid != null && requestedFolderUuid.isNotEmpty)
           ? requestedFolderUuid
           : existing.folderUuid,
       trashedAt: existing.trashedAt,

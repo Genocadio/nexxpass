@@ -1,3 +1,5 @@
+import '../../../core/constants/settings_store.dart';
+
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -99,6 +101,7 @@ class _ExportAccountRecoveryDialogState
         return;
       }
 
+      SettingsStore.recoveryFileSavedAt = DateTime.now();
       final overlay = Overlay.of(context, rootOverlay: true);
       Navigator.of(context).pop(true);
       AppToast.snackOn(

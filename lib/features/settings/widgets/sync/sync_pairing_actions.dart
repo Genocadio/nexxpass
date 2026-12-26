@@ -216,11 +216,13 @@ extension _SyncPairingActions on _SyncSettingsScreenState {
     await _loadDevices();
   }
 
-  void _showExportRecoveryDialog() {
-    showDialog<void>(
+  Future<void> _showExportRecoveryDialog() async {
+    await showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => const ExportAccountRecoveryDialog(),
     );
+    // The row shows when the file was saved.
+    if (mounted) _setState(() {});
   }
 }

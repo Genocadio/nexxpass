@@ -356,6 +356,28 @@ void main() {
       },
     );
 
+    test('a restored file with the sync key counts as saved', () async {
+      SettingsStore.syncAccountId = '';
+      SettingsStore.syncIdentityPrivateKey = '';
+      SettingsStore.syncVaultKey = '';
+      SettingsStore.syncEnabled = false;
+      SettingsStore.recoveryFileSavedAt = null;
+
+      await AccountRecoveryService.instance.applyRecoveryData(
+        AccountRecoveryData(
+          accountId: sampleData.accountId,
+          identityPrivateKey: sampleData.identityPrivateKey,
+          vaultKey: base64Url.encode(List<int>.filled(32, 7)),
+          serverUrl: sampleData.serverUrl,
+          createdAt: sampleData.createdAt,
+        ),
+        syncClient: FakeSyncClient(),
+      );
+
+      // The file just used: no "not saved yet" warning in Sync settings.
+      expect(SettingsStore.recoveryFileSavedAt, isNotNull);
+    });
+
     test('applyRecoveryData rolls back identity key when vault-key persistence fails', () async {
       SettingsStore.syncAccountId = '';
       SettingsStore.syncIdentityPrivateKey = '';

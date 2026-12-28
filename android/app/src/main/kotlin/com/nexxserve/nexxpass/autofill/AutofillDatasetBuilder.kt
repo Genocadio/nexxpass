@@ -24,7 +24,7 @@ import com.nexxserve.nexxpass.autofill.AutofillCardDatasetBuilder.buildCardFillR
 import com.nexxserve.nexxpass.autofill.AutofillEngineManager.PASSWORD_TIMEOUT_MS
 import com.nexxserve.nexxpass.autofill.AutofillEngineManager.queryBridge
 import com.nexxserve.nexxpass.autofill.AutofillIdentityDatasetBuilder.buildIdentityFillResponseForStructure
-import com.nexxserve.nexxpass.autofill.AutofillPrefs.excludedPackages
+import com.nexxserve.nexxpass.autofill.AutofillPrefs.blockedPackages
 import com.nexxserve.nexxpass.autofill.AutofillPrefs.saveOffersEnabled
 import com.nexxserve.nexxpass.autofill.AutofillPrefs.useInlineSuggestions
 import com.nexxserve.nexxpass.autofill.AutofillSaveInfoBuilder.attachSaveInfo
@@ -272,7 +272,7 @@ internal object AutofillDatasetBuilder {
                 packageName,
                 structure.activityComponent?.className,
                 LOGIN_RECORD_TYPE,
-                excludedPackages(context)
+                blockedPackages(context)
             )
         ) {
             attachSaveInfo(

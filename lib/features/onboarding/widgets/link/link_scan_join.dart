@@ -33,6 +33,16 @@ extension _LinkScanJoin on _LinkAccountScreenState {
         _showScanError('Invalid pairing QR: missing account or invite ID.');
         return;
       }
+      final secret = SyncCrypto.pairingSecretFromQr(
+        scannedUri.queryParameters['ps'],
+      );
+      if (secret == null) {
+        _showScanError(
+          'Update NexxPass on your other device, then show its code again.',
+        );
+        return;
+      }
+      _replaceSecret(_inviteSecret, secret, true);
       await _submitInviteJoinRequest(
         targetAccountId: targetAccountId,
         inviteId: inviteId,
@@ -139,6 +149,18 @@ extension _LinkScanJoin on _LinkAccountScreenState {
         deviceX25519Pub: xPub,
         deviceLabel: _deviceLabel,
         inviteId: inviteId,
+        // Shows the inviting device these keys came from whoever scanned
+        // its QR, not from the server.
+        inviteProof: SyncCrypto.base64UrlNoPad(
+          SyncCrypto.inviteProof(
+            pairingSecret: _inviteSecret!,
+            inviteId: inviteId,
+            accountId: SyncCrypto.decodeBase64Url(targetAccountId),
+            deviceId: devId,
+            deviceEd25519Pub: SyncCrypto.decodeBase64Url(edPub),
+            deviceX25519Pub: SyncCrypto.decodeBase64Url(xPub),
+          ),
+        ),
       );
       final pairingId = challenge['pairing_id'] as String?;
       if (pairingId == null || pairingId.isEmpty) {

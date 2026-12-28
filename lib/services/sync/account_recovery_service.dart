@@ -461,6 +461,8 @@ class AccountRecoveryService {
           'Failed to persist recovered sync vault key in the unlocked vault',
         );
       }
+      // The user holds a recovery file for this key: they just used it.
+      SettingsStore.recoveryFileSavedAt = DateTime.now();
     }
     if (data.serverUrl.isNotEmpty) {
       SettingsStore.syncServerUrl = data.serverUrl;

@@ -255,6 +255,8 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     // Register the SSH agent channel (~/.nxp-ssh.sock; off until enabled)
     MacOSSshAgent.shared.register(messenger: flutterViewController.engine.binaryMessenger)
     MacOSCliAgent.shared.register(messenger: flutterViewController.engine.binaryMessenger)
+    MacOSNxpInstaller.register(messenger: flutterViewController.engine.binaryMessenger)
+    MacOSDeveloperSetup.register(messenger: flutterViewController.engine.binaryMessenger)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 

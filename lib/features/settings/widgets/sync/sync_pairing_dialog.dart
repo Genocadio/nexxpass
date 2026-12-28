@@ -7,6 +7,9 @@ class _PairingAnimationDialog extends StatefulWidget {
   final String deviceLabel;
   final String? deviceEd25519Pub;
   final String? deviceX25519Pub;
+
+  /// The secret from the new device's QR: keys the credentials sent back.
+  final List<int> pairingSecret;
   final SyncClient syncClient;
 
   const _PairingAnimationDialog({
@@ -14,6 +17,7 @@ class _PairingAnimationDialog extends StatefulWidget {
     required this.deviceLabel,
     this.deviceEd25519Pub,
     this.deviceX25519Pub,
+    required this.pairingSecret,
     required this.syncClient,
   });
 
@@ -90,9 +94,9 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
         });
       }
 
-      // Source device scanned target's QR directly: approve immediately without
-      // an extra confirmation round-trip.
-      await _approvePairing(directScan: true);
+      // This device scanned the new device's QR, so its keys and pairing
+      // secret came through the camera: approve without a code round-trip.
+      await _approvePairing();
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -103,7 +107,7 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
     }
   }
 
-  Future<void> _approvePairing({bool directScan = false}) async {
+  Future<void> _approvePairing() async {
     if (_pairingId == null || _expiresAt == null) return;
 
     setState(() {
@@ -141,7 +145,6 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
         'account_id': SyncCrypto.instance.accountIdBase64Url,
         'key_version': SyncCrypto.activeKeyVersion,
         'wrap': wrapB64u,
-        if (directScan) 'direct_scan': true,
         if (identityPrivateKey.isNotEmpty)
           'identity_private_key': identityPrivateKey,
       };
@@ -151,6 +154,7 @@ class _PairingAnimationDialogState extends State<_PairingAnimationDialog>
         payload: relayPayload,
         pairingId: _pairingId!,
         deviceId: widget.deviceId,
+        pairingSecret: widget.pairingSecret,
       );
 
       await widget.syncClient.submitPairingRelay(

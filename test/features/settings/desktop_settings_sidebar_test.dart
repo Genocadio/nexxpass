@@ -58,12 +58,14 @@ void main() {
         'Sync',
         'AutoFill',
         'Browsers',
-        'SSH Agent',
+        'Developer',
         'Import & Export',
         'About',
       ]) {
         expect(find.text(c), findsAtLeastNWidgets(1), reason: c);
       }
+      // SSH and nxp share the Developer pane instead of an entry each.
+      expect(find.text('Command Line'), findsNothing);
 
       // General opens first.
       expect(find.text('Appearance'), findsOneWidget);

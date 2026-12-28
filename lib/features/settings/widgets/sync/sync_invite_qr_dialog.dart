@@ -16,9 +16,17 @@ class _PairingInviteQrDialog extends StatefulWidget {
 
 class _PairingInviteQrDialogState extends State<_PairingInviteQrDialog> {
   late final String _inviteId;
+
+  /// In the QR only (never sent to the server): keys the credentials sent to
+  /// the device that scans it, so the server cannot write in their place.
+  final List<int> _pairingSecret = SyncCrypto.newPairingSecret();
   late final String _inviteUri;
   Timer? _pollTimer;
   bool _checking = false;
+
+  /// A request arrived without a valid proof (an older NexxPass, or keys
+  /// the server made): it is not offered, and a hint says what to do.
+  bool _sawUnproven = false;
   Map<String, dynamic>? _incomingRequest;
   String? _sasCode;
   bool _approving = false;
@@ -31,8 +39,9 @@ class _PairingInviteQrDialogState extends State<_PairingInviteQrDialog> {
     super.initState();
     _inviteId = const Uuid().v4();
     final accountId = SyncCrypto.instance.accountIdBase64Url;
+    final secret = SyncCrypto.base64UrlNoPad(_pairingSecret);
     _inviteUri =
-        'nexxpass://pair-invite?account=${Uri.encodeComponent(accountId)}&invite_id=${Uri.encodeComponent(_inviteId)}';
+        'nexxpass://pair-invite?account=${Uri.encodeComponent(accountId)}&invite_id=${Uri.encodeComponent(_inviteId)}&ps=$secret';
     _pollTimer = Timer.periodic(
       const Duration(milliseconds: 1500),
       (_) => _pollIncomingRequest(),
@@ -42,6 +51,7 @@ class _PairingInviteQrDialogState extends State<_PairingInviteQrDialog> {
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _pairingSecret.fillRange(0, _pairingSecret.length, 0);
     super.dispose();
   }
 
@@ -58,8 +68,14 @@ class _PairingInviteQrDialogState extends State<_PairingInviteQrDialog> {
       final pending = await widget.syncClient.listPendingPairingsForInvite(
         _inviteId,
       );
-      if (pending.isNotEmpty && mounted) {
-        final req = pending.first;
+      // Only a request proven with this QR's secret: the server lists the
+      // requests and could otherwise slip in keys of its own.
+      final proven = pending.where(_isProven).toList();
+      if (proven.length < pending.length && mounted && !_sawUnproven) {
+        setState(() => _sawUnproven = true);
+      }
+      if (proven.isNotEmpty && mounted) {
+        final req = proven.first;
         final pairingId = req['pairing_id'] as String;
         final deviceId = req['device_id'] as String;
         final edPub = req['device_ed25519_pub'] as String;
@@ -81,6 +97,26 @@ class _PairingInviteQrDialogState extends State<_PairingInviteQrDialog> {
       // Transient poll errors are ignored until the user closes the dialog.
     } finally {
       _checking = false;
+    }
+  }
+
+  bool _isProven(Map<String, dynamic> req) {
+    try {
+      return SyncCrypto.inviteProofMatches(
+        proofB64u: req['invite_proof'] as String?,
+        pairingSecret: _pairingSecret,
+        inviteId: _inviteId,
+        accountId: SyncCrypto.instance.accountId,
+        deviceId: req['device_id'] as String,
+        deviceEd25519Pub: SyncCrypto.decodeBase64Url(
+          req['device_ed25519_pub'] as String,
+        ),
+        deviceX25519Pub: SyncCrypto.decodeBase64Url(
+          req['device_x25519_pub'] as String,
+        ),
+      );
+    } catch (_) {
+      return false;
     }
   }
 
@@ -135,6 +171,7 @@ class _PairingInviteQrDialogState extends State<_PairingInviteQrDialog> {
         payload: relayPayload,
         pairingId: pairingId,
         deviceId: deviceId,
+        pairingSecret: _pairingSecret,
       );
       await widget.syncClient.submitPairingRelay(
         deviceId: deviceId,
@@ -360,6 +397,20 @@ class _PairingInviteQrDialogState extends State<_PairingInviteQrDialog> {
                     ),
                   ],
                 ),
+                if (_sawUnproven) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    'A device answered without the latest NexxPass, so it '
+                    'was not added. Update NexxPass on it and scan again.',
+                    key: const Key('invite_unproven_hint'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: primaryBlack.withValues(alpha: 0.7),
+                      height: 1.35,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 18),
                 OutlinedButton(
                   onPressed: () => Navigator.of(context).pop(),

@@ -5,32 +5,87 @@ part of '../../screens/link_account_screen.dart';
 
 extension _LinkPairingSession on _LinkAccountScreenState {
   Future<void> _buildPairingUri() async {
+    if (mounted && _pairingError != null) {
+      _setState(() => _pairingError = null);
+    }
     try {
       await SyncCrypto.instance.init(persistToVault: false);
       final devId = SyncCrypto.instance.deviceId;
       final edPub = await SyncCrypto.instance.devicePublicKeyBase64Url;
       final xPub = await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;
+      final secret = SyncCrypto.newPairingSecret();
       if (mounted) {
         _setState(() {
           _deviceId = devId;
+          _replaceSecret(_qrSecret, secret, false);
           _pairingUri =
-              'nexxpass://pair-request?device_id=${Uri.encodeComponent(devId)}&label=${Uri.encodeComponent(_deviceLabel)}&ed_pub=$edPub&x_pub=$xPub';
+              'nexxpass://pair-request?device_id=${Uri.encodeComponent(devId)}&label=${Uri.encodeComponent(_deviceLabel)}&ed_pub=$edPub&x_pub=$xPub&ps=${SyncCrypto.base64UrlNoPad(secret)}';
         });
       }
       _startPairingRelayPolling();
       _startAutoRotateTimer();
-    } catch (_) {
-      final devId = SyncCrypto.instance.deviceId;
+    } catch (e) {
+      // Without its keys and secret the QR cannot pair, and the other device
+      // would blame its own version: show no code and wait for a retry.
+      debugPrint('[Pairing] Could not prepare this device\'s pairing code: $e');
+      _pollTimer?.cancel();
+      _autoRotateTimer?.cancel();
       if (mounted) {
         _setState(() {
-          _deviceId = devId;
-          _pairingUri =
-              'nexxpass://pair-request?device_id=${Uri.encodeComponent(devId)}&label=${Uri.encodeComponent(_deviceLabel)}';
+          _replaceSecret(_qrSecret, null, false);
+          _pairingUri = '';
+          _pairingError =
+              'This device could not prepare its pairing code. Try again, '
+              'or restart NexxPass if it keeps failing.';
         });
       }
-      _startPairingRelayPolling();
-      _startAutoRotateTimer();
     }
+  }
+
+  /// This device's pairing QR, a spinner while it is made, or why it could
+  /// not be made, with a retry.
+  Widget _pairingQrSlot(double size) {
+    final error = _pairingError;
+    if (error != null) {
+      return SizedBox(
+        width: size,
+        height: size,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.error_outline, color: Colors.black54, size: 28),
+            const SizedBox(height: 8),
+            Text(
+              error,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Colors.black87,
+                fontSize: 12,
+                height: 1.3,
+              ),
+            ),
+            const SizedBox(height: 4),
+            TextButton(
+              onPressed: () => unawaited(_buildPairingUri()),
+              child: const Text('Try again'),
+            ),
+          ],
+        ),
+      );
+    }
+    if (_pairingUri.isEmpty) {
+      return SizedBox(
+        width: size,
+        height: size,
+        child: const Center(child: RoundedSpinner()),
+      );
+    }
+    return QrImageView(
+      data: _pairingUri,
+      version: QrVersions.auto,
+      size: size,
+      backgroundColor: Colors.white,
+    );
   }
 
   void _startAutoRotateTimer() {
@@ -92,74 +147,51 @@ extension _LinkPairingSession on _LinkAccountScreenState {
   }
 
   Future<void> _handlePendingPayload(String encPayload) async {
-    if (!encPayload.startsWith('x25519.')) return;
-    try {
-      final payload = await SyncCrypto.instance
-          .decryptPairingPayloadWithPrivateKey(
-            encryptedString: encPayload,
-            deviceId: _deviceId,
-          );
-
-      final status =
-          payload['status'] as String? ??
-          (payload.containsKey('wrap') ? 'approved' : 'challenge');
-      final accountId = payload['account_id'] as String?;
-      final pairingId = payload['pairing_id'] as String?;
-
-      if (accountId == null || pairingId == null) {
-        throw const FormatException('Missing required pairing fields');
-      }
-
-      // Compute SAS verification code (§14.2)
-      final edPub = await SyncCrypto.instance.devicePublicKey;
-      final xPubBytes = SyncCrypto.decodeBase64Url(
-        await SyncCrypto.instance.deviceX25519PublicKeyBase64Url,
-      );
-      final sasCode = SyncCrypto.computePairingVerificationCode(
-        pairingId: pairingId,
-        accountId: SyncCrypto.decodeBase64Url(accountId),
-        deviceId: _deviceId,
-        deviceEd25519Pub: edPub.bytes,
-        deviceX25519Pub: xPubBytes,
-      );
-
-      if (status == 'challenge' && !payload.containsKey('wrap')) {
-        // Active challenge received: display SAS code on screen while waiting for approver
-        if (mounted && _activeSasCode != sasCode) {
-          _setState(() {
-            _activeSasCode = sasCode;
-          });
-        }
-        return;
-      }
-
-      final wrapStr = payload['wrap'] as String?;
-      final keyVer = (payload['key_version'] as num?)?.toInt() ?? 1;
-      final identityPrivateKey = payload['identity_private_key'] as String?;
-      final directScan = payload['direct_scan'] == true;
-      final alreadyConfirmedInvite = _activeSasCode == sasCode;
-      if (wrapStr == null) return;
-
+    if (SyncCrypto.isOutdatedPairingPayload(encPayload)) {
+      // Made without the QR's secret, so it cannot be told apart from one
+      // the server wrote: refused, once, with what to do.
       _pollTimer?.cancel();
-      final wrapBytes = SyncCrypto.decodeBase64Url(wrapStr);
-
-      if (mounted) {
-        _setState(() {
-          _pendingEncryptedPayload = encPayload;
-          _activeSasCode = sasCode;
-        });
-        await _showVerificationCodeAndMasterPasswordDialog(
-          sasCode: sasCode,
-          accountId: accountId,
-          wrapBytes: wrapBytes,
-          keyVersion: keyVer,
-          identityPrivateKey: identityPrivateKey,
-          skipCodeConfirmation: directScan || alreadyConfirmedInvite,
-        );
-      }
-    } catch (e) {
-      debugPrint('[Pairing] Direct decrypt / unwrap error: $e');
+      _showScanError(
+        'Your other device needs the latest NexxPass to add this one. '
+        'Update it, then try again.',
+      );
+      return;
     }
+    // Only a device that saw one of the QR codes holds its secret.
+    Map<String, dynamic>? payload;
+    for (final secret in [_inviteSecret, _qrSecret]) {
+      if (secret == null) continue;
+      try {
+        payload = await SyncCrypto.instance.decryptPairingPayloadWithPrivateKey(
+          encryptedString: encPayload,
+          deviceId: _deviceId,
+          pairingSecret: secret,
+        );
+        break;
+      } catch (_) {
+        // Not keyed to this secret: try the other one.
+      }
+    }
+    if (payload == null) {
+      debugPrint('[Pairing] Ignored a payload not keyed to this pairing.');
+      return;
+    }
+
+    final accountId = payload['account_id'] as String?;
+    final wrapStr = payload['wrap'] as String?;
+    if (accountId == null || wrapStr == null) return;
+    final keyVer = (payload['key_version'] as num?)?.toInt() ?? 1;
+    final identityPrivateKey = payload['identity_private_key'] as String?;
+
+    _pollTimer?.cancel();
+    if (!mounted) return;
+    _setState(() => _pendingEncryptedPayload = encPayload);
+    await _showMasterPasswordToJoin(
+      accountId: accountId,
+      wrapBytes: SyncCrypto.decodeBase64Url(wrapStr),
+      keyVersion: keyVer,
+      identityPrivateKey: identityPrivateKey,
+    );
   }
 
   Future<void> _applyCredentialsAndSync({

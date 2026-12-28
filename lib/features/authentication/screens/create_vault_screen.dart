@@ -17,6 +17,7 @@ import '../../../widgets/macos_ui_ref_kit.dart';
 import '../../vault/providers/vault_provider.dart';
 import '../providers/auth_provider.dart';
 import '../../../core/utils/platform_ui.dart';
+import '../../onboarding/setup_password_hold.dart';
 
 class CreateVaultScreen extends ConsumerStatefulWidget {
   const CreateVaultScreen({super.key});
@@ -156,7 +157,10 @@ class _CreateVaultScreenState extends ConsumerState<CreateVaultScreen> {
           debugPrint('[CreateVault] default folder not created: $e');
         }
         if (!mounted) return;
-        context.go('/vault');
+        // The setup step turns on quick unlock with this password, once,
+        // without a second typing (SetupPasswordHold zeroes it after).
+        SetupPasswordHold.hold(encodeMasterPassword(password));
+        context.go('/setup');
       } on VaultError catch (e) {
         // Vault was created but unlock failed — show the error and let
         // the user retry from the unlock screen.

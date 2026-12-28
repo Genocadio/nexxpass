@@ -564,99 +564,208 @@ class SyncCrypto {
     return code.toString().padLeft(6, '0');
   }
 
-  /// Asymmetrically encrypts pairing relay payload directly to the new device's X25519 public key (§14).
+  /// Bytes in a pairing secret ([newPairingSecret]).
+  static const int pairingSecretLength = 32;
+
+  /// Tests that act as the device on the other side of a QR set this, since
+  /// they cannot read the QR a screen draws.
+  @visibleForTesting
+  static List<int>? pairingSecretForTesting;
+
+  /// A fresh secret for one pairing QR code (`ps=` in `pair-request` and
+  /// `pair-invite`). It travels only through the camera, never to the
+  /// server, and keys the relay payload ([encryptPairingPayloadWithPublicKey]),
+  /// so only a device that saw the QR can write a payload the other accepts:
+  /// the server, which relays the payload and sees both devices' public keys,
+  /// cannot forge or alter one.
+  static List<int> newPairingSecret() {
+    final fixed = pairingSecretForTesting;
+    if (fixed != null) return List<int>.of(fixed);
+    final rnd = Random.secure();
+    return List<int>.generate(pairingSecretLength, (_) => rnd.nextInt(256));
+  }
+
+  /// Reads the `ps=` value of a pairing QR, or null when it is missing or
+  /// malformed (a QR from a NexxPass without pairing secrets).
+  static List<int>? pairingSecretFromQr(String? value) {
+    if (value == null || value.isEmpty) return null;
+    try {
+      final bytes = decodeBase64Url(value);
+      return bytes.length == pairingSecretLength ? bytes : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// The new device's proof that it saw an invite QR: HMAC-SHA256 keyed by
+  /// the QR's pairing secret over "NexxPass/PairInvite/v1" || invite_id_16 ||
+  /// account_id_32 || device_id_16 || device_ed25519_pub_32 ||
+  /// device_x25519_pub_32. It travels in the pairing request; the inviting
+  /// device recomputes it ([inviteProofMatches]) and refuses keys without
+  /// it, so the server cannot swap in keys of its own and receive the wrap.
+  static List<int> inviteProof({
+    required List<int> pairingSecret,
+    required String inviteId,
+    required List<int> accountId,
+    required String deviceId,
+    required List<int> deviceEd25519Pub,
+    required List<int> deviceX25519Pub,
+  }) {
+    if (pairingSecret.length != pairingSecretLength) {
+      throw ArgumentError('A pairing secret is $pairingSecretLength bytes.');
+    }
+    final msg = BytesBuilder(copy: false)
+      ..add(utf8.encode('NexxPass/PairInvite/v1'))
+      ..add(uuidToBytes(inviteId))
+      ..add(accountId)
+      ..add(uuidToBytes(deviceId))
+      ..add(deviceEd25519Pub)
+      ..add(deviceX25519Pub);
+    return crypto_pkg.Hmac(
+      crypto_pkg.sha256,
+      pairingSecret,
+    ).convert(msg.toBytes()).bytes;
+  }
+
+  /// Whether [proofB64u] is the [inviteProof] for these keys, compared in
+  /// constant time. A missing or malformed proof never matches.
+  static bool inviteProofMatches({
+    required String? proofB64u,
+    required List<int> pairingSecret,
+    required String inviteId,
+    required List<int> accountId,
+    required String deviceId,
+    required List<int> deviceEd25519Pub,
+    required List<int> deviceX25519Pub,
+  }) {
+    if (proofB64u == null || proofB64u.isEmpty) return false;
+    final List<int> given;
+    try {
+      given = decodeBase64Url(proofB64u);
+    } on FormatException {
+      return false;
+    }
+    final expected = inviteProof(
+      pairingSecret: pairingSecret,
+      inviteId: inviteId,
+      accountId: accountId,
+      deviceId: deviceId,
+      deviceEd25519Pub: deviceEd25519Pub,
+      deviceX25519Pub: deviceX25519Pub,
+    );
+    if (given.length != expected.length) return false;
+    var diff = 0;
+    for (var i = 0; i < expected.length; i++) {
+      diff |= given[i] ^ expected[i];
+    }
+    return diff == 0;
+  }
+
+  static const String _pairingRelayPrefix = 'x25519s';
+
+  /// Whether [encrypted] is a relay payload from a NexxPass without pairing
+  /// secrets, which is refused (it cannot be authenticated).
+  static bool isOutdatedPairingPayload(String encrypted) =>
+      encrypted.trim().startsWith('x25519.');
+
+  static List<int> _pairingRelayKey(List<int> shared, List<int> secret) {
+    if (secret.length != pairingSecretLength) {
+      throw ArgumentError('A pairing secret is $pairingSecretLength bytes.');
+    }
+    return crypto_pkg.sha256.convert([
+      ...utf8.encode('NexxPass/DirectPairing/v2'),
+      ...shared,
+      ...secret,
+    ]).bytes;
+  }
+
+  static List<int> _pairingRelayAad(String pairingId, String deviceId) {
+    final aad = BytesBuilder(copy: false);
+    aad.add(utf8.encode('NexxPass/PairingRelay/v2'));
+    aad.add(uuidToBytes(pairingId));
+    aad.add(uuidToBytes(deviceId));
+    return aad.toBytes();
+  }
+
+  /// Encrypts a pairing relay payload to the new device's X25519 public key
+  /// and to [pairingSecret], the secret from the pairing QR (§14).
   ///
-  /// Authenticated with AAD = "NexxPass/PairingRelay/v1" || pairing_id_16 || device_id_16.
-  /// Format: `x25519.{pairing_id}.{ephemeral_pub}.{nonce}.{mac}.{ciphertext}`
+  /// Key = SHA-256("NexxPass/DirectPairing/v2" || ECDH(ephemeral, device) ||
+  /// pairing secret); AES-256-GCM with AAD = "NexxPass/PairingRelay/v2" ||
+  /// pairing_id_16 || device_id_16. Without the secret, the key cannot be
+  /// derived, so a decrypted payload came from a device that saw the QR.
+  /// Format: `x25519s.{pairing_id}.{ephemeral_pub}.{nonce}.{mac}.{ciphertext}`
   static Future<String> encryptPairingPayloadWithPublicKey({
     required String remoteX25519PubB64u,
     required Map<String, dynamic> payload,
     required String pairingId,
     required String deviceId,
+    required List<int> pairingSecret,
   }) async {
-    final remotePubBytes = decodeBase64Url(remoteX25519PubB64u);
     final remotePublicKey = SimplePublicKey(
-      remotePubBytes,
+      decodeBase64Url(remoteX25519PubB64u),
       type: KeyPairType.x25519,
     );
-
     final ephemeralKeyPair = await _x25519.newKeyPair();
     final ephemeralPublicKey = await ephemeralKeyPair.extractPublicKey();
-
     final sharedSecret = await _x25519.sharedSecretKey(
       keyPair: ephemeralKeyPair,
       remotePublicKey: remotePublicKey,
     );
-    final sharedSecretBytes = await sharedSecret.extractBytes();
-    final derivedKeyBytes = crypto_pkg.sha256.convert([
-      ...sharedSecretBytes,
-      ...utf8.encode('NexxPass/DirectPairing/v1'),
-    ]).bytes;
-
-    final aadBuilder = BytesBuilder(copy: false);
-    aadBuilder.add(utf8.encode('NexxPass/PairingRelay/v1'));
-    aadBuilder.add(uuidToBytes(pairingId));
-    aadBuilder.add(uuidToBytes(deviceId));
-
-    final cipher = AesGcm.with256bits();
-    final clearBytes = utf8.encode(jsonEncode(payload));
-    final secretBox = await cipher.encrypt(
-      clearBytes,
-      secretKey: SecretKey(derivedKeyBytes),
-      aad: aadBuilder.toBytes(),
+    final key = _pairingRelayKey(
+      await sharedSecret.extractBytes(),
+      pairingSecret,
     );
-
-    final ephemStr = base64UrlNoPad(ephemeralPublicKey.bytes);
-    final nonceStr = base64UrlNoPad(secretBox.nonce);
-    final macStr = base64UrlNoPad(secretBox.mac.bytes);
-    final cipherStr = base64UrlNoPad(secretBox.cipherText);
-    return 'x25519.$pairingId.$ephemStr.$nonceStr.$macStr.$cipherStr';
+    final secretBox = await AesGcm.with256bits().encrypt(
+      utf8.encode(jsonEncode(payload)),
+      secretKey: SecretKey(key),
+      aad: _pairingRelayAad(pairingId, deviceId),
+    );
+    return [
+      _pairingRelayPrefix,
+      pairingId,
+      base64UrlNoPad(ephemeralPublicKey.bytes),
+      base64UrlNoPad(secretBox.nonce),
+      base64UrlNoPad(secretBox.mac.bytes),
+      base64UrlNoPad(secretBox.cipherText),
+    ].join('.');
   }
 
-  /// Decrypts a direct pairing payload using the local device's X25519 private key.
+  /// Decrypts a pairing relay payload with this device's X25519 private key
+  /// and [pairingSecret]. Throws when the payload was not made with the
+  /// secret (forged, altered, or from a NexxPass without pairing secrets).
   Future<Map<String, dynamic>> decryptPairingPayloadWithPrivateKey({
     required String encryptedString,
     required String deviceId,
+    required List<int> pairingSecret,
   }) async {
     if (_deviceX25519KeyPair == null) await init();
 
     final parts = encryptedString.trim().split('.');
-    if (parts.length != 6 || parts[0] != 'x25519') {
-      throw const FormatException('Invalid direct pairing payload format');
+    if (parts.length != 6 || parts[0] != _pairingRelayPrefix) {
+      throw const FormatException('Invalid pairing payload format');
     }
 
     final pairingId = parts[1];
-    final ephemBytes = decodeBase64Url(parts[2]);
-    final nonce = decodeBase64Url(parts[3]);
-    final macBytes = decodeBase64Url(parts[4]);
-    final cipherText = decodeBase64Url(parts[5]);
-
-    final remotePublicKey = SimplePublicKey(
-      ephemBytes,
-      type: KeyPairType.x25519,
-    );
     final sharedSecret = await _x25519.sharedSecretKey(
       keyPair: _deviceX25519KeyPair!,
-      remotePublicKey: remotePublicKey,
+      remotePublicKey: SimplePublicKey(
+        decodeBase64Url(parts[2]),
+        type: KeyPairType.x25519,
+      ),
     );
-    final sharedSecretBytes = await sharedSecret.extractBytes();
-    final derivedKeyBytes = crypto_pkg.sha256.convert([
-      ...sharedSecretBytes,
-      ...utf8.encode('NexxPass/DirectPairing/v1'),
-    ]).bytes;
-
-    final aadBuilder = BytesBuilder(copy: false);
-    aadBuilder.add(utf8.encode('NexxPass/PairingRelay/v1'));
-    aadBuilder.add(uuidToBytes(pairingId));
-    aadBuilder.add(uuidToBytes(deviceId));
-
-    final cipher = AesGcm.with256bits();
-    final secretBox = SecretBox(cipherText, nonce: nonce, mac: Mac(macBytes));
-
-    final clearBytes = await cipher.decrypt(
-      secretBox,
-      secretKey: SecretKey(derivedKeyBytes),
-      aad: aadBuilder.toBytes(),
+    final key = _pairingRelayKey(
+      await sharedSecret.extractBytes(),
+      pairingSecret,
+    );
+    final clearBytes = await AesGcm.with256bits().decrypt(
+      SecretBox(
+        decodeBase64Url(parts[5]),
+        nonce: decodeBase64Url(parts[3]),
+        mac: Mac(decodeBase64Url(parts[4])),
+      ),
+      secretKey: SecretKey(key),
+      aad: _pairingRelayAad(pairingId, deviceId),
     );
 
     final decodedJson =

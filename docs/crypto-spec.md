@@ -547,7 +547,8 @@ Crypto-relevant steps of server plan §6.1:
    ```json
    { "target_account_id": "b64u(32)", "device_id": "uuid",
      "device_ed25519_pub": "b64u(32)", "device_x25519_pub": "b64u(32)",
-     "device_label": "label" }
+     "device_label": "label",
+     "invite_id": "uuid (optional)", "invite_proof": "b64u(32) (with invite_id, step 6)" }
    ```
 
    The server stores the target account, a random `pairing_id` (version-4
@@ -592,6 +593,43 @@ Crypto-relevant steps of server plan §6.1:
    recipient set, and rotation state. The new device starts at sequence zero
    with no completed sync; its wraps give it `K_active` and, during the
    master-password-change mode, `K_target`.
+
+5. **Relay to the new device** — the approving device also sends the new
+   device what it needs to join (`account_id`, `key_version`, the wrap, the
+   account identity key) through `POST /v1/pairings/relay`. The server only
+   stores and returns it, but it relays it and knows the new device's public
+   keys, so the payload must be keyed to something the server never sees:
+
+   - Each pairing QR carries a **pairing secret**, `ps` = b64u(32 CSPRNG
+     bytes): the new device's `pair-request` QR (the approving device scans
+     it) or the approving device's `pair-invite` QR (the new device scans
+     it). The secret travels only through the camera; it is never sent to
+     the server, and a new QR gets a new one.
+   - `key = SHA-256("NexxPass/DirectPairing/v2" || X25519(eph, device_x25519)
+     || ps)`, AES-256-GCM with
+     `AAD = "NexxPass/PairingRelay/v2" || pairing_id_16 || device_id_16`.
+     Wire form: `x25519s.{pairing_id}.{b64u eph}.{b64u nonce}.{b64u tag}.{b64u ct}`.
+   - The new device accepts only a payload that opens with the secret of a
+     QR it showed or scanned; nothing in the payload can relax a check. It
+     refuses the older unkeyed form (`x25519.`, keyed to the ECDH alone) and
+     asks for the other device to be updated; an approving device refuses a
+     `pair-request` QR without `ps` the same way.
+
+   Without this, a hostile server could write its own payload (an account
+   and sync key it knows) to a new device and read what that device syncs.
+
+6. **Invite proof** — when the new device answers a `pair-invite` QR, the
+   approving device learns the proposed keys from the server
+   (`GET /v1/pairings/pending/{invite_id}`), and the one-in-100 code of step
+   2 does not stop a server that grinds keys. So the challenge also carries
+   `invite_proof = HMAC-SHA256(ps, "NexxPass/PairInvite/v1" || invite_id_16
+   || account_id_32 || device_id_16 || device_ed25519_pub_32 ||
+   device_x25519_pub_32)`; the server stores it opaquely and returns it with
+   the pending request. The approving device recomputes it and offers only
+   requests whose proof matches (constant-time compare); others are dropped
+   with an "update NexxPass on the new device" hint. In the `pair-request`
+   direction the approving device read the keys from the QR itself, so no
+   proof is needed.
 
 Replays, expired challenges, changed keys, wrong-account approvals, and
 reused challenges are rejected. Pairing during routine or compromise rotation

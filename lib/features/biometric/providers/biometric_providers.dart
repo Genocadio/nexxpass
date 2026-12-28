@@ -1,6 +1,9 @@
+import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/settings_store.dart';
+import '../../../core/utils/platform_ui.dart';
 import '../../../services/vault_service.dart';
 import '../biometric_unlock_service.dart';
 
@@ -62,4 +65,37 @@ Future<void> refreshBiometricState(WidgetRef ref) async {
     final pin = await VaultService.instance.pinFallbackEnabled();
     ref.read(pinFallbackEnabledProvider.notifier).state = pin;
   } catch (_) {}
+}
+
+/// Turns on quick unlock: seals [slotSecret] (from a verified master
+/// password, see [VaultService.enrollBiometricSlot]) behind the platform's
+/// biometric prompt and stores the sealed blob. [allowWatch] overrides the
+/// saved Apple Watch choice (macOS). Zeroes [slotSecret] either way.
+/// Security settings and the setup step after creating a vault both use it.
+Future<void> enrollQuickUnlock(
+  WidgetRef ref,
+  List<int> slotSecret, {
+  bool? allowWatch,
+}) async {
+  final pinFallback = ref.read(pinFallbackEnabledProvider);
+  final service = ref.read(biometricUnlockServiceProvider);
+  final secret = Uint8List.fromList(slotSecret);
+  try {
+    final seal = await service.enroll(
+      secret: secret,
+      allowDeviceCredential: pinFallback,
+      allowWatch:
+          isMacOSUi && (allowWatch ?? ref.read(watchUnlockEnabledProvider)),
+    );
+    await VaultService.instance.saveBiometricMeta(
+      keyAlias: seal.keyAlias,
+      gcmIv: seal.iv,
+      wrappedSecret: seal.wrappedSecret,
+      enrolledAt: seal.enrolledAt,
+      backing: seal.backing,
+    );
+  } finally {
+    secret.fillRange(0, secret.length, 0);
+    slotSecret.fillRange(0, slotSecret.length, 0);
+  }
 }

@@ -3,13 +3,13 @@ part of '../../screens/link_account_screen.dart';
 // Link account: the verification-code and master-password dialogs.
 
 extension _LinkPasswordDialogs on _LinkAccountScreenState {
-  Future<void> _showVerificationCodeAndMasterPasswordDialog({
-    required String sasCode,
+  /// The credentials arrived keyed to this pairing's QR secret: the master
+  /// password opens them and sets up the vault here.
+  Future<void> _showMasterPasswordToJoin({
     required String accountId,
     required List<int> wrapBytes,
     required int keyVersion,
     String? identityPrivateKey,
-    bool skipCodeConfirmation = false,
   }) async {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
@@ -19,7 +19,6 @@ extension _LinkPasswordDialogs on _LinkAccountScreenState {
     var obscure = true;
     String? localError;
     var busy = false;
-    var codesMatchConfirmed = skipCodeConfirmation;
 
     await showDialog<void>(
       context: context,
@@ -27,7 +26,7 @@ extension _LinkPasswordDialogs on _LinkAccountScreenState {
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDialogState) {
           Future<void> submitUnlock() async {
-            if (busy || !codesMatchConfirmed) return;
+            if (busy) return;
             final pwd = passwordController.text;
             if (pwd.isEmpty) {
               setDialogState(() {
@@ -42,7 +41,6 @@ extension _LinkPasswordDialogs on _LinkAccountScreenState {
             });
 
             try {
-              // Conformance requirement: refuse to unwrap without a confirmed code match (§14)
               final unwrappedKv = await SyncCrypto.instance.unwrapDeviceWrap(
                 wrapBytes: wrapBytes,
                 keyVersion: keyVersion,
@@ -92,77 +90,6 @@ extension _LinkPasswordDialogs on _LinkAccountScreenState {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (!skipCodeConfirmation) ...[
-                    Text(
-                      'Check that your other device shows this code:',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: primaryBlack.withValues(alpha: 0.7),
-                        height: 1.35,
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
-                      ),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.primary.withValues(
-                          alpha: 0.08,
-                        ),
-                        borderRadius: BorderRadius.circular(AppRadius.md),
-                        border: Border.all(
-                          color: theme.colorScheme.primary.withValues(
-                            alpha: 0.25,
-                          ),
-                          width: 1.5,
-                        ),
-                      ),
-                      child: Center(child: PairingCodeView(sasCode, size: 28)),
-                    ),
-                    const SizedBox(height: 12),
-                    InkWell(
-                      borderRadius: BorderRadius.circular(AppRadius.md),
-                      onTap: busy
-                          ? null
-                          : () {
-                              setDialogState(() {
-                                codesMatchConfirmed = !codesMatchConfirmed;
-                                localError = null;
-                              });
-                            },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        child: Row(
-                          children: [
-                            Checkbox(
-                              value: codesMatchConfirmed,
-                              onChanged: busy
-                                  ? null
-                                  : (v) {
-                                      setDialogState(() {
-                                        codesMatchConfirmed = v ?? false;
-                                        localError = null;
-                                      });
-                                    },
-                            ),
-                            Expanded(
-                              child: Text(
-                                'I confirm it matches my primary device',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: primaryBlack.withValues(alpha: 0.85),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
                   Text(
                     'Enter your Master Password to initialize and unlock your synced vault on this device:',
                     style: TextStyle(
@@ -227,7 +154,7 @@ extension _LinkPasswordDialogs on _LinkAccountScreenState {
                 icon: busy
                     ? const FilledButtonSpinner(size: 16)
                     : const Icon(Icons.lock_open_rounded, size: 18),
-                onPressed: busy || !codesMatchConfirmed ? null : submitUnlock,
+                onPressed: busy ? null : submitUnlock,
                 label: const Text(
                   'Unlock & Sync',
                   maxLines: 1,

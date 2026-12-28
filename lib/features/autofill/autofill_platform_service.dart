@@ -64,6 +64,8 @@ abstract class AutofillPlatformService {
 
   /// User-managed Android package names excluded from both autofill
   /// suggestions and save prompts.
+  /// The former "Excluded apps" list, read once to move it into the
+  /// blocklist ([moveExcludedAppsToBlocklist]).
   Future<List<String>> getExcludedPackages();
 
   /// Replaces the persisted set of excluded Android package names.

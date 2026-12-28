@@ -409,6 +409,7 @@ class SettingsStore {
         : pendingVersion;
     try {
       await _persistSyncSecrets();
+      if (previous.$1 != _inMemorySyncVaultKey) recoveryFileSavedAt = null;
       return true;
     } catch (e) {
       _inMemorySyncVaultKey = previous.$1;
@@ -417,6 +418,27 @@ class SettingsStore {
       _inMemorySyncPendingKeyVersion = previous.$4;
       debugPrint('[SettingsStore] Failed to persist the sync keyring: $e');
       return false;
+    }
+  }
+
+  /// When a recovery file for the current sync key was saved, or null if
+  /// none was. A new sync key (rotation, pairing, another account, leaving
+  /// sync) clears it in [setSyncVaultKeySecure] and [setSyncKeyring]: an
+  /// older file no longer opens this vault's sync account.
+  static DateTime? get recoveryFileSavedAt {
+    if (_prefs == null) return _inMemoryRecoveryFileSavedAt;
+    final ms = _prefs?.getInt('recovery_file_saved_at');
+    return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
+  }
+
+  static DateTime? _inMemoryRecoveryFileSavedAt;
+
+  static set recoveryFileSavedAt(DateTime? v) {
+    _inMemoryRecoveryFileSavedAt = v;
+    if (v == null) {
+      _prefs?.remove('recovery_file_saved_at');
+    } else {
+      _prefs?.setInt('recovery_file_saved_at', v.millisecondsSinceEpoch);
     }
   }
 
@@ -592,12 +614,15 @@ class SettingsStore {
   }
 
   static Future<bool> setSyncVaultKeySecure(String v) async {
-    return _updateSyncSecret(
+    final changed = (_inMemorySyncVaultKey ?? '') != v;
+    final ok = await _updateSyncSecret(
       'sync_vault_key',
       v,
       () => _inMemorySyncVaultKey,
       (value) => _inMemorySyncVaultKey = value,
     );
+    if (ok && changed) recoveryFileSavedAt = null;
+    return ok;
   }
 
   static Future<bool> _updateSyncSecret(

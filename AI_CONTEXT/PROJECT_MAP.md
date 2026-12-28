@@ -24,6 +24,7 @@
   - `lib/features/settings/screens/sync_settings_screen.dart` + `lib/features/settings/widgets/sync/*`.
   - `lib/features/settings/widgets/import_data_dialog.dart` + `lib/features/settings/widgets/import/*`.
   - `lib/features/onboarding/screens/link_account_screen.dart` + `lib/features/onboarding/widgets/link/*`.
+  - Developer one-switch setups: `lib/features/developer_setup/developer_setup.dart` (Dart) ↔ `macos/Runner/MacOSDeveloperSetup.swift` (files); switches live in the SSH Agent and Command Line panes.
 - **Flutter Services**:
   - `lib/services/sync/sync_engine.dart` + `part` files (`sync_run`, `sync_pull_coordinator`, `sync_push_coordinator`, `sync_attachment_sync`, `sync_scheduler`, `sync_seed`, `sync_local_repair`, `sync_device_enrollment`).
   - `lib/services/vault_service.dart` + `lib/services/vault/` (`rust_vault_service.dart`, private mixins, `vault_error_mapping.dart`).

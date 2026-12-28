@@ -199,17 +199,24 @@ void main() {
       await tester.tap(find.text('Enable Backup & Sync'));
       // Enabling does real async work (device keys, a first sync against
       // the test binding's stub HTTP client, which answers 400): let it run
-      // on the real clock until the wizard closes.
-      await tester.runAsync(() async {
-        for (var i = 0; i < 100 && result == null; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-        }
-      });
+      // on the real clock until the next steps show.
+      final nextSteps = find.text('Sync is on');
+      for (var i = 0; i < 100 && nextSteps.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pump();
+      }
+      expect(SettingsStore.syncEnabled, isTrue);
+
+      // Sync is on: a recovery file and another device are offered next.
+      expect(nextSteps, findsOneWidget);
+      expect(find.byKey(const Key('sync_next_recovery')), findsOneWidget);
+      expect(find.byKey(const Key('sync_next_add_device')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('sync_next_done')));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
-
       expect(result, isTrue);
-      expect(SettingsStore.syncEnabled, isTrue);
     });
 
     testWidgets(
@@ -287,6 +294,137 @@ void main() {
         expect(SettingsStore.syncEnabled, isFalse);
       },
     );
+
+    testWidgets(
+      'the recovery file row warns until a file is saved, then dates it',
+      (tester) async {
+        SettingsStore.syncEnabled = true;
+        SettingsStore.syncRegisteredOnServer = true;
+        SettingsStore.syncAccountId = 'dGVzdC1hY2NvdW50LWlk';
+        SettingsStore.syncVaultKey = 'test-vault-key';
+        SettingsStore.recoveryFileSavedAt = null;
+
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              home: SyncSettingsScreen(syncClient: FakeSyncClient()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Not saved yet'), findsOneWidget);
+
+        SettingsStore.recoveryFileSavedAt = DateTime(2026, 12, 1);
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              key: UniqueKey(),
+              home: SyncSettingsScreen(syncClient: FakeSyncClient()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Not saved yet'), findsNothing);
+        expect(find.textContaining('Saved Dec 1, 2026'), findsOneWidget);
+        SettingsStore.recoveryFileSavedAt = null;
+      },
+    );
+
+    testWidgets('openAddDevice opens the pairing code at once', (tester) async {
+      SettingsStore.syncEnabled = true;
+      SettingsStore.syncRegisteredOnServer = true;
+      SettingsStore.syncAccountId = 'dGVzdC1hY2NvdW50LWlk';
+      SettingsStore.syncVaultKey = 'test-vault-key';
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: SyncSettingsScreen(
+              syncClient: FakeSyncClient(),
+              openAddDevice: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Pair New Device'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+    });
+
+    test('a new sync key forgets the saved recovery file', () async {
+      SettingsStore.syncSecretsReadOverride = () async => null;
+      SettingsStore.syncSecretsWriteOverride = (_) async {};
+      addTearDown(() {
+        SettingsStore.syncSecretsReadOverride = null;
+        SettingsStore.syncSecretsWriteOverride = null;
+      });
+      await SettingsStore.setSyncVaultKeySecure('key-one');
+      SettingsStore.recoveryFileSavedAt = DateTime(2026, 12, 1);
+
+      await SettingsStore.setSyncVaultKeySecure('key-one');
+      expect(SettingsStore.recoveryFileSavedAt, isNotNull, reason: 'same key');
+
+      await SettingsStore.setSyncVaultKeySecure('key-two');
+      expect(SettingsStore.recoveryFileSavedAt, isNull);
+    });
+
+    test(
+      'a rotated or paired keyring forgets the saved recovery file',
+      () async {
+        SettingsStore.syncSecretsReadOverride = () async => null;
+        SettingsStore.syncSecretsWriteOverride = (_) async {};
+        addTearDown(() {
+          SettingsStore.syncSecretsReadOverride = null;
+          SettingsStore.syncSecretsWriteOverride = null;
+        });
+        await SettingsStore.setSyncKeyring(
+          activeKey: 'key-one',
+          activeVersion: 1,
+        );
+        SettingsStore.recoveryFileSavedAt = DateTime(2026, 12, 1);
+
+        // A pending rotation key alone leaves the active key, and the file.
+        await SettingsStore.setSyncKeyring(
+          activeKey: 'key-one',
+          activeVersion: 1,
+          pendingKey: 'key-two',
+          pendingVersion: 2,
+        );
+        expect(SettingsStore.recoveryFileSavedAt, isNotNull);
+
+        await SettingsStore.setSyncKeyring(
+          activeKey: 'key-two',
+          activeVersion: 2,
+        );
+        expect(SettingsStore.recoveryFileSavedAt, isNull);
+      },
+    );
+
+    test('a keyring that fails to save keeps the recovery date', () async {
+      SettingsStore.syncSecretsReadOverride = () async => null;
+      SettingsStore.syncSecretsWriteOverride = (_) async {};
+      addTearDown(() {
+        SettingsStore.syncSecretsReadOverride = null;
+        SettingsStore.syncSecretsWriteOverride = null;
+      });
+      await SettingsStore.setSyncKeyring(
+        activeKey: 'key-one',
+        activeVersion: 1,
+      );
+      SettingsStore.recoveryFileSavedAt = DateTime(2026, 12, 1);
+      SettingsStore.syncSecretsWriteOverride = (_) async =>
+          throw StateError('disk full');
+
+      final ok = await SettingsStore.setSyncKeyring(
+        activeKey: 'key-two',
+        activeVersion: 2,
+      );
+      expect(ok, isFalse);
+      expect(SettingsStore.recoveryFileSavedAt, isNotNull);
+    });
 
     testWidgets(
       'SyncSettingsScreen renders device sessions and allows revoking remote device',

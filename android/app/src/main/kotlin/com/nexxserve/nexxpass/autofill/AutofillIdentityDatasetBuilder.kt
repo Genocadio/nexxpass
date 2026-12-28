@@ -26,7 +26,7 @@ import com.nexxserve.nexxpass.autofill.AutofillDatasetBuilder.findWebScheme
 import com.nexxserve.nexxpass.autofill.AutofillDatasetBuilder.setPickPlaceholders
 import com.nexxserve.nexxpass.autofill.AutofillEngineManager.PASSWORD_TIMEOUT_MS
 import com.nexxserve.nexxpass.autofill.AutofillEngineManager.queryBridge
-import com.nexxserve.nexxpass.autofill.AutofillPrefs.excludedPackages
+import com.nexxserve.nexxpass.autofill.AutofillPrefs.blockedPackages
 import com.nexxserve.nexxpass.autofill.AutofillPrefs.saveOffersEnabled
 import com.nexxserve.nexxpass.autofill.AutofillPrefs.useInlineSuggestions
 import com.nexxserve.nexxpass.autofill.AutofillSaveInfoBuilder.attachIdentitySaveInfo
@@ -159,7 +159,7 @@ internal object AutofillIdentityDatasetBuilder {
                 packageName,
                 structure.activityComponent?.className,
                 IDENTITY_RECORD_TYPE,
-                excludedPackages(context)
+                blockedPackages(context)
             )
         ) {
             attachIdentitySaveInfo(

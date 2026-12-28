@@ -41,6 +41,7 @@ class _InMemoryPairingSyncClient extends SyncClient {
     required String deviceX25519Pub,
     required String deviceLabel,
     String? inviteId,
+    String? inviteProof,
   }) async {
     final pairingId = const Uuid().v4();
     const expiresAt = '2030-01-01T00:00:00Z';
@@ -52,6 +53,7 @@ class _InMemoryPairingSyncClient extends SyncClient {
       'device_x25519_pub': deviceX25519Pub,
       'device_label': deviceLabel,
       'invite_id': inviteId,
+      'invite_proof': ?inviteProof,
       'expires_at': expiresAt,
       'status': 'pending',
     });
@@ -162,6 +164,10 @@ void main() {
     'Flow 1 (Desktop shows Pairing QR -> Target scans -> Desktop confirms -> Target joins)',
     (tester) async {
       final server = _InMemoryPairingSyncClient();
+      // The secret the invite QR will carry, as the phone reads it.
+      final inviteSecret = List<int>.generate(32, (i) => i + 9);
+      SyncCrypto.pairingSecretForTesting = inviteSecret;
+      addTearDown(() => SyncCrypto.pairingSecretForTesting = null);
 
       // 1. Source (Desktop macOS) opens SyncSettingsScreen and taps Show Pairing QR Code.
       String? observedInviteId;
@@ -217,6 +223,16 @@ void main() {
         deviceX25519Pub: targetXPub,
         deviceLabel: 'Android Phone',
         inviteId: observedInviteId,
+        inviteProof: SyncCrypto.base64UrlNoPad(
+          SyncCrypto.inviteProof(
+            pairingSecret: inviteSecret,
+            inviteId: observedInviteId!,
+            accountId: SyncCrypto.instance.accountId,
+            deviceId: targetDeviceId,
+            deviceEd25519Pub: SyncCrypto.decodeBase64Url(targetEdPub),
+            deviceX25519Pub: SyncCrypto.decodeBase64Url(targetXPub),
+          ),
+        ),
       );
       final expectedSas = SyncCrypto.computePairingVerificationCode(
         pairingId: challenge['pairing_id'] as String,
@@ -247,9 +263,24 @@ void main() {
       expect(find.text('Device Enrolled!'), findsOneWidget);
       expect(server.approvedCalls.length, 1);
       expect(server.relaysByDeviceId[targetDeviceId], isNotNull);
-      expect(
-        server.relaysByDeviceId[targetDeviceId]!.startsWith('x25519.'),
-        isTrue,
+      // Keyed to the secret in the invite QR: the server, which never sees
+      // that QR, cannot open (or write) it with any other secret.
+      final relay = server.relaysByDeviceId[targetDeviceId]!;
+      expect(relay.startsWith('x25519s.'), isTrue);
+      final opened = await SyncCrypto.instance
+          .decryptPairingPayloadWithPrivateKey(
+            encryptedString: relay,
+            deviceId: targetDeviceId,
+            pairingSecret: inviteSecret,
+          );
+      expect(opened['wrap'], isNotNull);
+      await expectLater(
+        SyncCrypto.instance.decryptPairingPayloadWithPrivateKey(
+          encryptedString: relay,
+          deviceId: targetDeviceId,
+          pairingSecret: List<int>.filled(32, 0x42),
+        ),
+        throwsA(anything),
       );
       debugDefaultTargetPlatformOverride = null;
     },
@@ -266,8 +297,9 @@ void main() {
       final targetEdPub = await SyncCrypto.instance.devicePublicKeyBase64Url;
       final targetXPub =
           await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;
+      final qrSecret = SyncCrypto.newPairingSecret();
       final targetQr =
-          'nexxpass://pair-request?device_id=$targetDeviceId&label=Mac&ed_pub=$targetEdPub&x_pub=$targetXPub';
+          'nexxpass://pair-request?device_id=$targetDeviceId&label=Mac&ed_pub=$targetEdPub&x_pub=$targetXPub&ps=${SyncCrypto.base64UrlNoPad(qrSecret)}';
 
       QrScanner.instance = FakeQrScanner(result: targetQr);
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
@@ -306,13 +338,15 @@ void main() {
       final relayStr = server.relaysByDeviceId[targetDeviceId];
       expect(relayStr, isNotNull);
 
-      // Decrypt the relay payload on Target side and confirm direct_scan: true!
+      // The target opens it with the secret from its own QR. Nothing in the
+      // payload can switch off a check on the target any more.
       final decrypted = await SyncCrypto.instance
           .decryptPairingPayloadWithPrivateKey(
             encryptedString: relayStr!,
             deviceId: targetDeviceId,
+            pairingSecret: qrSecret,
           );
-      expect(decrypted['direct_scan'], isTrue);
+      expect(decrypted.containsKey('direct_scan'), isFalse);
       expect(decrypted['wrap'], isNotNull);
 
       // Verify Target LinkAccountScreen opens straight to Master Password
@@ -343,6 +377,161 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     },
   );
+
+  testWidgets('the inviting device never offers keys without a valid proof', (
+    tester,
+  ) async {
+    final server = _InMemoryPairingSyncClient();
+    String? inviteId;
+    final spy = _SpyPairingSyncClient(
+      inner: server,
+      onPollInvite: (id) => inviteId ??= id,
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(home: SyncSettingsScreen(syncClient: spy)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show Pairing QR Code'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1600));
+    expect(inviteId, isNotNull);
+
+    // The server answers the invite with keys of its own: no proof, or one
+    // made without the QR's secret.
+    final edPub = await SyncCrypto.instance.devicePublicKeyBase64Url;
+    final xPub = await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;
+    final deviceId = const Uuid().v4();
+    await server.createPairingChallenge(
+      targetAccountId: SyncCrypto.instance.accountIdBase64Url,
+      deviceId: deviceId,
+      deviceEd25519Pub: edPub,
+      deviceX25519Pub: xPub,
+      deviceLabel: 'Not a phone',
+      inviteId: inviteId,
+      inviteProof: SyncCrypto.base64UrlNoPad(
+        SyncCrypto.inviteProof(
+          pairingSecret: SyncCrypto.newPairingSecret(),
+          inviteId: inviteId!,
+          accountId: SyncCrypto.instance.accountId,
+          deviceId: deviceId,
+          deviceEd25519Pub: SyncCrypto.decodeBase64Url(edPub),
+          deviceX25519Pub: SyncCrypto.decodeBase64Url(xPub),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 1600));
+    await tester.pump();
+
+    expect(find.text('Confirm new device'), findsNothing);
+    expect(find.byKey(const Key('invite_unproven_hint')), findsOneWidget);
+    expect(server.approvedCalls, isEmpty);
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+  });
+
+  testWidgets('a pairing QR without a secret is refused (older NexxPass)', (
+    tester,
+  ) async {
+    final server = _InMemoryPairingSyncClient();
+    final deviceId = SyncCrypto.instance.deviceId;
+    final edPub = await SyncCrypto.instance.devicePublicKeyBase64Url;
+    final xPub = await SyncCrypto.instance.deviceX25519PublicKeyBase64Url;
+    QrScanner.instance = FakeQrScanner(
+      result:
+          'nexxpass://pair-request?device_id=$deviceId&label=Mac&ed_pub=$edPub&x_pub=$xPub',
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(home: SyncSettingsScreen(syncClient: server)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Scan QR to Pair Device'));
+    await tester.pumpAndSettle();
+    if (find.text('Verify Master Password').evaluate().isNotEmpty) {
+      await tester.enterText(find.byType(TextField), 'testpassword123');
+      await tester.runAsync(() async {
+        await tester.tap(find.text('Verify'));
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      });
+    }
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.textContaining('Update NexxPass on the new device'), findsOne);
+    expect(server.approvedCalls, isEmpty);
+    expect(server.relaysByDeviceId, isEmpty, reason: 'nothing sent');
+  });
+
+  testWidgets('the joining device ignores a payload the server wrote', (
+    tester,
+  ) async {
+    final server = _InMemoryPairingSyncClient();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LinkAccountScreen(enablePolling: true, syncClient: server),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('link_show_code')));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+    await tester.pump();
+    final deviceId = SettingsStore.syncDeviceId;
+
+    // Encrypted to this device's public key (the server has it) but not to
+    // the secret in its QR (the server never sees that).
+    server.relaysByDeviceId[deviceId] =
+        await SyncCrypto.encryptPairingPayloadWithPublicKey(
+          remoteX25519PubB64u:
+              await SyncCrypto.instance.deviceX25519PublicKeyBase64Url,
+          payload: {'account_id': 'attacker', 'key_version': 1, 'wrap': 'AA'},
+          pairingId: const Uuid().v4(),
+          deviceId: deviceId,
+          pairingSecret: SyncCrypto.newPairingSecret(),
+        );
+    for (var i = 0; i < 3; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      );
+      await tester.pump(const Duration(milliseconds: 1600));
+    }
+    expect(find.text('Device Paired!'), findsNothing);
+    expect(find.text('Enter Master Password'), findsNothing);
+  });
+
+  testWidgets('the joining device refuses the old unkeyed format', (
+    tester,
+  ) async {
+    final server = _InMemoryPairingSyncClient();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: LinkAccountScreen(enablePolling: true, syncClient: server),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('link_show_code')));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+    await tester.pump();
+    server.relaysByDeviceId[SettingsStore.syncDeviceId] =
+        'x25519.${const Uuid().v4()}.AA.AA.AA.AA';
+    for (var i = 0; i < 3; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      );
+      await tester.pump(const Duration(milliseconds: 1600));
+    }
+    expect(find.textContaining('needs the latest NexxPass'), findsOneWidget);
+    expect(find.text('Device Paired!'), findsNothing);
+  });
 }
 
 class _SpyPairingSyncClient extends SyncClient {

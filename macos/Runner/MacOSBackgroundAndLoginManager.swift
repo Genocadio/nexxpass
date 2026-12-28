@@ -321,6 +321,12 @@ class MacOSBackgroundAndLoginManager {
     for link in [".nxp-ssh.sock", ".nxp-cli.sock"] {
       try? fm.removeItem(atPath: (realHome as NSString).appendingPathComponent(link))
     }
+    // 6c. The `nxp` command link, only when it points into NexxPass.app.
+    MacOSNxpInstaller.removeOwnLink()
+    // 6d. NexxPass's blocks in ~/.ssh/config, the shell's startup file
+    // and ~/.gitconfig, so nothing points at an agent that is gone; the
+    // user's own lines stay.
+    MacOSDeveloperSetup.removeAll()
     if deleteVaultData {
       // Wipe vault database (nexxpass.vault.db, -wal, -shm) and attachments in Documents
       if let docsDir = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
@@ -441,6 +447,8 @@ class MacOSBackgroundAndLoginManager {
     • Login Item & LaunchAgent (~/Library/LaunchAgents/com.nexxserve.nexxpass.login.plist)
     • Browser Native Messaging manifests (Chrome, Brave, Edge, Firefox, Chromium, Vivaldi)
     • macOS AutoFill credential identities & Keychain keys
+    • The ssh and nxp links NexxPass made, and its lines in ~/.ssh/config,
+      your shell's startup file and ~/.gitconfig
 
     Choose whether to also delete your local encrypted vault data or keep your vault backup file.
     """

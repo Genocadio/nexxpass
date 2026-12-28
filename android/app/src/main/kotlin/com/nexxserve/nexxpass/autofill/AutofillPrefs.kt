@@ -34,17 +34,29 @@ internal object AutofillPrefs {
     const val PREF_INLINE_SUGGESTIONS = "inline_suggestions"
 
     /**
-     * User-managed set of Android package names excluded from both
-     * autofill suggestions and save prompts.
+     * The former "Excluded apps" list. The app moves it into the blocklist
+     * ([PREF_BLOCKED_SITES]) at start and then empties it; until then it
+     * still counts ([blockedPackages]).
      */
     const val PREF_EXCLUDED_PACKAGES = "excluded_packages"
 
-    fun excludedPackages(context: Context): Set<String> =
+    fun legacyExcludedPackages(context: Context): Set<String> =
         context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
             .getStringSet(PREF_EXCLUDED_PACKAGES, emptySet())
             ?.mapNotNull { AutofillSkipList.normalizePackageName(it) }
             ?.toSet()
             ?: emptySet()
+
+    /**
+     * Apps NexxPass stays out of entirely, browsers included (no fill, no
+     * save, whatever page is open): every package-name entry on the
+     * blocklist, plus any former excluded app not yet moved there. The
+     * blocklist's site rule ([AutofillSitePolicy.isBlocked]) covers pages;
+     * this covers the app itself.
+     */
+    fun blockedPackages(context: Context): Set<String> =
+        legacyExcludedPackages(context) +
+            AutofillSitePolicy.blockedPackages(blockedSites(context))
 
     /**
      * A copy of the app's blocklist (`SettingsStore.captureBlacklist`), so a

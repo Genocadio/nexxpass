@@ -14,7 +14,7 @@ import androidx.annotation.RequiresApi
 import com.nexxserve.nexxpass.autofill.AutofillEngineManager.PASSWORD_TIMEOUT_MS
 import com.nexxserve.nexxpass.autofill.AutofillEngineManager.obtainEngine
 import com.nexxserve.nexxpass.autofill.AutofillEngineManager.queryBridge
-import com.nexxserve.nexxpass.autofill.AutofillPrefs.excludedPackages
+import com.nexxserve.nexxpass.autofill.AutofillPrefs.blockedPackages
 import com.nexxserve.nexxpass.autofill.AutofillPrefs.saveOffersEnabled
 import com.nexxserve.nexxpass.autofill.AutofillStructureParser.parseCard
 import com.nexxserve.nexxpass.autofill.AutofillStructureParser.parseIdentity
@@ -65,7 +65,7 @@ internal class AutofillSaveCoordinator(service: Context) : ContextWrapper(servic
             if (AutofillSkipList.shouldSkipSave(
                     first.activityComponent?.packageName ?: "",
                     first.activityComponent?.className,
-                    userExcludedPackages = excludedPackages(this)
+                    userExcludedPackages = blockedPackages(this)
                 )
             ) {
                 callback.onSuccess()
@@ -137,7 +137,7 @@ internal class AutofillSaveCoordinator(service: Context) : ContextWrapper(servic
                 packageName,
                 contexts.firstOrNull()?.structure?.activityComponent?.className,
                 saveKind,
-                excludedPackages(this)
+                blockedPackages(this)
             )
         ) {
             Log.i(TAG, "onSaveRequest: skipping $saveKind save in $packageName")

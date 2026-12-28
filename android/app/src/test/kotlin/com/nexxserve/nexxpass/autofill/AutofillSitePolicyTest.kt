@@ -59,4 +59,18 @@ class AutofillSitePolicyTest {
         assertFalse(AutofillSitePolicy.isBlocked("", blocked))
         assertFalse(AutofillSitePolicy.isBlocked("bank.example", emptySet()))
     }
+
+    @Test
+    fun `an app on the blocklist is kept out entirely, browsers included`() {
+        // The former "Excluded apps" now live on the one blocklist: an app
+        // entry skips the whole app (no fill, no save), whatever page a
+        // browser shows; domain entries stay per page.
+        val blocked = AutofillSitePolicy.blockedPackages(
+            setOf("bank.example", "com.android.chrome", "com.mybank.mobile", " "),
+        )
+        assertTrue(AutofillSkipList.shouldSkip("com.android.chrome", null, blocked))
+        assertTrue(AutofillSkipList.shouldSkip("com.mybank.mobile", null, blocked))
+        assertFalse(AutofillSkipList.shouldSkip("org.mozilla.firefox", null, blocked))
+        assertFalse(AutofillSkipList.shouldSkip("com.mybank", null, blocked))
+    }
 }

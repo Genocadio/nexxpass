@@ -20,6 +20,7 @@ import '../../biometric/biometric_unlock_service.dart';
 import '../../biometric/providers/biometric_providers.dart';
 import '../providers/settings_provider.dart';
 import '../widgets/device_key_setting.dart';
+import '../widgets/blocklist_dialog.dart';
 import '../widgets/master_password_reentry_dialog.dart';
 import '../widgets/offboarding_dialogs.dart';
 import '../../../services/offboarding_service.dart';
@@ -138,7 +139,7 @@ class _SecuritySettingsScreenState
     }
 
     try {
-      await _enrollBiometric(slotSecret);
+      await enrollQuickUnlock(ref, slotSecret);
       if (!mounted) return;
       await refreshBiometricState(ref);
       if (mounted) {
@@ -213,7 +214,7 @@ class _SecuritySettingsScreenState
       return;
     }
     try {
-      await _enrollBiometric(slotSecret, allowWatch: enabled);
+      await enrollQuickUnlock(ref, slotSecret, allowWatch: enabled);
       _saveWatchUnlock(enabled);
       if (mounted) {
         _showSnack(
@@ -245,32 +246,6 @@ class _SecuritySettingsScreenState
   void _saveWatchUnlock(bool enabled) {
     SettingsStore.watchUnlock = enabled;
     ref.read(watchUnlockEnabledProvider.notifier).state = enabled;
-  }
-
-  /// Seals the slot secret [s] (from a verified password) behind the
-  /// platform's biometric prompt and stores the sealed blob.
-  Future<void> _enrollBiometric(List<int> s, {bool? allowWatch}) async {
-    final pinFallback = ref.read(pinFallbackEnabledProvider);
-    final service = ref.read(biometricUnlockServiceProvider);
-    final secret = Uint8List.fromList(s);
-    try {
-      final seal = await service.enroll(
-        secret: secret,
-        allowDeviceCredential: pinFallback,
-        allowWatch:
-            isMacOSUi && (allowWatch ?? ref.read(watchUnlockEnabledProvider)),
-      );
-      await VaultService.instance.saveBiometricMeta(
-        keyAlias: seal.keyAlias,
-        gcmIv: seal.iv,
-        wrappedSecret: seal.wrappedSecret,
-        enrolledAt: seal.enrolledAt,
-        backing: seal.backing,
-      );
-    } finally {
-      secret.fillRange(0, secret.length, 0);
-      s.fillRange(0, s.length, 0);
-    }
   }
 
   Widget _buildMacosUiRefSecurity(
@@ -1123,7 +1098,7 @@ class _SecuritySettingsScreenState
                             '${captureBlacklist.length == 1 ? 'entry' : 'entries'}',
                 ),
                 trailing: const Icon(Icons.chevron_right, size: 20),
-                onTap: () => _showBlacklistDialog(context),
+                onTap: () => showBlocklistDialog(context),
               ),
             ],
           ),
@@ -1186,139 +1161,6 @@ class _SecuritySettingsScreenState
         );
       }
     }
-  }
-
-  void _showBlacklistDialog(BuildContext context) {
-    final controller = TextEditingController();
-    showDialog(
-      context: context,
-      builder: (ctx) => Consumer(
-        builder: (ctx, dialogRef, _) {
-          final entries = dialogRef.watch(captureBlacklistProvider);
-          final scheme = Theme.of(ctx).colorScheme;
-
-          void addEntry() {
-            final normalized = SettingsStore.normalizeBlacklistEntry(
-              controller.text,
-            );
-            if (normalized.isEmpty) return;
-            if (!entries.contains(normalized)) {
-              dialogRef.read(captureBlacklistProvider.notifier).state = [
-                ...entries,
-                normalized,
-              ];
-            }
-            controller.clear();
-          }
-
-          return MacosGlassDialog(
-            title: 'Blocked sites and apps',
-            subtitle: 'No saving or filling on these sites and apps.',
-            icon: CupertinoIcons.nosign,
-            iconColor: scheme.error,
-            maxWidth: 420,
-            actions: [
-              MacosGlassPillButton(
-                label: 'Done',
-                primary: true,
-                onPressed: () => Navigator.of(ctx).pop(),
-              ),
-            ],
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: controller,
-                        decoration: const InputDecoration(
-                          labelText: 'Domain or app ID',
-                          hintText: 'e.g. intranet.local or com.bank.app',
-                        ),
-                        onSubmitted: (_) => addEntry(),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    IconButton.filled(
-                      tooltip: 'Add to blacklist',
-                      onPressed: addEntry,
-                      icon: const Icon(Icons.add_rounded),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                if (entries.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    child: Text(
-                      'No blocked domains or apps yet.',
-                      textAlign: TextAlign.center,
-                      style: Theme.of(ctx).textTheme.bodySmall
-                          ?.copyWith(color: scheme.onSurfaceVariant),
-                    ),
-                  )
-                else
-                  Container(
-                    constraints: const BoxConstraints(maxHeight: 200),
-                    decoration: BoxDecoration(
-                      color: Theme.of(ctx).brightness == Brightness.dark
-                          ? Colors.white.withValues(alpha: 0.04)
-                          : Colors.black.withValues(alpha: 0.03),
-                      borderRadius: BorderRadius.circular(AppRadius.md),
-                      border: Border.all(
-                        color: MacosUiTokens.hairline(
-                          Theme.of(ctx).brightness == Brightness.dark,
-                        ),
-                      ),
-                    ),
-                    child: ListView.separated(
-                      shrinkWrap: true,
-                      itemCount: entries.length,
-                      separatorBuilder: (_, _) => const Divider(height: 1),
-                      itemBuilder: (_, index) {
-                        final item = entries[index];
-                        return ListTile(
-                          dense: true,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                          ),
-                          leading: Icon(
-                            Icons.block_rounded,
-                            size: 17,
-                            color: scheme.error,
-                          ),
-                          title: Text(
-                            item,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 13.5),
-                          ),
-                          trailing: IconButton(
-                            icon: const Icon(
-                              Icons.delete_outline_rounded,
-                              size: 18,
-                            ),
-                            tooltip: 'Remove',
-                            onPressed: () {
-                              dialogRef
-                                  .read(captureBlacklistProvider.notifier)
-                                  .state = entries
-                                  .where((e) => e != item)
-                                  .toList();
-                            },
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-              ],
-            ),
-          );
-        },
-      ),
-    ).whenComplete(controller.dispose);
   }
 
   void _showChangePasswordDialog(BuildContext context) {

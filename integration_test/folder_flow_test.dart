@@ -62,6 +62,11 @@ Future<void> createVaultFromScratch(WidgetTester tester) async {
   await tester.ensureVisible(createButton);
   await tester.pump(const Duration(milliseconds: 300));
   await tester.tap(createButton);
+
+  // The setup step comes first; its last button opens the vault.
+  final done = find.byKey(const Key('quick_setup_done'));
+  await pumpUntilFound(tester, done);
+  await tester.tap(done);
 }
 
 void main() {

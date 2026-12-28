@@ -145,6 +145,8 @@ void main() {
       expect(exportedFileName, startsWith('nexxpass_account_recovery_'));
       expect(exportedFileName, endsWith('.nxprec'));
       expect(exportedBytes, isNotNull);
+      // Sync settings and the sync wizard show that a file was saved.
+      expect(SettingsStore.recoveryFileSavedAt, isNotNull);
       expect(exportedBytes!.length, greaterThan(60));
 
       // Verify the exported bytes can be imported with AccountRecoveryService

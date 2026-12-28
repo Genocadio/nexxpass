@@ -74,6 +74,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   String _deviceId = '';
   late final String _deviceLabel;
   String _pairingUri = '';
+
+  /// Why this device's pairing QR could not be made; no QR is shown meanwhile.
+  String? _pairingError;
   bool _isProcessing = false;
   late final SyncClient _syncClient;
   Timer? _pollTimer;
@@ -81,6 +84,35 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   String? _pendingEncryptedPayload;
   String? _activeSasCode;
   bool _isCheckingRelay = false;
+
+  /// Phones and tablets lead with scanning the other device's code; the Mac
+  /// leads with showing its own.
+  bool get _scanFirst => qrScanSupported && !isMacOSUi;
+
+  /// "Show a code instead" was chosen (scan-first layouts only).
+  bool _showingOwnCode = false;
+
+  void _showOwnCode() {
+    _setState(() => _showingOwnCode = true);
+    if (_pairingUri.isEmpty) unawaited(_buildPairingUri());
+  }
+
+  /// The secret in this device's own pairing QR (`ps=`), new with each QR.
+  List<int>? _qrSecret;
+
+  /// The secret from a scanned `pair-invite` QR.
+  List<int>? _inviteSecret;
+
+  /// Credentials arrive keyed to one of these secrets; nothing else is
+  /// accepted, so the server that relays them cannot write its own.
+  void _replaceSecret(List<int>? old, List<int>? next, bool invite) {
+    old?.fillRange(0, old.length, 0);
+    if (invite) {
+      _inviteSecret = next;
+    } else {
+      _qrSecret = next;
+    }
+  }
 
   /// Part-file extensions cannot call the protected [setState]; they call
   /// this instead.
@@ -104,7 +136,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
         ? 'Android Phone'
         : (Platform.isMacOS ? 'Mac' : 'Desktop Device');
 
-    _buildPairingUri();
+    // Where a camera scans best, the other device usually shows its code:
+    // this device's own code (and its server session) waits until asked.
+    if (!_scanFirst) _buildPairingUri();
 
     if (widget.initialRecoveryBytes != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -121,6 +155,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   void dispose() {
     _pollTimer?.cancel();
     _autoRotateTimer?.cancel();
+    _replaceSecret(_qrSecret, null, false);
+    _replaceSecret(_inviteSecret, null, true);
     if (widget.syncClient == null) {
       _syncClient.close();
     }
@@ -205,18 +241,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                                   ),
                                 ],
                               ),
-                              child: _pairingUri.isNotEmpty
-                                  ? QrImageView(
-                                      data: _pairingUri,
-                                      version: QrVersions.auto,
-                                      size: 160,
-                                      backgroundColor: Colors.white,
-                                    )
-                                  : const SizedBox(
-                                      width: 160,
-                                      height: 160,
-                                      child: Center(child: RoundedSpinner()),
-                                    ),
+                              child: _pairingQrSlot(160),
                             ),
                             const SizedBox(width: 20),
                             Expanded(
@@ -440,159 +465,165 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                     32,
                   ),
                   children: [
-                    // Hero QR Pairing Card
-                    FrostedSettingsCard(
-                      margin: EdgeInsets.zero,
-                      padding: const EdgeInsets.all(20),
-                      child: Column(
-                        children: [
-                          Text(
-                            'Pair with Active Device',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                              color: primaryBlack,
+                    if (_scanFirst &&
+                        !_showingOwnCode &&
+                        _activeSasCode == null &&
+                        _pendingEncryptedPayload == null)
+                      _buildScanFirstHero(theme, primaryBlack)
+                    else
+                      // Hero QR Pairing Card
+                      FrostedSettingsCard(
+                        margin: EdgeInsets.zero,
+                        padding: const EdgeInsets.all(20),
+                        child: Column(
+                          children: [
+                            Text(
+                              'Pair with Active Device',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                                color: primaryBlack,
+                              ),
+                              textAlign: TextAlign.center,
                             ),
-                            textAlign: TextAlign.center,
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'On your active device, go to Settings > Sync Settings > Scan QR to Pair Device and point the camera at this code:',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: primaryBlack.withValues(alpha: 0.7),
-                              height: 1.35,
+                            const SizedBox(height: 8),
+                            Text(
+                              'On your active device, go to Settings > Sync Settings > Scan QR to Pair Device and point the camera at this code:',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: primaryBlack.withValues(alpha: 0.7),
+                                height: 1.35,
+                              ),
+                              textAlign: TextAlign.center,
                             ),
-                            textAlign: TextAlign.center,
-                          ),
-                          const SizedBox(height: 20),
-                          Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(AppRadius.md),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.08),
-                                  blurRadius: 12,
-                                  offset: const Offset(0, 4),
-                                ),
-                              ],
-                            ),
-                            child: _pairingUri.isNotEmpty
-                                ? QrImageView(
-                                    data: _pairingUri,
-                                    version: QrVersions.auto,
-                                    size: 180,
-                                    backgroundColor: Colors.white,
-                                  )
-                                : const SizedBox(
-                                    width: 180,
-                                    height: 180,
-                                    child: Center(child: RoundedSpinner()),
-                                  ),
-                          ),
-                          const SizedBox(height: 12),
-                          if (_activeSasCode != null &&
-                              _pendingEncryptedPayload == null) ...[
+                            const SizedBox(height: 20),
                             Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 20,
-                                vertical: 12,
-                              ),
-                              margin: const EdgeInsets.symmetric(vertical: 8),
+                              padding: const EdgeInsets.all(12),
                               decoration: BoxDecoration(
-                                color: theme.colorScheme.onSurface.withValues(
-                                  alpha: 0.04,
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.md,
                                 ),
-                                borderRadius: AppRadius.radiusMd,
-                                border: Border.all(
-                                  color: theme.colorScheme.onSurface.withValues(
-                                    alpha: 0.08,
-                                  ),
-                                ),
-                              ),
-                              child: Column(
-                                children: [
-                                  PairingCodeView(_activeSasCode!, size: 28),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    'Tap this on your other device',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: primaryBlack.withValues(
-                                        alpha: 0.7,
-                                      ),
-                                      height: 1.3,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  TextButton.icon(
-                                    onPressed: _cancelPendingPairing,
-                                    icon: const Icon(
-                                      Icons.close_rounded,
-                                      size: 16,
-                                    ),
-                                    label: const Text('Cancel'),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.08),
+                                    blurRadius: 12,
+                                    offset: const Offset(0, 4),
                                   ),
                                 ],
                               ),
+                              child: _pairingQrSlot(180),
                             ),
-                            const SizedBox(height: 8),
-                          ] else if (_pendingEncryptedPayload != null) ...[
-                            FilledButton.icon(
-                              icon: Icon(
-                                _pendingEncryptedPayload!.startsWith('x25519.')
-                                    ? Icons.lock_open_rounded
-                                    : Icons.pin_rounded,
-                                size: 18,
-                              ),
-                              label: Text(
-                                _pendingEncryptedPayload!.startsWith('x25519.')
-                                    ? 'Enter Master Password'
-                                    : 'Enter PIN & Master Password',
-                              ),
-                              onPressed: () => _handlePendingPayload(
-                                _pendingEncryptedPayload!,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                          ] else ...[
-                            Wrap(
-                              alignment: WrapAlignment.center,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              spacing: 6,
-                              children: [
-                                Icon(
-                                  Icons.wifi_tethering_rounded,
-                                  size: 16,
-                                  color: theme.colorScheme.primary,
+                            const SizedBox(height: 12),
+                            if (_activeSasCode != null &&
+                                _pendingEncryptedPayload == null) ...[
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 20,
+                                  vertical: 12,
                                 ),
-                                Text(
-                                  'Waiting for active device to scan...',
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w500,
-                                    color: theme.colorScheme.primary,
+                                margin: const EdgeInsets.symmetric(vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: theme.colorScheme.onSurface.withValues(
+                                    alpha: 0.04,
+                                  ),
+                                  borderRadius: AppRadius.radiusMd,
+                                  border: Border.all(
+                                    color: theme.colorScheme.onSurface
+                                        .withValues(alpha: 0.08),
                                   ),
                                 ),
-                              ],
+                                child: Column(
+                                  children: [
+                                    PairingCodeView(_activeSasCode!, size: 28),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      'Tap this on your other device',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: primaryBlack.withValues(
+                                          alpha: 0.7,
+                                        ),
+                                        height: 1.3,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    TextButton.icon(
+                                      onPressed: _cancelPendingPairing,
+                                      icon: const Icon(
+                                        Icons.close_rounded,
+                                        size: 16,
+                                      ),
+                                      label: const Text('Cancel'),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                            ] else if (_pendingEncryptedPayload != null) ...[
+                              FilledButton.icon(
+                                icon: const Icon(
+                                  Icons.lock_open_rounded,
+                                  size: 18,
+                                ),
+                                label: const Text('Enter Master Password'),
+                                onPressed: () => _handlePendingPayload(
+                                  _pendingEncryptedPayload!,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                            ] else ...[
+                              Wrap(
+                                alignment: WrapAlignment.center,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: 6,
+                                children: [
+                                  Icon(
+                                    Icons.wifi_tethering_rounded,
+                                    size: 16,
+                                    color: theme.colorScheme.primary,
+                                  ),
+                                  Text(
+                                    'Waiting for active device to scan...',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w500,
+                                      color: theme.colorScheme.primary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                            ],
+                            Text(
+                              'Device: $_deviceLabel',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontFamily: AppFonts.macOsMono,
+                                fontFamilyFallback: AppFonts.monoFallback,
+                                color: primaryBlack.withValues(alpha: 0.6),
+                              ),
                             ),
-                            const SizedBox(height: 8),
+                            if (_scanFirst &&
+                                _activeSasCode == null &&
+                                _pendingEncryptedPayload == null) ...[
+                              const SizedBox(height: 8),
+                              TextButton.icon(
+                                key: const Key('link_scan_instead'),
+                                onPressed: _isProcessing
+                                    ? null
+                                    : _scanExistingDeviceQr,
+                                icon: const Icon(
+                                  Icons.qr_code_scanner,
+                                  size: 18,
+                                ),
+                                label: const Text('Scan a code instead'),
+                              ),
+                            ],
                           ],
-                          Text(
-                            'Device: $_deviceLabel',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontFamily: AppFonts.macOsMono,
-                              fontFamilyFallback: AppFonts.monoFallback,
-                              color: primaryBlack.withValues(alpha: 0.6),
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
-                    ),
 
                     const SizedBox(height: 20),
 
@@ -602,35 +633,6 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                       margin: EdgeInsets.zero,
                       child: Column(
                         children: [
-                          // macOS shows pairing codes instead of scanning them.
-                          if (qrScanSupported) ...[
-                            ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: SettingsIconBadge(
-                                icon: Icons.qr_code_scanner,
-                                color: theme.colorScheme.primary,
-                              ),
-                              title: const Text(
-                                'Scan QR Code',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 14.5,
-                                ),
-                              ),
-                              subtitle: const Text(
-                                'Scan the pairing or recovery QR displayed on your existing device',
-                                style: TextStyle(fontSize: 12),
-                              ),
-                              trailing: const Icon(
-                                Icons.chevron_right,
-                                size: 20,
-                              ),
-                              onTap: _isProcessing
-                                  ? null
-                                  : _scanExistingDeviceQr,
-                            ),
-                            const Divider(height: 1, indent: 52),
-                          ],
                           ListTile(
                             contentPadding: EdgeInsets.zero,
                             leading: SettingsIconBadge(
@@ -660,6 +662,63 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                 ),
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Phones: the other device (usually a computer) shows its pairing code
+  /// and this one scans it. Showing this device's own code stays one tap
+  /// away, for when the camera cannot be used.
+  Widget _buildScanFirstHero(ThemeData theme, Color primaryBlack) {
+    return FrostedSettingsCard(
+      margin: EdgeInsets.zero,
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Icon(
+            Icons.qr_code_scanner_rounded,
+            size: 44,
+            color: theme.colorScheme.primary,
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Scan your other device',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+              color: primaryBlack,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'On a device already signed in, open Settings → Sync → Show '
+            'Pairing QR Code, then scan it here.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13,
+              color: primaryBlack.withValues(alpha: 0.7),
+              height: 1.35,
+            ),
+          ),
+          const SizedBox(height: 20),
+          FilledButton.icon(
+            key: const Key('link_scan_primary'),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(double.infinity, 50),
+            ),
+            onPressed: _isProcessing ? null : _scanExistingDeviceQr,
+            icon: const Icon(Icons.qr_code_scanner, size: 20),
+            label: const Text('Scan QR Code'),
+          ),
+          const SizedBox(height: 6),
+          TextButton(
+            key: const Key('link_show_code'),
+            onPressed: _isProcessing ? null : _showOwnCode,
+            child: const Text('Show a code instead'),
           ),
         ],
       ),

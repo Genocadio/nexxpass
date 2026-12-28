@@ -903,7 +903,18 @@ matcher sees: the verified domain (`OriginTrust`), else the app's package,
 never a browser's own package. The app's own check still runs once unlocked,
 so a stale copy can only fail closed.
 
-Still device-only: the HTTP-capture switch and Android's excluded apps. Not
+The list is also where apps are blocked: Android's former **Excluded apps**
+list is gone. An entry that is a package ID
+(`AutofillSitePolicy.blockedPackages`) keeps NexxPass out of that whole app
+before anything else is read (`AutofillSkipList.shouldSkip`), so a blocked
+browser gets nothing on any page, as an excluded app did; domain entries are
+matched per page. On Android the list (`blocklist_dialog.dart`, opened from
+Security and from Autofill) can pick installed apps. At start the app moves
+any old excluded apps onto it (`moveExcludedAppsToBlocklist`) and empties the
+old list only once every entry is on the blocklist; until then the service
+honours both (`AutofillPrefs.blockedPackages`).
+
+Still device-only: the HTTP-capture switch. Not
 synced yet: the blocklist itself (planned as encrypted vault items with real
 deletes, so a site unblocked on one device stays unblocked).
 

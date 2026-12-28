@@ -994,67 +994,10 @@ void main() {
     });
   });
 
-  group('BrowserExtensionBridge - Ports, Related Domains & Watchtower Hints', () {
-    test('separates localhost ports while keeping port-less fallback ranked below exact port', () async {
-      final sessionKey = await unlockAndGetSessionKey();
-      Future<Map<String, dynamic>> call(
-        String action,
-        Map<String, dynamic> params,
-      ) {
-        return BrowserExtensionBridge.handleRequest(
-          _buildSignedRequest(
-            sessionKeyB64: sessionKey,
-            id: 'port-${++reqCounter}',
-            action: action,
-            params: params,
-          ),
-        );
-      }
-
-      await call('saveCredential', {
-        'title': 'Frontend Dev',
-        'url': 'http://localhost:3000/login',
-        'domain': 'localhost:3000',
-        'username': 'dev3000',
-        'password': 'StrongPassword3000!',
-      });
-      await call('saveCredential', {
-        'title': 'API Admin',
-        'url': 'http://localhost:8080/login',
-        'domain': 'localhost:8080',
-        'username': 'dev8080',
-        'password': 'StrongPassword8080!',
-      });
-      await call('saveCredential', {
-        'title': 'Generic Local',
-        'url': 'http://localhost/login',
-        'domain': 'localhost',
-        'username': 'devAny',
-        'password': 'StrongPasswordLocal!',
-      });
-
-      final r3000 = await call('searchCredentials', {
-        'domain': 'localhost:3000',
-      });
-      final users3000 = [
-        for (final c in (r3000['data'] as Map)['credentials'] as List)
-          (c as Map)['username'] as String,
-      ];
-      expect(users3000, ['dev3000', 'devAny']);
-
-      final r8080 = await call('searchCredentials', {
-        'domain': 'localhost:8080',
-      });
-      final users8080 = [
-        for (final c in (r8080['data'] as Map)['credentials'] as List)
-          (c as Map)['username'] as String,
-      ];
-      expect(users8080, ['dev8080', 'devAny']);
-    });
-
-    test(
-      'separate accounts of one company are not offered as related',
-      () async {
+  group(
+    'BrowserExtensionBridge - Ports, Related Domains & Last Used',
+    () {
+      test('separates localhost ports while keeping port-less fallback ranked below exact port', () async {
         final sessionKey = await unlockAndGetSessionKey();
         Future<Map<String, dynamic>> call(
           String action,
@@ -1063,137 +1006,214 @@ void main() {
           return BrowserExtensionBridge.handleRequest(
             _buildSignedRequest(
               sessionKeyB64: sessionKey,
-              id: 'sep-${++reqCounter}',
+              id: 'port-${++reqCounter}',
               action: action,
               params: params,
             ),
           );
         }
 
-        for (final domain in [
-          'npmjs.com',
-          'venmo.com',
-          'aol.com',
-          'instagram.com',
-        ]) {
+        await call('saveCredential', {
+          'title': 'Frontend Dev',
+          'url': 'http://localhost:3000/login',
+          'domain': 'localhost:3000',
+          'username': 'dev3000',
+          'password': 'StrongPassword3000!',
+        });
+        await call('saveCredential', {
+          'title': 'API Admin',
+          'url': 'http://localhost:8080/login',
+          'domain': 'localhost:8080',
+          'username': 'dev8080',
+          'password': 'StrongPassword8080!',
+        });
+        await call('saveCredential', {
+          'title': 'Generic Local',
+          'url': 'http://localhost/login',
+          'domain': 'localhost',
+          'username': 'devAny',
+          'password': 'StrongPasswordLocal!',
+        });
+
+        final r3000 = await call('searchCredentials', {
+          'domain': 'localhost:3000',
+        });
+        final users3000 = [
+          for (final c in (r3000['data'] as Map)['credentials'] as List)
+            (c as Map)['username'] as String,
+        ];
+        expect(users3000, ['dev3000', 'devAny']);
+
+        final r8080 = await call('searchCredentials', {
+          'domain': 'localhost:8080',
+        });
+        final users8080 = [
+          for (final c in (r8080['data'] as Map)['credentials'] as List)
+            (c as Map)['username'] as String,
+        ];
+        expect(users8080, ['dev8080', 'devAny']);
+      });
+
+      test(
+        'separate accounts of one company are not offered as related',
+        () async {
+          final sessionKey = await unlockAndGetSessionKey();
+          Future<Map<String, dynamic>> call(
+            String action,
+            Map<String, dynamic> params,
+          ) {
+            return BrowserExtensionBridge.handleRequest(
+              _buildSignedRequest(
+                sessionKeyB64: sessionKey,
+                id: 'sep-${++reqCounter}',
+                action: action,
+                params: params,
+              ),
+            );
+          }
+
+          for (final domain in [
+            'npmjs.com',
+            'venmo.com',
+            'aol.com',
+            'instagram.com',
+          ]) {
+            await call('saveCredential', {
+              'title': domain,
+              'url': 'https://$domain',
+              'domain': domain,
+              'username': 'user@$domain',
+              'password': 'SeparateStrongPassword1!',
+            });
+          }
+          for (final site in [
+            'github.com',
+            'paypal.com',
+            'yahoo.com',
+            'facebook.com',
+          ]) {
+            final r = await call('searchCredentials', {'domain': site});
+            expect(
+              (r['data'] as Map)['credentials'] as List,
+              isEmpty,
+              reason: site,
+            );
+          }
+        },
+      );
+
+      test(
+        'matches curated related domains without leaking unrelated subdomains',
+        () async {
+          final sessionKey = await unlockAndGetSessionKey();
+          Future<Map<String, dynamic>> call(
+            String action,
+            Map<String, dynamic> params,
+          ) {
+            return BrowserExtensionBridge.handleRequest(
+              _buildSignedRequest(
+                sessionKeyB64: sessionKey,
+                id: 'rel-${++reqCounter}',
+                action: action,
+                params: params,
+              ),
+            );
+          }
+
           await call('saveCredential', {
-            'title': domain,
-            'url': 'https://$domain',
-            'domain': domain,
-            'username': 'user@$domain',
-            'password': 'SeparateStrongPassword1!',
+            'title': 'Apple ID',
+            'url': 'https://appleid.apple.com',
+            'domain': 'appleid.apple.com',
+            'username': 'alice@icloud.com',
+            'password': 'AppleStrongPassword1!',
           });
-        }
-        for (final site in [
-          'github.com',
-          'paypal.com',
-          'yahoo.com',
-          'facebook.com',
-        ]) {
-          final r = await call('searchCredentials', {'domain': site});
-          expect(
-            (r['data'] as Map)['credentials'] as List,
-            isEmpty,
-            reason: site,
+          await call('saveCredential', {
+            'title': 'Unrelated Apple Subdomain',
+            'url': 'https://random-tool.apple.com',
+            'domain': 'random-tool.apple.com',
+            'username': 'internal-tool',
+            'password': 'ToolStrongPassword1!',
+          });
+
+          final icloudSearch = await call('searchCredentials', {
+            'domain': 'icloud.com',
+          });
+          final creds = (icloudSearch['data'] as Map)['credentials'] as List;
+          expect(creds, hasLength(1));
+          expect((creds.first as Map)['username'], 'alice@icloud.com');
+          expect((creds.first as Map)['relatedDomain'], isTrue);
+
+          final fillResp = await call('fillCredential', {
+            'credentialId': (creds.first as Map)['id'],
+            'domain': 'icloud.com',
+          });
+          expect(fillResp['success'], isTrue);
+        },
+      );
+
+      test(
+        'tags the entry last used on the site and sends no password warnings',
+        () async {
+          final sessionKey = await unlockAndGetSessionKey();
+          Future<Map<String, dynamic>> call(
+            String action,
+            Map<String, dynamic> params,
+          ) {
+            return BrowserExtensionBridge.handleRequest(
+              _buildSignedRequest(
+                sessionKeyB64: sessionKey,
+                id: 'lu-${++reqCounter}',
+                action: action,
+                params: params,
+              ),
+            );
+          }
+
+          // Weak and reused: the app's Password Health shows that, not the
+          // extension.
+          for (final user in ['first@x.com', 'second@x.com']) {
+            await call('saveCredential', {
+              'title': 'Watch',
+              'url': 'https://watch.example.com',
+              'domain': 'watch.example.com',
+              'username': user,
+              'password': 'short',
+            });
+          }
+
+          Future<List<Map>> search() async {
+            final resp = await call('searchCredentials', {
+              'domain': 'watch.example.com',
+            });
+            return [
+              for (final c in (resp['data'] as Map)['credentials'] as List)
+                c as Map,
+            ];
+          }
+
+          final before = await search();
+          expect(before, hasLength(2));
+          expect(before.where((c) => c['lastUsed'] == true), isEmpty);
+          expect(before.where((c) => c.containsKey('securityAlerts')), isEmpty);
+
+          final second = before.firstWhere(
+            (c) => c['username'] == 'second@x.com',
           );
-        }
-      },
-    );
+          final fill = await call('fillCredential', {
+            'credentialId': second['id'],
+            'domain': 'watch.example.com',
+          });
+          expect(fill['success'], isTrue);
+          await pumpEventQueue();
 
-    test(
-      'matches curated related domains without leaking unrelated subdomains',
-      () async {
-        final sessionKey = await unlockAndGetSessionKey();
-        Future<Map<String, dynamic>> call(
-          String action,
-          Map<String, dynamic> params,
-        ) {
-          return BrowserExtensionBridge.handleRequest(
-            _buildSignedRequest(
-              sessionKeyB64: sessionKey,
-              id: 'rel-${++reqCounter}',
-              action: action,
-              params: params,
-            ),
-          );
-        }
-
-        await call('saveCredential', {
-          'title': 'Apple ID',
-          'url': 'https://appleid.apple.com',
-          'domain': 'appleid.apple.com',
-          'username': 'alice@icloud.com',
-          'password': 'AppleStrongPassword1!',
-        });
-        await call('saveCredential', {
-          'title': 'Unrelated Apple Subdomain',
-          'url': 'https://random-tool.apple.com',
-          'domain': 'random-tool.apple.com',
-          'username': 'internal-tool',
-          'password': 'ToolStrongPassword1!',
-        });
-
-        final icloudSearch = await call('searchCredentials', {
-          'domain': 'icloud.com',
-        });
-        final creds = (icloudSearch['data'] as Map)['credentials'] as List;
-        expect(creds, hasLength(1));
-        expect((creds.first as Map)['username'], 'alice@icloud.com');
-        expect((creds.first as Map)['relatedDomain'], isTrue);
-
-        final fillResp = await call('fillCredential', {
-          'credentialId': (creds.first as Map)['id'],
-          'domain': 'icloud.com',
-        });
-        expect(fillResp['success'], isTrue);
-      },
-    );
-
-    test(
-      'attaches weak and reused Watchtower securityAlerts from passwordHealth',
-      () async {
-        final sessionKey = await unlockAndGetSessionKey();
-        Future<Map<String, dynamic>> call(
-          String action,
-          Map<String, dynamic> params,
-        ) {
-          return BrowserExtensionBridge.handleRequest(
-            _buildSignedRequest(
-              sessionKeyB64: sessionKey,
-              id: 'wt-${++reqCounter}',
-              action: action,
-              params: params,
-            ),
-          );
-        }
-
-        await call('saveCredential', {
-          'title': 'Site A',
-          'url': 'https://watch.example.com',
-          'domain': 'watch.example.com',
-          'username': 'weak-reused@x.com',
-          'password': 'short',
-        });
-        await call('saveCredential', {
-          'title': 'Site B',
-          'url': 'https://other.example.com',
-          'domain': 'other.example.com',
-          'username': 'dup@x.com',
-          'password': 'short',
-        });
-
-        final resp = await call('searchCredentials', {
-          'domain': 'watch.example.com',
-        });
-        final creds = (resp['data'] as Map)['credentials'] as List;
-        expect(creds, hasLength(1));
-        expect(
-          (creds.first as Map)['securityAlerts'],
-          containsAll(['weak', 'reused']),
-        );
-      },
-    );
-  });
+          final after = await search();
+          expect(after.first['username'], 'second@x.com');
+          expect(after.first['lastUsed'], isTrue);
+          expect(after.last.containsKey('lastUsed'), isFalse);
+        },
+      );
+    },
+  );
 
   group('BrowserExtensionBridge - blocked sites', () {
     tearDown(() => SettingsStore.captureBlacklist = const []);

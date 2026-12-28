@@ -1163,14 +1163,11 @@ nexxpassMixin(class FormDetectorMenu {
 
         left.appendChild(primary);
         if (isLogin) {
+          // Weak and reused passwords are left to the app's Password Health;
+          // only a risk on this page (an https login on an http page) warns.
           const pills = [];
-          const alerts = Array.isArray(cred.securityAlerts) ? cred.securityAlerts : [];
           if (window.location.protocol === 'http:' && cred.scheme === 'https') {
             pills.push({ label: nexxpassT('securityHintHttp'), warn: true, title: nexxpassT('insecurePageWarning') });
-          } else if (alerts.includes('weak')) {
-            pills.push({ label: nexxpassT('securityHintWeak'), warn: true, title: nexxpassT('securityHintWeakTitle') });
-          } else if (alerts.includes('reused')) {
-            pills.push({ label: nexxpassT('securityHintReused'), warn: true, title: nexxpassT('securityHintReusedTitle') });
           }
           if (cred.hasTotp || cred.totpCode) pills.push({ label: nexxpassT('has2faBadge'), warn: false });
           if (credentials.length > 1 && cred.lastUsed) pills.push({ label: nexxpassT('lastUsedBadge'), warn: false });

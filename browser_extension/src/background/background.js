@@ -1422,8 +1422,7 @@ class BackgroundManager {
         cardBrand: c.cardBrand || '',
         cardLast4: c.cardLast4 || c.last4 || '',
         hasTotp: Boolean(c.hasTotp || c.totpCode),
-        scheme: c.scheme || '',
-        securityAlerts: Array.isArray(c.securityAlerts) ? c.securityAlerts : []
+        scheme: c.scheme || ''
       }));
       const ids = credentials.map((c) => c.id).filter(Boolean);
       const now = Date.now();
@@ -1753,8 +1752,10 @@ class BackgroundManager {
       }
 
       const credentials = (searchResponse.data?.credentials || []).map((c) => (c ? { ...c } : c));
-      // The entry used last on this site comes first; the app's ranking otherwise.
-      const lastUsed = await this._lastUsedFor(request.domain);
+      // The app ranks the entry last used on this site first and tags it
+      // lastUsed. An older app does not: this browser session's memory then
+      // does the same.
+      const lastUsed = credentials.some((c) => c?.lastUsed) ? null : await this._lastUsedFor(request.domain);
       const lastIdx = lastUsed ? credentials.findIndex((c) => c?.id === lastUsed) : -1;
       if (lastIdx >= 0) {
         const [picked] = credentials.splice(lastIdx, 1);

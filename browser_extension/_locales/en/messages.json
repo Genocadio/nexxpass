@@ -784,18 +784,6 @@
   "securityHintHttp": {
     "message": "HTTP"
   },
-  "securityHintWeak": {
-    "message": "Weak"
-  },
-  "securityHintWeakTitle": {
-    "message": "Weak password — consider updating it in NexxPass"
-  },
-  "securityHintReused": {
-    "message": "Reused"
-  },
-  "securityHintReusedTitle": {
-    "message": "Reused across multiple accounts — consider making it unique"
-  },
   "createMaskedEmail": {
     "message": "Create masked email"
   },

@@ -783,18 +783,6 @@
   "securityHintHttp": {
     "message": "HTTP"
   },
-  "securityHintWeak": {
-    "message": "Faible"
-  },
-  "securityHintWeakTitle": {
-    "message": "Mot de passe faible — pensez à le renouveler dans NexxPass"
-  },
-  "securityHintReused": {
-    "message": "Réutilisé"
-  },
-  "securityHintReusedTitle": {
-    "message": "Utilisé sur plusieurs comptes — créez-en un unique"
-  },
   "createMaskedEmail": {
     "message": "Créer un e-mail masqué"
   },

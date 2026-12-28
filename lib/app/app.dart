@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/constants/app_constants.dart';
-import '../features/authentication/providers/auth_provider.dart';
+import '../features/authentication/providers/auth_provider.dart'  ;
 import '../features/autofill/external_lock.dart';
 import '../features/autofill/external_unlock.dart';
 import '../features/biometric/providers/biometric_providers.dart';

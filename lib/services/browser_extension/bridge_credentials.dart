@@ -135,21 +135,6 @@ Future<Map<String, dynamic>> _handleSearchCredentials(
 
   final selected = matches.take(limit.clamp(1, 100)).toList();
 
-  // Reuse the macOS app's cached Watchtower / passwordHealth report (zero
-  // plaintext password exposure) so the extension can render subtle weak /
-  // reused amber hints inline.
-  Set<String> weakIds = const <String>{};
-  Set<String> reusedIds = const <String>{};
-  if (selected.any((i) => i.recordType == 'login')) {
-    try {
-      final health = await VaultService.instance.passwordHealth();
-      weakIds = health.weak.map((w) => w.uuid).toSet();
-      reusedIds = health.reused
-          .expand((g) => g.items.map((i) => i.uuid))
-          .toSet();
-    } catch (_) {}
-  }
-
   final folderNamesByUuid = <String, String>{};
   try {
     for (final f in await VaultService.instance.listFolders()) {
@@ -174,14 +159,10 @@ Future<Map<String, dynamic>> _handleSearchCredentials(
         !_isDirectHostMatch(domain, item.primaryUri!)) {
       entry['relatedDomain'] = true;
     }
-    if (item.recordType == 'login') {
-      final alerts = <String>[
-        if (weakIds.contains(item.uuid)) 'weak',
-        if (reusedIds.contains(item.uuid)) 'reused',
-      ];
-      if (alerts.isNotEmpty) {
-        entry['securityAlerts'] = alerts;
-      }
+    // The extension tags it "Last used". Weak and reused passwords are not
+    // sent: suggestions stay calm, and Password Health in the app has them.
+    if (item.uuid == lastHere) {
+      entry['lastUsed'] = true;
     }
     // An identity's list subtitle is its email, or its name when it has no
     // email. The extension shows one under the other ("ana@x.com · Ana

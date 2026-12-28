@@ -758,26 +758,20 @@ class PopupController {
     info.appendChild(subEl);
     card.appendChild(info);
 
-    // Inline Watchtower / HTTP security hint badge
+    // Weak and reused passwords are left to the app's Password Health; only
+    // a risk on this page (an https login on an http page) warns.
     if ((cred.recordType || 'login') === 'login') {
-      const alerts = Array.isArray(cred.securityAlerts) ? cred.securityAlerts : [];
-      let badgeLabel = '';
-      let badgeTitle = '';
       if (this.activeProtocol === 'http:' && cred.scheme === 'https') {
-        badgeLabel = t('securityHintHttp');
-        badgeTitle = t('insecurePageWarning');
-      } else if (alerts.includes('weak')) {
-        badgeLabel = t('securityHintWeak');
-        badgeTitle = t('securityHintWeakTitle');
-      } else if (alerts.includes('reused')) {
-        badgeLabel = t('securityHintReused');
-        badgeTitle = t('securityHintReusedTitle');
-      }
-      if (badgeLabel) {
         const badge = document.createElement('span');
         badge.className = 'security-badge';
-        badge.textContent = badgeLabel;
-        if (badgeTitle) badge.title = badgeTitle;
+        badge.textContent = t('securityHintHttp');
+        badge.title = t('insecurePageWarning');
+        card.appendChild(badge);
+      } else if (cred.lastUsed && this.siteMatches.length > 1) {
+        // Among several matches, the one used last on this site.
+        const badge = document.createElement('span');
+        badge.className = 'last-used-badge';
+        badge.textContent = t('lastUsedBadge');
         card.appendChild(badge);
       }
     }

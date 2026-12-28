@@ -165,6 +165,18 @@ const send = (request, sender) => new Promise((resolve) => chrome.runtime.onMess
   assert.equal(again.credentials[0].lastUsed, true, 'top entry tagged as lastUsed');
   assert.equal(Boolean(again.credentials[1].lastUsed), false, 'other entries not tagged');
 
+  // --- The app's own tag (it remembers across browser restarts) wins over
+  // this browser session's memory
+  const realSearch = native.searchCredentials;
+  native.searchCredentials = (...args) => realSearch(...args).then((r) => {
+    r.data.credentials.find((c) => c.id === 'c1').lastUsed = true;
+    return r;
+  });
+  const tagged = await send({ type: 'showAutofillMenu', formKind: 'login' }, bank);
+  native.searchCredentials = realSearch;
+  assert.deepEqual(tagged.credentials.map((c) => c.id), ['c1', 'c2'], 'the app\'s order is kept');
+  assert.deepEqual(tagged.credentials.map((c) => Boolean(c.lastUsed)), [true, false], 'only the app\'s entry is tagged');
+
   // --- A popup pick grants the whole tab briefly; cards stay out of third-party frames
   await send({ type: 'authorizeFill', tabId: 9, credentialId: 'card1' }, popup);
   const top9 = 'https://shop.example/checkout';

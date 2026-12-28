@@ -895,7 +895,7 @@ try {
   await sleep(250);
   assert.equal(await ev(`Boolean(document.getElementById('iu')._nexxpassOverlay)`), true, 'resuming site restores field overlays');
 
-  // Inline Watchtower security hint badge (Weak / Reused) + compact horizontal row layout after typeahead filter
+  // No Weak / Reused warnings in suggestions (the app's Password Health has them) + compact horizontal row layout after typeahead filter
   await ev(`window.__realRespond = __respond;
     __respond = (m) => {
       if (m.type === 'showAutofillMenu' && (m.formKind || 'login') === 'login')
@@ -906,8 +906,8 @@ try {
     };
     document.getElementById('iu').value = '';`);
   await click(`document.getElementById('iu')._nexxpassOverlay.querySelector('button')`, { settle: 350 });
-  assert.equal(await ev(`${S}.querySelector('[data-nexxpass-security-hint]')?.textContent`), 'Weak',
-    'Watchtower Weak amber badge rendered on login row');
+  assert.equal(await ev(`${S}.querySelector('[data-nexxpass-security-hint]')`), null,
+    'no Weak or Reused warning on a login row');
   // Typeahead filter must preserve flex horizontal row layout (never reset display to inline/block)
   await ev(`formDetector._applyMenuFilter('yves')`);
   const rowMetrics = await ev(`(() => {

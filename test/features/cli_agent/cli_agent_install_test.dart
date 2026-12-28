@@ -84,4 +84,22 @@ void main() {
     expect(find.textContaining('Applications folder'), findsOneWidget);
     expect(find.textContaining('ln -s'), findsNothing);
   });
+
+  testWidgets('an installed nxp uninstalls in one click', (tester) async {
+    await pump(tester, const FakeNxpInstaller(NxpLinkState.installed));
+    await tester.tap(find.byKey(const Key('nxp_uninstall')));
+    await tester.pump();
+    expect(find.text('Install nxp'), findsOneWidget);
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+  });
+
+  testWidgets('a link to another copy can be uninstalled too', (tester) async {
+    await pump(tester, const FakeNxpInstaller(NxpLinkState.stale));
+    expect(find.byKey(const Key('nxp_uninstall')), findsOneWidget);
+  });
+
+  testWidgets('someone else\'s file offers no uninstall', (tester) async {
+    await pump(tester, const FakeNxpInstaller(NxpLinkState.foreign));
+    expect(find.byKey(const Key('nxp_uninstall')), findsNothing);
+  });
 }

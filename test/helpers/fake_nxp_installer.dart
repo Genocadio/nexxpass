@@ -22,4 +22,13 @@ class FakeNxpInstaller extends NxpInstaller {
       translocated: translocated,
     );
   }
+
+  @override
+  Future<NxpInstallStatus> uninstall() async {
+    final ours = state == NxpLinkState.installed || state == NxpLinkState.stale;
+    return NxpInstallStatus(
+      state: ours ? NxpLinkState.absent : state,
+      translocated: translocated,
+    );
+  }
 }

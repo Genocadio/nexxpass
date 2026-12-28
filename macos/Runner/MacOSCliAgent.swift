@@ -88,6 +88,22 @@ enum MacOSNxpInstaller {
     return status()
   }
 
+  /// From Settings: removes NexxPass's own link (this copy's or an older
+  /// one's); a file or link NexxPass did not make is left alone.
+  static func uninstall() -> [String: Any] {
+    if let target = linkTarget(linkPath), isOurs(target) {
+      do {
+        try FileManager.default.removeItem(atPath: linkPath)
+      } catch {
+        NSLog("[NexxPass nxp] uninstall failed: %@", error.localizedDescription)
+        var failed = status()
+        failed["error"] = error.localizedDescription
+        return failed
+      }
+    }
+    return status()
+  }
+
   /// At uninstall: removes `~/.local/bin/nxp` only when it is a link into
   /// NexxPass.app (this copy or an older one), never a file or someone
   /// else's link.
@@ -103,6 +119,7 @@ enum MacOSNxpInstaller {
       switch call.method {
       case "status": result(status())
       case "install": result(install())
+      case "uninstall": result(uninstall())
       default: result(FlutterMethodNotImplemented)
       }
     }

@@ -74,6 +74,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   String _deviceId = '';
   late final String _deviceLabel;
   String _pairingUri = '';
+
+  /// Why this device's pairing QR could not be made; no QR is shown meanwhile.
+  String? _pairingError;
   bool _isProcessing = false;
   late final SyncClient _syncClient;
   Timer? _pollTimer;
@@ -238,18 +241,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                                   ),
                                 ],
                               ),
-                              child: _pairingUri.isNotEmpty
-                                  ? QrImageView(
-                                      data: _pairingUri,
-                                      version: QrVersions.auto,
-                                      size: 160,
-                                      backgroundColor: Colors.white,
-                                    )
-                                  : const SizedBox(
-                                      width: 160,
-                                      height: 160,
-                                      child: Center(child: RoundedSpinner()),
-                                    ),
+                              child: _pairingQrSlot(160),
                             ),
                             const SizedBox(width: 20),
                             Expanded(
@@ -520,18 +512,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                                   ),
                                 ],
                               ),
-                              child: _pairingUri.isNotEmpty
-                                  ? QrImageView(
-                                      data: _pairingUri,
-                                      version: QrVersions.auto,
-                                      size: 180,
-                                      backgroundColor: Colors.white,
-                                    )
-                                  : const SizedBox(
-                                      width: 180,
-                                      height: 180,
-                                      child: Center(child: RoundedSpinner()),
-                                    ),
+                              child: _pairingQrSlot(180),
                             ),
                             const SizedBox(height: 12),
                             if (_activeSasCode != null &&

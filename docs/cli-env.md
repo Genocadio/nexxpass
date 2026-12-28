@@ -96,7 +96,12 @@ that one file (`/.local/bin/nxp` in both entitlements files), so:
   offered to run over it.
 - An app still running from App Translocation (not yet moved to
   Applications) is asked to move first; a link into that copy would break.
-- The `export PATH=…` line for `~/.zshrc` is always shown with a copy
+- **Uninstall** removes the link again, only when it is NexxPass's own (to
+  this copy or an older one). NexxPass, Environments and `.nxp.yml` files
+  stay.
+- *Use in Terminal* puts `~/.local/bin` on the PATH in the login shell's
+  startup file with one switch (see `docs/ssh-agent.md` for the files and
+  rules). When it cannot, the `export PATH=…` line is shown with a copy
   button.
 
 Uninstalling removes `~/.local/bin/nxp` only when it is a link into

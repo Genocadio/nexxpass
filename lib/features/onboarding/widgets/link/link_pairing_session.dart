@@ -5,6 +5,9 @@ part of '../../screens/link_account_screen.dart';
 
 extension _LinkPairingSession on _LinkAccountScreenState {
   Future<void> _buildPairingUri() async {
+    if (mounted && _pairingError != null) {
+      _setState(() => _pairingError = null);
+    }
     try {
       await SyncCrypto.instance.init(persistToVault: false);
       final devId = SyncCrypto.instance.deviceId;
@@ -21,18 +24,68 @@ extension _LinkPairingSession on _LinkAccountScreenState {
       }
       _startPairingRelayPolling();
       _startAutoRotateTimer();
-    } catch (_) {
-      final devId = SyncCrypto.instance.deviceId;
+    } catch (e) {
+      // Without its keys and secret the QR cannot pair, and the other device
+      // would blame its own version: show no code and wait for a retry.
+      debugPrint('[Pairing] Could not prepare this device\'s pairing code: $e');
+      _pollTimer?.cancel();
+      _autoRotateTimer?.cancel();
       if (mounted) {
         _setState(() {
-          _deviceId = devId;
-          _pairingUri =
-              'nexxpass://pair-request?device_id=${Uri.encodeComponent(devId)}&label=${Uri.encodeComponent(_deviceLabel)}';
+          _replaceSecret(_qrSecret, null, false);
+          _pairingUri = '';
+          _pairingError =
+              'This device could not prepare its pairing code. Try again, '
+              'or restart NexxPass if it keeps failing.';
         });
       }
-      _startPairingRelayPolling();
-      _startAutoRotateTimer();
     }
+  }
+
+  /// This device's pairing QR, a spinner while it is made, or why it could
+  /// not be made, with a retry.
+  Widget _pairingQrSlot(double size) {
+    final error = _pairingError;
+    if (error != null) {
+      return SizedBox(
+        width: size,
+        height: size,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.error_outline, color: Colors.black54, size: 28),
+            const SizedBox(height: 8),
+            Text(
+              error,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Colors.black87,
+                fontSize: 12,
+                height: 1.3,
+              ),
+            ),
+            const SizedBox(height: 4),
+            TextButton(
+              onPressed: () => unawaited(_buildPairingUri()),
+              child: const Text('Try again'),
+            ),
+          ],
+        ),
+      );
+    }
+    if (_pairingUri.isEmpty) {
+      return SizedBox(
+        width: size,
+        height: size,
+        child: const Center(child: RoundedSpinner()),
+      );
+    }
+    return QrImageView(
+      data: _pairingUri,
+      version: QrVersions.auto,
+      size: size,
+      backgroundColor: Colors.white,
+    );
   }
 
   void _startAutoRotateTimer() {

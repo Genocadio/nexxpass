@@ -28,6 +28,20 @@
 		<string>/.nxp-ssh.sock</string>
 		<string>/.nxp-cli.sock</string>
 		<string>/.local/bin/nxp</string>
+		<string>/.ssh/config</string>
+		<string>/.ssh/config.nexxpass-backup</string>
+		<string>/.zshrc</string>
+		<string>/.zshrc.nexxpass-backup</string>
+		<string>/.bash_profile</string>
+		<string>/.bash_profile.nexxpass-backup</string>
+		<string>/.bash_login</string>
+		<string>/.bash_login.nexxpass-backup</string>
+		<string>/.profile</string>
+		<string>/.profile.nexxpass-backup</string>
+		<string>/.config/fish/config.fish</string>
+		<string>/.config/fish/config.fish.nexxpass-backup</string>
+		<string>/.gitconfig</string>
+		<string>/.gitconfig.nexxpass-backup</string>
 	</array>
 	<!-- DISABLED: Requires developer license
 	<key>com.apple.security.application-groups</key>

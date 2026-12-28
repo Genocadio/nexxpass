@@ -75,6 +75,10 @@ class NxpInstaller {
   /// older NexxPass link; anything else is left as it is.
   Future<NxpInstallStatus> install() => _call('install');
 
+  /// Removes `~/.local/bin/nxp` when it is NexxPass's own link (to this
+  /// copy or an older one); anything else is left as it is.
+  Future<NxpInstallStatus> uninstall() => _call('uninstall');
+
   Future<NxpInstallStatus> _call(String method) async {
     try {
       final m = await _channel.invokeMethod<Map<Object?, Object?>>(method);

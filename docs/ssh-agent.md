@@ -8,6 +8,40 @@ in **Settings › Developer** (with the `nxp` command line).
 
 ## Using it
 
+Settings › Developer sets each of these up with one switch
+(`macos/Runner/MacOSDeveloperSetup.swift`). Each switch adds a marked block
+to the end of one file, and turning it off, or *Uninstall / Clean Up
+Integrations…*, removes exactly that block:
+
+| Switch | File | What the block does |
+|---|---|---|
+| *Use with ssh and git* (SSH Agent) | `~/.ssh/config` | `Host *` / `IdentityAgent "~/.nxp-ssh.sock"` |
+| *Use in Terminal* (Command Line) | `~/.zshrc`; for bash the first of `~/.bash_profile`, `~/.bash_login` and `~/.profile` that exists; `~/.config/fish/config.fish` | puts `~/.local/bin` on the PATH once, and sets `SSH_AUTH_SOCK` only while `~/.nxp-ssh.sock` is a live socket |
+| *Sign Git commits* (SSH Agent) | `~/.gitconfig` | `[include]`s `~/Library/Application Support/com.nexxserve.nexxpass/git-signing.gitconfig`, which NexxPass writes: `gpg.format ssh`, `user.signingkey "key::…"`, `commit.gpgsign` and `tag.gpgsign` |
+
+- Blocks go at the end of the file. In `~/.ssh/config` the user's own
+  earlier lines still win for the hosts they name. In `~/.gitconfig` the
+  include wins over the user's own signing lines, and the pane says so.
+- Git's settings stay in an included file, so a later `git config --global`
+  never writes inside NexxPass's block: git adds keys to the user's own
+  sections.
+- Git signs through `ssh-keygen`, which finds the agent through
+  `SSH_AUTH_SOCK` and does not read `~/.ssh/config`. So Git signing relies on
+  *Use in Terminal*, and the pane says so.
+- The login shell comes from the account (`getpwuid`). Other shells get the
+  lines to copy by hand.
+- The first change to a file copies it once to `<file>.nexxpass-backup`.
+- The sandbox grants exactly these files and their backups, not their
+  folders (`~/.ssh` holds the keys). So files are written in place, and a
+  missing folder is reported, not created.
+- A block is removed only when it is exactly what NexxPass wrote. A file
+  that is a symbolic link (a dotfiles repository), is not UTF-8, or has a
+  block that was changed by hand is never edited. A `~/.ssh/config` that
+  already points at NexxPass by hand shows as on and is left alone.
+
+When a switch cannot do it, the pane opens *Set up by hand* with the same
+lines to copy:
+
 ```sh
 # This shell (add to ~/.zshrc to keep it)
 export SSH_AUTH_SOCK=~/.nxp-ssh.sock

@@ -7,19 +7,23 @@ import '../../app/tokens.dart';
 import '../../core/constants/settings_store.dart';
 import '../../widgets/app_switch.dart';
 import '../../widgets/app_toast.dart';
+import '../../widgets/info_tip.dart';
 import '../../widgets/macos_ui_ref_kit.dart';
 import 'cli_agent_service.dart';
 import 'nxp_installer.dart';
+import '../developer_setup/developer_setup.dart';
 import '../settings/widgets/developer_settings_screen.dart';
 
 /// macOS settings pane for the `nxp` command: turn its socket on, install
-/// the command, pick how long approvals last (`docs/cli-env.md`).
+/// the command, set up Terminal in one switch, pick how long approvals last
+/// (`docs/cli-env.md`).
 class CliAgentSettingsScreen extends StatefulWidget {
   const CliAgentSettingsScreen({
     super.key,
     this.service,
     this.nxpPath,
     this.installer,
+    this.setup,
     this.embedded = false,
   });
 
@@ -31,6 +35,9 @@ class CliAgentSettingsScreen extends StatefulWidget {
 
   /// Defaults to the native installer; tests pass their own.
   final NxpInstaller? installer;
+
+  /// Defaults to the native file setups; tests pass their own.
+  final DeveloperSetup? setup;
 
   /// Drawn inside the Developer pane: no scroll view of its own, and the
   /// title as a group heading.
@@ -48,6 +55,10 @@ class _CliAgentSettingsScreenState extends State<CliAgentSettingsScreen> {
   CliAgentStatus _status = const CliAgentStatus();
   NxpInstallStatus _install = const NxpInstallStatus();
   bool _installing = false;
+  SetupStatus _shell = const SetupStatus();
+  bool _shellBusy = false;
+
+  DeveloperSetup get _setup => widget.setup ?? const DeveloperSetup();
 
   NxpInstaller get _installer => widget.installer ?? const NxpInstaller();
 
@@ -65,10 +76,104 @@ class _CliAgentSettingsScreenState extends State<CliAgentSettingsScreen> {
   @override
   void initState() {
     super.initState();
+    DeveloperSetup.changes.addListener(_refreshShell);
     _refresh();
   }
 
+  @override
+  void dispose() {
+    DeveloperSetup.changes.removeListener(_refreshShell);
+    super.dispose();
+  }
+
+  void _refreshShell() {
+    _setup.status(SetupItem.shell).then((shell) {
+      if (mounted) setState(() => _shell = shell);
+    });
+  }
+
+  Future<void> _setShell(bool on) async {
+    setState(() => _shellBusy = true);
+    final next = on
+        ? await _setup.enable(SetupItem.shell)
+        : await _setup.disable(SetupItem.shell);
+    if (!mounted) return;
+    setState(() {
+      _shell = next;
+      _shellBusy = false;
+    });
+    if (next.state == (on ? SetupState.on : SetupState.off)) {
+      if (on) AppToast.success(context, 'Open a new Terminal window to use it');
+      return;
+    }
+    final file = next.file.isEmpty ? 'your shell’s startup file' : next.file;
+    AppToast.error(
+      context,
+      next.error.isNotEmpty
+          ? 'Could not change $file: ${next.error}'
+          : 'Could not change $file',
+    );
+  }
+
+  String get _shellSubtitle {
+    final file = _shell.file.isEmpty ? '~/.zshrc' : _shell.file;
+    switch (_shell.state) {
+      case SetupState.on:
+        return 'nxp and the SSH agent work in new Terminal windows ($file)';
+      case SetupState.off:
+        return 'Puts nxp on your PATH and lets ssh-add and Git signing find '
+            'the SSH agent, in $file';
+      default:
+        return setupProblem(_shell)!;
+    }
+  }
+
+  Widget _terminalCard(Color accent) {
+    final file = _shell.file.isEmpty
+        ? 'your shell’s startup file'
+        : _shell.file;
+    final lines = _shell.lines.isEmpty ? '' : '\n\n${_shell.lines}';
+    return MacosSettingsCard(
+      children: [
+        MacosSettingsRow(
+          title: _shell.shell.isEmpty
+              ? 'Use in Terminal'
+              : 'Use in Terminal (${_shell.shell})',
+          subtitle: _shellSubtitle,
+          isLast: true,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              InfoTip(
+                'Adds these lines to the end of $file:$lines\n\n'
+                'The first puts ~/.local/bin, where nxp is, on your PATH. '
+                'The second sets SSH_AUTH_SOCK only while NexxPass’s SSH '
+                'agent is running: then ssh-add and Git signing use its '
+                'keys instead of another agent’s. They apply in new '
+                'Terminal windows. Turning this off, or uninstalling '
+                'NexxPass, removes them again.',
+              ),
+              const SizedBox(width: 8),
+              Semantics(
+                label: 'Use in Terminal',
+                child: AppSwitch(
+                  key: const Key('shell_setup_switch'),
+                  value: _shell.isOn,
+                  activeTrackColor: accent,
+                  onChanged: _shellBusy || !_shell.switchable
+                      ? null
+                      : _setShell,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   void _refresh() {
+    _refreshShell();
     _service.status().then((status) {
       if (mounted) setState(() => _status = status);
     });
@@ -91,6 +196,45 @@ class _CliAgentSettingsScreenState extends State<CliAgentSettingsScreen> {
       AppToast.error(context, 'nxp could not be installed');
     }
   }
+
+  Future<void> _uninstallNxp() async {
+    setState(() => _installing = true);
+    final result = await _installer.uninstall();
+    if (!mounted) return;
+    setState(() {
+      _install = result;
+      _installing = false;
+    });
+    if (result.state == NxpLinkState.absent ||
+        result.state == NxpLinkState.noFolder) {
+      AppToast.success(context, 'nxp uninstalled');
+    } else {
+      AppToast.error(
+        context,
+        result.error.isNotEmpty
+            ? 'nxp could not be uninstalled: ${result.error}'
+            : 'nxp could not be uninstalled',
+      );
+    }
+  }
+
+  /// Removes the link only; shown beside an installed or stale nxp.
+  Widget get _uninstallButton => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      const InfoTip(
+        'Removes the ~/.local/bin/nxp link, so the nxp command stops '
+        'working in Terminal. NexxPass, your Environments and .nxp.yml '
+        'files stay as they are; Install puts it back.',
+      ),
+      const SizedBox(width: 8),
+      MacosGlassPillButton(
+        key: const Key('nxp_uninstall'),
+        label: 'Uninstall',
+        onPressed: _installing ? null : _uninstallNxp,
+      ),
+    ],
+  );
 
   Future<void> _setEnabled(bool v) async {
     setState(() => _enabled = v);
@@ -144,6 +288,8 @@ class _CliAgentSettingsScreenState extends State<CliAgentSettingsScreen> {
           Icon(Icons.check_circle_rounded, size: 18, color: accent),
           const SizedBox(width: 8),
           const Expanded(child: Text('nxp is installed in ~/.local/bin')),
+          const SizedBox(width: 12),
+          _uninstallButton,
         ],
       );
     } else if (state == NxpLinkState.absent || state == NxpLinkState.stale) {
@@ -165,6 +311,7 @@ class _CliAgentSettingsScreenState extends State<CliAgentSettingsScreen> {
             primary: true,
             onPressed: _installing ? null : _installNxp,
           ),
+          if (repair) ...[const SizedBox(width: 8), _uninstallButton],
         ],
       );
     } else if (state == NxpLinkState.foreign) {
@@ -183,11 +330,14 @@ class _CliAgentSettingsScreenState extends State<CliAgentSettingsScreen> {
     return [
       lead,
       if (byHand) _CommandBlock(text: _linkCommand, onCopy: _copy),
-      const SizedBox(height: 10),
-      const _Hint(
-        'If ~/.local/bin is not in your PATH yet, add this line to ~/.zshrc:',
-      ),
-      _CommandBlock(text: _pathLine, onCopy: _copy),
+      // The Terminal switch does this when it can.
+      if (!_shell.switchable && _shell.state != SetupState.manual) ...[
+        const SizedBox(height: 10),
+        const _Hint(
+          'If ~/.local/bin is not in your PATH yet, add this line to ~/.zshrc:',
+        ),
+        _CommandBlock(text: _pathLine, onCopy: _copy),
+      ],
     ];
   }
 
@@ -224,6 +374,8 @@ class _CliAgentSettingsScreenState extends State<CliAgentSettingsScreen> {
             ),
           ],
         ),
+        const MacosSectionLabel('Terminal'),
+        _terminalCard(accent),
         if (_enabled) ...[
           const MacosSectionLabel('Install'),
           MacosSettingsCard(
